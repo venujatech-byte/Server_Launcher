@@ -4,7 +4,12 @@ impl LauncherApp {
     // ─────────────────────────────────────────────────────────────────────────
     // SENSORS PAGE: Wi-Fi & Network Dashboard
     // ─────────────────────────────────────────────────────────────────────────
-    pub(in crate::app) fn render_sensors_wifi_page(&mut self, ui: &mut Ui, snap: &crate::sensors::SystemSensorsSnapshot, host_id: Option<&str>) {
+    pub(in crate::app) fn render_sensors_wifi_page(
+        &mut self,
+        ui: &mut Ui,
+        snap: &crate::sensors::SystemSensorsSnapshot,
+        host_id: Option<&str>,
+    ) {
         let p = self.palette();
         let accent = self.sensors_accent_color(&p);
         let is_remote = host_id.is_some();
@@ -36,18 +41,39 @@ impl LauncherApp {
         };
 
         let remote_interface_id = egui::Id::new(("remote_wifi_interface", host_id));
-        let saved_interface = ui.ctx().data(|data| data.get_temp::<String>(remote_interface_id));
+        let saved_interface = ui
+            .ctx()
+            .data(|data| data.get_temp::<String>(remote_interface_id));
         let primary_net = if is_remote {
             select_remote_interface(&snap.networks, saved_interface.as_deref())
         } else {
             snap.networks.iter().find(|n| n.name == wifi_snap.interface)
         };
-        let iface_name = primary_net.map(|n| n.name.as_str()).unwrap_or("Unavailable");
-        let is_wireless = if is_remote { primary_net.and_then(|n| n.is_wireless) } else { (!wifi_snap.interface.is_empty()).then_some(true) };
+        let iface_name = primary_net
+            .map(|n| n.name.as_str())
+            .unwrap_or("Unavailable");
+        let is_wireless = if is_remote {
+            primary_net.and_then(|n| n.is_wireless)
+        } else {
+            (!wifi_snap.interface.is_empty()).then_some(true)
+        };
         let remote_wifi_state = primary_net.and_then(|interface| interface.wifi_state.as_deref());
-        let remote_state = remote_wifi_state.or_else(|| primary_net.and_then(|interface| interface.link_state.as_deref())).unwrap_or("Unavailable");
-        let signal_pct = if is_remote { primary_net.and_then(|interface| interface.wifi_signal_pct) } else { wifi_snap.signal_pct };
-        let is_connected = if is_remote { remote_wifi_state.map_or_else(|| remote_state.eq_ignore_ascii_case("up"), |state| state.eq_ignore_ascii_case("connected")) } else { wifi_snap.is_connected };
+        let remote_state = remote_wifi_state
+            .or_else(|| primary_net.and_then(|interface| interface.link_state.as_deref()))
+            .unwrap_or("Unavailable");
+        let signal_pct = if is_remote {
+            primary_net.and_then(|interface| interface.wifi_signal_pct)
+        } else {
+            wifi_snap.signal_pct
+        };
+        let is_connected = if is_remote {
+            remote_wifi_state.map_or_else(
+                || remote_state.eq_ignore_ascii_case("up"),
+                |state| state.eq_ignore_ascii_case("connected"),
+            )
+        } else {
+            wifi_snap.is_connected
+        };
 
         ScrollArea::vertical()
             .id_salt("sensors_wifi_scroll_v2")

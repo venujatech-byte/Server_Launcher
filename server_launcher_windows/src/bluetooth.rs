@@ -2,11 +2,11 @@
 // Bluetooth Subsystem Manager & BlueZ Controller Interface
 // ─────────────────────────────────────────────────────────────────────────────
 
+use crate::config::SshRemoteHost;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use crate::config::SshRemoteHost;
 
 #[derive(Debug, Clone, Default)]
 pub struct BluetoothDevice {
@@ -67,9 +67,7 @@ pub fn query_bluetooth_status() -> BluetoothSnapshot {
     snap.last_updated = Some(Instant::now());
 
     // 1. Query controller via `bluetoothctl show`
-    let show_output = Command::new("bluetoothctl")
-        .arg("show")
-        .output();
+    let show_output = Command::new("bluetoothctl").arg("show").output();
 
     if let Ok(out) = show_output {
         if out.status.success() {
@@ -77,7 +75,9 @@ pub fn query_bluetooth_status() -> BluetoothSnapshot {
             snap.available = snap.controller.is_some();
         }
     }
-    if !snap.available { return snap; }
+    if !snap.available {
+        return snap;
+    }
 
     // 2. Query known paired/connected devices via `bluetoothctl devices`
     if let Ok(devices_out) = Command::new("bluetoothctl").arg("devices").output() {
@@ -89,7 +89,7 @@ pub fn query_bluetooth_status() -> BluetoothSnapshot {
                 if parts.len() >= 3 && parts[0] == "Device" {
                     let mac = parts[1].to_string();
                     let name = parts[2..].join(" ");
-                    
+
                     // Fetch full info for this device
                     let mut dev = query_device_info(&mac);
                     if dev.name.is_empty() {
@@ -107,7 +107,9 @@ pub fn query_bluetooth_status() -> BluetoothSnapshot {
 
     // Sort devices: Connected devices first, then alphabetically
     snap.devices.sort_by(|a, b| {
-        b.connected.cmp(&a.connected).then_with(|| a.name.cmp(&b.name))
+        b.connected
+            .cmp(&a.connected)
+            .then_with(|| a.name.cmp(&b.name))
     });
 
     snap
@@ -131,7 +133,11 @@ done"#;
         .map_err(|e| format!("Failed to run remote bluetoothctl: {e}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() { "Remote Bluetooth query failed".into() } else { stderr });
+        return Err(if stderr.is_empty() {
+            "Remote Bluetooth query failed".into()
+        } else {
+            stderr
+        });
     }
     parse_remote_bluetooth_output(&String::from_utf8_lossy(&output.stdout))
 }
@@ -140,81 +146,155 @@ fn encoded_windows_bluetooth_script() -> String {
     use base64::Engine;
 
     let script = include_str!("../../shared/remote_windows_bluetooth.ps1");
-    base64::engine::general_purpose::STANDARD.encode(script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>())
+    base64::engine::general_purpose::STANDARD.encode(
+        script
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn windows_bluetooth_command() -> String {
-    format!("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand {}", encoded_windows_bluetooth_script())
+    format!(
+        "powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand {}",
+        encoded_windows_bluetooth_script()
+    )
 }
 
 fn parse_windows_bluetooth_output(text: &str) -> Result<BluetoothSnapshot, String> {
     let parsed: serde_json::Value = serde_json::from_str(text)
         .map_err(|error| format!("Invalid Windows Bluetooth response: {error}"))?;
-    let devices = parsed["devices"].as_array()
+    let devices = parsed["devices"]
+        .as_array()
         .ok_or_else(|| "Windows Bluetooth response has no device list".to_string())?;
-    let mut snapshot = BluetoothSnapshot { available: parsed["available"].as_bool() == Some(true), last_updated: Some(Instant::now()), ..Default::default() };
+    let mut snapshot = BluetoothSnapshot {
+        available: parsed["available"].as_bool() == Some(true),
+        last_updated: Some(Instant::now()),
+        ..Default::default()
+    };
     for device in devices {
-        let Some(mac) = device["mac"].as_str().filter(|mac| valid_bluetooth_address(mac)) else { continue; };
-        if !device["paired"].as_bool().unwrap_or(false) { continue; }
-        let name = device["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or(mac);
+        let Some(mac) = device["mac"]
+            .as_str()
+            .filter(|mac| valid_bluetooth_address(mac))
+        else {
+            continue;
+        };
+        if !device["paired"].as_bool().unwrap_or(false) {
+            continue;
+        }
+        let name = device["name"]
+            .as_str()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or(mac);
         snapshot.devices.push(BluetoothDevice {
-            mac: mac.to_ascii_uppercase(), name: clean_device_name(name), paired: true,
-            connected: device["connected"].as_bool().unwrap_or(false), ..Default::default()
+            mac: mac.to_ascii_uppercase(),
+            name: clean_device_name(name),
+            paired: true,
+            connected: device["connected"].as_bool().unwrap_or(false),
+            ..Default::default()
         });
     }
-    snapshot.devices.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.cmp(&b.name)));
+    snapshot.devices.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     Ok(snapshot)
 }
 
 /// Read remembered devices locally or remotely without changing Windows Bluetooth state.
-pub fn query_remote_windows_bluetooth_status(host: &SshRemoteHost) -> Result<BluetoothSnapshot, String> {
+pub fn query_remote_windows_bluetooth_status(
+    host: &SshRemoteHost,
+) -> Result<BluetoothSnapshot, String> {
     let command = windows_bluetooth_command();
     let output = crate::remote::build_ssh_command(host, &command)
         .output()
         .map_err(|error| format!("Failed to run the remote Windows Bluetooth query: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() { "Remote Windows Bluetooth query failed".into() } else { stderr });
+        return Err(if stderr.is_empty() {
+            "Remote Windows Bluetooth query failed".into()
+        } else {
+            stderr
+        });
     }
     parse_windows_bluetooth_output(&String::from_utf8_lossy(&output.stdout))
 }
 
 pub fn query_local_windows_bluetooth_status() -> BluetoothSnapshot {
     let mut command = Command::new("powershell.exe");
-    command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand"])
+    command
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+        ])
         .arg(encoded_windows_bluetooth_script());
     crate::commands::hide_console(&mut command);
     let result = command.output();
     match result {
-        Ok(output) if output.status.success() => parse_windows_bluetooth_output(&String::from_utf8_lossy(&output.stdout)),
+        Ok(output) if output.status.success() => {
+            parse_windows_bluetooth_output(&String::from_utf8_lossy(&output.stdout))
+        }
         Ok(output) => Err({
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            if stderr.is_empty() { "Windows Bluetooth query failed".into() } else { stderr }
+            if stderr.is_empty() {
+                "Windows Bluetooth query failed".into()
+            } else {
+                stderr
+            }
         }),
-        Err(error) => Err(format!("Failed to run the Windows Bluetooth query: {error}")),
-    }.unwrap_or_else(|error| BluetoothSnapshot {
-        status_msg: Some((error, true, Instant::now())), last_updated: Some(Instant::now()), ..Default::default()
+        Err(error) => Err(format!(
+            "Failed to run the Windows Bluetooth query: {error}"
+        )),
+    }
+    .unwrap_or_else(|error| BluetoothSnapshot {
+        status_msg: Some((error, true, Instant::now())),
+        last_updated: Some(Instant::now()),
+        ..Default::default()
     })
 }
 
 fn parse_remote_bluetooth_output(text: &str) -> Result<BluetoothSnapshot, String> {
-    let mut snapshot = BluetoothSnapshot { last_updated: Some(Instant::now()), ..Default::default() };
-    let Some((_, rest)) = text.split_once("__CONTROLLER__\n") else { return Err("Remote Bluetooth response was incomplete".into()) };
-    let Some((controller_text, devices_text)) = rest.split_once("\n__DEVICES__\n") else { return Err("Remote Bluetooth response was incomplete".into()) };
+    let mut snapshot = BluetoothSnapshot {
+        last_updated: Some(Instant::now()),
+        ..Default::default()
+    };
+    let Some((_, rest)) = text.split_once("__CONTROLLER__\n") else {
+        return Err("Remote Bluetooth response was incomplete".into());
+    };
+    let Some((controller_text, devices_text)) = rest.split_once("\n__DEVICES__\n") else {
+        return Err("Remote Bluetooth response was incomplete".into());
+    };
     snapshot.controller = parse_controller_show(controller_text);
     snapshot.available = snapshot.controller.is_some();
     for entry in devices_text.split("\n__DEVICE__").skip(1) {
-        let Some((mac, info)) = entry.split_once('\n') else { continue };
-        if !valid_bluetooth_address(mac) { continue; }
+        let Some((mac, info)) = entry.split_once('\n') else {
+            continue;
+        };
+        if !valid_bluetooth_address(mac) {
+            continue;
+        }
         let device = parse_device_info(mac, info);
-        if device.paired { snapshot.devices.push(device); }
+        if device.paired {
+            snapshot.devices.push(device);
+        }
     }
-    snapshot.devices.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.cmp(&b.name)));
+    snapshot.devices.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     Ok(snapshot)
 }
 
 fn valid_bluetooth_address(mac: &str) -> bool {
-    mac.len() == 17 && mac.split(':').count() == 6 && mac.split(':').all(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_hexdigit()))
+    mac.len() == 17
+        && mac.split(':').count() == 6
+        && mac
+            .split(':')
+            .all(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Parse `bluetoothctl show` output into a BluetoothController struct.
@@ -264,8 +344,11 @@ mod controller_tests {
     #[test]
     fn controller_must_report_its_power_state() {
         assert!(super::parse_controller_show("No default controller available").is_none());
-        assert!(super::parse_controller_show("Controller AA:BB:CC:DD:EE:FF\nName: adapter").is_none());
-        let controller = super::parse_controller_show("Controller AA:BB:CC:DD:EE:FF\nPowered: no").unwrap();
+        assert!(
+            super::parse_controller_show("Controller AA:BB:CC:DD:EE:FF\nName: adapter").is_none()
+        );
+        let controller =
+            super::parse_controller_show("Controller AA:BB:CC:DD:EE:FF\nPowered: no").unwrap();
         assert!(!controller.powered);
     }
 }
@@ -281,41 +364,44 @@ pub fn query_device_info(mac: &str) -> BluetoothDevice {
 }
 
 fn parse_device_info(mac: &str, text: &str) -> BluetoothDevice {
-    let mut dev = BluetoothDevice { mac: mac.to_string(), ..Default::default() };
+    let mut dev = BluetoothDevice {
+        mac: mac.to_string(),
+        ..Default::default()
+    };
     for line in text.lines() {
-                let line = line.trim();
-                if let Some(stripped) = line.strip_prefix("Name: ") {
-                    dev.name = stripped.trim().to_string();
-                } else if let Some(stripped) = line.strip_prefix("Alias: ") {
-                    dev.alias = stripped.trim().to_string();
-                } else if let Some(stripped) = line.strip_prefix("Icon: ") {
-                    dev.icon = stripped.trim().to_string();
-                } else if let Some(stripped) = line.strip_prefix("Paired: ") {
-                    dev.paired = stripped.trim() == "yes";
-                } else if let Some(stripped) = line.strip_prefix("Connected: ") {
-                    dev.connected = stripped.trim() == "yes";
-                } else if let Some(stripped) = line.strip_prefix("Trusted: ") {
-                    dev.trusted = stripped.trim() == "yes";
-                } else if let Some(stripped) = line.strip_prefix("Blocked: ") {
-                    dev.blocked = stripped.trim() == "yes";
-                } else if let Some(stripped) = line.strip_prefix("Battery Percentage: ") {
-                    // Usually format: `0x50 (80)` or `80`
-                    if let Some(open) = stripped.find('(') {
-                        if let Some(close) = stripped.find(')') {
-                            if let Ok(pct) = stripped[open + 1..close].trim().parse::<u8>() {
-                                dev.battery_pct = Some(pct);
-                            }
-                        }
-                    } else if let Ok(pct) = stripped.trim().parse::<u8>() {
+        let line = line.trim();
+        if let Some(stripped) = line.strip_prefix("Name: ") {
+            dev.name = stripped.trim().to_string();
+        } else if let Some(stripped) = line.strip_prefix("Alias: ") {
+            dev.alias = stripped.trim().to_string();
+        } else if let Some(stripped) = line.strip_prefix("Icon: ") {
+            dev.icon = stripped.trim().to_string();
+        } else if let Some(stripped) = line.strip_prefix("Paired: ") {
+            dev.paired = stripped.trim() == "yes";
+        } else if let Some(stripped) = line.strip_prefix("Connected: ") {
+            dev.connected = stripped.trim() == "yes";
+        } else if let Some(stripped) = line.strip_prefix("Trusted: ") {
+            dev.trusted = stripped.trim() == "yes";
+        } else if let Some(stripped) = line.strip_prefix("Blocked: ") {
+            dev.blocked = stripped.trim() == "yes";
+        } else if let Some(stripped) = line.strip_prefix("Battery Percentage: ") {
+            // Usually format: `0x50 (80)` or `80`
+            if let Some(open) = stripped.find('(') {
+                if let Some(close) = stripped.find(')') {
+                    if let Ok(pct) = stripped[open + 1..close].trim().parse::<u8>() {
                         dev.battery_pct = Some(pct);
                     }
-                } else if let Some(stripped) = line.strip_prefix("RSSI: ") {
-                    if let Ok(val) = stripped.trim().parse::<i16>() {
-                        dev.rssi = Some(val);
-                    }
-                } else if let Some(stripped) = line.strip_prefix("UUID: ") {
-                    dev.uuids.push(stripped.trim().to_string());
                 }
+            } else if let Ok(pct) = stripped.trim().parse::<u8>() {
+                dev.battery_pct = Some(pct);
+            }
+        } else if let Some(stripped) = line.strip_prefix("RSSI: ") {
+            if let Ok(val) = stripped.trim().parse::<i16>() {
+                dev.rssi = Some(val);
+            }
+        } else if let Some(stripped) = line.strip_prefix("UUID: ") {
+            dev.uuids.push(stripped.trim().to_string());
+        }
     }
 
     if dev.name.is_empty() && !dev.alias.is_empty() {
@@ -355,9 +441,16 @@ mod remote_bluetooth_tests {
     fn remote_windows_bluetooth_command_uses_read_only_native_enumeration() {
         use base64::Engine;
         let command = super::windows_bluetooth_command();
-        let encoded = command.strip_prefix("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ").unwrap();
-        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
-        let words = bytes.chunks_exact(2).map(|word| u16::from_le_bytes([word[0], word[1]])).collect::<Vec<_>>();
+        let encoded = command
+            .strip_prefix("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ")
+            .unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        let words = bytes
+            .chunks_exact(2)
+            .map(|word| u16::from_le_bytes([word[0], word[1]]))
+            .collect::<Vec<_>>();
         let script = String::from_utf16(&words).unwrap();
         assert!(script.contains("BluetoothFindFirstDevice"));
         assert!(script.contains("info.IsAuthenticated"));
@@ -374,13 +467,16 @@ pub fn clean_device_name(name: &str) -> String {
     s = s.replace("小米", "Xiaomi ");
     s = s.replace("华为", "Huawei ");
 
-    let cleaned: String = s.chars().map(|c| {
-        if c.is_ascii() || ('\u{00A0}'..='\u{024F}').contains(&c) {
-            c
-        } else {
-            ' '
-        }
-    }).collect();
+    let cleaned: String = s
+        .chars()
+        .map(|c| {
+            if c.is_ascii() || ('\u{00A0}'..='\u{024F}').contains(&c) {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
 
     let trimmed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     if trimmed.is_empty() {
@@ -393,28 +489,61 @@ pub fn clean_device_name(name: &str) -> String {
 fn checked_bluetooth_result(success: bool, stdout: &str, stderr: &str) -> Result<(), String> {
     let combined = format!("{}\n{}", stdout.trim(), stderr.trim());
     let lower = combined.to_ascii_lowercase();
-    let failed = ["failed", "not available", "not ready", "no default controller", "org.bluez.error", "not found", "invalid argument"]
-        .iter().any(|message| lower.contains(message));
-    if success && !failed { Ok(()) } else if combined.trim().is_empty() { Err("Bluetooth command failed".into()) } else { Err(combined.trim().to_string()) }
+    let failed = [
+        "failed",
+        "not available",
+        "not ready",
+        "no default controller",
+        "org.bluez.error",
+        "not found",
+        "invalid argument",
+    ]
+    .iter()
+    .any(|message| lower.contains(message));
+    if success && !failed {
+        Ok(())
+    } else if combined.trim().is_empty() {
+        Err("Bluetooth command failed".into())
+    } else {
+        Err(combined.trim().to_string())
+    }
 }
 
 fn run_bluetooth_command(args: &[&str]) -> Result<(), String> {
-    let output = Command::new("bluetoothctl").args(["--timeout", "20"]).args(args).env("LC_ALL", "C")
-        .output().map_err(|error| format!("Could not start bluetoothctl: {error}"))?;
-    checked_bluetooth_result(output.status.success(), &String::from_utf8_lossy(&output.stdout), &String::from_utf8_lossy(&output.stderr))
+    let output = Command::new("bluetoothctl")
+        .args(["--timeout", "20"])
+        .args(args)
+        .env("LC_ALL", "C")
+        .output()
+        .map_err(|error| format!("Could not start bluetoothctl: {error}"))?;
+    checked_bluetooth_result(
+        output.status.success(),
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+    )
 }
 
 fn read_controller() -> Result<BluetoothController, String> {
-    let output = Command::new("bluetoothctl").arg("show").env("LC_ALL", "C").output()
+    let output = Command::new("bluetoothctl")
+        .arg("show")
+        .env("LC_ALL", "C")
+        .output()
         .map_err(|error| format!("Could not query Bluetooth controller: {error}"))?;
-    checked_bluetooth_result(output.status.success(), &String::from_utf8_lossy(&output.stdout), &String::from_utf8_lossy(&output.stderr))?;
-    parse_controller_show(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| "Bluetooth controller state is unavailable".into())
+    checked_bluetooth_result(
+        output.status.success(),
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+    )?;
+    parse_controller_show(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| "Bluetooth controller state is unavailable".into())
 }
 
 /// Set and verify the default Bluetooth controller's power state.
 pub fn set_radio_power(on: bool) -> Result<(), String> {
     run_bluetooth_command(&["power", if on { "on" } else { "off" }])?;
-    if read_controller()?.powered != on { return Err("Bluetooth radio did not reach the requested state".into()); }
+    if read_controller()?.powered != on {
+        return Err("Bluetooth radio did not reach the requested state".into());
+    }
     Ok(())
 }
 
@@ -422,34 +551,56 @@ pub fn set_radio_power(on: bool) -> Result<(), String> {
 pub fn set_discoverable(on: bool) -> Result<(), String> {
     run_bluetooth_command(&["discoverable", if on { "on" } else { "off" }])?;
     let controller = read_controller()?;
-    if !controller.discoverable_reported { return Err("Bluetooth discoverability state is unavailable".into()); }
-    if controller.discoverable != on { return Err("Discoverability did not reach the requested state".into()); }
+    if !controller.discoverable_reported {
+        return Err("Bluetooth discoverability state is unavailable".into());
+    }
+    if controller.discoverable != on {
+        return Err("Discoverability did not reach the requested state".into());
+    }
     Ok(())
 }
 
 fn valid_device_address(mac: &str) -> bool {
     let parts: Vec<_> = mac.split(':').collect();
-    parts.len() == 6 && parts.iter().all(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    parts.len() == 6
+        && parts
+            .iter()
+            .all(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 fn run_device_command(action: &str, mac: &str) -> Result<(), String> {
-    if !valid_device_address(mac) { return Err("Invalid Bluetooth device address".into()); }
+    if !valid_device_address(mac) {
+        return Err("Invalid Bluetooth device address".into());
+    }
     run_bluetooth_command(&[action, mac])
 }
 
 fn device_property_state(output: &str, property: &str) -> Option<bool> {
     output.lines().find_map(|line| {
         let (name, value) = line.trim().split_once(':')?;
-        if name != property { return None; }
-        match value.trim() { "yes" => Some(true), "no" => Some(false), _ => None }
+        if name != property {
+            return None;
+        }
+        match value.trim() {
+            "yes" => Some(true),
+            "no" => Some(false),
+            _ => None,
+        }
     })
 }
 
 fn verify_device_property(mac: &str, property: &str, expected: bool) -> Result<(), String> {
-    let output = Command::new("bluetoothctl").args(["--timeout", "20", "info", mac]).env("LC_ALL", "C")
-        .output().map_err(|error| format!("Could not query Bluetooth device: {error}"))?;
+    let output = Command::new("bluetoothctl")
+        .args(["--timeout", "20", "info", mac])
+        .env("LC_ALL", "C")
+        .output()
+        .map_err(|error| format!("Could not query Bluetooth device: {error}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
-    checked_bluetooth_result(output.status.success(), &stdout, &String::from_utf8_lossy(&output.stderr))?;
+    checked_bluetooth_result(
+        output.status.success(),
+        &stdout,
+        &String::from_utf8_lossy(&output.stderr),
+    )?;
     match device_property_state(&stdout, property) {
         Some(value) if value == expected => Ok(()),
         Some(_) => Err(format!("Bluetooth device {property} state did not change")),
@@ -473,18 +624,31 @@ pub fn disconnect_device(mac: &str) -> Result<(), String> {
 pub fn pair_and_trust(mac: &str) -> Result<(), String> {
     run_device_command("pair", mac)?;
     verify_device_property(mac, "Paired", true)?;
-    run_device_command("trust", mac).map_err(|error| format!("Pairing completed, but trust failed: {error}"))?;
-    verify_device_property(mac, "Trusted", true).map_err(|error| format!("Pairing completed, but trust could not be verified: {error}"))
+    run_device_command("trust", mac)
+        .map_err(|error| format!("Pairing completed, but trust failed: {error}"))?;
+    verify_device_property(mac, "Trusted", true)
+        .map_err(|error| format!("Pairing completed, but trust could not be verified: {error}"))
 }
 
 /// Remove/unpair a device and verify that it is absent from the paired-device list.
 pub fn remove_device(mac: &str) -> Result<(), String> {
     run_device_command("remove", mac)?;
-    let output = Command::new("bluetoothctl").args(["--timeout", "20", "devices", "Paired"]).env("LC_ALL", "C")
-        .output().map_err(|error| format!("Could not query paired devices: {error}"))?;
+    let output = Command::new("bluetoothctl")
+        .args(["--timeout", "20", "devices", "Paired"])
+        .env("LC_ALL", "C")
+        .output()
+        .map_err(|error| format!("Could not query paired devices: {error}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
-    checked_bluetooth_result(output.status.success(), &stdout, &String::from_utf8_lossy(&output.stderr))?;
-    if stdout.lines().any(|line| line.split_whitespace().nth(1).is_some_and(|address| address.eq_ignore_ascii_case(mac))) {
+    checked_bluetooth_result(
+        output.status.success(),
+        &stdout,
+        &String::from_utf8_lossy(&output.stderr),
+    )?;
+    if stdout.lines().any(|line| {
+        line.split_whitespace()
+            .nth(1)
+            .is_some_and(|address| address.eq_ignore_ascii_case(mac))
+    }) {
         return Err("Bluetooth device is still paired".into());
     }
     Ok(())
@@ -494,13 +658,24 @@ pub fn remove_device(mac: &str) -> Result<(), String> {
 mod action_tests {
     #[test]
     fn reports_command_errors_even_when_the_process_succeeds() {
-        assert!(super::checked_bluetooth_result(true, "Failed to pair: org.bluez.Error.AuthenticationFailed", "").is_err());
+        assert!(super::checked_bluetooth_result(
+            true,
+            "Failed to pair: org.bluez.Error.AuthenticationFailed",
+            ""
+        )
+        .is_err());
         assert!(super::checked_bluetooth_result(false, "", "permission denied").is_err());
         assert!(super::checked_bluetooth_result(true, "Pairing successful", "").is_ok());
         assert!(super::valid_device_address("AA:bb:00:11:22:ff"));
         assert!(!super::valid_device_address("--help"));
-        assert_eq!(super::device_property_state("Device AA\n Connected: yes\n Trusted: no", "Connected"), Some(true));
-        assert_eq!(super::device_property_state("Device AA\n Connected: no", "Connected"), Some(false));
+        assert_eq!(
+            super::device_property_state("Device AA\n Connected: yes\n Trusted: no", "Connected"),
+            Some(true)
+        );
+        assert_eq!(
+            super::device_property_state("Device AA\n Connected: no", "Connected"),
+            Some(false)
+        );
         assert_eq!(super::device_property_state("Device AA", "Connected"), None);
     }
 }
@@ -517,9 +692,17 @@ pub fn trigger_discovery_async(
     std::thread::spawn(move || {
         // Run scan for 8 seconds
         let result = Command::new("bluetoothctl")
-            .args(["--timeout", "8", "scan", "on"]).env("LC_ALL", "C").output()
+            .args(["--timeout", "8", "scan", "on"])
+            .env("LC_ALL", "C")
+            .output()
             .map_err(|error| format!("Could not start Bluetooth scan: {error}"))
-            .and_then(|output| checked_bluetooth_result(output.status.success(), &String::from_utf8_lossy(&output.stdout), &String::from_utf8_lossy(&output.stderr)));
+            .and_then(|output| {
+                checked_bluetooth_result(
+                    output.status.success(),
+                    &String::from_utf8_lossy(&output.stdout),
+                    &String::from_utf8_lossy(&output.stderr),
+                )
+            });
 
         // Refresh snapshot
         let updated = query_bluetooth_status();
@@ -527,7 +710,18 @@ pub fn trigger_discovery_async(
             let mut snap = shared_snap.lock().unwrap();
             *snap = updated;
             snap.is_scanning = false;
-            snap.status_msg = Some(match result { Ok(()) => ("Device discovery completed".to_string(), false, Instant::now()), Err(error) => (format!("Bluetooth scan failed: {error}"), true, Instant::now()) });
+            snap.status_msg = Some(match result {
+                Ok(()) => (
+                    "Device discovery completed".to_string(),
+                    false,
+                    Instant::now(),
+                ),
+                Err(error) => (
+                    format!("Bluetooth scan failed: {error}"),
+                    true,
+                    Instant::now(),
+                ),
+            });
         }
 
         scanning_flag.store(false, Ordering::SeqCst);

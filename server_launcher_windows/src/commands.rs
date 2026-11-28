@@ -8,7 +8,6 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-
 /// Background console programs must not flash a console over the GUI.
 pub fn hide_console(command: &mut Command) {
     #[cfg(windows)]
@@ -99,7 +98,10 @@ impl TerminalSession {
         if let Some(stdin_arc) = &self.stdin_writer {
             if let Ok(mut writer) = stdin_arc.lock() {
                 let line_ending = if cfg!(windows) { "\r\n" } else { "\n" };
-                if write!(writer, "{}{}", text, line_ending).and_then(|_| writer.flush()).is_err() {
+                if write!(writer, "{}{}", text, line_ending)
+                    .and_then(|_| writer.flush())
+                    .is_err()
+                {
                     return false;
                 }
                 if let Ok(mut l) = self.logs.lock() {
@@ -114,7 +116,10 @@ impl TerminalSession {
     pub fn cancel_line(&mut self) {
         let prompt = self.get_prompt_str(None);
         if let Ok(mut l) = self.logs.lock() {
-            l.push_back(LogEntry::new(format!("{}{} ^C", prompt, self.input_text), LogKind::Stdin));
+            l.push_back(LogEntry::new(
+                format!("{}{} ^C", prompt, self.input_text),
+                LogKind::Stdin,
+            ));
         }
         self.input_text.clear();
         self.history_idx = None;
@@ -174,7 +179,10 @@ impl TerminalSession {
                 Err(_) => "local".to_string(),
             };
 
-            let home_dir = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok().map(PathBuf::from);
+            let home_dir = std::env::var("HOME")
+                .or_else(|_| std::env::var("USERPROFILE"))
+                .ok()
+                .map(PathBuf::from);
             let display_path = if let Some(home) = home_dir {
                 if let Ok(rel) = self.cwd.strip_prefix(&home) {
                     let rel_str = rel.display().to_string();
@@ -198,7 +206,11 @@ impl TerminalSession {
         if self.input_text.is_empty() {
             return;
         }
-        let words: Vec<String> = self.input_text.split_whitespace().map(|s| s.to_string()).collect();
+        let words: Vec<String> = self
+            .input_text
+            .split_whitespace()
+            .map(|s| s.to_string())
+            .collect();
         let last_token: String = if self.input_text.ends_with(' ') {
             String::new()
         } else {
@@ -270,17 +282,27 @@ impl TerminalSession {
                     self.input_text.truncate(prefix_len);
                     if last_token.contains('/') {
                         let (dir_part, _) = last_token.rsplit_once('/').unwrap();
-                        self.input_text.push_str(&format!("{}/{}", dir_part, common_str));
+                        self.input_text
+                            .push_str(&format!("{}/{}", dir_part, common_str));
                     } else {
                         self.input_text.push_str(common_str);
                     }
                 } else {
                     let candidate_names: Vec<String> = matches
                         .iter()
-                        .map(|(m, is_dir)| if *is_dir { format!("{}/", m) } else { m.clone() })
+                        .map(|(m, is_dir)| {
+                            if *is_dir {
+                                format!("{}/", m)
+                            } else {
+                                m.clone()
+                            }
+                        })
                         .collect();
                     if let Ok(mut l) = self.logs.lock() {
-                        l.push_back(LogEntry::new(candidate_names.join("   "), LogKind::Launcher));
+                        l.push_back(LogEntry::new(
+                            candidate_names.join("   "),
+                            LogKind::Launcher,
+                        ));
                     }
                 }
             }
@@ -308,7 +330,10 @@ impl TerminalSession {
         let prompt = self.get_prompt_str(None);
         {
             let mut l = self.logs.lock().unwrap();
-            l.push_back(LogEntry::new(format!("{}{}", prompt, trimmed), LogKind::Stdin));
+            l.push_back(LogEntry::new(
+                format!("{}{}", prompt, trimmed),
+                LogKind::Stdin,
+            ));
         }
 
         // Built-in: clear / cls
@@ -323,7 +348,10 @@ impl TerminalSession {
         // Built-in: pwd
         if trimmed == "pwd" {
             if let Ok(mut l) = self.logs.lock() {
-                l.push_back(LogEntry::new(self.cwd.display().to_string(), LogKind::Stdout));
+                l.push_back(LogEntry::new(
+                    self.cwd.display().to_string(),
+                    LogKind::Stdout,
+                ));
             }
             if let Ok(mut st) = self.status.lock() {
                 *st = TerminalCommandStatus::Idle;
@@ -335,7 +363,10 @@ impl TerminalSession {
         if trimmed == "history" {
             if let Ok(mut l) = self.logs.lock() {
                 for (i, h) in self.history.iter().enumerate() {
-                    l.push_back(LogEntry::new(format!("{:4}  {}", i + 1, h), LogKind::Stdout));
+                    l.push_back(LogEntry::new(
+                        format!("{:4}  {}", i + 1, h),
+                        LogKind::Stdout,
+                    ));
                 }
             }
             if let Ok(mut st) = self.status.lock() {
@@ -347,15 +378,42 @@ impl TerminalSession {
         // Built-in: help
         if trimmed == "help" {
             if let Ok(mut l) = self.logs.lock() {
-                l.push_back(LogEntry::new("--- Terminal Commands & Shortcuts ---".to_string(), LogKind::Launcher));
-                l.push_back(LogEntry::new("  cd <path>    Change current directory (supports ~, .., -)".to_string(), LogKind::Stdout));
-                l.push_back(LogEntry::new("  pwd          Print current working directory".to_string(), LogKind::Stdout));
-                l.push_back(LogEntry::new("  clear / cls  Clear terminal output".to_string(), LogKind::Stdout));
-                l.push_back(LogEntry::new("  history      Show command history".to_string(), LogKind::Stdout));
-                l.push_back(LogEntry::new("  Ctrl + C     Stop running command tree or clear line".to_string(), LogKind::Stdout));
-                l.push_back(LogEntry::new("  Ctrl + L     Clear terminal screen".to_string(), LogKind::Stdout));
-                l.push_back(LogEntry::new("  Up / Down    Navigate command history".to_string(), LogKind::Stdout));
-                l.push_back(LogEntry::new("  Tab          Auto-complete paths and files".to_string(), LogKind::Stdout));
+                l.push_back(LogEntry::new(
+                    "--- Terminal Commands & Shortcuts ---".to_string(),
+                    LogKind::Launcher,
+                ));
+                l.push_back(LogEntry::new(
+                    "  cd <path>    Change current directory (supports ~, .., -)".to_string(),
+                    LogKind::Stdout,
+                ));
+                l.push_back(LogEntry::new(
+                    "  pwd          Print current working directory".to_string(),
+                    LogKind::Stdout,
+                ));
+                l.push_back(LogEntry::new(
+                    "  clear / cls  Clear terminal output".to_string(),
+                    LogKind::Stdout,
+                ));
+                l.push_back(LogEntry::new(
+                    "  history      Show command history".to_string(),
+                    LogKind::Stdout,
+                ));
+                l.push_back(LogEntry::new(
+                    "  Ctrl + C     Stop running command tree or clear line".to_string(),
+                    LogKind::Stdout,
+                ));
+                l.push_back(LogEntry::new(
+                    "  Ctrl + L     Clear terminal screen".to_string(),
+                    LogKind::Stdout,
+                ));
+                l.push_back(LogEntry::new(
+                    "  Up / Down    Navigate command history".to_string(),
+                    LogKind::Stdout,
+                ));
+                l.push_back(LogEntry::new(
+                    "  Tab          Auto-complete paths and files".to_string(),
+                    LogKind::Stdout,
+                ));
             }
             if let Ok(mut st) = self.status.lock() {
                 *st = TerminalCommandStatus::Idle;
@@ -377,12 +435,17 @@ impl TerminalSession {
                     prev.clone()
                 } else {
                     if let Ok(mut l) = self.logs.lock() {
-                        l.push_back(LogEntry::new("cd: OLDPWD not set".to_string(), LogKind::Stderr));
+                        l.push_back(LogEntry::new(
+                            "cd: OLDPWD not set".to_string(),
+                            LogKind::Stderr,
+                        ));
                     }
                     return;
                 }
             } else if target_str.starts_with('~') {
-                let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| "/".to_string());
+                let home = std::env::var("HOME")
+                    .or_else(|_| std::env::var("USERPROFILE"))
+                    .unwrap_or_else(|_| "/".to_string());
                 if target_str == "~" {
                     PathBuf::from(home)
                 } else {
@@ -407,7 +470,10 @@ impl TerminalSession {
                         }
                     } else {
                         if let Ok(mut l) = self.logs.lock() {
-                            l.push_back(LogEntry::new(format!("cd: {}: Not a directory", target_str), LogKind::Stderr));
+                            l.push_back(LogEntry::new(
+                                format!("cd: {}: Not a directory", target_str),
+                                LogKind::Stderr,
+                            ));
                         }
                         if let Ok(mut st) = self.status.lock() {
                             *st = TerminalCommandStatus::Failed("Not a directory".to_string());
@@ -416,10 +482,14 @@ impl TerminalSession {
                 }
                 Err(_) => {
                     if let Ok(mut l) = self.logs.lock() {
-                        l.push_back(LogEntry::new(format!("cd: {}: No such file or directory", target_str), LogKind::Stderr));
+                        l.push_back(LogEntry::new(
+                            format!("cd: {}: No such file or directory", target_str),
+                            LogKind::Stderr,
+                        ));
                     }
                     if let Ok(mut st) = self.status.lock() {
-                        *st = TerminalCommandStatus::Failed("No such file or directory".to_string());
+                        *st =
+                            TerminalCommandStatus::Failed("No such file or directory".to_string());
                     }
                 }
             }
@@ -479,11 +549,21 @@ impl TerminalSession {
                 };
 
                 if let Some(out) = stdout {
-                    crate::service::spawn_stream_reader(out, logs_arc.clone(), 2000, LogKind::Stdout);
+                    crate::service::spawn_stream_reader(
+                        out,
+                        logs_arc.clone(),
+                        2000,
+                        LogKind::Stdout,
+                    );
                 }
 
                 if let Some(err) = stderr {
-                    crate::service::spawn_stream_reader(err, logs_arc.clone(), 2000, LogKind::Stderr);
+                    crate::service::spawn_stream_reader(
+                        err,
+                        logs_arc.clone(),
+                        2000,
+                        LogKind::Stderr,
+                    );
                 }
 
                 let status_clone = Arc::clone(&status_arc);
@@ -516,7 +596,10 @@ impl TerminalSession {
             }
             Err(e) => {
                 let mut l = logs_arc.lock().unwrap();
-                l.push_back(LogEntry::new(format!("Command spawn error: {}", e), LogKind::Error));
+                l.push_back(LogEntry::new(
+                    format!("Command spawn error: {}", e),
+                    LogKind::Error,
+                ));
                 if let Ok(mut st) = status_arc.lock() {
                     *st = TerminalCommandStatus::Failed(format!("Error: {}", e));
                 }
@@ -554,7 +637,10 @@ impl TerminalSession {
         let prompt = self.get_prompt_str(Some(host));
         {
             let mut l = self.logs.lock().unwrap();
-            l.push_back(LogEntry::new(format!("{}{}", prompt, trimmed), LogKind::Stdin));
+            l.push_back(LogEntry::new(
+                format!("{}{}", prompt, trimmed),
+                LogKind::Stdin,
+            ));
         }
 
         if let Ok(mut st) = self.status.lock() {
@@ -595,11 +681,21 @@ impl TerminalSession {
                 };
 
                 if let Some(out) = stdout {
-                    crate::service::spawn_stream_reader(out, logs_arc.clone(), 2000, LogKind::Stdout);
+                    crate::service::spawn_stream_reader(
+                        out,
+                        logs_arc.clone(),
+                        2000,
+                        LogKind::Stdout,
+                    );
                 }
 
                 if let Some(err) = stderr {
-                    crate::service::spawn_stream_reader(err, logs_arc.clone(), 2000, LogKind::Stderr);
+                    crate::service::spawn_stream_reader(
+                        err,
+                        logs_arc.clone(),
+                        2000,
+                        LogKind::Stderr,
+                    );
                 }
 
                 let status_clone = Arc::clone(&status_arc);
@@ -632,7 +728,10 @@ impl TerminalSession {
             }
             Err(e) => {
                 let mut l = logs_arc.lock().unwrap();
-                l.push_back(LogEntry::new(format!("SSH spawn error: {}", e), LogKind::Error));
+                l.push_back(LogEntry::new(
+                    format!("SSH spawn error: {}", e),
+                    LogKind::Error,
+                ));
                 if let Ok(mut st) = status_arc.lock() {
                     *st = TerminalCommandStatus::Failed(format!("Error: {}", e));
                 }
@@ -666,9 +765,25 @@ pub fn open_system_terminal(cwd: &Path) -> Result<(), String> {
                 return Ok(());
             }
         }
-        let terms = ["ptyxis", "x-terminal-emulator", "gnome-terminal", "kgx", "konsole", "alacritty", "kitty", "terminator", "xfce4-terminal", "xterm"];
+        let terms = [
+            "ptyxis",
+            "x-terminal-emulator",
+            "gnome-terminal",
+            "kgx",
+            "konsole",
+            "alacritty",
+            "kitty",
+            "terminator",
+            "xfce4-terminal",
+            "xterm",
+        ];
         for t in terms {
-            if Command::new("which").arg(t).output().map(|o| o.status.success()).unwrap_or(false) {
+            if Command::new("which")
+                .arg(t)
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+            {
                 let res = Command::new(t).current_dir(cwd).spawn();
                 if res.is_ok() {
                     return Ok(());
@@ -687,7 +802,7 @@ pub fn launch_external_command(cmd_str: &str, cwd: &Path) -> Result<(), String> 
     ));
     #[cfg(not(windows))]
     let script_content = format!(
-r#"#!/usr/bin/env bash
+        r#"#!/usr/bin/env bash
 echo "=========================================================="
 echo " Server Launcher: Local Command Execution"
 echo " Command: {cmd}"
@@ -704,7 +819,8 @@ read -n 1 -s -r -p "Press any key to close this terminal..."
     );
 
     #[cfg(not(windows))]
-    std::fs::write(&script_path, script_content).map_err(|e| format!("Cannot write terminal script: {}", e))?;
+    std::fs::write(&script_path, script_content)
+        .map_err(|e| format!("Cannot write terminal script: {}", e))?;
 
     #[cfg(unix)]
     {
@@ -736,7 +852,8 @@ read -n 1 -s -r -p "Press any key to close this terminal..."
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
-        cmd.spawn().map_err(|e| format!("Failed to spawn terminal: {}", e))?;
+        cmd.spawn()
+            .map_err(|e| format!("Failed to spawn terminal: {}", e))?;
         Ok(())
     }
 
@@ -747,7 +864,8 @@ read -n 1 -s -r -p "Press any key to close this terminal..."
         cmd.args(["-NoLogo", "-NoProfile", "-NoExit", "-Command", cmd_str]);
         cmd.creation_flags(0x00000010);
         cmd.current_dir(cwd);
-        cmd.spawn().map_err(|e| format!("Failed to spawn PowerShell: {}", e))?;
+        cmd.spawn()
+            .map_err(|e| format!("Failed to spawn PowerShell: {}", e))?;
         Ok(())
     }
 }
@@ -801,7 +919,8 @@ mod tests {
     #[test]
     fn quoted_cd_path_is_one_directory() {
         let mut terminal = TerminalSession::default();
-        let directory = std::env::temp_dir().join(format!("launcher quoted path {}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("launcher quoted path {}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         terminal.execute_local(&format!("cd \"{}\"", directory.display()), "");
         assert_eq!(terminal.cwd, directory.canonicalize().unwrap());
@@ -812,7 +931,10 @@ mod tests {
     #[test]
     fn powershell_keeps_command_in_one_argument() {
         let command = powershell_command("Write-Output 'a & b'; exit 7");
-        let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy()).collect();
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy())
+            .collect();
         assert_eq!(&args[..3], &["-NoLogo", "-NoProfile", "-Command"]);
         assert_eq!(args.len(), 4);
         assert!(args[3].contains("Write-Output 'a & b'; exit 7"));
@@ -842,7 +964,9 @@ mod tests {
 
         term.execute_local("pwd", "");
         let logs = term.logs.lock().unwrap();
-        assert!(logs.iter().any(|l| l.text.contains(&term.cwd.display().to_string())));
+        assert!(logs
+            .iter()
+            .any(|l| l.text.contains(&term.cwd.display().to_string())));
     }
 
     #[test]
@@ -903,22 +1027,38 @@ mod tests {
         let fedora_path = std::path::Path::new("../fedora_commands.json");
         if fedora_path.exists() {
             let content = std::fs::read_to_string(fedora_path).expect("Read fedora_commands.json");
-            let cmds: Vec<SavedCommand> = serde_json::from_str(&content).expect("Parse fedora_commands.json");
-            assert!(!cmds.is_empty(), "fedora_commands.json should have commands");
+            let cmds: Vec<SavedCommand> =
+                serde_json::from_str(&content).expect("Parse fedora_commands.json");
+            assert!(
+                !cmds.is_empty(),
+                "fedora_commands.json should have commands"
+            );
             for c in &cmds {
                 assert!(!c.name.is_empty());
-                assert!(c.command.starts_with("cd "), "Command '{}' should direct to specific location", c.name);
+                assert!(
+                    c.command.starts_with("cd "),
+                    "Command '{}' should direct to specific location",
+                    c.name
+                );
             }
         }
 
         let ubuntu_path = std::path::Path::new("../ubuntu_commands.json");
         if ubuntu_path.exists() {
             let content = std::fs::read_to_string(ubuntu_path).expect("Read ubuntu_commands.json");
-            let cmds: Vec<SavedCommand> = serde_json::from_str(&content).expect("Parse ubuntu_commands.json");
-            assert!(!cmds.is_empty(), "ubuntu_commands.json should have commands");
+            let cmds: Vec<SavedCommand> =
+                serde_json::from_str(&content).expect("Parse ubuntu_commands.json");
+            assert!(
+                !cmds.is_empty(),
+                "ubuntu_commands.json should have commands"
+            );
             for c in &cmds {
                 assert!(!c.name.is_empty());
-                assert!(c.command.starts_with("cd "), "Command '{}' should direct to specific location", c.name);
+                assert!(
+                    c.command.starts_with("cd "),
+                    "Command '{}' should direct to specific location",
+                    c.name
+                );
             }
         }
     }

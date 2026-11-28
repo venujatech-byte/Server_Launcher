@@ -1,6 +1,8 @@
 use super::{actions::format_bytes, AppEntry, AppSource, AppsEvent, AppsManagerState};
 use crate::config::SshRemoteHost;
-use crate::remote::{build_ssh_command, launch_external_ssh_command, shell_quote, ssh_probe_output};
+use crate::remote::{
+    build_ssh_command, launch_external_ssh_command, shell_quote, ssh_probe_output,
+};
 use std::time::Duration;
 
 impl AppsManagerState {
@@ -87,13 +89,18 @@ fn parse_entry(line: &str) -> Option<AppEntry> {
     let id = fields.next()?.trim();
     if id.is_empty()
         || !id.as_bytes()[0].is_ascii_alphanumeric()
-        || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b".+_:-@".contains(&b))
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".+_:-@".contains(&b))
     {
         return None;
     }
     let version = fields.next().unwrap_or("").trim();
     if source == AppSource::DnfRpm
-        && (version.is_empty() || !version.bytes().all(|b| b.is_ascii_alphanumeric() || b".+_~^-".contains(&b)))
+        && (version.is_empty()
+            || !version
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".+_~^-".contains(&b)))
     {
         return None;
     }
@@ -157,7 +164,9 @@ pub(super) fn uninstall(host: &SshRemoteHost, app: &AppEntry) -> Result<(), Stri
             format!("if command -v dnf >/dev/null 2>&1; then elevate dnf remove -- {package}; elif command -v yum >/dev/null 2>&1; then elevate yum remove -- {package}; else printf '%s\n' 'Package removal requires DNF or YUM on this host.' >&2; exit 1; fi")
         }
         AppSource::Pacman => format!("elevate pacman -R -- {package}"),
-        AppSource::Flatpak if app.user_installed => format!("flatpak uninstall --user -- {package}"),
+        AppSource::Flatpak if app.user_installed => {
+            format!("flatpak uninstall --user -- {package}")
+        }
         AppSource::Flatpak => format!("elevate flatpak uninstall --system -- {package}"),
         _ => return Err("Uninstall is unavailable for this package source.".into()),
     };
@@ -174,6 +183,10 @@ mod tests {
         assert_eq!(entry.size_bytes, Some(42 * 1024));
         assert!(parse_entry("deb\thtop\t3.4\t42\tconfig-files").is_none());
         assert!(entry.can_uninstall);
-        assert!(parse_entry("flatpak\tuser\torg.example.App\t1").unwrap().user_installed);
+        assert!(
+            parse_entry("flatpak\tuser\torg.example.App\t1")
+                .unwrap()
+                .user_installed
+        );
     }
 }

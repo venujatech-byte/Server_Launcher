@@ -1,47 +1,46 @@
 use crate::theme::CompactTooltip;
-mod workspace;
-mod servers;
-mod listeners;
-mod server_detail;
-mod scripts;
 mod commands;
-mod systemd;
+mod listeners;
+mod scripts;
+mod sensors;
+mod server_detail;
+mod servers;
 mod settings;
 mod ssh;
-mod sensors;
+mod systemd;
+mod workspace;
 
+pub(crate) use ssh::DesktopUpload;
+
+use crate::commands::{CommandModalState, TerminalCommandStatus, TerminalSession};
 use crate::config::{ConfigFile, CustomScript, SavedCommand, ServerConfig, SshRemoteHost};
 use crate::modals::{
-    render_add_edit_modal, render_command_modal, render_command_palette,
-    render_close_confirmation_modal, render_new_service_modal, render_script_modal,
-    render_ssh_host_modal, render_remote_start_server_modal, render_remote_reboot_modal, render_remote_shutdown_modal, render_sudo_modal, AddEditModalState, CloseConfirmChoice,
-    CommandPaletteState, ModalAction, NewServiceModalState, PaletteAction,
-    RemoteRebootModalState, RemoteShutdownModalState, RemoteStartServerModalState, SshHostModalState, SudoModalState,
+    render_add_edit_modal, render_close_confirmation_modal, render_command_modal,
+    render_command_palette, render_new_service_modal, render_remote_reboot_modal,
+    render_remote_shutdown_modal, render_remote_start_server_modal, render_script_modal,
+    render_ssh_host_modal, render_sudo_modal, AddEditModalState, CloseConfirmChoice,
+    CommandPaletteState, ModalAction, NewServiceModalState, PaletteAction, RemoteRebootModalState,
+    RemoteShutdownModalState, RemoteStartServerModalState, SshHostModalState, SudoModalState,
 };
+use crate::remote::{
+    build_remote_restart_cmd, build_remote_start_cmd, build_ssh_command, fetch_remote_listeners,
+    guess_remote_start_cmd, import_from_ssh_config, launch_external_ssh_terminal,
+    test_ssh_connection, RemoteListener, RemoteStoppedServer,
+};
+use crate::scanner::{get_lan_ip, SystemPortScanner};
 use crate::scripts::{
     check_local_sudo_needs_password, execute_local_script, execute_remote_script,
     script_requires_sudo, ScriptExecution, ScriptModalState, ScriptRunStatus,
 };
-use crate::commands::{CommandModalState, TerminalCommandStatus, TerminalSession};
+use crate::service::{LogKind, Service, ServiceState};
 use crate::systemd::{
     control_local_service, control_remote_service, create_local_service, create_remote_service,
     delete_local_drop_in, fetch_local_journal, fetch_remote_journal, list_local_services,
     list_remote_services, write_local_unit_file, SystemdService,
 };
-use crate::remote::{
-    build_remote_restart_cmd, build_remote_start_cmd,
-    build_ssh_command,
-    fetch_remote_listeners, guess_remote_start_cmd,
-    import_from_ssh_config, launch_external_ssh_terminal, test_ssh_connection,
-    RemoteListener, RemoteStoppedServer,
-};
-use crate::scanner::{get_lan_ip, SystemPortScanner};
-use crate::service::{LogKind, Service, ServiceState};
 use crate::theme::ThemeMode;
 use eframe::egui;
-use egui::{
-    Color32, Context, Frame, Key, Modifiers, RichText, Rounding, ScrollArea, Stroke, Ui,
-};
+use egui::{Color32, Context, Frame, Key, Modifiers, RichText, Rounding, ScrollArea, Stroke, Ui};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -55,7 +54,10 @@ const SENSORS_SIDEBAR_WIDTH: f32 = 240.0;
 const WORKSPACE_GAP: f32 = 8.0;
 const WORKSPACE_HEADER_HEIGHT: f32 = 38.0;
 const WORKSPACE_SIDEBAR_MARGIN: egui::Margin = egui::Margin {
-    left: 14.0, right: 12.0, top: 0.0, bottom: 0.0,
+    left: 14.0,
+    right: 12.0,
+    top: 0.0,
+    bottom: 0.0,
 };
 
 #[derive(Clone, Debug)]
@@ -132,29 +134,77 @@ pub enum SensorsSubTab {
 #[derive(Clone, Debug)]
 pub enum PendingSudoAction {
     UnlockSensorAccess,
-    SetChargeLimit { battery: String, limit: u32 },
-    ServiceAction { unit: String, action: &'static str, user_mode: bool },
-    CreateService { def: crate::systemd::NewServiceDefinition },
-    SaveUnitFile { path: String, content: String, user_mode: bool },
-    CreateDropIn { path: String, content: String, user_mode: bool },
-    DeleteDropIn { path: String, user_mode: bool },
-    ReadUnitFile { path: String, user_mode: bool },
-    ReadJournal { unit: String, user_mode: bool },
-    QueryEnabled { unit: String, user_mode: bool },
-    InspectUnit { unit: String, user_mode: bool },
+    SetChargeLimit {
+        battery: String,
+        limit: u32,
+    },
+    ServiceAction {
+        unit: String,
+        action: &'static str,
+        user_mode: bool,
+    },
+    CreateService {
+        def: crate::systemd::NewServiceDefinition,
+    },
+    SaveUnitFile {
+        path: String,
+        content: String,
+        user_mode: bool,
+    },
+    CreateDropIn {
+        path: String,
+        content: String,
+        user_mode: bool,
+    },
+    DeleteDropIn {
+        path: String,
+        user_mode: bool,
+    },
+    ReadUnitFile {
+        path: String,
+        user_mode: bool,
+    },
+    ReadJournal {
+        unit: String,
+        user_mode: bool,
+    },
+    QueryEnabled {
+        unit: String,
+        user_mode: bool,
+    },
+    InspectUnit {
+        unit: String,
+        user_mode: bool,
+    },
 }
 
 impl PendingSudoAction {
     // A file may already be written when reload asks for sudo. Resume without recreating it.
     fn authenticated_retry(self, error: &str) -> Self {
         match &self {
-            Self::CreateService { def } if error.starts_with("Unit file created,") || error.starts_with("Unit file saved,") || error.starts_with("File saved,") => {
+            Self::CreateService { def }
+                if error.starts_with("Unit file created,")
+                    || error.starts_with("Unit file saved,")
+                    || error.starts_with("File saved,") =>
+            {
                 if let Ok(unit) = crate::systemd::service_unit_name(def) {
-                    return Self::ServiceAction { unit, action: "finish-create", user_mode: def.is_user };
+                    return Self::ServiceAction {
+                        unit,
+                        action: "finish-create",
+                        user_mode: def.is_user,
+                    };
                 }
             }
-            Self::CreateDropIn { path, content, user_mode } if error.starts_with("Drop-in created,") || error.starts_with("File saved,") => {
-                return Self::SaveUnitFile { path: path.clone(), content: content.clone(), user_mode: *user_mode };
+            Self::CreateDropIn {
+                path,
+                content,
+                user_mode,
+            } if error.starts_with("Drop-in created,") || error.starts_with("File saved,") => {
+                return Self::SaveUnitFile {
+                    path: path.clone(),
+                    content: content.clone(),
+                    user_mode: *user_mode,
+                };
             }
             _ => {}
         }
@@ -165,17 +215,29 @@ impl PendingSudoAction {
         let (kind, target, user_mode) = match self {
             Self::UnlockSensorAccess => ("hardware", "local", false),
             Self::SetChargeLimit { battery, .. } => ("charge-limit", battery.as_str(), false),
-            Self::ServiceAction { unit, user_mode, .. } => ("control", unit.as_str(), *user_mode),
+            Self::ServiceAction {
+                unit, user_mode, ..
+            } => ("control", unit.as_str(), *user_mode),
             Self::CreateService { def } => ("create", def.name.as_str(), def.is_user),
-            Self::SaveUnitFile { path, user_mode, .. } => ("save", path.as_str(), *user_mode),
-            Self::CreateDropIn { path, user_mode, .. } => ("create-dropin", path.as_str(), *user_mode),
+            Self::SaveUnitFile {
+                path, user_mode, ..
+            } => ("save", path.as_str(), *user_mode),
+            Self::CreateDropIn {
+                path, user_mode, ..
+            } => ("create-dropin", path.as_str(), *user_mode),
             Self::DeleteDropIn { path, user_mode } => ("delete", path.as_str(), *user_mode),
             Self::ReadUnitFile { path, user_mode } => ("read", path.as_str(), *user_mode),
             Self::ReadJournal { unit, user_mode } => ("journal", unit.as_str(), *user_mode),
             Self::QueryEnabled { unit, user_mode } => ("enabled", unit.as_str(), *user_mode),
             Self::InspectUnit { unit, user_mode } => ("inspect", unit.as_str(), *user_mode),
         };
-        format!("{}:{}:{}:{}", host_id.unwrap_or("local"), kind, target, user_mode)
+        format!(
+            "{}:{}:{}:{}",
+            host_id.unwrap_or("local"),
+            kind,
+            target,
+            user_mode
+        )
     }
 }
 
@@ -196,8 +258,14 @@ struct SystemdActionResult {
     result: Result<SystemdActionValue, String>,
 }
 
-fn remote_host_lifetime_matches(active: &HashMap<String, Arc<()>>, id: &str, lifetime: &Arc<()>) -> bool {
-    active.get(id).is_some_and(|current| Arc::ptr_eq(current, lifetime))
+fn remote_host_lifetime_matches(
+    active: &HashMap<String, Arc<()>>,
+    id: &str,
+    lifetime: &Arc<()>,
+) -> bool {
+    active
+        .get(id)
+        .is_some_and(|current| Arc::ptr_eq(current, lifetime))
 }
 
 fn remote_host_cache_key_matches(id: &str, key: &str) -> bool {
@@ -270,20 +338,40 @@ pub struct ProcessGroupSummary {
     pub children: Vec<crate::sensors::ProcessSensorInfo>,
 }
 
-fn filtered_processes<'a>(apps: &'a [crate::sensors::ProcessSensorInfo], query: &str) -> Vec<&'a crate::sensors::ProcessSensorInfo> {
-    apps.iter().filter(|app| query.is_empty() || app.name.to_lowercase().contains(query)
-        || app.pid.to_string().contains(query) || app.status.to_lowercase().contains(query)).collect()
+fn filtered_processes<'a>(
+    apps: &'a [crate::sensors::ProcessSensorInfo],
+    query: &str,
+) -> Vec<&'a crate::sensors::ProcessSensorInfo> {
+    apps.iter()
+        .filter(|app| {
+            query.is_empty()
+                || app.name.to_lowercase().contains(query)
+                || app.pid.to_string().contains(query)
+                || app.status.to_lowercase().contains(query)
+        })
+        .collect()
 }
 
-fn selected_process_present(apps: &[crate::sensors::ProcessSensorInfo], pid: u32, start: Option<u64>) -> bool {
-    start.is_some() && apps.iter().any(|process| process.pid == pid && process.start_marker == start)
+fn selected_process_present(
+    apps: &[crate::sensors::ProcessSensorInfo],
+    pid: u32,
+    start: Option<u64>,
+) -> bool {
+    start.is_some()
+        && apps
+            .iter()
+            .any(|process| process.pid == pid && process.start_marker == start)
 }
 
 #[cfg(test)]
 mod process_filter_tests {
     #[test]
     fn selection_requires_same_process_start() {
-        let apps = [crate::sensors::ProcessSensorInfo { pid: 42, start_marker: Some(100), ..Default::default() }];
+        let apps = [crate::sensors::ProcessSensorInfo {
+            pid: 42,
+            start_marker: Some(100),
+            ..Default::default()
+        }];
         assert!(super::selected_process_present(&apps, 42, Some(100)));
         assert!(!super::selected_process_present(&apps, 42, Some(99)));
         assert!(!super::selected_process_present(&apps, 42, None));
@@ -291,7 +379,13 @@ mod process_filter_tests {
 
     #[test]
     fn search_includes_processes_beyond_the_old_limit() {
-        let apps: Vec<_> = (1..=300).map(|pid| crate::sensors::ProcessSensorInfo { pid, name: format!("process-{pid}"), ..Default::default() }).collect();
+        let apps: Vec<_> = (1..=300)
+            .map(|pid| crate::sensors::ProcessSensorInfo {
+                pid,
+                name: format!("process-{pid}"),
+                ..Default::default()
+            })
+            .collect();
         let found = super::filtered_processes(&apps, "process-300");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].pid, 300);
@@ -306,6 +400,7 @@ pub enum SettingsTab {
     Autostart,
     Backup,
     Shortcuts,
+    RemoteDesktop,
     About,
 }
 
@@ -316,6 +411,7 @@ impl SettingsTab {
             SettingsTab::Autostart,
             SettingsTab::Backup,
             SettingsTab::Shortcuts,
+            SettingsTab::RemoteDesktop,
             SettingsTab::About,
         ]
     }
@@ -326,6 +422,7 @@ impl SettingsTab {
             SettingsTab::Autostart => "Startup",
             SettingsTab::Backup => "Data & Backup",
             SettingsTab::Shortcuts => "Shortcuts",
+            SettingsTab::RemoteDesktop => "Remote Desktop",
             SettingsTab::About => "About",
         }
     }
@@ -336,6 +433,7 @@ impl SettingsTab {
             SettingsTab::Autostart => crate::lucide::ROCKET,
             SettingsTab::Backup => crate::lucide::PACKAGE,
             SettingsTab::Shortcuts => crate::lucide::KEYBOARD,
+            SettingsTab::RemoteDesktop => crate::lucide::MONITOR,
             SettingsTab::About => crate::lucide::INFO,
         }
     }
@@ -428,9 +526,12 @@ pub struct LauncherApp {
     remote_host_lifetimes: Arc<Mutex<HashMap<String, Arc<()>>>>,
     saved_ssh_refs: BTreeSet<String>,
     ssh_host_modal: SshHostModalState,
+    desktop_sessions: crate::remote_desktop::session::Sessions,
+    remote_desktop_settings: crate::config::RemoteDesktopSettings,
     remote_listeners: Arc<Mutex<HashMap<String, RemoteListenerSnapshot>>>,
     remote_scanning: Arc<Mutex<HashMap<String, Option<(Instant, u32)>>>>,
-    remote_terminal_logs: Arc<Mutex<HashMap<String, Arc<Mutex<VecDeque<crate::service::LogEntry>>>>>>,
+    remote_terminal_logs:
+        Arc<Mutex<HashMap<String, Arc<Mutex<VecDeque<crate::service::LogEntry>>>>>>,
     remote_command_activity: Arc<Mutex<HashMap<String, RemoteCommandActivity>>>,
     ssh_idle: crate::config::SshIdleSettings,
     ssh_probe_timeouts: crate::config::SshProbeTimeouts,
@@ -575,7 +676,8 @@ pub struct LauncherApp {
     pub systemd_new_dropin_name: String,
     pub systemd_new_dropin_template: usize,
     systemd_new_dropin_content: String,
-    pub systemd_deps_cache: Arc<Mutex<HashMap<String, (crate::systemd::UnitDependenciesInfo, Instant)>>>,
+    pub systemd_deps_cache:
+        Arc<Mutex<HashMap<String, (crate::systemd::UnitDependenciesInfo, Instant)>>>,
     pub systemd_deps_in_flight: Arc<Mutex<HashSet<String>>>,
     pub systemd_deps_history: Vec<String>,
     pub systemd_deps_filter: String,
@@ -588,11 +690,13 @@ pub struct LauncherApp {
     pub sensors_snapshot: Arc<crate::sensors::SystemSensorsSnapshot>,
     pub sensors_refresh_interval: u32,
     pub last_sensors_refresh: Instant,
-    pub remote_sensors_snapshots: Arc<Mutex<HashMap<String, Arc<crate::sensors::SystemSensorsSnapshot>>>>,
+    pub remote_sensors_snapshots:
+        Arc<Mutex<HashMap<String, Arc<crate::sensors::SystemSensorsSnapshot>>>>,
     pub remote_sensors_in_flight: Arc<Mutex<HashSet<String>>>,
     pub remote_sensors_last_fetch: Arc<Mutex<HashMap<String, Instant>>>,
     pub remote_sensors_errors: Arc<Mutex<HashMap<String, String>>>,
-    pub remote_bluetooth_snapshots: Arc<Mutex<HashMap<String, crate::bluetooth::BluetoothSnapshot>>>,
+    pub remote_bluetooth_snapshots:
+        Arc<Mutex<HashMap<String, crate::bluetooth::BluetoothSnapshot>>>,
     pub remote_bluetooth_in_flight: Arc<Mutex<HashSet<String>>>,
     pub remote_bluetooth_last_fetch: Arc<Mutex<HashMap<String, Instant>>>,
     #[allow(dead_code)]
@@ -680,7 +784,8 @@ pub struct LauncherApp {
     pub proc_properties_data: Option<crate::procmgr::ProcessDetails>,
     pub proc_properties_error: Option<String>,
     pub proc_properties_loading: bool,
-    pub proc_details_receiver: Arc<Mutex<Option<(u32, Result<crate::procmgr::ProcessDetails, String>)>>>,
+    pub proc_details_receiver:
+        Arc<Mutex<Option<(u32, Result<crate::procmgr::ProcessDetails, String>)>>>,
 
     pub proc_maps_modal_open: bool,
     pub proc_maps_pid: u32,
@@ -689,7 +794,8 @@ pub struct LauncherApp {
     pub proc_maps_error: Option<String>,
     pub proc_maps_search: String,
     pub proc_maps_loading: bool,
-    pub proc_maps_receiver: Arc<Mutex<Option<(u32, Result<Vec<crate::procmgr::MemoryMapEntry>, String>)>>>,
+    pub proc_maps_receiver:
+        Arc<Mutex<Option<(u32, Result<Vec<crate::procmgr::MemoryMapEntry>, String>)>>>,
 
     pub proc_open_files_modal_open: bool,
     pub proc_open_files_pid: u32,
@@ -698,7 +804,8 @@ pub struct LauncherApp {
     pub proc_open_files_error: Option<String>,
     pub proc_open_files_search: String,
     pub proc_open_files_loading: bool,
-    pub proc_open_files_receiver: Arc<Mutex<Option<(u32, Result<Vec<crate::procmgr::OpenFileEntry>, String>)>>>,
+    pub proc_open_files_receiver:
+        Arc<Mutex<Option<(u32, Result<Vec<crate::procmgr::OpenFileEntry>, String>)>>>,
 
     pub proc_affinity_modal_open: bool,
     pub proc_affinity_pid: u32,
@@ -722,17 +829,29 @@ pub struct ExternalTerminalSession {
 
 fn ssh_identity_link(ui: &mut Ui, text: RichText, full_text: &str, hover_fill: Color32) -> bool {
     let background = ui.painter().add(egui::Shape::Noop);
-    let response = ui.add(egui::Label::new(text).truncate().sense(egui::Sense::click()))
+    let response = ui
+        .add(
+            egui::Label::new(text)
+                .truncate()
+                .sense(egui::Sense::click()),
+        )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.hovered() {
-        ui.painter().set(background, egui::Shape::rect_filled(
-            response.rect.expand2(egui::vec2(3.0, 1.0)), Rounding::same(4.0), hover_fill,
-        ));
+        ui.painter().set(
+            background,
+            egui::Shape::rect_filled(
+                response.rect.expand2(egui::vec2(3.0, 1.0)),
+                Rounding::same(4.0),
+                hover_fill,
+            ),
+        );
     }
-    response.on_hover_ui(|ui| {
-        ui.label(RichText::new("Edit SSH host").size(11.0).strong());
-        ui.label(RichText::new(full_text).size(10.5).weak());
-    }).clicked()
+    response
+        .on_hover_ui(|ui| {
+            ui.label(RichText::new("Edit SSH host").size(11.0).strong());
+            ui.label(RichText::new(full_text).size(10.5).weak());
+        })
+        .clicked()
 }
 
 impl LauncherApp {
@@ -748,11 +867,8 @@ impl LauncherApp {
         let config_path = ConfigFile::default_path();
         let config_file = ConfigFile::load_from_file(&config_path);
 
-        let mut services: Vec<Service> = config_file
-            .servers
-            .into_iter()
-            .map(Service::new)
-            .collect();
+        let mut services: Vec<Service> =
+            config_file.servers.into_iter().map(Service::new).collect();
 
         // 🚀 Detect previously running servers and reconnect by verified process identity.
         crate::service::reconnect_services(&mut services);
@@ -777,7 +893,8 @@ impl LauncherApp {
             if let Ok(img) = image::load_from_memory(png_bytes) {
                 let rgba = img.to_rgba8();
                 let (w, h) = (rgba.width() as usize, rgba.height() as usize);
-                let color_image = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba.into_raw());
+                let color_image =
+                    egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba.into_raw());
                 Some(cc.egui_ctx.load_texture(
                     "app_header_icon",
                     color_image,
@@ -799,15 +916,33 @@ impl LauncherApp {
         for host in &mut ssh_hosts {
             if host.password.is_empty() {
                 if let Some(reference) = &host.credential_ref {
-                    match crate::ssh_credentials::load(reference, &crate::ssh_credentials::binding(host)) {
+                    match crate::ssh_credentials::load(
+                        reference,
+                        &crate::ssh_credentials::binding(host),
+                    ) {
                         Ok(password) => host.password = password,
-                        Err(error) => credential_warning = Some((format!("Could not unlock the SSH credential for {}: {error}", host.name), true, Instant::now())),
+                        Err(error) => {
+                            credential_warning = Some((
+                                format!(
+                                    "Could not unlock the SSH credential for {}: {error}",
+                                    host.name
+                                ),
+                                true,
+                                Instant::now(),
+                            ))
+                        }
                     }
                 }
             }
         }
-        let saved_ssh_refs = ssh_hosts.iter().filter_map(|host| host.credential_ref.clone()).collect();
-        let migrate_credentials = ssh_hosts.iter().any(|host| !host.password.is_empty() && host.credential_ref.is_none());
+        let saved_ssh_refs = ssh_hosts
+            .iter()
+            .flat_map(crate::remote_desktop::credentials::references)
+            .cloned()
+            .collect();
+        let migrate_credentials = ssh_hosts
+            .iter()
+            .any(|host| !host.password.is_empty() && host.credential_ref.is_none());
         let adb_devices = config_file.adb_devices;
         let scripts = config_file.scripts;
         let saved_commands = config_file.saved_commands;
@@ -834,7 +969,11 @@ impl LauncherApp {
             }
         }
 
-        let cpu_tdp_profile = if cfg!(windows) { crate::power::CpuTdpProfile::default() } else { crate::power::detect_cpu_tdp_capability() };
+        let cpu_tdp_profile = if cfg!(windows) {
+            crate::power::CpuTdpProfile::default()
+        } else {
+            crate::power::detect_cpu_tdp_capability()
+        };
 
         let mut app = Self {
             active_sidebar_tab: SidebarTab::Servers,
@@ -878,6 +1017,8 @@ impl LauncherApp {
             remote_host_lifetimes: Arc::new(Mutex::new(HashMap::new())),
             saved_ssh_refs,
             ssh_host_modal,
+            desktop_sessions: Default::default(),
+            remote_desktop_settings: config_file.remote_desktop,
             remote_listeners,
             remote_scanning,
             remote_terminal_logs,
@@ -963,7 +1104,9 @@ impl LauncherApp {
 
             sensors_collector: Arc::new(Mutex::new(crate::sensors::SystemSensorsCollector::new())),
             sensors_in_flight: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            sensors_shared_snapshot: Arc::new(Mutex::new(Arc::new(crate::sensors::SystemSensorsSnapshot::default()))),
+            sensors_shared_snapshot: Arc::new(Mutex::new(Arc::new(
+                crate::sensors::SystemSensorsSnapshot::default(),
+            ))),
             sensors_snapshot: Arc::new(crate::sensors::SystemSensorsSnapshot::default()),
             sensors_refresh_interval: 1,
             last_sensors_refresh: Instant::now() - Duration::from_secs(10),
@@ -1009,7 +1152,9 @@ impl LauncherApp {
             cpu_tdp_profile,
             bt_radio_on: false,
             bt_discoverable: false,
-            bluetooth_snapshot: Arc::new(Mutex::new(crate::bluetooth::BluetoothSnapshot::default())),
+            bluetooth_snapshot: Arc::new(
+                Mutex::new(crate::bluetooth::BluetoothSnapshot::default()),
+            ),
             bluetooth_in_flight: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             bluetooth_scanning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             bluetooth_last_query: Instant::now() - std::time::Duration::from_secs(10), // trigger immediately
@@ -1143,7 +1288,9 @@ impl LauncherApp {
     }
 
     pub fn trigger_remote_sensors_query(&self, host: SshRemoteHost) {
-        let Some(lifetime) = self.remote_host_lifetime(&host) else { return };
+        let Some(lifetime) = self.remote_host_lifetime(&host) else {
+            return;
+        };
         let hid = host.id.clone();
         {
             let mut in_flight = self.remote_sensors_in_flight.lock().unwrap();
@@ -1154,33 +1301,70 @@ impl LauncherApp {
         }
 
         let snapshots_arc = self.remote_sensors_snapshots.clone();
-        let include_processes = matches!(self.sensors_subtab, SensorsSubTab::TopApps | SensorsSubTab::Ram);
+        let include_processes = matches!(
+            self.sensors_subtab,
+            SensorsSubTab::TopApps | SensorsSubTab::Ram
+        );
         let include_process_network = self.sensors_subtab == SensorsSubTab::TopApps;
         let include_network_details = self.sensors_subtab == SensorsSubTab::Wifi;
         let include_gpu_engines = self.sensors_subtab == SensorsSubTab::Gpu;
         let include_ram_modules = self.sensors_subtab == SensorsSubTab::Ram;
-        let include_network_rates = matches!(self.sensors_subtab, SensorsSubTab::Overview | SensorsSubTab::Wifi | SensorsSubTab::DataUsage);
+        let include_network_rates = matches!(
+            self.sensors_subtab,
+            SensorsSubTab::Overview | SensorsSubTab::Wifi | SensorsSubTab::DataUsage
+        );
         let include_cpu_cores = self.sensors_subtab == SensorsSubTab::Cpu;
-        let include_disk_rates = matches!(self.sensors_subtab, SensorsSubTab::Overview | SensorsSubTab::Storage);
-        let include_thermals = !matches!(self.sensors_subtab, SensorsSubTab::TopApps | SensorsSubTab::Wifi | SensorsSubTab::DataUsage | SensorsSubTab::Bluetooth);
+        let include_disk_rates = matches!(
+            self.sensors_subtab,
+            SensorsSubTab::Overview | SensorsSubTab::Storage
+        );
+        let include_thermals = !matches!(
+            self.sensors_subtab,
+            SensorsSubTab::TopApps
+                | SensorsSubTab::Wifi
+                | SensorsSubTab::DataUsage
+                | SensorsSubTab::Bluetooth
+        );
         let in_flight_arc = self.remote_sensors_in_flight.clone();
         let last_fetch_arc = self.remote_sensors_last_fetch.clone();
         let errors_arc = self.remote_sensors_errors.clone();
         let lifetimes_arc = self.remote_host_lifetimes.clone();
 
         std::thread::spawn(move || {
-            let result = crate::sensors::query_remote_sensors(&host, include_processes, include_process_network, include_network_details, include_gpu_engines, include_ram_modules, include_network_rates, include_cpu_cores, include_disk_rates, include_thermals);
+            let result = crate::sensors::query_remote_sensors(
+                &host,
+                include_processes,
+                include_process_network,
+                include_network_details,
+                include_gpu_engines,
+                include_ram_modules,
+                include_network_rates,
+                include_cpu_cores,
+                include_disk_rates,
+                include_thermals,
+            );
             let lifetimes = lifetimes_arc.lock().unwrap();
-            if !remote_host_lifetime_matches(&lifetimes, &hid, &lifetime) { return; }
+            if !remote_host_lifetime_matches(&lifetimes, &hid, &lifetime) {
+                return;
+            }
             match result {
                 Ok(snap) => {
-                    snapshots_arc.lock().unwrap().insert(hid.clone(), Arc::new(snap));
-                    last_fetch_arc.lock().unwrap().insert(hid.clone(), Instant::now());
+                    snapshots_arc
+                        .lock()
+                        .unwrap()
+                        .insert(hid.clone(), Arc::new(snap));
+                    last_fetch_arc
+                        .lock()
+                        .unwrap()
+                        .insert(hid.clone(), Instant::now());
                     errors_arc.lock().unwrap().remove(&hid);
                 }
                 Err(e) => {
                     errors_arc.lock().unwrap().insert(hid.clone(), e);
-                    last_fetch_arc.lock().unwrap().insert(hid.clone(), Instant::now());
+                    last_fetch_arc
+                        .lock()
+                        .unwrap()
+                        .insert(hid.clone(), Instant::now());
                 }
             }
             in_flight_arc.lock().unwrap().remove(&hid);
@@ -1188,11 +1372,15 @@ impl LauncherApp {
     }
 
     fn trigger_remote_bluetooth_query(&self, host: SshRemoteHost, windows_host: bool) {
-        let Some(lifetime) = self.remote_host_lifetime(&host) else { return };
+        let Some(lifetime) = self.remote_host_lifetime(&host) else {
+            return;
+        };
         let hid = host.id.clone();
         {
             let mut in_flight = self.remote_bluetooth_in_flight.lock().unwrap();
-            if !in_flight.insert(hid.clone()) { return; }
+            if !in_flight.insert(hid.clone()) {
+                return;
+            }
         }
         let snapshots = self.remote_bluetooth_snapshots.clone();
         let in_flight = self.remote_bluetooth_in_flight.clone();
@@ -1210,15 +1398,23 @@ impl LauncherApp {
                 snapshot
             });
             let lifetimes = lifetimes.lock().unwrap();
-            if !remote_host_lifetime_matches(&lifetimes, &hid, &lifetime) { return; }
+            if !remote_host_lifetime_matches(&lifetimes, &hid, &lifetime) {
+                return;
+            }
             snapshots.lock().unwrap().insert(hid.clone(), snapshot);
-            last_fetch.lock().unwrap().insert(hid.clone(), Instant::now());
+            last_fetch
+                .lock()
+                .unwrap()
+                .insert(hid.clone(), Instant::now());
             in_flight.lock().unwrap().remove(&hid);
         });
     }
 
     pub fn trigger_local_sensors_query(&self, include_top: bool, ctx: Option<egui::Context>) {
-        if self.sensors_in_flight.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if self
+            .sensors_in_flight
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
             return;
         }
 
@@ -1246,7 +1442,10 @@ impl LauncherApp {
     }
 
     pub fn trigger_bluetooth_query(&mut self, ctx: Option<egui::Context>) {
-        if self.bluetooth_in_flight.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if self
+            .bluetooth_in_flight
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
             return;
         }
 
@@ -1273,7 +1472,10 @@ impl LauncherApp {
     }
 
     pub fn trigger_wifi_query(&mut self, ctx: Option<egui::Context>) {
-        if self.wifi_in_flight.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        if self
+            .wifi_in_flight
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
             return;
         }
 
@@ -1295,15 +1497,38 @@ impl LauncherApp {
     }
 
     fn queue_wifi_action(&mut self, interface: Option<String>, ctx: egui::Context) {
-        if self.wifi_action_in_flight.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
-        self.wifi_status_msg = Some((if interface.is_some() { "Requesting Wi-Fi scan…" } else { "Flushing DNS cache…" }.into(), false, Instant::now()));
+        if self
+            .wifi_action_in_flight
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        self.wifi_status_msg = Some((
+            if interface.is_some() {
+                "Requesting Wi-Fi scan…"
+            } else {
+                "Flushing DNS cache…"
+            }
+            .into(),
+            false,
+            Instant::now(),
+        ));
         let in_flight = Arc::clone(&self.wifi_action_in_flight);
         let results = Arc::clone(&self.wifi_action_results);
         std::thread::spawn(move || {
             let refresh = interface.is_some();
-            let result = if let Some(interface) = interface { crate::wifi::scan_wifi(&interface) } else { crate::wifi::flush_dns() };
-            let (message, error) = match result { Ok(message) => (message, false), Err(error) => (error, true) };
-            if let Ok(mut results) = results.lock() { results.push_back((message, error, refresh && !error)); }
+            let result = if let Some(interface) = interface {
+                crate::wifi::scan_wifi(&interface)
+            } else {
+                crate::wifi::flush_dns()
+            };
+            let (message, error) = match result {
+                Ok(message) => (message, false),
+                Err(error) => (error, true),
+            };
+            if let Ok(mut results) = results.lock() {
+                results.push_back((message, error, refresh && !error));
+            }
             in_flight.store(false, std::sync::atomic::Ordering::SeqCst);
             ctx.request_repaint();
         });
@@ -1323,23 +1548,38 @@ impl LauncherApp {
             journal_refresh_interval: Some(self.journal_refresh_interval),
             ssh_idle: self.ssh_idle,
             ssh_probe_timeouts: self.ssh_probe_timeouts,
+            remote_desktop: self.remote_desktop_settings.clone(),
         }
     }
 
     fn persist_config(&mut self) {
+        self.try_persist_config();
+    }
+
+    fn try_persist_config(&mut self) -> bool {
         let mut ssh_hosts = self.ssh_hosts.clone();
         let mut staged_refs = Vec::new();
         for host in &mut ssh_hosts {
             if !host.password.is_empty() && host.credential_ref.is_none() {
-                match crate::ssh_credentials::protect(&host.password, &crate::ssh_credentials::binding(host)) {
+                match crate::ssh_credentials::protect(
+                    &host.password,
+                    &crate::ssh_credentials::binding(host),
+                ) {
                     Ok(reference) => {
                         staged_refs.push(reference.clone());
                         host.credential_ref = Some(reference);
                     }
                     Err(error) => {
                         crate::ssh_credentials::discard(staged_refs);
-                        self.import_status_msg = Some((format!("Could not protect the SSH password for {}: {error}", host.name), true, Instant::now()));
-                        return;
+                        self.import_status_msg = Some((
+                            format!(
+                                "Could not protect the SSH password for {}: {error}",
+                                host.name
+                            ),
+                            true,
+                            Instant::now(),
+                        ));
+                        return false;
                     }
                 }
             }
@@ -1349,15 +1589,30 @@ impl LauncherApp {
         if let Err(error) = cfg.save_to_file(&self.config_path) {
             crate::ssh_credentials::discard(staged_refs);
             eprintln!("Configuration save failed: {error}");
-            self.import_status_msg = Some((format!("Could not save settings: {error}"), true, Instant::now()));
+            self.import_status_msg = Some((
+                format!("Could not save settings: {error}"),
+                true,
+                Instant::now(),
+            ));
+            false
         } else {
-            let saved_refs = cfg.ssh_hosts.iter().filter_map(|host| host.credential_ref.clone()).collect();
-            let removed = self.saved_ssh_refs.difference(&saved_refs).cloned().collect();
+            let saved_refs = cfg
+                .ssh_hosts
+                .iter()
+                .flat_map(crate::remote_desktop::credentials::references)
+                .cloned()
+                .collect();
+            let removed = self
+                .saved_ssh_refs
+                .difference(&saved_refs)
+                .cloned()
+                .collect();
             self.saved_ssh_refs = saved_refs;
             crate::ssh_credentials::discard(removed);
             for (host, stored) in self.ssh_hosts.iter_mut().zip(cfg.ssh_hosts) {
                 host.credential_ref = stored.credential_ref;
             }
+            true
         }
     }
 
@@ -1369,25 +1624,25 @@ impl LauncherApp {
 
         if let Some(path) = file_opt {
             match std::fs::read_to_string(&path) {
-                Ok(content) => {
-                    match self.import_from_json_str(&content) {
-                        Ok((imported_count, updated_count)) => {
-                            self.persist_config();
-                            self.import_status_msg = Some((
-                                format!("{} Imported {} new, {} updated server(s)", crate::lucide::CHECK, imported_count, updated_count),
-                                false,
-                                Instant::now(),
-                            ));
-                        }
-                        Err(err) => {
-                            self.import_status_msg = Some((
-                                format!("Import failed: {}", err),
-                                true,
-                                Instant::now(),
-                            ));
-                        }
+                Ok(content) => match self.import_from_json_str(&content) {
+                    Ok((imported_count, updated_count)) => {
+                        self.persist_config();
+                        self.import_status_msg = Some((
+                            format!(
+                                "{} Imported {} new, {} updated server(s)",
+                                crate::lucide::CHECK,
+                                imported_count,
+                                updated_count
+                            ),
+                            false,
+                            Instant::now(),
+                        ));
                     }
-                }
+                    Err(err) => {
+                        self.import_status_msg =
+                            Some((format!("Import failed: {}", err), true, Instant::now()));
+                    }
+                },
                 Err(err) => {
                     self.import_status_msg = Some((
                         format!("Failed to read file: {}", err),
@@ -1414,11 +1669,13 @@ impl LauncherApp {
             }
             let cfg = self.build_config_snapshot(ssh_hosts);
             match serde_json::to_string_pretty(&cfg) {
-                Ok(json_str) => {
-                    match std::fs::write(&path, json_str) {
-                        Ok(_) => {
-                            let fname = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "backup.json".to_string());
-                            self.import_status_msg = Some((
+                Ok(json_str) => match std::fs::write(&path, json_str) {
+                    Ok(_) => {
+                        let fname = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "backup.json".to_string());
+                        self.import_status_msg = Some((
                                 format!(
                                     "{} Exported full backup ({} servers, {} SSH hosts, {} ADB devices, {} scripts, {} commands) to {}",
                                     crate::lucide::CHECK,
@@ -1432,22 +1689,15 @@ impl LauncherApp {
                                 false,
                                 Instant::now(),
                             ));
-                        }
-                        Err(e) => {
-                            self.import_status_msg = Some((
-                                format!("Export error: {}", e),
-                                true,
-                                Instant::now(),
-                            ));
-                        }
                     }
-                }
+                    Err(e) => {
+                        self.import_status_msg =
+                            Some((format!("Export error: {}", e), true, Instant::now()));
+                    }
+                },
                 Err(e) => {
-                    self.import_status_msg = Some((
-                        format!("Serialization error: {}", e),
-                        true,
-                        Instant::now(),
-                    ));
+                    self.import_status_msg =
+                        Some((format!("Serialization error: {}", e), true, Instant::now()));
                 }
             }
         }
@@ -1462,37 +1712,57 @@ impl LauncherApp {
 
         if let Some(path) = file_opt {
             let to_export: Vec<SavedCommand> = if let Some(hid) = host_id {
-                let filtered: Vec<_> = self.saved_commands.iter().filter(|c| c.host_id.as_deref() == Some(hid)).cloned().collect();
-                if filtered.is_empty() { self.saved_commands.clone() } else { filtered }
+                let filtered: Vec<_> = self
+                    .saved_commands
+                    .iter()
+                    .filter(|c| c.host_id.as_deref() == Some(hid))
+                    .cloned()
+                    .collect();
+                if filtered.is_empty() {
+                    self.saved_commands.clone()
+                } else {
+                    filtered
+                }
             } else {
-                let filtered: Vec<_> = self.saved_commands.iter().filter(|c| c.host_id.is_none()).cloned().collect();
-                if filtered.is_empty() { self.saved_commands.clone() } else { filtered }
+                let filtered: Vec<_> = self
+                    .saved_commands
+                    .iter()
+                    .filter(|c| c.host_id.is_none())
+                    .cloned()
+                    .collect();
+                if filtered.is_empty() {
+                    self.saved_commands.clone()
+                } else {
+                    filtered
+                }
             };
 
             match serde_json::to_string_pretty(&to_export) {
                 Ok(json_str) => match std::fs::write(&path, json_str) {
                     Ok(_) => {
-                        let fname = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "saved_commands.json".to_string());
+                        let fname = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "saved_commands.json".to_string());
                         self.saved_command_status_msg = Some((
-                            format!("{} Exported {} command(s) to {}", crate::lucide::CHECK, to_export.len(), fname),
+                            format!(
+                                "{} Exported {} command(s) to {}",
+                                crate::lucide::CHECK,
+                                to_export.len(),
+                                fname
+                            ),
                             false,
                             Instant::now(),
                         ));
                     }
                     Err(e) => {
-                        self.saved_command_status_msg = Some((
-                            format!("Export error: {}", e),
-                            true,
-                            Instant::now(),
-                        ));
+                        self.saved_command_status_msg =
+                            Some((format!("Export error: {}", e), true, Instant::now()));
                     }
                 },
                 Err(e) => {
-                    self.saved_command_status_msg = Some((
-                        format!("Serialization error: {}", e),
-                        true,
-                        Instant::now(),
-                    ));
+                    self.saved_command_status_msg =
+                        Some((format!("Serialization error: {}", e), true, Instant::now()));
                 }
             }
         }
@@ -1510,17 +1780,19 @@ impl LauncherApp {
                     Ok((imported, updated)) => {
                         self.persist_config();
                         self.saved_command_status_msg = Some((
-                            format!("{} Imported {} new, {} updated command(s)", crate::lucide::CHECK, imported, updated),
+                            format!(
+                                "{} Imported {} new, {} updated command(s)",
+                                crate::lucide::CHECK,
+                                imported,
+                                updated
+                            ),
                             false,
                             Instant::now(),
                         ));
                     }
                     Err(err) => {
-                        self.saved_command_status_msg = Some((
-                            format!("Import error: {}", err),
-                            true,
-                            Instant::now(),
-                        ));
+                        self.saved_command_status_msg =
+                            Some((format!("Import error: {}", err), true, Instant::now()));
                     }
                 },
                 Err(err) => {
@@ -1534,23 +1806,34 @@ impl LauncherApp {
         }
     }
 
-    pub fn import_commands_from_json_str(&mut self, content: &str, target_host: Option<&str>) -> Result<(usize, usize), String> {
+    pub fn import_commands_from_json_str(
+        &mut self,
+        content: &str,
+        target_host: Option<&str>,
+    ) -> Result<(usize, usize), String> {
         let trimmed = content.trim();
         if trimmed.is_empty() {
             return Err("File is empty".to_string());
         }
 
-        let parsed_commands: Vec<SavedCommand> = if let Ok(cmds) = serde_json::from_str::<Vec<SavedCommand>>(trimmed) {
-            cmds
-        } else if let Ok(wrapper) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            if let Some(arr) = wrapper.get("commands").or_else(|| wrapper.get("saved_commands")) {
-                serde_json::from_value(arr.clone()).map_err(|e| format!("Failed to parse commands array: {}", e))?
+        let parsed_commands: Vec<SavedCommand> =
+            if let Ok(cmds) = serde_json::from_str::<Vec<SavedCommand>>(trimmed) {
+                cmds
+            } else if let Ok(wrapper) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                if let Some(arr) = wrapper
+                    .get("commands")
+                    .or_else(|| wrapper.get("saved_commands"))
+                {
+                    serde_json::from_value(arr.clone())
+                        .map_err(|e| format!("Failed to parse commands array: {}", e))?
+                } else {
+                    return Err(
+                        "Expected JSON array of commands or object with 'commands' key".to_string(),
+                    );
+                }
             } else {
-                return Err("Expected JSON array of commands or object with 'commands' key".to_string());
-            }
-        } else {
-            return Err("Invalid JSON structure".to_string());
-        };
+                return Err("Invalid JSON structure".to_string());
+            };
 
         if parsed_commands.is_empty() {
             return Err("No valid commands found in file".to_string());
@@ -1561,13 +1844,20 @@ impl LauncherApp {
 
         for mut cmd in parsed_commands {
             if cmd.id.trim().is_empty() {
-                cmd.id = format!("cmd_{}_{}", chrono::Utc::now().timestamp_millis(), imported_count + updated_count);
+                cmd.id = format!(
+                    "cmd_{}_{}",
+                    chrono::Utc::now().timestamp_millis(),
+                    imported_count + updated_count
+                );
             }
             if cmd.host_id.is_none() && target_host.is_some() {
                 cmd.host_id = target_host.map(|s| s.to_string());
             }
 
-            if let Some(idx) = self.saved_commands.iter().position(|c| c.id == cmd.id || (c.name == cmd.name && c.command == cmd.command && c.host_id == cmd.host_id)) {
+            if let Some(idx) = self.saved_commands.iter().position(|c| {
+                c.id == cmd.id
+                    || (c.name == cmd.name && c.command == cmd.command && c.host_id == cmd.host_id)
+            }) {
                 self.saved_commands[idx] = cmd;
                 updated_count += 1;
             } else {
@@ -1642,7 +1932,8 @@ impl LauncherApp {
                             }
                         }
                         for h in cfg.ssh_hosts {
-                            if let Some(existing) = self.ssh_hosts.iter_mut().find(|e| e.id == h.id) {
+                            if let Some(existing) = self.ssh_hosts.iter_mut().find(|e| e.id == h.id)
+                            {
                                 let kept_ref = existing.credential_ref.clone();
                                 *existing = h;
                                 if existing.credential_ref.is_none() {
@@ -1655,7 +1946,9 @@ impl LauncherApp {
                             }
                         }
                         for dev in cfg.adb_devices {
-                            if let Some(existing) = self.adb_devices.iter_mut().find(|e| e.id == dev.id) {
+                            if let Some(existing) =
+                                self.adb_devices.iter_mut().find(|e| e.id == dev.id)
+                            {
                                 *existing = dev;
                                 updated += 1;
                             } else {
@@ -1664,7 +1957,8 @@ impl LauncherApp {
                             }
                         }
                         for sc in cfg.scripts {
-                            if let Some(existing) = self.scripts.iter_mut().find(|e| e.id == sc.id) {
+                            if let Some(existing) = self.scripts.iter_mut().find(|e| e.id == sc.id)
+                            {
                                 *existing = sc;
                                 updated += 1;
                             } else {
@@ -1673,7 +1967,9 @@ impl LauncherApp {
                             }
                         }
                         for cmd in cfg.saved_commands {
-                            if let Some(existing) = self.saved_commands.iter_mut().find(|e| e.id == cmd.id) {
+                            if let Some(existing) =
+                                self.saved_commands.iter_mut().find(|e| e.id == cmd.id)
+                            {
                                 *existing = cmd;
                                 updated += 1;
                             } else {
@@ -1716,7 +2012,9 @@ impl LauncherApp {
         // 3. Try parsing generic JSON object with a "servers" or "mcpServers" field, or direct map
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
             if let Some(servers_val) = val.get("servers") {
-                if let Ok(servers) = serde_json::from_value::<Vec<ServerConfig>>(servers_val.clone()) {
+                if let Ok(servers) =
+                    serde_json::from_value::<Vec<ServerConfig>>(servers_val.clone())
+                {
                     if !servers.is_empty() {
                         for s in servers {
                             add_server(s, &mut self.services, &mut imported, &mut updated);
@@ -1725,7 +2023,8 @@ impl LauncherApp {
                     }
                 } else if let Some(map) = servers_val.as_object() {
                     for (key, srv_val) in map {
-                        if let Some(srv_cfg) = crate::config::parse_server_json_value(key, srv_val) {
+                        if let Some(srv_cfg) = crate::config::parse_server_json_value(key, srv_val)
+                        {
                             add_server(srv_cfg, &mut self.services, &mut imported, &mut updated);
                         }
                     }
@@ -1809,7 +2108,10 @@ impl LauncherApp {
 
     fn run_service_action(&mut self, key: &str, command: &str) {
         if let Some(s) = self.find_service_mut(key) {
-            s.append_log(format!("[action] Executing: {}", command), LogKind::Launcher);
+            s.append_log(
+                format!("[action] Executing: {}", command),
+                LogKind::Launcher,
+            );
             let cwd = s.config.cwd.clone();
             let env_vars = s.config.env.clone();
             let cmd_str = command.to_string();
@@ -1907,9 +2209,14 @@ impl LauncherApp {
     ) {
         if !self.inline_terminal_sessions.contains_key(&port) {
             let logs = Arc::new(Mutex::new(VecDeque::with_capacity(1000)));
-            let pid_str = pid.map(|p| p.to_string()).unwrap_or_else(|| "unavailable".to_string());
+            let pid_str = pid
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "unavailable".to_string());
             let entry_welcome = crate::service::LogEntry::new(
-                format!("[console] Opened for {} (Port :{}, PID {})", name, port, pid_str),
+                format!(
+                    "[console] Opened for {} (Port :{}, PID {})",
+                    name, port, pid_str
+                ),
                 crate::service::LogKind::Launcher,
             );
             if let Ok(mut l) = logs.lock() {
@@ -1928,12 +2235,8 @@ impl LauncherApp {
                 }
             }
 
-            self.inline_terminal_sessions.insert(
-                port,
-                ExternalTerminalSession {
-                    logs,
-                },
-            );
+            self.inline_terminal_sessions
+                .insert(port, ExternalTerminalSession { logs });
 
             // Fetch initial journald or process output in background thread
             self.refresh_inline_logs(port, pid, cwd_str);
@@ -1957,7 +2260,12 @@ impl LauncherApp {
                         for line in text.lines() {
                             if !line.trim().is_empty() && !line.starts_with("-- No entries --") {
                                 has_lines = true;
-                                crate::service::push_log_line(line, &logs_clone, 1000, crate::service::LogKind::Stdout);
+                                crate::service::push_log_line(
+                                    line,
+                                    &logs_clone,
+                                    1000,
+                                    crate::service::LogKind::Stdout,
+                                );
                             }
                         }
                         if has_lines {
@@ -1977,7 +2285,12 @@ impl LauncherApp {
                                 if let Ok(out) = output {
                                     let text = String::from_utf8_lossy(&out.stdout);
                                     for line in text.lines() {
-                                        crate::service::push_log_line(line, &logs_clone, 1000, crate::service::LogKind::Stdout);
+                                        crate::service::push_log_line(
+                                            line,
+                                            &logs_clone,
+                                            1000,
+                                            crate::service::LogKind::Stdout,
+                                        );
                                     }
                                 }
                             }
@@ -1992,9 +2305,18 @@ impl LauncherApp {
         if let Some(session) = self.inline_terminal_sessions.get(&port) {
             let logs_clone = session.logs.clone();
             let cmd_str = cmd.to_string();
-            let cwd_owned = if cwd.is_empty() { ".".to_string() } else { cwd.to_string() };
+            let cwd_owned = if cwd.is_empty() {
+                ".".to_string()
+            } else {
+                cwd.to_string()
+            };
 
-            crate::service::push_log_line(&format!("> {}", cmd), &logs_clone, 1000, crate::service::LogKind::Stdin);
+            crate::service::push_log_line(
+                &format!("> {}", cmd),
+                &logs_clone,
+                1000,
+                crate::service::LogKind::Stdin,
+            );
 
             std::thread::spawn(move || {
                 #[cfg(target_os = "windows")]
@@ -2017,15 +2339,30 @@ impl LauncherApp {
                 match c.spawn() {
                     Ok(mut child) => {
                         if let Some(stdout) = child.stdout.take() {
-                            crate::service::spawn_stream_reader(stdout, logs_clone.clone(), 1000, crate::service::LogKind::Stdout);
+                            crate::service::spawn_stream_reader(
+                                stdout,
+                                logs_clone.clone(),
+                                1000,
+                                crate::service::LogKind::Stdout,
+                            );
                         }
                         if let Some(stderr) = child.stderr.take() {
-                            crate::service::spawn_stream_reader(stderr, logs_clone.clone(), 1000, crate::service::LogKind::Stderr);
+                            crate::service::spawn_stream_reader(
+                                stderr,
+                                logs_clone.clone(),
+                                1000,
+                                crate::service::LogKind::Stderr,
+                            );
                         }
                         let _ = child.wait();
                     }
                     Err(e) => {
-                        crate::service::push_log_line(&format!("[error] Failed to execute: {}", e), &logs_clone, 1000, crate::service::LogKind::Error);
+                        crate::service::push_log_line(
+                            &format!("[error] Failed to execute: {}", e),
+                            &logs_clone,
+                            1000,
+                            crate::service::LogKind::Error,
+                        );
                     }
                 }
             });
@@ -2040,6 +2377,37 @@ impl LauncherApp {
         }
     }
 
+    fn open_remote_desktop(
+        &mut self,
+        ctx: &Context,
+        host: &SshRemoteHost,
+        protocol: crate::remote_desktop::credentials::DesktopProtocol,
+    ) {
+        use crate::remote_desktop::credentials::DesktopProtocol;
+        let configured = match protocol {
+            DesktopProtocol::Rdp => host.rdp.as_ref().is_some_and(|profile| profile.enabled),
+            DesktopProtocol::Vnc => host.vnc.as_ref().is_some_and(|profile| profile.enabled),
+        };
+        let has_password = crate::remote_desktop::credentials::load(host, protocol)
+            .ok()
+            .flatten()
+            .is_some();
+        if !configured || !has_password {
+            self.ssh_host_modal.open_desktop(host, protocol);
+        } else if let Err(error) = self.desktop_sessions.open(
+            &host.id,
+            protocol,
+            &self.config_path,
+            self.theme.id_str(),
+            ctx,
+        ) {
+            self.import_status_msg = Some((
+                format!("Could not open {} viewer: {error}", protocol.label()),
+                true,
+                Instant::now(),
+            ));
+        }
+    }
 
     fn collect_palette_actions(&self) -> Vec<(String, PaletteAction)> {
         let mut items = Vec::new();
@@ -2058,12 +2426,22 @@ impl LauncherApp {
                     PaletteAction::StopServer(s.config.key.clone()),
                 ));
                 items.push((
-                    format!("{}  Restart {}{}", crate::lucide::REFRESH_CW, s.config.name, grp_tag),
+                    format!(
+                        "{}  Restart {}{}",
+                        crate::lucide::REFRESH_CW,
+                        s.config.name,
+                        grp_tag
+                    ),
                     PaletteAction::RestartServer(s.config.key.clone()),
                 ));
             } else {
                 items.push((
-                    format!("{}  Start {}{}", crate::lucide::PLAY, s.config.name, grp_tag),
+                    format!(
+                        "{}  Start {}{}",
+                        crate::lucide::PLAY,
+                        s.config.name,
+                        grp_tag
+                    ),
                     PaletteAction::StartServer(s.config.key.clone()),
                 ));
             }
@@ -2121,7 +2499,12 @@ impl LauncherApp {
         // 4. Color Themes
         for thm in ThemeMode::all() {
             items.push((
-                format!("{}  Switch Theme: {} {}", crate::lucide::PALETTE, thm.emoji(), thm.name()),
+                format!(
+                    "{}  Switch Theme: {} {}",
+                    crate::lucide::PALETTE,
+                    thm.emoji(),
+                    thm.name()
+                ),
                 PaletteAction::SetTheme(thm.id_str().to_string()),
             ));
         }
@@ -2129,7 +2512,11 @@ impl LauncherApp {
         // 5. Autostart Actions
         let app_auto = crate::autostart::is_app_autostart_enabled();
         items.push((
-            format!("{}  App Autostart on System Login: {}", crate::lucide::ROCKET, if app_auto { "Disable" } else { "Enable" }),
+            format!(
+                "{}  App Autostart on System Login: {}",
+                crate::lucide::ROCKET,
+                if app_auto { "Disable" } else { "Enable" }
+            ),
             PaletteAction::ToggleAppAutostart,
         ));
 
@@ -2139,10 +2526,23 @@ impl LauncherApp {
                     "{}  Server Autostart on Launch: {} ({})",
                     crate::lucide::ROCKET,
                     s.config.name,
-                    if s.config.autostart { "Disable" } else { "Enable" }
+                    if s.config.autostart {
+                        "Disable"
+                    } else {
+                        "Enable"
+                    }
                 ),
                 PaletteAction::ToggleServerAutostart(s.config.key.clone()),
             ));
+        }
+
+        for host in &self.ssh_hosts {
+            for protocol in crate::remote_desktop::credentials::DesktopProtocol::ALL {
+                items.push((
+                    format!("Connect {}: {}", protocol.label(), host.name),
+                    PaletteAction::OpenRemoteDesktop(host.id.clone(), protocol),
+                ));
+            }
         }
 
         items
@@ -2167,7 +2567,11 @@ impl LauncherApp {
             if self.active_tab == "overview" {
                 self.focus_overview_search = true;
             } else {
-                let current = self.search_open.get(&self.active_tab).copied().unwrap_or(false);
+                let current = self
+                    .search_open
+                    .get(&self.active_tab)
+                    .copied()
+                    .unwrap_or(false);
                 self.search_open.insert(self.active_tab.clone(), !current);
             }
         }
@@ -2194,11 +2598,10 @@ impl LauncherApp {
         }
     }
 
-
-
-
     fn trigger_remote_services_list(&self, host: &SshRemoteHost, user_mode: bool) {
-        let Some(lifetime) = self.remote_host_lifetime(host) else { return };
+        let Some(lifetime) = self.remote_host_lifetime(host) else {
+            return;
+        };
         let key = format!("{}:{}", host.id, if user_mode { "user" } else { "system" });
         {
             let mut in_flight = self.remote_services_in_flight.lock().unwrap();
@@ -2218,7 +2621,9 @@ impl LauncherApp {
         std::thread::spawn(move || {
             let result = list_remote_services(&host_clone, user_mode);
             let lifetimes = lifetimes_arc.lock().unwrap();
-            if !remote_host_lifetime_matches(&lifetimes, &host_clone.id, &lifetime) { return; }
+            if !remote_host_lifetime_matches(&lifetimes, &host_clone.id, &lifetime) {
+                return;
+            }
             match result {
                 Ok(services) => {
                     if let Ok(mut map) = services_arc.lock() {
@@ -2244,7 +2649,14 @@ impl LauncherApp {
     }
 
     pub fn trigger_remote_journal_fetch(&self, host: &SshRemoteHost, unit: &str, user_mode: bool) {
-        self.queue_systemd_action(PendingSudoAction::ReadJournal { unit: unit.to_string(), user_mode }, Some(host), None);
+        self.queue_systemd_action(
+            PendingSudoAction::ReadJournal {
+                unit: unit.to_string(),
+                user_mode,
+            },
+            Some(host),
+            None,
+        );
     }
 
     pub fn trigger_local_services_list(&self, user_mode: bool) {
@@ -2262,8 +2674,19 @@ impl LauncherApp {
         let results = self.systemd_action_results.clone();
         std::thread::spawn(move || {
             match list_local_services(user_mode) {
-                Ok(services) => { cache_arc.lock().unwrap().insert(user_mode, services); }
-                Err(error) => { results.lock().unwrap().push_back(SystemdActionResult { key: String::new(), action: None, host_id: None, host_lifetime: None, from_popup: false, result: Err(error) }); }
+                Ok(services) => {
+                    cache_arc.lock().unwrap().insert(user_mode, services);
+                }
+                Err(error) => {
+                    results.lock().unwrap().push_back(SystemdActionResult {
+                        key: String::new(),
+                        action: None,
+                        host_id: None,
+                        host_lifetime: None,
+                        from_popup: false,
+                        result: Err(error),
+                    });
+                }
             }
             if let Ok(mut in_flight) = in_flight_arc.lock() {
                 in_flight.remove(&user_mode);
@@ -2272,13 +2695,32 @@ impl LauncherApp {
     }
 
     pub fn trigger_local_journal_fetch(&self, unit: &str, user_mode: bool) {
-        self.queue_systemd_action(PendingSudoAction::ReadJournal { unit: unit.to_string(), user_mode }, None, None);
+        self.queue_systemd_action(
+            PendingSudoAction::ReadJournal {
+                unit: unit.to_string(),
+                user_mode,
+            },
+            None,
+            None,
+        );
     }
 
-    pub fn trigger_systemd_unit_files_fetch(&self, unit: &str, user_mode: bool, host_opt: Option<&SshRemoteHost>) {
+    pub fn trigger_systemd_unit_files_fetch(
+        &self,
+        unit: &str,
+        user_mode: bool,
+        host_opt: Option<&SshRemoteHost>,
+    ) {
         let host_lifetime = host_opt.and_then(|host| self.remote_host_lifetime(host));
-        if host_opt.is_some() && host_lifetime.is_none() { return; }
-        let cache_key = format!("{}:{}:{}", host_opt.map(|h| h.id.as_str()).unwrap_or("local"), unit, user_mode);
+        if host_opt.is_some() && host_lifetime.is_none() {
+            return;
+        }
+        let cache_key = format!(
+            "{}:{}:{}",
+            host_opt.map(|h| h.id.as_str()).unwrap_or("local"),
+            unit,
+            user_mode
+        );
         {
             let mut in_flight = self.systemd_files_in_flight.lock().unwrap();
             if in_flight.contains(&cache_key) {
@@ -2304,12 +2746,27 @@ impl LauncherApp {
             let info = match info {
                 Ok(value) => value,
                 Err(error) => {
-                    results.lock().unwrap().push_back(SystemdActionResult { key: String::new(), action: None, host_id: host_clone.as_ref().map(|host| host.id.clone()), host_lifetime: host_lifetime.clone(), from_popup: false, result: Err(error) });
+                    results.lock().unwrap().push_back(SystemdActionResult {
+                        key: String::new(),
+                        action: None,
+                        host_id: host_clone.as_ref().map(|host| host.id.clone()),
+                        host_lifetime: host_lifetime.clone(),
+                        from_popup: false,
+                        result: Err(error),
+                    });
                     Default::default()
                 }
             };
             let lifetimes = lifetimes_arc.lock().unwrap();
-            if host_clone.as_ref().is_some_and(|host| !lifetimes.get(&host.id).is_some_and(|current| host_lifetime.as_ref().is_some_and(|token| Arc::ptr_eq(current, token)))) { return; }
+            if host_clone.as_ref().is_some_and(|host| {
+                !lifetimes.get(&host.id).is_some_and(|current| {
+                    host_lifetime
+                        .as_ref()
+                        .is_some_and(|token| Arc::ptr_eq(current, token))
+                })
+            }) {
+                return;
+            }
             if let Ok(mut map) = files_arc.lock() {
                 map.insert(cache_key_clone.clone(), (info, Instant::now()));
             }
@@ -2319,14 +2776,38 @@ impl LauncherApp {
         });
     }
 
-    pub fn trigger_systemd_file_read(&self, path: &str, user_mode: bool, host_opt: Option<&SshRemoteHost>) {
-        self.queue_systemd_action(PendingSudoAction::ReadUnitFile { path: path.to_string(), user_mode }, host_opt, None);
+    pub fn trigger_systemd_file_read(
+        &self,
+        path: &str,
+        user_mode: bool,
+        host_opt: Option<&SshRemoteHost>,
+    ) {
+        self.queue_systemd_action(
+            PendingSudoAction::ReadUnitFile {
+                path: path.to_string(),
+                user_mode,
+            },
+            host_opt,
+            None,
+        );
     }
 
-    pub fn trigger_systemd_unit_dependencies_fetch(&self, unit: &str, user_mode: bool, host_opt: Option<&SshRemoteHost>) {
+    pub fn trigger_systemd_unit_dependencies_fetch(
+        &self,
+        unit: &str,
+        user_mode: bool,
+        host_opt: Option<&SshRemoteHost>,
+    ) {
         let host_lifetime = host_opt.and_then(|host| self.remote_host_lifetime(host));
-        if host_opt.is_some() && host_lifetime.is_none() { return; }
-        let cache_key = format!("{}:{}:{}", host_opt.map(|h| h.id.as_str()).unwrap_or("local"), unit, user_mode);
+        if host_opt.is_some() && host_lifetime.is_none() {
+            return;
+        }
+        let cache_key = format!(
+            "{}:{}:{}",
+            host_opt.map(|h| h.id.as_str()).unwrap_or("local"),
+            unit,
+            user_mode
+        );
         {
             let mut in_flight = self.systemd_deps_in_flight.lock().unwrap();
             if in_flight.contains(&cache_key) {
@@ -2352,12 +2833,27 @@ impl LauncherApp {
             let deps = match deps {
                 Ok(value) => value,
                 Err(error) => {
-                    results.lock().unwrap().push_back(SystemdActionResult { key: String::new(), action: None, host_id: host_clone.as_ref().map(|host| host.id.clone()), host_lifetime: host_lifetime.clone(), from_popup: false, result: Err(error) });
+                    results.lock().unwrap().push_back(SystemdActionResult {
+                        key: String::new(),
+                        action: None,
+                        host_id: host_clone.as_ref().map(|host| host.id.clone()),
+                        host_lifetime: host_lifetime.clone(),
+                        from_popup: false,
+                        result: Err(error),
+                    });
                     Default::default()
                 }
             };
             let lifetimes = lifetimes_arc.lock().unwrap();
-            if host_clone.as_ref().is_some_and(|host| !lifetimes.get(&host.id).is_some_and(|current| host_lifetime.as_ref().is_some_and(|token| Arc::ptr_eq(current, token)))) { return; }
+            if host_clone.as_ref().is_some_and(|host| {
+                !lifetimes.get(&host.id).is_some_and(|current| {
+                    host_lifetime
+                        .as_ref()
+                        .is_some_and(|token| Arc::ptr_eq(current, token))
+                })
+            }) {
+                return;
+            }
             if let Ok(mut map) = deps_arc.lock() {
                 map.insert(cache_key_clone.clone(), (deps, Instant::now()));
             }
@@ -2367,13 +2863,28 @@ impl LauncherApp {
         });
     }
 
-    pub fn select_systemd_unit(&mut self, unit: &str, user_mode: bool, host_opt: Option<&SshRemoteHost>) {
+    pub fn select_systemd_unit(
+        &mut self,
+        unit: &str,
+        user_mode: bool,
+        host_opt: Option<&SshRemoteHost>,
+    ) {
         if self.systemd_file_content != self.systemd_file_original {
-            self.systemd_file_status_msg = Some(("Save or revert the current unit file before selecting another unit.".into(), true));
+            self.systemd_file_status_msg = Some((
+                "Save or revert the current unit file before selecting another unit.".into(),
+                true,
+            ));
             return;
         }
         self.selected_service = Some(unit.to_string());
-        self.queue_systemd_action(PendingSudoAction::InspectUnit { unit: unit.to_string(), user_mode }, host_opt, None);
+        self.queue_systemd_action(
+            PendingSudoAction::InspectUnit {
+                unit: unit.to_string(),
+                user_mode,
+            },
+            host_opt,
+            None,
+        );
         self.service_action_msg = None;
         self.systemd_selected_file = None;
         self.systemd_file_content.clear();
@@ -2393,23 +2904,31 @@ impl LauncherApp {
         self.trigger_systemd_unit_dependencies_fetch(unit, user_mode, host_opt);
     }
 
-    fn get_or_query_service_enabled(&mut self, unit: &str, user_mode: bool, host_opt: Option<&SshRemoteHost>) -> Option<bool> {
-        let key = format!("{}:{}:{}", host_opt.map(|host| host.id.as_str()).unwrap_or("local"), unit, if user_mode { "user" } else { "system" });
+    fn get_or_query_service_enabled(
+        &mut self,
+        unit: &str,
+        user_mode: bool,
+        host_opt: Option<&SshRemoteHost>,
+    ) -> Option<bool> {
+        let key = format!(
+            "{}:{}:{}",
+            host_opt.map(|host| host.id.as_str()).unwrap_or("local"),
+            unit,
+            if user_mode { "user" } else { "system" }
+        );
         let cached = self.service_enabled_cache.get(&key).copied();
         if cached.is_none_or(|(_, time)| time.elapsed() >= Duration::from_secs(6)) {
-            self.queue_systemd_action(PendingSudoAction::QueryEnabled { unit: unit.to_string(), user_mode }, host_opt, None);
+            self.queue_systemd_action(
+                PendingSudoAction::QueryEnabled {
+                    unit: unit.to_string(),
+                    user_mode,
+                },
+                host_opt,
+                None,
+            );
         }
         cached.map(|(enabled, _)| enabled)
     }
-
-
-
-
-
-
-
-
-
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2418,12 +2937,19 @@ impl LauncherApp {
 
 fn draw_status_dot(ui: &mut Ui, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), 6.0, color.gamma_multiply(0.25));
+    ui.painter()
+        .circle_filled(rect.center(), 6.0, color.gamma_multiply(0.25));
     ui.painter().circle_filled(rect.center(), 3.5, color);
 }
 
 #[allow(dead_code)]
-fn render_m3_status_chip(ui: &mut Ui, label: &str, dot_color: Color32, container_color: Color32, text_color: Color32) {
+fn render_m3_status_chip(
+    ui: &mut Ui,
+    label: &str,
+    dot_color: Color32,
+    container_color: Color32,
+    text_color: Color32,
+) {
     Frame::none()
         .fill(container_color)
         .stroke(Stroke::NONE)
@@ -2434,12 +2960,7 @@ fn render_m3_status_chip(ui: &mut Ui, label: &str, dot_color: Color32, container
                 ui.spacing_mut().item_spacing.x = 5.0;
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), egui::Sense::hover());
                 ui.painter().circle_filled(rect.center(), 3.5, dot_color);
-                ui.label(
-                    RichText::new(label)
-                        .size(11.0)
-                        .strong()
-                        .color(text_color),
-                );
+                ui.label(RichText::new(label).size(11.0).strong().color(text_color));
             });
         });
 }
@@ -2455,12 +2976,7 @@ fn render_group_badge(ui: &mut Ui, text: &str) {
         .rounding(Rounding::same(999.0))
         .inner_margin(egui::Margin::symmetric(8.0, 2.5))
         .show(ui, |ui| {
-            ui.label(
-                RichText::new(text)
-                    .size(10.5)
-                    .color(text_col)
-                    .strong(),
-            );
+            ui.label(RichText::new(text).size(10.5).color(text_col).strong());
         });
 }
 
@@ -2480,11 +2996,7 @@ pub fn render_app_logo(ui: &mut Ui, size: f32, bg_mask: Color32) -> egui::Respon
     // 1. Base Squircle Container
     // Deep nocturnal slate/indigo dark body
     let card_rounding = Rounding::same(s * 0.22);
-    painter.rect_filled(
-        rect,
-        card_rounding,
-        Color32::from_rgb(17, 22, 44),
-    );
+    painter.rect_filled(rect, card_rounding, Color32::from_rgb(17, 22, 44));
     // Subtle inner depth fill
     painter.rect_filled(
         egui::Rect::from_min_max(
@@ -2518,11 +3030,7 @@ pub fn render_app_logo(ui: &mut Ui, size: f32, bg_mask: Color32) -> egui::Respon
         );
 
         // Blade chassis card
-        painter.rect_filled(
-            b_rect,
-            blade_rounding,
-            Color32::from_rgb(31, 40, 64),
-        );
+        painter.rect_filled(b_rect, blade_rounding, Color32::from_rgb(31, 40, 64));
         painter.rect_stroke(
             b_rect,
             blade_rounding,
@@ -2547,11 +3055,7 @@ pub fn render_app_logo(ui: &mut Ui, size: f32, bg_mask: Color32) -> egui::Respon
         } else {
             Color32::from_rgb(100, 116, 139)
         };
-        painter.circle_filled(
-            egui::pos2(led2_x, cy),
-            led_radius,
-            led2_col,
-        );
+        painter.circle_filled(egui::pos2(led2_x, cy), led_radius, led2_col);
 
         // Activity vent lines (Right side)
         let line_x_start = led2_x + led_radius * 2.8;
@@ -2576,18 +3080,10 @@ pub fn render_app_logo(ui: &mut Ui, size: f32, bg_mask: Color32) -> egui::Respon
     let cutout_radius = badge_radius + (s * 0.045).max(1.2);
 
     // Dark cutout rim (cuts cleanly through squircle and blades, matching header background)
-    painter.circle_filled(
-        badge_center,
-        cutout_radius,
-        bg_mask,
-    );
+    painter.circle_filled(badge_center, cutout_radius, bg_mask);
 
     // Vibrant Cyan / Azure Play Circle
-    painter.circle_filled(
-        badge_center,
-        badge_radius,
-        Color32::from_rgb(14, 165, 233),
-    );
+    painter.circle_filled(badge_center, badge_radius, Color32::from_rgb(14, 165, 233));
 
     // Inner subtle gradient ring / depth stroke
     painter.circle_stroke(
@@ -2621,7 +3117,13 @@ fn render_metric_pill(ui: &mut Ui, icon: &str, label: &str, text_color: Color32)
 }
 
 #[allow(dead_code)]
-fn render_metric_pill_custom(ui: &mut Ui, icon: &str, label: &str, text_color: Color32, bg_color: Color32) {
+fn render_metric_pill_custom(
+    ui: &mut Ui,
+    icon: &str,
+    label: &str,
+    text_color: Color32,
+    bg_color: Color32,
+) {
     Frame::none()
         .fill(bg_color)
         .stroke(Stroke::NONE)
@@ -2633,7 +3135,13 @@ fn render_metric_pill_custom(ui: &mut Ui, icon: &str, label: &str, text_color: C
                 if !icon.is_empty() {
                     ui.label(RichText::new(icon).size(10.5));
                 }
-                ui.label(RichText::new(label).size(11.0).monospace().color(text_color).strong());
+                ui.label(
+                    RichText::new(label)
+                        .size(11.0)
+                        .monospace()
+                        .color(text_color)
+                        .strong(),
+                );
             });
         });
 }
@@ -2641,18 +3149,20 @@ fn render_metric_pill_custom(ui: &mut Ui, icon: &str, label: &str, text_color: C
 fn read_proc_cmd_and_cwd(pid: u32) -> (Option<String>, Option<String>) {
     #[cfg(target_os = "linux")]
     {
-        let cmd = std::fs::read(format!("/proc/{}/cmdline", pid)).ok().and_then(|bytes| {
-            let args: Vec<String> = bytes
-                .split(|&b| b == 0)
-                .filter(|s| !s.is_empty())
-                .map(|s| String::from_utf8_lossy(s).to_string())
-                .collect();
-            if args.is_empty() {
-                None
-            } else {
-                Some(args.join(" "))
-            }
-        });
+        let cmd = std::fs::read(format!("/proc/{}/cmdline", pid))
+            .ok()
+            .and_then(|bytes| {
+                let args: Vec<String> = bytes
+                    .split(|&b| b == 0)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| String::from_utf8_lossy(s).to_string())
+                    .collect();
+                if args.is_empty() {
+                    None
+                } else {
+                    Some(args.join(" "))
+                }
+            });
         let cwd = std::fs::read_link(format!("/proc/{}/cwd", pid))
             .ok()
             .map(|p| p.to_string_lossy().to_string());
@@ -2666,9 +3176,15 @@ fn read_proc_cmd_and_cwd(pid: u32) -> (Option<String>, Option<String>) {
 
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        let refresh_hosts = ctx.data_mut(|data| data.remove_temp::<BTreeSet<String>>(egui::Id::new(REMOTE_LISTENER_REFRESH)));
+        let refresh_hosts = ctx.data_mut(|data| {
+            data.remove_temp::<BTreeSet<String>>(egui::Id::new(REMOTE_LISTENER_REFRESH))
+        });
         if let Some(refresh_hosts) = refresh_hosts {
-            for host in self.ssh_hosts.iter().filter(|host| refresh_hosts.contains(&host.id)) {
+            for host in self
+                .ssh_hosts
+                .iter()
+                .filter(|host| refresh_hosts.contains(&host.id))
+            {
                 self.schedule_remote_scan(host, 1500, ctx.clone());
             }
         }
@@ -2684,7 +3200,9 @@ impl eframe::App for LauncherApp {
 
         // ── Close Confirmation ──────────────────────────────────────────────
         let any_running = self.services.iter().any(|s| {
-            s.state == ServiceState::Running || s.state == ServiceState::Starting || s.restart_at.is_some()
+            s.state == ServiceState::Running
+                || s.state == ServiceState::Starting
+                || s.restart_at.is_some()
         });
 
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -2705,12 +3223,29 @@ impl eframe::App for LauncherApp {
         }
 
         if self.close_confirm_open {
-            let running_info: Vec<(String, Option<u16>, Option<u32>)> = self.services.iter()
+            let running_info: Vec<(String, Option<u16>, Option<u32>)> = self
+                .services
+                .iter()
                 .filter(|s| s.state == ServiceState::Running || s.state == ServiceState::Starting)
-                .map(|s| (s.config.name.clone(), if s.config.port > 0 { Some(s.config.port) } else { None }, s.pid))
+                .map(|s| {
+                    (
+                        s.config.name.clone(),
+                        if s.config.port > 0 {
+                            Some(s.config.port)
+                        } else {
+                            None
+                        },
+                        s.pid,
+                    )
+                })
                 .collect();
             let p = self.palette();
-            let choice = render_close_confirmation_modal(ctx, &mut self.close_confirm_open, &running_info, &p);
+            let choice = render_close_confirmation_modal(
+                ctx,
+                &mut self.close_confirm_open,
+                &running_info,
+                &p,
+            );
             match choice {
                 CloseConfirmChoice::StopAndExit => {
                     self.cancel_all_remote_commands();
@@ -2751,7 +3286,9 @@ impl eframe::App for LauncherApp {
 
         // Sample all process CPU counters once per interval; every consumer reads this snapshot.
         let show_other_metrics = self.show_other_process_metrics && self.active_tab == "overview";
-        if (any_running || show_other_metrics) && self.last_poll.elapsed() >= std::time::Duration::from_millis(2000) {
+        if (any_running || show_other_metrics)
+            && self.last_poll.elapsed() >= std::time::Duration::from_millis(2000)
+        {
             crate::service::refresh_process_metrics(&mut self.sys);
             for s in &mut self.services {
                 s.poll_status(&self.sys);
@@ -2762,17 +3299,27 @@ impl eframe::App for LauncherApp {
         // Read the shared sample for other listening processes when metrics are enabled (every 2s)
         if show_other_metrics {
             ctx.request_repaint_after(std::time::Duration::from_millis(2000));
-            if self.other_metrics.is_empty() || self.last_other_poll.elapsed() >= std::time::Duration::from_millis(2000) {
+            if self.other_metrics.is_empty()
+                || self.last_other_poll.elapsed() >= std::time::Duration::from_millis(2000)
+            {
                 let listeners = self.scanner.get_listeners();
                 let pids: Vec<u32> = listeners.iter().filter_map(|l| l.pid).collect();
                 if !pids.is_empty() {
                     for &pid in &pids {
                         let s_pid = sysinfo::Pid::from_u32(pid);
-                        let cpu = self.sys.process(s_pid).map(|p| p.cpu_usage()).unwrap_or(0.0);
+                        let cpu = self
+                            .sys
+                            .process(s_pid)
+                            .map(|p| p.cpu_usage())
+                            .unwrap_or(0.0);
                         #[cfg(target_os = "linux")]
                         let mem = (crate::service::get_proc_rss_kb_linux(pid) as f32) / 1024.0;
                         #[cfg(not(target_os = "linux"))]
-                        let mem = self.sys.process(s_pid).map(|p| (p.memory() as f32) / (1024.0 * 1024.0)).unwrap_or(0.0);
+                        let mem = self
+                            .sys
+                            .process(s_pid)
+                            .map(|p| (p.memory() as f32) / (1024.0 * 1024.0))
+                            .unwrap_or(0.0);
                         self.other_metrics.insert(pid, (cpu, mem));
                     }
                 }
@@ -2792,8 +3339,13 @@ impl eframe::App for LauncherApp {
         }
 
         let visible_ssh_host = (self.active_sidebar_tab == SidebarTab::Servers)
-            .then(|| self.ssh_hosts.iter().find(|host| host.id == self.selected_machine))
-            .flatten().map(|host| host.id.clone());
+            .then(|| {
+                self.ssh_hosts
+                    .iter()
+                    .find(|host| host.id == self.selected_machine)
+            })
+            .flatten()
+            .map(|host| host.id.clone());
         let view_id = egui::Id::new("ssh_listener_view");
         let listener_dialog_open = ctx.data_mut(|data| {
             let previous = data.get_temp::<String>(view_id);
@@ -2809,9 +3361,11 @@ impl eframe::App for LauncherApp {
                 }
             }
             visible_ssh_host.as_ref().is_some_and(|id| {
-                data.get_temp::<(crate::remote::RemoteListener, bool)>(
-                    egui::Id::new(("ssh_listener_confirmation", id))
-                ).is_some()
+                data.get_temp::<(crate::remote::RemoteListener, bool)>(egui::Id::new((
+                    "ssh_listener_confirmation",
+                    id,
+                )))
+                .is_some()
             })
         });
         if !listener_dialog_open {
@@ -2822,7 +3376,11 @@ impl eframe::App for LauncherApp {
         // ═════════════════════════════════════════════════════════════════════
         // TOP HEADER BAR (App Toolbar: Logo, search, action buttons)
         // ═════════════════════════════════════════════════════════════════════
-        let header_fill = if p.bg_header == p.bg_main { p.bg_card } else { p.bg_header };
+        let header_fill = if p.bg_header == p.bg_main {
+            p.bg_card
+        } else {
+            p.bg_header
+        };
         egui::TopBottomPanel::top("top_header")
             .frame(
                 Frame::none()
@@ -2998,8 +3556,10 @@ impl eframe::App for LauncherApp {
                         }
 
                         if let Some(ref host) = remote_host_opt {
+                            let open_count = self.desktop_sessions.open_count(&host.id);
+                            let gui_label = if open_count == 0 { "GUI".to_owned() } else { format!("GUI ({open_count})") };
                             let gui = egui::Button::new(
-                                RichText::new(format!("{} GUI", crate::lucide::MONITOR))
+                                RichText::new(format!("{} {gui_label} {}", crate::lucide::MONITOR, crate::lucide::CHEVRON_DOWN))
                                     .size(10.5)
                                     .strong()
                                     .color(p.text_secondary),
@@ -3008,8 +3568,109 @@ impl eframe::App for LauncherApp {
                             .stroke(Stroke::NONE)
                             .rounding(Rounding::same(999.0))
                             .min_size(egui::vec2(0.0, 22.0));
-                            ui.add_enabled(false, gui)
-                                .on_disabled_hover_text("Remote GUI is not available yet.");
+                            let gui = ui.add(gui).hover_tip(match open_count {
+                                0 => "Remote desktop".to_owned(),
+                                1 => "1 remote desktop session open".to_owned(),
+                                count => format!("{count} remote desktop sessions open"),
+                            });
+                            let gui_popup = ui.make_persistent_id(("ssh_gui", &host.id));
+                            if gui.clicked() {
+                                ui.memory_mut(|memory| memory.toggle_popup(gui_popup));
+                            }
+                            egui::popup::popup_below_widget(
+                                ui,
+                                gui_popup,
+                                &gui,
+                                egui::popup::PopupCloseBehavior::CloseOnClick,
+                                |ui| {
+                                    use crate::remote_desktop::{credentials::DesktopProtocol, probe};
+                                        ui.set_min_width(300.0);
+                                        Frame::none()
+                                            .fill(p.bg_card)
+                                            .rounding(Rounding::same(10.0))
+                                            .inner_margin(egui::Margin::same(8.0))
+                                            .show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(RichText::new(crate::lucide::MONITOR).size(12.0).color(p.info));
+                                                    ui.label(RichText::new("REMOTE DESKTOP").size(10.0).strong().color(p.text_muted));
+                                                    if open_count > 0 {
+                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                            ui.label(RichText::new(format!("{open_count} OPEN")).size(9.0).color(p.info));
+                                                        });
+                                                    }
+                                                });
+                                                ui.add_space(6.0);
+                                                for protocol in DesktopProtocol::ALL {
+                                                    let (status, detail) = probe::menu_status(
+                                                        ui.ctx(),
+                                                        host,
+                                                        protocol,
+                                                        &self.config_path,
+                                                    );
+                                                    let label = protocol.label();
+                                                    let action_hint = if status == "○ Not configured" {
+                                                        format!("Configure {label} to connect")
+                                                    } else {
+                                                        format!("Connect via {label}")
+                                                    };
+                                                    let (color, fill) = match status {
+                                                        "● Reachable" => (p.success, p.success_subtle),
+                                                        "◐ Unreachable" => (p.danger, p.danger_subtle),
+                                                        _ => (p.text_muted, p.bg_button),
+                                                    };
+                                                    Frame::none()
+                                                        .fill(p.bg_subtle)
+                                                        .rounding(Rounding::same(8.0))
+                                                        .inner_margin(egui::Margin::symmetric(7.0, 6.0))
+                                                        .show(ui, |ui| {
+                                                            ui.horizontal(|ui| {
+                                                                ui.spacing_mut().item_spacing.x = 6.0;
+                                                                let action = egui::Button::new(
+                                                                    RichText::new(format!("{}  {label}", crate::lucide::MONITOR))
+                                                                        .size(11.0).strong().color(p.text_primary),
+                                                                )
+                                                                .fill(p.bg_button)
+                                                                .stroke(Stroke::NONE)
+                                                                .rounding(Rounding::same(7.0))
+                                                                .min_size(egui::vec2(88.0, 29.0));
+                                                                let connect = ui.add(action).hover_tip(action_hint).clicked();
+
+                                                                let badge = Frame::none()
+                                                                    .fill(fill)
+                                                                    .rounding(Rounding::same(999.0))
+                                                                    .inner_margin(egui::Margin::symmetric(7.0, 5.0))
+                                                                    .show(ui, |ui| {
+                                                                        ui.label(RichText::new(status).size(9.5).color(color));
+                                                                    });
+                                                                if let Some(detail) = detail {
+                                                                    badge.response.hover_tip(detail);
+                                                                }
+
+                                                                let settings = egui::Button::new(
+                                                                    RichText::new(format!("{} Edit", crate::lucide::SETTINGS))
+                                                                        .size(10.0).color(p.text_secondary),
+                                                                )
+                                                                .fill(p.bg_button)
+                                                                .stroke(Stroke::NONE)
+                                                                .rounding(Rounding::same(7.0))
+                                                                .min_size(egui::vec2(54.0, 29.0));
+                                                                let edit = ui.add(settings)
+                                                                    .hover_tip(format!("Edit {label} connection settings"))
+                                                                    .clicked();
+                                                                if edit {
+                                                                    self.ssh_host_modal.open_desktop(host, protocol);
+                                                                    ui.memory_mut(|memory| memory.close_popup());
+                                                                } else if connect {
+                                                                    self.open_remote_desktop(ctx, host, protocol);
+                                                                    ui.memory_mut(|memory| memory.close_popup());
+                                                                }
+                                                            });
+                                                        });
+                                                    ui.add_space(4.0);
+                                                }
+                                            });
+                                },
+                            );
 
                             let btn_ext = egui::Button::new(
                                 RichText::new(format!("{} Terminal", crate::lucide::EXTERNAL_LINK))
@@ -3130,19 +3791,26 @@ impl eframe::App for LauncherApp {
                     }),
             )
             .show(ctx, |ui| {
-                if listener_dialog_open { ui.disable(); }
+                if listener_dialog_open {
+                    ui.disable();
+                }
                 ui.set_width(ui.available_width());
                 ui.set_min_width(ui.available_width());
                 self.render_machines_nav_bar(ui);
             });
 
         if self.sidebar_tab_machine != self.selected_machine {
-            let previous = std::mem::replace(&mut self.sidebar_tab_machine, self.selected_machine.clone());
+            let previous =
+                std::mem::replace(&mut self.sidebar_tab_machine, self.selected_machine.clone());
             if previous == "local" || self.ssh_hosts.iter().any(|host| host.id == previous) {
-                self.machine_sidebar_tabs.insert(previous, self.active_sidebar_tab);
+                self.machine_sidebar_tabs
+                    .insert(previous, self.active_sidebar_tab);
             }
-            self.active_sidebar_tab = self.machine_sidebar_tabs.get(&self.selected_machine)
-                .copied().unwrap_or(SidebarTab::Servers);
+            self.active_sidebar_tab = self
+                .machine_sidebar_tabs
+                .get(&self.selected_machine)
+                .copied()
+                .unwrap_or(SidebarTab::Servers);
         }
 
         if self.selected_machine == "local" {
@@ -3186,7 +3854,8 @@ impl eframe::App for LauncherApp {
                                 ui.set_max_width(left_w);
                                 ui.set_height(total_h);
                                 ui.set_min_height(total_h);
-                                ui.spacing_mut().item_spacing.x = ui.ctx().style().spacing.item_spacing.x;
+                                ui.spacing_mut().item_spacing.x =
+                                    ui.ctx().style().spacing.item_spacing.x;
                                 let mut body_ui = workspace_sidebar_body(ui, false);
                                 self.render_left_panel(&mut body_ui);
                             });
@@ -3195,21 +3864,31 @@ impl eframe::App for LauncherApp {
 
                         // RIGHT MAIN AREA: Fills 100% of remaining width
                         let right_w = ui.available_width().max(0.0);
-                        ui.allocate_ui_with_layout(egui::vec2(right_w, total_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-                            ui.spacing_mut().item_spacing.x = ui.ctx().style().spacing.item_spacing.x;
-                            ui.set_width(right_w);
-                            ui.set_max_width(right_w);
-                            ui.set_height(total_h);
-                            ui.set_min_height(total_h);
-                            if self.active_sidebar_tab == SidebarTab::Sensors {
-                                ui.add_space(WORKSPACE_HEADER_HEIGHT);
-                            }
-                            self.render_right_panel(ui);
-                        });
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(right_w, total_h),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x =
+                                    ui.ctx().style().spacing.item_spacing.x;
+                                ui.set_width(right_w);
+                                ui.set_max_width(right_w);
+                                ui.set_height(total_h);
+                                ui.set_min_height(total_h);
+                                if self.active_sidebar_tab == SidebarTab::Sensors {
+                                    ui.add_space(WORKSPACE_HEADER_HEIGHT);
+                                }
+                                self.render_right_panel(ui);
+                            },
+                        );
                     });
                     self.render_workspace_header(ui, header_rect, None);
                 });
-        } else if let Some(adb_dev) = self.adb_devices.iter().find(|d| d.id == self.selected_machine).cloned() {
+        } else if let Some(adb_dev) = self
+            .adb_devices
+            .iter()
+            .find(|d| d.id == self.selected_machine)
+            .cloned()
+        {
             // ═════════════════════════════════════════════════════════════════
             // ADB ANDROID DEVICE COCKPIT
             // ═════════════════════════════════════════════════════════════════
@@ -3219,19 +3898,17 @@ impl eframe::App for LauncherApp {
             // SSH REMOTE PC DASHBOARD
             // ═════════════════════════════════════════════════════════════════
             egui::CentralPanel::default()
-                .frame(
-                    Frame::none()
-                        .fill(p.bg_main)
-                        .inner_margin(egui::Margin {
-                            left: 0.0,
-                            right: 16.0,
-                            top: 4.0,
-                            bottom: 6.0,
-                        }),
-                )
+                .frame(Frame::none().fill(p.bg_main).inner_margin(egui::Margin {
+                    left: 0.0,
+                    right: 16.0,
+                    top: 4.0,
+                    bottom: 6.0,
+                }))
                 .show(ctx, |ui| {
                     let machine_id = self.selected_machine.clone();
-                    ui.push_id(("ssh_workspace", &machine_id), |ui| self.render_remote_pc_dashboard(ui, &machine_id));
+                    ui.push_id(("ssh_workspace", &machine_id), |ui| {
+                        self.render_remote_pc_dashboard(ui, &machine_id)
+                    });
                 });
         }
 
@@ -3266,8 +3943,14 @@ impl eframe::App for LauncherApp {
         }
 
         let palette_items = self.collect_palette_actions();
-        let palette_action = render_command_palette(ctx, &mut self.palette_modal, &palette_items, &p);
+        let palette_action =
+            render_command_palette(ctx, &mut self.palette_modal, &palette_items, &p);
         match palette_action {
+            ModalAction::ExecutePaletteAction(PaletteAction::OpenRemoteDesktop(id, protocol)) => {
+                if let Some(host) = self.ssh_hosts.iter().find(|host| host.id == id).cloned() {
+                    self.open_remote_desktop(ctx, &host, protocol);
+                }
+            }
             ModalAction::ExecutePaletteAction(PaletteAction::StartServer(k)) => {
                 if let Some(s) = self.find_service_mut(&k) {
                     s.start();
@@ -3327,38 +4010,85 @@ impl eframe::App for LauncherApp {
             _ => {}
         }
 
-        let ssh_modal_action = render_ssh_host_modal(ctx, &mut self.ssh_host_modal, &p, self.ssh_probe_timeouts.connection_test_seconds);
+        if let Some((host_id, protocol)) = self.desktop_sessions.take_edit_request() {
+            if let Some(host) = self.ssh_hosts.iter().find(|host| host.id == host_id) {
+                self.ssh_host_modal.open_desktop(host, protocol);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
+        let ssh_modal_action = render_ssh_host_modal(
+            ctx,
+            &mut self.ssh_host_modal,
+            &p,
+            self.ssh_probe_timeouts.connection_test_seconds,
+            &self.remote_desktop_settings,
+            &self.config_path,
+        );
         match ssh_modal_action {
-            ModalAction::SaveSshHost(mut new_host, old_id) => {
-                self.ssh_host_modal.open = false;
-                if let Some(old) = old_id {
-                    if let Some(pos) = self.ssh_hosts.iter().position(|h| h.id == old) {
+            ModalAction::SaveSshHost(mut new_host, old_id, mut staged) => {
+                let previous_hosts = self.ssh_hosts.clone();
+                let mut changed = false;
+                let host_id = new_host.id.clone();
+                if let Some(old) = &old_id {
+                    if let Some(pos) = self.ssh_hosts.iter().position(|host| host.id == *old) {
                         let previous = &self.ssh_hosts[pos];
-                        let host_changed = new_host != *previous;
+                        crate::remote_desktop::credentials::retain_matching(
+                            previous,
+                            &mut new_host,
+                        );
                         if new_host.password == previous.password
-                            && crate::ssh_credentials::binding(&new_host) == crate::ssh_credentials::binding(previous)
+                            && crate::ssh_credentials::binding(&new_host)
+                                == crate::ssh_credentials::binding(previous)
                         {
                             new_host.credential_ref.clone_from(&previous.credential_ref);
                         }
-                        if host_changed {
-                            self.cancel_remote_commands(&old);
-                            self.invalidate_remote_host(&old);
-                        }
-                        self.ssh_hosts[pos] = new_host.clone();
-                        self.remote_host_lifetime(&new_host);
-                    }
-                    if self.selected_machine == old {
-                        self.selected_machine = new_host.id.clone();
+                        changed = new_host != *previous;
+                        self.ssh_hosts[pos] = new_host;
+                    } else {
+                        self.import_status_msg = Some((
+                            "The host was removed before its settings could be saved.".into(),
+                            true,
+                            Instant::now(),
+                        ));
+                        ctx.request_repaint();
+                        return;
                     }
                 } else {
-                    self.selected_machine = new_host.id.clone();
                     self.ssh_hosts.push(new_host);
                 }
-                self.persist_config();
+                if self.try_persist_config() {
+                    staged.keep();
+                    self.ssh_host_modal.clear_desktop_passwords();
+                    if let Some(old) = &old_id {
+                        if changed {
+                            self.cancel_remote_commands(old);
+                            self.invalidate_remote_host(old);
+                            if let Some(host) =
+                                self.ssh_hosts.iter().find(|host| host.id == host_id)
+                            {
+                                self.remote_host_lifetime(host);
+                            }
+                        }
+                    }
+                    if old_id
+                        .as_ref()
+                        .is_none_or(|old| self.selected_machine == *old)
+                    {
+                        self.selected_machine = host_id;
+                    }
+                } else {
+                    self.ssh_hosts = previous_hosts;
+                    self.ssh_host_modal.open = true;
+                }
             }
             ModalAction::DeleteSshHost(id) => {
                 self.ssh_host_modal.open = false;
                 self.delete_ssh_host(&id);
+            }
+            ModalAction::NotifyError(error) => {
+                self.import_status_msg = Some((error, true, Instant::now()));
+                ctx.request_repaint();
             }
             _ => {}
         }
@@ -3373,7 +4103,8 @@ impl eframe::App for LauncherApp {
             self.persist_config();
         }
 
-        if let Some((script, host_id, password)) = render_sudo_modal(ctx, &mut self.sudo_modal, &p) {
+        if let Some((script, host_id, password)) = render_sudo_modal(ctx, &mut self.sudo_modal, &p)
+        {
             self.sudo_modal.close();
             self.start_script_execution(&script, host_id.as_deref(), Some(&password));
         }
@@ -3391,16 +4122,31 @@ impl eframe::App for LauncherApp {
 
         if let Some(service_def) = render_new_service_modal(ctx, &mut self.systemd_modal, &p) {
             self.systemd_modal.open = false;
-            let host = self.ssh_hosts.iter().find(|host| host.id == self.selected_machine).cloned();
+            let host = self
+                .ssh_hosts
+                .iter()
+                .find(|host| host.id == self.selected_machine)
+                .cloned();
             if self.selected_machine == "local" || host.is_some() {
-                self.queue_systemd_action(PendingSudoAction::CreateService { def: service_def }, host.as_ref(), None);
+                self.queue_systemd_action(
+                    PendingSudoAction::CreateService { def: service_def },
+                    host.as_ref(),
+                    None,
+                );
             }
         }
 
-        if let Some(req) = render_remote_start_server_modal(ctx, &mut self.remote_start_server_modal, &p) {
+        if let Some(req) =
+            render_remote_start_server_modal(ctx, &mut self.remote_start_server_modal, &p)
+        {
             self.remote_start_server_modal.open = false;
             if let Some(host) = self.ssh_hosts.iter().find(|h| h.id == req.host_id).cloned() {
-                let full_cmd = build_remote_start_cmd(&req.name, req.port.unwrap_or_default(), Some(&req.command), &req.cwd);
+                let full_cmd = build_remote_start_cmd(
+                    &req.name,
+                    req.port.unwrap_or_default(),
+                    Some(&req.command),
+                    &req.cwd,
+                );
                 if !self.run_remote_ssh_command(&host, &full_cmd, Some(ctx.clone()), true) {
                     self.remote_start_server_modal.open = true;
                 } else {
@@ -3424,7 +4170,9 @@ impl eframe::App for LauncherApp {
             }
         }
 
-        if let Some((host, password)) = render_remote_reboot_modal(ctx, &mut self.remote_reboot_modal, &p) {
+        if let Some((host, password)) =
+            render_remote_reboot_modal(ctx, &mut self.remote_reboot_modal, &p)
+        {
             let host_clone = host.clone();
             let pass_clone = password.clone();
             let ctx_clone = ctx.clone();
@@ -3449,13 +4197,19 @@ impl eframe::App for LauncherApp {
             });
 
             self.import_status_msg = Some((
-                format!("{} Reboot signal sent to {}", crate::lucide::REFRESH_CW, host.name),
+                format!(
+                    "{} Reboot signal sent to {}",
+                    crate::lucide::REFRESH_CW,
+                    host.name
+                ),
                 false,
                 Instant::now(),
             ));
         }
 
-        if let Some((host, password)) = render_remote_shutdown_modal(ctx, &mut self.remote_shutdown_modal, &p) {
+        if let Some((host, password)) =
+            render_remote_shutdown_modal(ctx, &mut self.remote_shutdown_modal, &p)
+        {
             let host_clone = host.clone();
             let pass_clone = password.clone();
             let ctx_clone = ctx.clone();
@@ -3480,7 +4234,11 @@ impl eframe::App for LauncherApp {
             });
 
             self.import_status_msg = Some((
-                format!("{} Shutdown signal sent to {}", crate::lucide::POWER, host.name),
+                format!(
+                    "{} Shutdown signal sent to {}",
+                    crate::lucide::POWER,
+                    host.name
+                ),
                 false,
                 Instant::now(),
             ));
@@ -3516,17 +4274,38 @@ impl eframe::App for LauncherApp {
                             .show(ui, |ui| {
                                 ui.set_width(width);
                                 let color = if *is_error { p.danger } else { p.success };
-                                let dismiss = ui.horizontal(|ui| {
-                                    let title = if *is_error { "Error" } else { "Server Launcher" };
-                                    ui.label(RichText::new(title).size(12.0).strong().color(color));
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.small_button(crate::lucide::X).hover_tip("Dismiss notification").clicked()
-                                    }).inner
-                                }).inner;
-                                ui.add(egui::Label::new(RichText::new(message).size(11.5).color(p.text_primary)).wrap());
+                                let dismiss = ui
+                                    .horizontal(|ui| {
+                                        let title = if *is_error {
+                                            "Error"
+                                        } else {
+                                            "Server Launcher"
+                                        };
+                                        ui.label(
+                                            RichText::new(title).size(12.0).strong().color(color),
+                                        );
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                ui.small_button(crate::lucide::X)
+                                                    .hover_tip("Dismiss notification")
+                                                    .clicked()
+                                            },
+                                        )
+                                        .inner
+                                    })
+                                    .inner;
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(message).size(11.5).color(p.text_primary),
+                                    )
+                                    .wrap(),
+                                );
                                 dismiss
-                            }).inner
-                    }).inner;
+                            })
+                            .inner
+                    })
+                    .inner;
                 if dismissed {
                     self.import_status_msg = None;
                 }
@@ -3536,18 +4315,23 @@ impl eframe::App for LauncherApp {
         let is_scanning = self.scanner.is_scanning.lock().map(|s| *s).unwrap_or(false);
         {
             use crate::config::SshIdleMode;
-            let focused = ctx.input(|input| input.focused && input.viewport().minimized != Some(true));
+            let focused =
+                ctx.input(|input| input.focused && input.viewport().minimized != Some(true));
             let on_servers = matches!(self.active_sidebar_tab, SidebarTab::Servers);
             let now = Instant::now();
             for (host, activity) in self.remote_command_activity.lock().unwrap().iter_mut() {
                 let inactive = match self.ssh_idle.mode {
-                    SshIdleMode::PageOrWindowInactive => !focused || !on_servers || self.selected_machine != *host,
+                    SshIdleMode::PageOrWindowInactive => {
+                        !focused || !on_servers || self.selected_machine != *host
+                    }
                     SshIdleMode::WindowInactive => !focused,
                     SshIdleMode::Never => false,
                 };
                 if inactive {
                     activity.inactive_since.get_or_insert(now);
-                    activity.timeout = Some(std::time::Duration::from_secs(u64::from(self.ssh_idle.minutes.clamp(1, 120)) * 60));
+                    activity.timeout = Some(std::time::Duration::from_secs(
+                        u64::from(self.ssh_idle.minutes.clamp(1, 120)) * 60,
+                    ));
                 } else {
                     activity.inactive_since = None;
                     activity.timeout = None;
@@ -3555,11 +4339,30 @@ impl eframe::App for LauncherApp {
             }
         }
         let has_remote_bg_work = {
-            self.remote_connecting.lock().map(|s| !s.is_empty()).unwrap_or(false)
-                || self.remote_scanning.lock().map(|s| !s.is_empty()).unwrap_or(false)
-                || self.remote_services_in_flight.lock().map(|s| !s.is_empty()).unwrap_or(false)
-                || self.systemd_actions_in_flight.lock().map(|s| !s.is_empty()).unwrap_or(false)
-                || self.remote_sensors_in_flight.lock().map(|s| !s.is_empty()).unwrap_or(false)
+            self.remote_connecting
+                .lock()
+                .map(|s| !s.is_empty())
+                .unwrap_or(false)
+                || self
+                    .remote_scanning
+                    .lock()
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false)
+                || self
+                    .remote_services_in_flight
+                    .lock()
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false)
+                || self
+                    .systemd_actions_in_flight
+                    .lock()
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false)
+                || self
+                    .remote_sensors_in_flight
+                    .lock()
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false)
         };
         if self.close_confirm_open {
             ctx.request_repaint_after(std::time::Duration::from_millis(1000));
@@ -3571,7 +4374,9 @@ impl eframe::App for LauncherApp {
                 || self.apps_manager.task_running)
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
-        } else if self.active_sidebar_tab == SidebarTab::Sensors && self.sensors_refresh_interval > 0 {
+        } else if self.active_sidebar_tab == SidebarTab::Sensors
+            && self.sensors_refresh_interval > 0
+        {
             // Repaint at 1-second intervals on Sensors tab so real-time waveforms and second-by-second telemetry scroll smoothly
             ctx.request_repaint_after(std::time::Duration::from_millis(1000));
         } else if any_running {
@@ -3586,15 +4391,40 @@ impl eframe::App for LauncherApp {
 
 #[derive(Debug, Clone)]
 enum ProcAction {
-    Properties { pid: u32, name: String, cpu: f32, mem: u64 },
-    MemoryMaps { pid: u32, name: String },
-    OpenFiles { pid: u32, name: String },
-    SetPriority { pid: u32, nice: i32 },
-    SetAffinity { pid: u32, name: String },
-    Stop { pid: u32 },
-    Resume { pid: u32 },
-    Terminate { pid: u32 },
-    ForceStop { pid: u32 },
+    Properties {
+        pid: u32,
+        name: String,
+        cpu: f32,
+        mem: u64,
+    },
+    MemoryMaps {
+        pid: u32,
+        name: String,
+    },
+    OpenFiles {
+        pid: u32,
+        name: String,
+    },
+    SetPriority {
+        pid: u32,
+        nice: i32,
+    },
+    SetAffinity {
+        pid: u32,
+        name: String,
+    },
+    Stop {
+        pid: u32,
+    },
+    Resume {
+        pid: u32,
+    },
+    Terminate {
+        pid: u32,
+    },
+    ForceStop {
+        pid: u32,
+    },
 }
 
 fn render_process_context_menu(
@@ -3609,16 +4439,22 @@ fn render_process_context_menu(
 ) {
     ui.scope(|ui| {
         ui.visuals_mut().widgets.inactive.bg_fill = Color32::TRANSPARENT;
-        ui.visuals_mut().widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 18);
+        ui.visuals_mut().widgets.hovered.bg_fill =
+            Color32::from_rgba_unmultiplied(255, 255, 255, 18);
         ui.visuals_mut().widgets.hovered.rounding = Rounding::same(4.0);
-        ui.visuals_mut().widgets.active.bg_fill = Color32::from_rgba_unmultiplied(255, 255, 255, 28);
+        ui.visuals_mut().widgets.active.bg_fill =
+            Color32::from_rgba_unmultiplied(255, 255, 255, 28);
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 1.0);
 
         let item = |ui: &mut egui::Ui, label: &str, shortcut: &str| -> egui::Response {
             let desired_size = egui::vec2(210.0, 24.0);
             let (rect, resp) = ui.allocate_exact_size(desired_size, egui::Sense::click());
             if resp.hovered() {
-                ui.painter().rect_filled(rect, Rounding::same(4.0), Color32::from_rgba_unmultiplied(255, 255, 255, 18));
+                ui.painter().rect_filled(
+                    rect,
+                    Rounding::same(4.0),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                );
             }
             ui.painter().text(
                 egui::pos2(rect.left() + 10.0, rect.center().y),
@@ -3685,24 +4521,29 @@ fn render_process_context_menu(
         ui.add_space(2.0);
 
         // 4. Change Priority (Submenu)
-        ui.menu_button(RichText::new("Change Priority").size(12.0).color(p.text_primary), |ui| {
-            ui.set_min_width(170.0);
-            ui.spacing_mut().item_spacing = egui::vec2(0.0, 1.0);
-            let prios = [
-                ("Realtime (-20)", -20),
-                ("High (-10)", -10),
-                ("Above Normal (-5)", -5),
-                ("Normal (0)", 0),
-                ("Below Normal (5)", 5),
-                ("Low / Idle (19)", 19),
-            ];
-            for (p_label, nice) in prios {
-                if item(ui, p_label, "").clicked() {
-                    *proc_action = Some(ProcAction::SetPriority { pid, nice });
-                    ui.close_menu();
+        ui.menu_button(
+            RichText::new("Change Priority")
+                .size(12.0)
+                .color(p.text_primary),
+            |ui| {
+                ui.set_min_width(170.0);
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 1.0);
+                let prios = [
+                    ("Realtime (-20)", -20),
+                    ("High (-10)", -10),
+                    ("Above Normal (-5)", -5),
+                    ("Normal (0)", 0),
+                    ("Below Normal (5)", 5),
+                    ("Low / Idle (19)", 19),
+                ];
+                for (p_label, nice) in prios {
+                    if item(ui, p_label, "").clicked() {
+                        *proc_action = Some(ProcAction::SetPriority { pid, nice });
+                        ui.close_menu();
+                    }
                 }
-            }
-        });
+            },
+        );
 
         // 5. Set Affinity... (Alt+S)
         if item(ui, "Set Affinity...", "Alt+S").clicked() {
@@ -3746,7 +4587,11 @@ fn render_process_context_menu(
 fn get_system_uptime() -> u64 {
     std::fs::read_to_string("/proc/uptime")
         .ok()
-        .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()))
+        .and_then(|s| {
+            s.split_whitespace()
+                .next()
+                .and_then(|v| v.parse::<f64>().ok())
+        })
         .map(|s| s as u64)
         .unwrap_or(0)
 }
@@ -3772,16 +4617,26 @@ fn format_uptime_hms(secs: u64) -> String {
 }
 
 fn sensor_network_rate(snap: &crate::sensors::SystemSensorsSnapshot, value: f64) -> String {
-    if snap.network_rates_available { crate::sensors::format_rate(value) } else { "—".to_string() }
+    if snap.network_rates_available {
+        crate::sensors::format_rate(value)
+    } else {
+        "—".to_string()
+    }
 }
 
 fn sensor_network_bytes(snap: &crate::sensors::SystemSensorsSnapshot, value: u64) -> String {
-    if snap.network_stats_available { crate::sensors::format_bytes(value) } else { "—".to_string() }
+    if snap.network_stats_available {
+        crate::sensors::format_bytes(value)
+    } else {
+        "—".to_string()
+    }
 }
 
 fn wifi_channel_label(channel: u32, frequency_mhz: u32) -> String {
     match (channel, frequency_mhz) {
-        (channel, frequency) if channel > 0 && frequency > 0 => format!("Channel {channel} ({frequency} MHz)"),
+        (channel, frequency) if channel > 0 && frequency > 0 => {
+            format!("Channel {channel} ({frequency} MHz)")
+        }
         (channel, _) if channel > 0 => format!("Channel {channel}"),
         (_, frequency) if frequency > 0 => format!("{frequency} MHz"),
         _ => "Channel unavailable".into(),
@@ -3793,19 +4648,38 @@ fn accent_with_alpha(color: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
-fn draw_waveform(ui: &mut Ui, height: f32, values: &VecDeque<f32>, max_val: f32, stroke_color: Color32, fill_color: Color32) {
-    let (response, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+fn draw_waveform(
+    ui: &mut Ui,
+    height: f32,
+    values: &VecDeque<f32>,
+    max_val: f32,
+    stroke_color: Color32,
+    fill_color: Color32,
+) {
+    let (response, painter) = ui.allocate_painter(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
     let rect = response.rect;
 
     // Dark canvas background
     painter.rect_filled(rect, Rounding::same(6.0), Color32::from_rgb(10, 15, 29));
 
     // Grid lines with labels at 100%, 75%, 50%, 25%, 0%
-    let levels = [(1.00_f32, "100%"), (0.75_f32, "75%"), (0.50_f32, "50%"), (0.25_f32, "25%"), (0.00_f32, "0%")];
+    let levels = [
+        (1.00_f32, "100%"),
+        (0.75_f32, "75%"),
+        (0.50_f32, "50%"),
+        (0.25_f32, "25%"),
+        (0.00_f32, "0%"),
+    ];
     for (pct, label) in levels {
         let y = rect.bottom() - 6.0 - (rect.height() - 12.0) * pct;
         painter.line_segment(
-            [egui::pos2(rect.left() + 8.0, y), egui::pos2(rect.right() - 36.0, y)],
+            [
+                egui::pos2(rect.left() + 8.0, y),
+                egui::pos2(rect.right() - 36.0, y),
+            ],
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 10)),
         );
         painter.text(
@@ -3837,7 +4711,8 @@ fn draw_waveform(ui: &mut Ui, height: f32, values: &VecDeque<f32>, max_val: f32,
         .collect();
 
     let top_fill = fill_color;
-    let bot_fill = Color32::from_rgba_unmultiplied(stroke_color.r(), stroke_color.g(), stroke_color.b(), 3);
+    let bot_fill =
+        Color32::from_rgba_unmultiplied(stroke_color.r(), stroke_color.g(), stroke_color.b(), 3);
     let mut mesh = egui::Mesh::default();
     for i in 0..(points.len() - 1) {
         let p1 = points[i];
@@ -3846,17 +4721,37 @@ fn draw_waveform(ui: &mut Ui, height: f32, values: &VecDeque<f32>, max_val: f32,
         let b2 = egui::pos2(p2.x, rect.bottom() - 6.0);
 
         let idx = mesh.vertices.len() as u32;
-        mesh.vertices.push(egui::epaint::Vertex { pos: p1, uv: egui::epaint::WHITE_UV, color: top_fill });
-        mesh.vertices.push(egui::epaint::Vertex { pos: p2, uv: egui::epaint::WHITE_UV, color: top_fill });
-        mesh.vertices.push(egui::epaint::Vertex { pos: b2, uv: egui::epaint::WHITE_UV, color: bot_fill });
-        mesh.vertices.push(egui::epaint::Vertex { pos: b1, uv: egui::epaint::WHITE_UV, color: bot_fill });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: p1,
+            uv: egui::epaint::WHITE_UV,
+            color: top_fill,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: p2,
+            uv: egui::epaint::WHITE_UV,
+            color: top_fill,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b2,
+            uv: egui::epaint::WHITE_UV,
+            color: bot_fill,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b1,
+            uv: egui::epaint::WHITE_UV,
+            color: bot_fill,
+        });
 
-        mesh.indices.extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
+        mesh.indices
+            .extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
     }
     painter.add(egui::Shape::mesh(mesh));
 
     for i in 0..(points.len() - 1) {
-        painter.line_segment([points[i], points[i + 1]], Stroke::new(1.8_f32, stroke_color));
+        painter.line_segment(
+            [points[i], points[i + 1]],
+            Stroke::new(1.8_f32, stroke_color),
+        );
     }
 
     if let Some(&last_pt) = points.last() {
@@ -3869,7 +4764,9 @@ fn draw_core_waveform(ui: &mut Ui, width: f32, height: f32, values: &[f32], stro
     let (response, painter) = ui.allocate_painter(egui::vec2(width, height), egui::Sense::hover());
     let rect = response.rect;
 
-    if values.len() < 2 { return; }
+    if values.len() < 2 {
+        return;
+    }
 
     let n = values.len();
     let step_x = rect.width() / (n - 1) as f32;
@@ -3877,30 +4774,53 @@ fn draw_core_waveform(ui: &mut Ui, width: f32, height: f32, values: &[f32], stro
     let points: Vec<Option<egui::Pos2>> = values
         .iter()
         .enumerate()
-        .map(|(i, &v)| v.is_finite().then(|| {
-            let x = rect.left() + i as f32 * step_x;
-            let norm = (v / 100.0).clamp(0.03, 0.97);
-            let y = rect.bottom() - 2.0 - norm * (rect.height() - 4.0);
-            egui::pos2(x, y)
-        }))
+        .map(|(i, &v)| {
+            v.is_finite().then(|| {
+                let x = rect.left() + i as f32 * step_x;
+                let norm = (v / 100.0).clamp(0.03, 0.97);
+                let y = rect.bottom() - 2.0 - norm * (rect.height() - 4.0);
+                egui::pos2(x, y)
+            })
+        })
         .collect();
 
-    let top_fill = Color32::from_rgba_unmultiplied(stroke_color.r(), stroke_color.g(), stroke_color.b(), 35);
-    let bot_fill = Color32::from_rgba_unmultiplied(stroke_color.r(), stroke_color.g(), stroke_color.b(), 4);
+    let top_fill =
+        Color32::from_rgba_unmultiplied(stroke_color.r(), stroke_color.g(), stroke_color.b(), 35);
+    let bot_fill =
+        Color32::from_rgba_unmultiplied(stroke_color.r(), stroke_color.g(), stroke_color.b(), 4);
 
     let mut mesh = egui::Mesh::default();
     for i in 0..(points.len() - 1) {
-        let (Some(p1), Some(p2)) = (points[i], points[i + 1]) else { continue; };
+        let (Some(p1), Some(p2)) = (points[i], points[i + 1]) else {
+            continue;
+        };
         let b1 = egui::pos2(p1.x, rect.bottom());
         let b2 = egui::pos2(p2.x, rect.bottom());
 
         let idx = mesh.vertices.len() as u32;
-        mesh.vertices.push(egui::epaint::Vertex { pos: p1, uv: egui::epaint::WHITE_UV, color: top_fill });
-        mesh.vertices.push(egui::epaint::Vertex { pos: p2, uv: egui::epaint::WHITE_UV, color: top_fill });
-        mesh.vertices.push(egui::epaint::Vertex { pos: b2, uv: egui::epaint::WHITE_UV, color: bot_fill });
-        mesh.vertices.push(egui::epaint::Vertex { pos: b1, uv: egui::epaint::WHITE_UV, color: bot_fill });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: p1,
+            uv: egui::epaint::WHITE_UV,
+            color: top_fill,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: p2,
+            uv: egui::epaint::WHITE_UV,
+            color: top_fill,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b2,
+            uv: egui::epaint::WHITE_UV,
+            color: bot_fill,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b1,
+            uv: egui::epaint::WHITE_UV,
+            color: bot_fill,
+        });
 
-        mesh.indices.extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
+        mesh.indices
+            .extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
     }
     painter.add(egui::Shape::mesh(mesh));
 
@@ -3925,11 +4845,21 @@ fn draw_sparkline(ui: &mut Ui, width: f32, height: f32, usage: f32, stroke_color
     let bar_w = rect.width() * norm;
     if bar_w > 0.0 {
         let fill_rect = egui::Rect::from_min_size(rect.min, egui::vec2(bar_w, rect.height()));
-        painter.rect_filled(fill_rect, Rounding::same(4.0), stroke_color.gamma_multiply(0.2));
+        painter.rect_filled(
+            fill_rect,
+            Rounding::same(4.0),
+            stroke_color.gamma_multiply(0.2),
+        );
     }
     let p1 = egui::pos2(rect.left(), rect.bottom() - 2.0);
-    let p2 = egui::pos2(rect.left() + rect.width() * 0.35, rect.bottom() - (rect.height() * norm * 0.5) - 2.0);
-    let p3 = egui::pos2(rect.left() + rect.width() * 0.7, rect.bottom() - (rect.height() * norm * 0.8) - 2.0);
+    let p2 = egui::pos2(
+        rect.left() + rect.width() * 0.35,
+        rect.bottom() - (rect.height() * norm * 0.5) - 2.0,
+    );
+    let p3 = egui::pos2(
+        rect.left() + rect.width() * 0.7,
+        rect.bottom() - (rect.height() * norm * 0.8) - 2.0,
+    );
     let p4 = egui::pos2(rect.right(), rect.bottom() - (rect.height() * norm) - 2.0);
     painter.line_segment([p1, p2], Stroke::new(1.5_f32, stroke_color));
     painter.line_segment([p2, p3], Stroke::new(1.5_f32, stroke_color));
@@ -3943,7 +4873,10 @@ fn draw_ram_waveform(
     total_str: &str,
     accent: Color32,
 ) {
-    let (response, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let (response, painter) = ui.allocate_painter(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
     let rect = response.rect;
 
     painter.rect_filled(rect, Rounding::same(6.0), Color32::from_rgb(10, 15, 29));
@@ -3951,7 +4884,10 @@ fn draw_ram_waveform(
     // Grid line at top
     let top_y = rect.top() + 18.0;
     painter.line_segment(
-        [egui::pos2(rect.left() + 8.0, top_y), egui::pos2(rect.right() - 8.0, top_y)],
+        [
+            egui::pos2(rect.left() + 8.0, top_y),
+            egui::pos2(rect.right() - 8.0, top_y),
+        ],
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 8)),
     );
     painter.text(
@@ -4014,12 +4950,29 @@ fn draw_ram_waveform(
         let b2 = egui::pos2(p2.x, rect.bottom() - 6.0);
 
         let idx = mesh.vertices.len() as u32;
-        mesh.vertices.push(egui::epaint::Vertex { pos: p1, uv: egui::epaint::WHITE_UV, color: top_fill });
-        mesh.vertices.push(egui::epaint::Vertex { pos: p2, uv: egui::epaint::WHITE_UV, color: top_fill });
-        mesh.vertices.push(egui::epaint::Vertex { pos: b2, uv: egui::epaint::WHITE_UV, color: bot_fill });
-        mesh.vertices.push(egui::epaint::Vertex { pos: b1, uv: egui::epaint::WHITE_UV, color: bot_fill });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: p1,
+            uv: egui::epaint::WHITE_UV,
+            color: top_fill,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: p2,
+            uv: egui::epaint::WHITE_UV,
+            color: top_fill,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b2,
+            uv: egui::epaint::WHITE_UV,
+            color: bot_fill,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b1,
+            uv: egui::epaint::WHITE_UV,
+            color: bot_fill,
+        });
 
-        mesh.indices.extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
+        mesh.indices
+            .extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
     }
     painter.add(egui::Shape::mesh(mesh));
 
@@ -4040,17 +4993,27 @@ fn draw_disk_waveform(
     read_hist: &VecDeque<f32>,
     accent: Color32,
 ) {
-    let (response, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let (response, painter) = ui.allocate_painter(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
     let rect = response.rect;
 
     painter.rect_filled(rect, Rounding::same(6.0), Color32::from_rgb(10, 15, 29));
 
     // Grid lines: 100 MB/s, 50 MB/s, 0 MB/s
-    let levels = [(1.0_f32, "100 MB/s", ""), (0.5_f32, "50 MB/s", ""), (0.0_f32, "0 MB/s", "Now")];
+    let levels = [
+        (1.0_f32, "100 MB/s", ""),
+        (0.5_f32, "50 MB/s", ""),
+        (0.0_f32, "0 MB/s", "Now"),
+    ];
     for (pct, left_label, right_label) in levels {
         let y = rect.bottom() - 18.0 - (rect.height() - 32.0) * pct;
         painter.line_segment(
-            [egui::pos2(rect.left() + 50.0, y), egui::pos2(rect.right() - 40.0, y)],
+            [
+                egui::pos2(rect.left() + 50.0, y),
+                egui::pos2(rect.right() - 40.0, y),
+            ],
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 8)),
         );
         painter.text(
@@ -4099,16 +5062,37 @@ fn draw_disk_waveform(
         let idx = mesh_read.vertices.len() as u32;
         let c_top = Color32::from_rgba_unmultiplied(203, 213, 225, 25);
         let c_bot = Color32::from_rgba_unmultiplied(203, 213, 225, 2);
-        mesh_read.vertices.push(egui::epaint::Vertex { pos: p1, uv: egui::epaint::WHITE_UV, color: c_top });
-        mesh_read.vertices.push(egui::epaint::Vertex { pos: p2, uv: egui::epaint::WHITE_UV, color: c_top });
-        mesh_read.vertices.push(egui::epaint::Vertex { pos: b2, uv: egui::epaint::WHITE_UV, color: c_bot });
-        mesh_read.vertices.push(egui::epaint::Vertex { pos: b1, uv: egui::epaint::WHITE_UV, color: c_bot });
-        mesh_read.indices.extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
+        mesh_read.vertices.push(egui::epaint::Vertex {
+            pos: p1,
+            uv: egui::epaint::WHITE_UV,
+            color: c_top,
+        });
+        mesh_read.vertices.push(egui::epaint::Vertex {
+            pos: p2,
+            uv: egui::epaint::WHITE_UV,
+            color: c_top,
+        });
+        mesh_read.vertices.push(egui::epaint::Vertex {
+            pos: b2,
+            uv: egui::epaint::WHITE_UV,
+            color: c_bot,
+        });
+        mesh_read.vertices.push(egui::epaint::Vertex {
+            pos: b1,
+            uv: egui::epaint::WHITE_UV,
+            color: c_bot,
+        });
+        mesh_read
+            .indices
+            .extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
     }
     painter.add(egui::Shape::mesh(mesh_read));
 
     for i in 0..(read_pts.len() - 1) {
-        painter.line_segment([read_pts[i], read_pts[i + 1]], Stroke::new(1.6_f32, Color32::from_rgb(203, 213, 225)));
+        painter.line_segment(
+            [read_pts[i], read_pts[i + 1]],
+            Stroke::new(1.6_f32, Color32::from_rgb(203, 213, 225)),
+        );
     }
 
     // Write curve (cyan)
@@ -4132,16 +5116,37 @@ fn draw_disk_waveform(
         let idx = mesh_write.vertices.len() as u32;
         let c_top = accent_with_alpha(accent, 45);
         let c_bot = accent_with_alpha(accent, 3);
-        mesh_write.vertices.push(egui::epaint::Vertex { pos: p1, uv: egui::epaint::WHITE_UV, color: c_top });
-        mesh_write.vertices.push(egui::epaint::Vertex { pos: p2, uv: egui::epaint::WHITE_UV, color: c_top });
-        mesh_write.vertices.push(egui::epaint::Vertex { pos: b2, uv: egui::epaint::WHITE_UV, color: c_bot });
-        mesh_write.vertices.push(egui::epaint::Vertex { pos: b1, uv: egui::epaint::WHITE_UV, color: c_bot });
-        mesh_write.indices.extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
+        mesh_write.vertices.push(egui::epaint::Vertex {
+            pos: p1,
+            uv: egui::epaint::WHITE_UV,
+            color: c_top,
+        });
+        mesh_write.vertices.push(egui::epaint::Vertex {
+            pos: p2,
+            uv: egui::epaint::WHITE_UV,
+            color: c_top,
+        });
+        mesh_write.vertices.push(egui::epaint::Vertex {
+            pos: b2,
+            uv: egui::epaint::WHITE_UV,
+            color: c_bot,
+        });
+        mesh_write.vertices.push(egui::epaint::Vertex {
+            pos: b1,
+            uv: egui::epaint::WHITE_UV,
+            color: c_bot,
+        });
+        mesh_write
+            .indices
+            .extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
     }
     painter.add(egui::Shape::mesh(mesh_write));
 
     for i in 0..(write_pts.len() - 1) {
-        painter.line_segment([write_pts[i], write_pts[i + 1]], Stroke::new(1.8_f32, accent));
+        painter.line_segment(
+            [write_pts[i], write_pts[i + 1]],
+            Stroke::new(1.8_f32, accent),
+        );
     }
 
     if let Some(&last_pt) = write_pts.last() {
@@ -4149,7 +5154,6 @@ fn draw_disk_waveform(
         painter.circle_filled(last_pt, 2.5, accent);
     }
 }
-
 
 fn draw_dotted_hline(
     painter: &egui::Painter,
@@ -4169,9 +5173,14 @@ fn draw_dotted_hline(
 }
 
 fn draw_estimated_power_waveform(ui: &mut Ui, height: f32, watts: f32, accent: Color32) {
-    let (response, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let (response, painter) = ui.allocate_painter(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
     let rect = response.rect;
-    if !ui.is_rect_visible(rect) { return; }
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
     ui.ctx().request_repaint_after(Duration::from_millis(100));
 
     painter.rect_filled(rect, Rounding::same(6.0), ui.visuals().extreme_bg_color);
@@ -4183,30 +5192,46 @@ fn draw_estimated_power_waveform(ui: &mut Ui, height: f32, watts: f32, accent: C
     // Dotted guide grid lines at 25%, 50%, 75%
     for ratio in [0.25_f32, 0.50_f32, 0.75_f32] {
         let y = y_bot - ratio * plot_h;
-        draw_dotted_hline(&painter, y, rect.left() + 10.0, rect.right() - 10.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 12)), 4.0, 4.0);
+        draw_dotted_hline(
+            &painter,
+            y,
+            rect.left() + 10.0,
+            rect.right() - 10.0,
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
+            4.0,
+            4.0,
+        );
     }
 
     let n = 48;
     let step_x = (rect.width() - 20.0) / (n - 1) as f32;
     let time_sec = ui.input(|i| i.time as f32);
 
-    let max_watts = if watts > 60.0 { 150.0_f32 } else if watts > 30.0 { 65.0_f32 } else { 35.0_f32 };
+    let max_watts = if watts > 60.0 {
+        150.0_f32
+    } else if watts > 30.0 {
+        65.0_f32
+    } else {
+        35.0_f32
+    };
     let to_y = |w: f32| -> f32 {
         let norm = (w / max_watts).clamp(0.08, 0.92);
         y_bot - norm * plot_h
     };
 
-    let pts: Vec<egui::Pos2> = (0..n).map(|i| {
-        let x = rect.left() + 10.0 + i as f32 * step_x;
-        let progress = i as f32 / (n - 1) as f32;
-        // Animated smooth ripple
-        let a = progress * std::f32::consts::TAU * 1.5 - time_sec * 1.8;
-        let ripple = (a.sin() * 0.12 + (a * 2.3).cos() * 0.05) * watts;
-        // Center bump / natural telemetry crest
-        let bell = (-(progress - 0.65).powi(2) / 0.08).exp() * (watts * 0.28);
-        let current_w = (watts * 0.85 + bell + ripple).max(1.0);
-        egui::pos2(x, to_y(current_w))
-    }).collect();
+    let pts: Vec<egui::Pos2> = (0..n)
+        .map(|i| {
+            let x = rect.left() + 10.0 + i as f32 * step_x;
+            let progress = i as f32 / (n - 1) as f32;
+            // Animated smooth ripple
+            let a = progress * std::f32::consts::TAU * 1.5 - time_sec * 1.8;
+            let ripple = (a.sin() * 0.12 + (a * 2.3).cos() * 0.05) * watts;
+            // Center bump / natural telemetry crest
+            let bell = (-(progress - 0.65).powi(2) / 0.08).exp() * (watts * 0.28);
+            let current_w = (watts * 0.85 + bell + ripple).max(1.0);
+            egui::pos2(x, to_y(current_w))
+        })
+        .collect();
 
     // Gradient Mesh Fill under curve
     let mut mesh = egui::Mesh::default();
@@ -4218,11 +5243,28 @@ fn draw_estimated_power_waveform(ui: &mut Ui, height: f32, watts: f32, accent: C
         let b1 = egui::pos2(p1.x, y_bot);
         let b2 = egui::pos2(p2.x, y_bot);
         let idx = mesh.vertices.len() as u32;
-        mesh.vertices.push(egui::epaint::Vertex { pos: p1, uv: egui::epaint::WHITE_UV, color: c_top });
-        mesh.vertices.push(egui::epaint::Vertex { pos: p2, uv: egui::epaint::WHITE_UV, color: c_top });
-        mesh.vertices.push(egui::epaint::Vertex { pos: b2, uv: egui::epaint::WHITE_UV, color: c_bot });
-        mesh.vertices.push(egui::epaint::Vertex { pos: b1, uv: egui::epaint::WHITE_UV, color: c_bot });
-        mesh.indices.extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: p1,
+            uv: egui::epaint::WHITE_UV,
+            color: c_top,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: p2,
+            uv: egui::epaint::WHITE_UV,
+            color: c_top,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b2,
+            uv: egui::epaint::WHITE_UV,
+            color: c_bot,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b1,
+            uv: egui::epaint::WHITE_UV,
+            color: c_bot,
+        });
+        mesh.indices
+            .extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
     }
     painter.add(egui::Shape::mesh(mesh));
 
@@ -4239,90 +5281,201 @@ fn draw_estimated_power_waveform(ui: &mut Ui, height: f32, watts: f32, accent: C
         // Floating readout chip
         let tag_w = 72.0_f32;
         let tag_h = 16.0_f32;
-        let tag_rect = egui::Rect::from_min_size(egui::pos2(last_pt.x - tag_w - 6.0, (last_pt.y - tag_h - 4.0).max(rect.top() + 4.0)), egui::vec2(tag_w, tag_h));
-        painter.rect_filled(tag_rect, Rounding::same(3.0), ui.visuals().widgets.noninteractive.bg_fill);
+        let tag_rect = egui::Rect::from_min_size(
+            egui::pos2(
+                last_pt.x - tag_w - 6.0,
+                (last_pt.y - tag_h - 4.0).max(rect.top() + 4.0),
+            ),
+            egui::vec2(tag_w, tag_h),
+        );
+        painter.rect_filled(
+            tag_rect,
+            Rounding::same(3.0),
+            ui.visuals().widgets.noninteractive.bg_fill,
+        );
         painter.rect_stroke(tag_rect, Rounding::same(3.0), Stroke::new(1.0_f32, accent));
         let label_str = format!("{:.1} W EST.", watts);
-        painter.text(tag_rect.center(), egui::Align2::CENTER_CENTER, label_str, egui::FontId::monospace(8.5), ui.visuals().text_color());
+        painter.text(
+            tag_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label_str,
+            egui::FontId::monospace(8.5),
+            ui.visuals().text_color(),
+        );
     }
 }
 
-
 #[cfg(windows)]
-fn render_animated_power_estimate(ui: &mut Ui, snapshot: &crate::sensors::SystemSensorsSnapshot, accent: Color32) {
+fn render_animated_power_estimate(
+    ui: &mut Ui,
+    snapshot: &crate::sensors::SystemSensorsSnapshot,
+    accent: Color32,
+) {
     // This user-requested model is illustrative; it never enters measured sensor histories.
-    let profile = crate::power::tdp_profile_from_nominal_or_cpu(snapshot.cpu_power_cap_watts, &snapshot.cpu_brand, snapshot.cpu_cores_physical.max(1));
+    let profile = crate::power::tdp_profile_from_nominal_or_cpu(
+        snapshot.cpu_power_cap_watts,
+        &snapshot.cpu_brand,
+        snapshot.cpu_cores_physical.max(1),
+    );
     let load = (snapshot.cpu_global_usage / 100.0).clamp(0.0, 1.0);
     let cpu = snapshot.cpu_power_watts.unwrap_or_else(|| {
         let idle = (profile.nominal_watts * 0.12).clamp(1.5, 20.0);
         idle + (profile.nominal_watts - idle) * (0.35 * load + 0.65 * load.powf(1.35))
     });
-    let gpu: f32 = snapshot.gpus.iter().map(|gpu| gpu.power_watts.unwrap_or_else(|| {
-        let limit = gpu.power_limit_watts.unwrap_or(15.0);
-        limit * (0.08 + 0.92 * (gpu.load_pct.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0))
-    })).sum();
-    let disk_mb = (snapshot.total_disk_read_rate_bps + snapshot.total_disk_write_rate_bps) as f32 / 1_000_000.0;
-    let storage = snapshot.physical_disks.iter().filter_map(|disk| match disk.is_ssd { Some(true) => Some(0.5), Some(false) => Some(2.2), None => None }).sum::<f32>() + (disk_mb * 0.04).clamp(0.0, 4.0);
+    let gpu: f32 = snapshot
+        .gpus
+        .iter()
+        .map(|gpu| {
+            gpu.power_watts.unwrap_or_else(|| {
+                let limit = gpu.power_limit_watts.unwrap_or(15.0);
+                limit * (0.08 + 0.92 * (gpu.load_pct.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0))
+            })
+        })
+        .sum();
+    let disk_mb = (snapshot.total_disk_read_rate_bps + snapshot.total_disk_write_rate_bps) as f32
+        / 1_000_000.0;
+    let storage = snapshot
+        .physical_disks
+        .iter()
+        .filter_map(|disk| match disk.is_ssd {
+            Some(true) => Some(0.5),
+            Some(false) => Some(2.2),
+            None => None,
+        })
+        .sum::<f32>()
+        + (disk_mb * 0.04).clamp(0.0, 4.0);
     let memory_gb = snapshot.mem_total_bytes as f32 / (1024.0 * 1024.0 * 1024.0);
     let motherboard = 1.0 + memory_gb / 8.0 * (0.35 + snapshot.mem_usage_pct / 100.0 * 0.55);
-    let display = if snapshot.power.batteries.is_empty() { 0.0 } else { 1.0 + snapshot.power.backlight_ratio.unwrap_or(0.4) * 2.8 };
-    let components = [("CPU package", cpu), ("Graphics", gpu), ("Storage", storage), ("Motherboard & RAM", motherboard), ("Display", display), ("USB & peripherals", snapshot.power.usb_power_watts.map(|value| value.0).unwrap_or(0.45)), ("Keyboard & lights", snapshot.power.kbd_lights_watts.unwrap_or(0.25))];
+    let display = if snapshot.power.batteries.is_empty() {
+        0.0
+    } else {
+        1.0 + snapshot.power.backlight_ratio.unwrap_or(0.4) * 2.8
+    };
+    let components = [
+        ("CPU package", cpu),
+        ("Graphics", gpu),
+        ("Storage", storage),
+        ("Motherboard & RAM", motherboard),
+        ("Display", display),
+        (
+            "USB & peripherals",
+            snapshot
+                .power
+                .usb_power_watts
+                .map(|value| value.0)
+                .unwrap_or(0.45),
+        ),
+        (
+            "Keyboard & lights",
+            snapshot.power.kbd_lights_watts.unwrap_or(0.25),
+        ),
+    ];
     let total = components.iter().map(|(_, watts)| watts).sum::<f32>();
     ui.add_space(12.0);
     ui.label(RichText::new("Estimated system power").size(12.0).strong());
-    ui.label(RichText::new(format!("{total:.1} W · MODEL")).size(22.0).strong());
-    ui.label(RichText::new("Animated illustration, not measured history. Component values are estimates.").size(11.0).color(ui.visuals().weak_text_color()));
+    ui.label(
+        RichText::new(format!("{total:.1} W · MODEL"))
+            .size(22.0)
+            .strong(),
+    );
+    ui.label(
+        RichText::new(
+            "Animated illustration, not measured history. Component values are estimates.",
+        )
+        .size(11.0)
+        .color(ui.visuals().weak_text_color()),
+    );
     draw_estimated_power_waveform(ui, 90.0, total, accent);
     for (name, watts) in components {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(name).size(11.0));
-            ui.label(RichText::new(format!("{watts:.1} W estimated")).size(11.0).color(ui.visuals().weak_text_color()));
+            ui.label(
+                RichText::new(format!("{watts:.1} W estimated"))
+                    .size(11.0)
+                    .color(ui.visuals().weak_text_color()),
+            );
         });
     }
 }
 
 fn all_batteries_have_status(batteries: &[crate::sensors::BatteryInfo], status: &str) -> bool {
-    !batteries.is_empty() && batteries.iter().all(|battery| battery.status.trim().eq_ignore_ascii_case(status))
+    !batteries.is_empty()
+        && batteries
+            .iter()
+            .all(|battery| battery.status.trim().eq_ignore_ascii_case(status))
 }
 
 fn battery_capacity_retention(battery: &crate::sensors::BatteryInfo) -> Option<f32> {
-    battery.health_pct.filter(|value| value.is_finite() && (0.0..=100.0).contains(value)).or_else(|| {
-        let full = battery.energy_full_wh?;
-        let design = battery.energy_design_wh?;
-        (full.is_finite() && design.is_finite() && full >= 0.0 && design > 0.0)
-            .then(|| (full / design * 100.0).clamp(0.0, 100.0))
-    })
+    battery
+        .health_pct
+        .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+        .or_else(|| {
+            let full = battery.energy_full_wh?;
+            let design = battery.energy_design_wh?;
+            (full.is_finite() && design.is_finite() && full >= 0.0 && design > 0.0)
+                .then(|| (full / design * 100.0).clamp(0.0, 100.0))
+        })
 }
 
 fn reported_sensor_value(value: Option<f32>, decimals: usize) -> String {
-    value.filter(|value| value.is_finite()).map(|value| format!("{value:.decimals$}"))
+    value
+        .filter(|value| value.is_finite())
+        .map(|value| format!("{value:.decimals$}"))
         .unwrap_or_else(|| "—".to_string())
 }
 
 fn reported_swap_usage(total_bytes: u64, usage_pct: f32) -> Option<f32> {
-    (total_bytes > 0 && usage_pct.is_finite() && (0.0..=100.0).contains(&usage_pct)).then_some(usage_pct)
+    (total_bytes > 0 && usage_pct.is_finite() && (0.0..=100.0).contains(&usage_pct))
+        .then_some(usage_pct)
 }
 
-fn record_sensor_sample(history: &mut VecDeque<(Instant, Option<f32>)>, timestamp: Instant, value: Option<f32>) {
-    while history.front().is_some_and(|sample| timestamp.saturating_duration_since(sample.0) > Duration::from_secs(60)) {
+fn record_sensor_sample(
+    history: &mut VecDeque<(Instant, Option<f32>)>,
+    timestamp: Instant,
+    value: Option<f32>,
+) {
+    while history.front().is_some_and(|sample| {
+        timestamp.saturating_duration_since(sample.0) > Duration::from_secs(60)
+    }) {
         history.pop_front();
     }
-    if history.back().is_some_and(|sample| sample.0 >= timestamp) { return; }
+    if history.back().is_some_and(|sample| sample.0 >= timestamp) {
+        return;
+    }
     history.push_back((timestamp, value.filter(|value| value.is_finite())));
-    if history.len() > 120 { history.pop_front(); }
+    if history.len() > 120 {
+        history.pop_front();
+    }
 }
 
-fn sensor_metric_history(ui: &Ui, host_id: Option<&str>, metric: &str, timestamp: Option<Instant>, value: Option<f32>) -> Vec<f32> {
+fn sensor_metric_history(
+    ui: &Ui,
+    host_id: Option<&str>,
+    metric: &str,
+    timestamp: Option<Instant>,
+    value: Option<f32>,
+) -> Vec<f32> {
     let id = egui::Id::new(("reported_sensor_history", host_id, metric));
     ui.ctx().data_mut(|data| {
         let history = data.get_temp_mut_or_default::<VecDeque<(Instant, Option<f32>)>>(id);
         update_sensor_history(history, timestamp, value);
-        history.iter().map(|sample| sample.1.unwrap_or(f32::NAN)).collect()
+        history
+            .iter()
+            .map(|sample| sample.1.unwrap_or(f32::NAN))
+            .collect()
     })
 }
 
-fn update_sensor_history(history: &mut VecDeque<(Instant, Option<f32>)>, timestamp: Option<Instant>, value: Option<f32>) {
-    if let Some(timestamp) = timestamp { record_sensor_sample(history, timestamp, value); } else { history.clear(); }
+fn update_sensor_history(
+    history: &mut VecDeque<(Instant, Option<f32>)>,
+    timestamp: Option<Instant>,
+    value: Option<f32>,
+) {
+    if let Some(timestamp) = timestamp {
+        record_sensor_sample(history, timestamp, value);
+    } else {
+        history.clear();
+    }
 }
 
 #[cfg(test)]
@@ -4338,17 +5491,33 @@ mod sensor_history_tests {
 }
 
 fn sensor_freshness(age: Option<Duration>, interval_secs: u32, failed: bool) -> &'static str {
-    if failed { return "ERROR"; }
-    if age.is_none() { return "LOADING"; }
-    if interval_secs == 0 { return "PAUSED"; }
-    if age.unwrap_or_default() > Duration::from_secs((interval_secs as u64 * 3).max(5)) { "STALE" } else { "LIVE" }
+    if failed {
+        return "ERROR";
+    }
+    if age.is_none() {
+        return "LOADING";
+    }
+    if interval_secs == 0 {
+        return "PAUSED";
+    }
+    if age.unwrap_or_default() > Duration::from_secs((interval_secs as u64 * 3).max(5)) {
+        "STALE"
+    } else {
+        "LIVE"
+    }
 }
 
 fn remote_sensor_due(age: Option<Duration>, interval_secs: u32, failed: bool) -> bool {
     match age {
         None => true,
         Some(_) if interval_secs == 0 => false,
-        Some(age) => age >= Duration::from_secs(if failed { (interval_secs as u64).max(5) } else { interval_secs as u64 }),
+        Some(age) => {
+            age >= Duration::from_secs(if failed {
+                (interval_secs as u64).max(5)
+            } else {
+                interval_secs as u64
+            })
+        }
     }
 }
 
@@ -4358,12 +5527,33 @@ mod sensor_freshness_tests {
     #[test]
     fn distinguishes_paused_failed_stale_and_retries() {
         assert_eq!(super::sensor_freshness(None, 1, false), "LOADING");
-        assert_eq!(super::sensor_freshness(Some(Duration::from_secs(1)), 0, false), "PAUSED");
-        assert_eq!(super::sensor_freshness(Some(Duration::from_secs(6)), 1, false), "STALE");
-        assert_eq!(super::sensor_freshness(Some(Duration::from_secs(1)), 1, true), "ERROR");
-        assert!(!super::remote_sensor_due(Some(Duration::from_secs(2)), 1, true));
-        assert!(super::remote_sensor_due(Some(Duration::from_secs(5)), 1, true));
-        assert!(!super::remote_sensor_due(Some(Duration::from_secs(50)), 0, true));
+        assert_eq!(
+            super::sensor_freshness(Some(Duration::from_secs(1)), 0, false),
+            "PAUSED"
+        );
+        assert_eq!(
+            super::sensor_freshness(Some(Duration::from_secs(6)), 1, false),
+            "STALE"
+        );
+        assert_eq!(
+            super::sensor_freshness(Some(Duration::from_secs(1)), 1, true),
+            "ERROR"
+        );
+        assert!(!super::remote_sensor_due(
+            Some(Duration::from_secs(2)),
+            1,
+            true
+        ));
+        assert!(super::remote_sensor_due(
+            Some(Duration::from_secs(5)),
+            1,
+            true
+        ));
+        assert!(!super::remote_sensor_due(
+            Some(Duration::from_secs(50)),
+            0,
+            true
+        ));
     }
 }
 
@@ -4375,19 +5565,31 @@ fn memory_reclaimable_estimate(available: u64, free: Option<u64>) -> Option<u64>
 mod memory_quantity_tests {
     #[test]
     fn reclaimable_is_available_beyond_unallocated_memory() {
-        assert_eq!(super::memory_reclaimable_estimate(400, Some(100)), Some(300));
+        assert_eq!(
+            super::memory_reclaimable_estimate(400, Some(100)),
+            Some(300)
+        );
         assert_eq!(super::memory_reclaimable_estimate(100, Some(200)), Some(0));
         assert_eq!(super::memory_reclaimable_estimate(400, None), None);
     }
 }
 
 fn gpu_display_load(gpu: Option<&crate::sensors::GpuSensorInfo>) -> (Option<f32>, bool) {
-    let Some(gpu) = gpu else { return (None, false); };
-    if let Some(load) = gpu.load_pct.filter(|value| value.is_finite() && (0.0..=100.0).contains(value)) {
+    let Some(gpu) = gpu else {
+        return (None, false);
+    };
+    if let Some(load) = gpu
+        .load_pct
+        .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+    {
         return (Some(load), false);
     }
-    let busiest = gpu.engine_loads.iter().map(|(_, load)| *load)
-        .filter(|load| load.is_finite() && (0.0..=100.0).contains(load)).reduce(f32::max);
+    let busiest = gpu
+        .engine_loads
+        .iter()
+        .map(|(_, load)| *load)
+        .filter(|load| load.is_finite() && (0.0..=100.0).contains(load))
+        .reduce(f32::max);
     (busiest, busiest.is_some())
 }
 
@@ -4404,11 +5606,21 @@ mod gpu_display_tests {
     }
 }
 
-fn matching_temperature_limit(sensors: &[crate::sensors::TempSensor], category: crate::sensors::SensorCategory, value: f32) -> Option<f32> {
-    if !value.is_finite() { return None; }
-    let mut matches = sensors.iter().filter(|sensor| sensor.category == category && sensor.temp == value);
+fn matching_temperature_limit(
+    sensors: &[crate::sensors::TempSensor],
+    category: crate::sensors::SensorCategory,
+    value: f32,
+) -> Option<f32> {
+    if !value.is_finite() {
+        return None;
+    }
+    let mut matches = sensors
+        .iter()
+        .filter(|sensor| sensor.category == category && sensor.temp == value);
     let sensor = matches.next()?;
-    if matches.next().is_some() { return None; }
+    if matches.next().is_some() {
+        return None;
+    }
     reported_temperature_limit(sensor.crit, sensor.max)
 }
 
@@ -4417,8 +5629,16 @@ fn reported_temperature_limit(crit: Option<f32>, max: Option<f32>) -> Option<f32
         .or_else(|| max.filter(|limit| limit.is_finite() && *limit > 0.0 && *limit <= 150.0))
 }
 
-fn hottest_temperature_for_category(sensors: &[crate::sensors::TempSensor], category: crate::sensors::SensorCategory) -> Option<f32> {
-    sensors.iter().filter(|sensor| sensor.category == category).map(|sensor| sensor.temp).filter(|temp| temp.is_finite()).reduce(f32::max)
+fn hottest_temperature_for_category(
+    sensors: &[crate::sensors::TempSensor],
+    category: crate::sensors::SensorCategory,
+) -> Option<f32> {
+    sensors
+        .iter()
+        .filter(|sensor| sensor.category == category)
+        .map(|sensor| sensor.temp)
+        .filter(|temp| temp.is_finite())
+        .reduce(f32::max)
 }
 
 #[cfg(test)]
@@ -4426,13 +5646,43 @@ mod temperature_limit_tests {
     use crate::sensors::{SensorCategory, TempSensor};
     #[test]
     fn only_uses_a_limit_from_the_unambiguous_matching_reading() {
-        let sensor = TempSensor { category: SensorCategory::Storage, temp: 40.0, crit: Some(90.0), ..Default::default() };
-        assert_eq!(super::matching_temperature_limit(&[sensor.clone()], SensorCategory::Storage, 40.0), Some(90.0));
-        assert_eq!(super::matching_temperature_limit(&[sensor.clone()], SensorCategory::Cpu, 40.0), None);
-        assert_eq!(super::matching_temperature_limit(&[sensor.clone(), sensor], SensorCategory::Storage, 40.0), None);
-        let invalid_limit = TempSensor { category: SensorCategory::Storage, temp: 40.0, crit: Some(999.0), max: Some(200.0), ..Default::default() };
-        assert_eq!(super::matching_temperature_limit(&[invalid_limit], SensorCategory::Storage, 40.0), None);
-        assert_eq!(super::reported_temperature_limit(Some(999.0), Some(100.0)), Some(100.0));
+        let sensor = TempSensor {
+            category: SensorCategory::Storage,
+            temp: 40.0,
+            crit: Some(90.0),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::matching_temperature_limit(&[sensor.clone()], SensorCategory::Storage, 40.0),
+            Some(90.0)
+        );
+        assert_eq!(
+            super::matching_temperature_limit(&[sensor.clone()], SensorCategory::Cpu, 40.0),
+            None
+        );
+        assert_eq!(
+            super::matching_temperature_limit(
+                &[sensor.clone(), sensor],
+                SensorCategory::Storage,
+                40.0
+            ),
+            None
+        );
+        let invalid_limit = TempSensor {
+            category: SensorCategory::Storage,
+            temp: 40.0,
+            crit: Some(999.0),
+            max: Some(200.0),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::matching_temperature_limit(&[invalid_limit], SensorCategory::Storage, 40.0),
+            None
+        );
+        assert_eq!(
+            super::reported_temperature_limit(Some(999.0), Some(100.0)),
+            Some(100.0)
+        );
         assert_eq!(super::reported_temperature_limit(Some(0.0), None), None);
     }
 }
@@ -4444,46 +5694,131 @@ mod temperature_category_tests {
     #[test]
     fn uses_sensor_category_instead_of_incidental_label_words() {
         let sensors = [
-            TempSensor { name: "GPU Memory".into(), category: SensorCategory::Gpu, temp: 70.0, ..Default::default() },
-            TempSensor { name: "GPU Hotspot".into(), category: SensorCategory::Gpu, temp: 72.0, ..Default::default() },
-            TempSensor { name: "DIMM 0".into(), category: SensorCategory::Memory, temp: 43.0, ..Default::default() },
-            TempSensor { name: "DIMM 1".into(), category: SensorCategory::Memory, temp: 51.0, ..Default::default() },
-            TempSensor { name: "NVMe Composite".into(), category: SensorCategory::Storage, temp: 52.0, ..Default::default() },
-            TempSensor { name: "Drive 2".into(), category: SensorCategory::Storage, temp: 60.0, ..Default::default() },
+            TempSensor {
+                name: "GPU Memory".into(),
+                category: SensorCategory::Gpu,
+                temp: 70.0,
+                ..Default::default()
+            },
+            TempSensor {
+                name: "GPU Hotspot".into(),
+                category: SensorCategory::Gpu,
+                temp: 72.0,
+                ..Default::default()
+            },
+            TempSensor {
+                name: "DIMM 0".into(),
+                category: SensorCategory::Memory,
+                temp: 43.0,
+                ..Default::default()
+            },
+            TempSensor {
+                name: "DIMM 1".into(),
+                category: SensorCategory::Memory,
+                temp: 51.0,
+                ..Default::default()
+            },
+            TempSensor {
+                name: "NVMe Composite".into(),
+                category: SensorCategory::Storage,
+                temp: 52.0,
+                ..Default::default()
+            },
+            TempSensor {
+                name: "Drive 2".into(),
+                category: SensorCategory::Storage,
+                temp: 60.0,
+                ..Default::default()
+            },
         ];
-        assert_eq!(super::hottest_temperature_for_category(&sensors, SensorCategory::Gpu), Some(72.0));
-        assert_eq!(super::hottest_temperature_for_category(&sensors, SensorCategory::Memory), Some(51.0));
-        assert_eq!(super::hottest_temperature_for_category(&sensors, SensorCategory::Storage), Some(60.0));
+        assert_eq!(
+            super::hottest_temperature_for_category(&sensors, SensorCategory::Gpu),
+            Some(72.0)
+        );
+        assert_eq!(
+            super::hottest_temperature_for_category(&sensors, SensorCategory::Memory),
+            Some(51.0)
+        );
+        assert_eq!(
+            super::hottest_temperature_for_category(&sensors, SensorCategory::Storage),
+            Some(60.0)
+        );
         let cpu_sensors = [
-            TempSensor { name: "CPU Core 0".into(), category: SensorCategory::Cpu, temp: 62.0, ..Default::default() },
-            TempSensor { name: "CPU Package".into(), category: SensorCategory::Cpu, temp: 68.0, ..Default::default() },
+            TempSensor {
+                name: "CPU Core 0".into(),
+                category: SensorCategory::Cpu,
+                temp: 62.0,
+                ..Default::default()
+            },
+            TempSensor {
+                name: "CPU Package".into(),
+                category: SensorCategory::Cpu,
+                temp: 68.0,
+                ..Default::default()
+            },
         ];
-        assert_eq!(super::hottest_temperature_for_category(&cpu_sensors, SensorCategory::Cpu), Some(68.0));
+        assert_eq!(
+            super::hottest_temperature_for_category(&cpu_sensors, SensorCategory::Cpu),
+            Some(68.0)
+        );
         let cpu_sensors = [
-            TempSensor { name: "CPU Core 0".into(), category: SensorCategory::Cpu, temp: 62.0, ..Default::default() },
-            TempSensor { name: "CPU Package".into(), category: SensorCategory::Cpu, temp: 68.0, ..Default::default() },
+            TempSensor {
+                name: "CPU Core 0".into(),
+                category: SensorCategory::Cpu,
+                temp: 62.0,
+                ..Default::default()
+            },
+            TempSensor {
+                name: "CPU Package".into(),
+                category: SensorCategory::Cpu,
+                temp: 68.0,
+                ..Default::default()
+            },
         ];
-        assert_eq!(super::hottest_temperature_for_category(&cpu_sensors, SensorCategory::Cpu), Some(68.0));
+        assert_eq!(
+            super::hottest_temperature_for_category(&cpu_sensors, SensorCategory::Cpu),
+            Some(68.0)
+        );
     }
 }
 
-fn disk_owns_mount(device: &str, partitions: &[crate::sensors::DiskPartitionInfo], source: &str) -> bool {
+fn disk_owns_mount(
+    device: &str,
+    partitions: &[crate::sensors::DiskPartitionInfo],
+    source: &str,
+) -> bool {
     let device = device.strip_prefix("/dev/").unwrap_or(device);
     let source = source.strip_prefix("/dev/").unwrap_or(source);
-    source == device || partitions.iter().any(|partition| source == partition.name.strip_prefix("/dev/").unwrap_or(&partition.name))
+    source == device
+        || partitions.iter().any(|partition| {
+            source
+                == partition
+                    .name
+                    .strip_prefix("/dev/")
+                    .unwrap_or(&partition.name)
+        })
 }
 
 fn mounted_storage_totals(disks: &[crate::sensors::DiskInfo]) -> (u64, u64, u64) {
     let mut seen_devices = std::collections::HashSet::new();
-    disks.iter().filter(|disk| {
-        if disk.name.starts_with("/dev/") { seen_devices.insert(disk.name.clone()) }
-        else if disk.name.to_ascii_lowercase().starts_with(r"\\?\volume{") { seen_devices.insert(disk.name.to_ascii_lowercase()) }
-        else { true }
-    })
-        .fold((0_u64, 0_u64, 0_u64), |(total, used, available), disk| (
-            total.saturating_add(disk.total_bytes), used.saturating_add(disk.used_bytes),
-            available.saturating_add(disk.available_bytes),
-        ))
+    disks
+        .iter()
+        .filter(|disk| {
+            if disk.name.starts_with("/dev/") {
+                seen_devices.insert(disk.name.clone())
+            } else if disk.name.to_ascii_lowercase().starts_with(r"\\?\volume{") {
+                seen_devices.insert(disk.name.to_ascii_lowercase())
+            } else {
+                true
+            }
+        })
+        .fold((0_u64, 0_u64, 0_u64), |(total, used, available), disk| {
+            (
+                total.saturating_add(disk.total_bytes),
+                used.saturating_add(disk.used_bytes),
+                available.saturating_add(disk.available_bytes),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -4492,20 +5827,42 @@ mod mounted_storage_tests {
     #[test]
     fn mounts_match_only_the_device_or_reported_partitions() {
         use crate::sensors::DiskPartitionInfo;
-        let parts = [DiskPartitionInfo { name: "sda1".into(), ..Default::default() }];
+        let parts = [DiskPartitionInfo {
+            name: "sda1".into(),
+            ..Default::default()
+        }];
         assert!(super::disk_owns_mount("sda", &parts, "/dev/sda"));
         assert!(super::disk_owns_mount("sda", &parts, "/dev/sda1"));
         assert!(!super::disk_owns_mount("sda", &parts, "/dev/sdaa"));
         assert!(!super::disk_owns_mount("sda", &parts, "/dev/sdaa1"));
         assert!(!super::disk_owns_mount("sda", &parts, "/dev/mapper/root"));
-        assert!(super::disk_owns_mount("mapper/root", &[], "/dev/mapper/root"));
+        assert!(super::disk_owns_mount(
+            "mapper/root",
+            &[],
+            "/dev/mapper/root"
+        ));
     }
 
     #[test]
     fn totals_use_mounted_filesystems_without_duplicate_devices() {
-        let disk = DiskInfo { name: "/dev/sda1".into(), total_bytes: 100, used_bytes: 60, available_bytes: 30, ..Default::default() };
-        let other = DiskInfo { name: "/dev/sdb1".into(), total_bytes: 200, used_bytes: 50, available_bytes: 140, ..Default::default() };
-        assert_eq!(super::mounted_storage_totals(&[disk.clone(), disk, other]), (300, 110, 170));
+        let disk = DiskInfo {
+            name: "/dev/sda1".into(),
+            total_bytes: 100,
+            used_bytes: 60,
+            available_bytes: 30,
+            ..Default::default()
+        };
+        let other = DiskInfo {
+            name: "/dev/sdb1".into(),
+            total_bytes: 200,
+            used_bytes: 50,
+            available_bytes: 140,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::mounted_storage_totals(&[disk.clone(), disk, other]),
+            (300, 110, 170)
+        );
         assert_eq!(super::mounted_storage_totals(&[]), (0, 0, 0));
     }
 
@@ -4513,16 +5870,42 @@ mod mounted_storage_tests {
     fn counts_a_windows_volume_once_across_mount_paths() {
         let volume = r"\\?\Volume{abc123}\";
         let mounts = [
-            DiskInfo { name: volume.into(), mount_point: "C:".into(), total_bytes: 100, used_bytes: 60, available_bytes: 40, ..Default::default() },
-            DiskInfo { name: r"\\?\VOLUME{ABC123}\".into(), mount_point: "C:\\Data".into(), total_bytes: 100, used_bytes: 60, available_bytes: 40, ..Default::default() },
+            DiskInfo {
+                name: volume.into(),
+                mount_point: "C:".into(),
+                total_bytes: 100,
+                used_bytes: 60,
+                available_bytes: 40,
+                ..Default::default()
+            },
+            DiskInfo {
+                name: r"\\?\VOLUME{ABC123}\".into(),
+                mount_point: "C:\\Data".into(),
+                total_bytes: 100,
+                used_bytes: 60,
+                available_bytes: 40,
+                ..Default::default()
+            },
         ];
         assert_eq!(super::mounted_storage_totals(&mounts), (100, 60, 40));
     }
 }
 
-fn select_remote_interface<'a>(interfaces: &'a [crate::sensors::NetInterfaceInfo], selected: Option<&str>) -> Option<&'a crate::sensors::NetInterfaceInfo> {
-    selected.and_then(|name| interfaces.iter().find(|interface| interface.name != "lo" && interface.name == name))
-        .or_else(|| interfaces.iter().find(|interface| interface.name != "lo" && interface.is_wireless == Some(true)))
+fn select_remote_interface<'a>(
+    interfaces: &'a [crate::sensors::NetInterfaceInfo],
+    selected: Option<&str>,
+) -> Option<&'a crate::sensors::NetInterfaceInfo> {
+    selected
+        .and_then(|name| {
+            interfaces
+                .iter()
+                .find(|interface| interface.name != "lo" && interface.name == name)
+        })
+        .or_else(|| {
+            interfaces
+                .iter()
+                .find(|interface| interface.name != "lo" && interface.is_wireless == Some(true))
+        })
         .or_else(|| interfaces.iter().find(|interface| interface.name != "lo"))
 }
 
@@ -4532,24 +5915,54 @@ mod remote_interface_selection_tests {
     #[test]
     fn prefers_selected_then_wifi_and_handles_removed_adapters() {
         let networks = vec![
-            NetInterfaceInfo { name: "lo".into(), ..Default::default() },
-            NetInterfaceInfo { name: "eth0".into(), ..Default::default() },
-            NetInterfaceInfo { name: "wlan0".into(), is_wireless: Some(true), ..Default::default() },
+            NetInterfaceInfo {
+                name: "lo".into(),
+                ..Default::default()
+            },
+            NetInterfaceInfo {
+                name: "eth0".into(),
+                ..Default::default()
+            },
+            NetInterfaceInfo {
+                name: "wlan0".into(),
+                is_wireless: Some(true),
+                ..Default::default()
+            },
         ];
-        assert_eq!(super::select_remote_interface(&networks, None).unwrap().name, "wlan0");
-        assert_eq!(super::select_remote_interface(&networks, Some("eth0")).unwrap().name, "eth0");
-        assert_eq!(super::select_remote_interface(&networks, Some("removed")).unwrap().name, "wlan0");
+        assert_eq!(
+            super::select_remote_interface(&networks, None)
+                .unwrap()
+                .name,
+            "wlan0"
+        );
+        assert_eq!(
+            super::select_remote_interface(&networks, Some("eth0"))
+                .unwrap()
+                .name,
+            "eth0"
+        );
+        assert_eq!(
+            super::select_remote_interface(&networks, Some("removed"))
+                .unwrap()
+                .name,
+            "wlan0"
+        );
         assert!(super::select_remote_interface(&networks[..1], None).is_none());
     }
-
 }
 
 fn telemetry_capacity(interval_secs: u32) -> usize {
-    if interval_secs == 0 { 60 } else { (60 / interval_secs as usize).max(1) }
+    if interval_secs == 0 {
+        60
+    } else {
+        (60 / interval_secs as usize).max(1)
+    }
 }
 
 fn push_telemetry<T>(history: &mut VecDeque<T>, value: T, capacity: usize) {
-    while history.len() >= capacity { history.pop_front(); }
+    while history.len() >= capacity {
+        history.pop_front();
+    }
     history.push_back(value);
 }
 
@@ -4568,8 +5981,14 @@ mod card_sparkline_state_tests {
     #[test]
     fn missing_samples_are_not_rendered_as_empty_or_zero_history() {
         assert_eq!(super::card_sparkline_empty_state(&[]), Some("No history"));
-        assert_eq!(super::card_sparkline_empty_state(&[f32::NAN, f32::NAN]), Some("Unavailable"));
-        assert_eq!(super::card_sparkline_empty_state(&[f32::NAN, 0.0]), Some("Collecting history…"));
+        assert_eq!(
+            super::card_sparkline_empty_state(&[f32::NAN, f32::NAN]),
+            Some("Unavailable")
+        );
+        assert_eq!(
+            super::card_sparkline_empty_state(&[f32::NAN, 0.0]),
+            Some("Collecting history…")
+        );
         assert_eq!(super::card_sparkline_empty_state(&[0.0, 1.0]), None);
     }
 }
@@ -4582,11 +6001,20 @@ fn draw_card_sparkline(
     dotted_ratio: Option<f32>,
     color: Color32,
 ) {
-    let (response, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let (response, painter) = ui.allocate_painter(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
     let rect = response.rect;
 
     if let Some(state) = card_sparkline_empty_state(history) {
-        painter.text(rect.center(), egui::Align2::CENTER_CENTER, state, egui::FontId::monospace(9.0), ui.visuals().weak_text_color());
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            state,
+            egui::FontId::monospace(9.0),
+            ui.visuals().weak_text_color(),
+        );
         return;
     }
 
@@ -4610,7 +6038,9 @@ fn draw_card_sparkline(
         .iter()
         .enumerate()
         .map(|(i, &v)| {
-            if !v.is_finite() { return None; }
+            if !v.is_finite() {
+                return None;
+            }
             let x = rect.left() + i as f32 * step_x;
             let norm = (v / max_val.max(1.0)).clamp(0.02, 0.98);
             let y = rect.bottom() - norm * (rect.height() - 4.0);
@@ -4622,15 +6052,34 @@ fn draw_card_sparkline(
     let c_top = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 40);
     let c_bot = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 2);
     for i in 0..(pts.len() - 1) {
-        let (Some(p1), Some(p2)) = (pts[i], pts[i + 1]) else { continue; };
+        let (Some(p1), Some(p2)) = (pts[i], pts[i + 1]) else {
+            continue;
+        };
         let b1 = egui::pos2(p1.x, rect.bottom());
         let b2 = egui::pos2(p2.x, rect.bottom());
         let idx = mesh.vertices.len() as u32;
-        mesh.vertices.push(egui::epaint::Vertex { pos: p1, uv: egui::epaint::WHITE_UV, color: c_top });
-        mesh.vertices.push(egui::epaint::Vertex { pos: p2, uv: egui::epaint::WHITE_UV, color: c_top });
-        mesh.vertices.push(egui::epaint::Vertex { pos: b2, uv: egui::epaint::WHITE_UV, color: c_bot });
-        mesh.vertices.push(egui::epaint::Vertex { pos: b1, uv: egui::epaint::WHITE_UV, color: c_bot });
-        mesh.indices.extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: p1,
+            uv: egui::epaint::WHITE_UV,
+            color: c_top,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: p2,
+            uv: egui::epaint::WHITE_UV,
+            color: c_top,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b2,
+            uv: egui::epaint::WHITE_UV,
+            color: c_bot,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b1,
+            uv: egui::epaint::WHITE_UV,
+            color: c_bot,
+        });
+        mesh.indices
+            .extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
     }
     painter.add(egui::Shape::mesh(mesh));
 
@@ -4647,16 +6096,20 @@ fn workspace_sidebar_body(ui: &mut Ui, reserve_header: bool) -> Ui {
     if reserve_header {
         rect.min.y = (rect.top() + WORKSPACE_HEADER_HEIGHT).min(rect.bottom());
     }
-    let mut body = ui.new_child(egui::UiBuilder::new()
-        .id_salt("workspace_sidebar_body")
-        .max_rect(rect)
-        .layout(egui::Layout::top_down(egui::Align::Min)));
+    let mut body = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("workspace_sidebar_body")
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
     body.set_clip_rect(ui.clip_rect().intersect(rect));
     body
 }
 
 fn sensor_grid_columns(available: f32, gap: f32, count: usize) -> usize {
-    if count == 0 { return 0; }
+    if count == 0 {
+        return 0;
+    }
     let max_columns = (((available + gap) / (180.0 + gap)).floor() as usize).clamp(1, count);
     let rows = count.div_ceil(max_columns);
     count.div_ceil(rows)
@@ -4667,17 +6120,27 @@ fn sensor_card_columns(ui: &mut Ui, count: usize, mut render: impl FnMut(&mut Ui
     let gap = ui.spacing().item_spacing.x;
     let available = ui.available_width();
     let columns = sensor_grid_columns(available, gap, count);
-    if columns == 0 { return; }
+    if columns == 0 {
+        return;
+    }
     let width = ((available - gap * (columns - 1) as f32) / columns as f32).max(0.0);
-    ui.allocate_ui_with_layout(egui::vec2(available, 0.0), egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true), |ui| {
-        for index in 0..count {
-            ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(width);
-                ui.set_max_width(width);
-                render(ui, index);
-            });
-        }
-    });
+    ui.allocate_ui_with_layout(
+        egui::vec2(available, 0.0),
+        egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+        |ui| {
+            for index in 0..count {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(width);
+                        ui.set_max_width(width);
+                        render(ui, index);
+                    },
+                );
+            }
+        },
+    );
 }
 
 #[cfg(test)]
@@ -4693,12 +6156,24 @@ mod layout_tests {
 
     #[test]
     fn battery_flow_requires_a_uniform_reported_status() {
-        let charging = crate::sensors::BatteryInfo { status: "Charging".into(), ..Default::default() };
-        let discharging = crate::sensors::BatteryInfo { status: "Discharging".into(), ..Default::default() };
+        let charging = crate::sensors::BatteryInfo {
+            status: "Charging".into(),
+            ..Default::default()
+        };
+        let discharging = crate::sensors::BatteryInfo {
+            status: "Discharging".into(),
+            ..Default::default()
+        };
         assert!(!all_batteries_have_status(&[], "charging"));
         assert!(all_batteries_have_status(&[charging.clone()], "charging"));
-        assert!(!all_batteries_have_status(&[charging, discharging], "charging"));
-        assert!(!all_batteries_have_status(&[crate::sensors::BatteryInfo::default()], "discharging"));
+        assert!(!all_batteries_have_status(
+            &[charging, discharging],
+            "charging"
+        ));
+        assert!(!all_batteries_have_status(
+            &[crate::sensors::BatteryInfo::default()],
+            "discharging"
+        ));
     }
 
     #[test]
@@ -4715,7 +6190,6 @@ mod layout_tests {
         assert_eq!(battery_capacity_retention(&battery), None);
     }
 
-
     #[test]
     fn reported_sensor_history_preserves_missing_samples_and_real_zeroes() {
         assert_eq!(reported_swap_usage(0, 0.0), None);
@@ -4727,52 +6201,123 @@ mod layout_tests {
         record_sensor_sample(&mut history, now, Some(99.0));
         record_sensor_sample(&mut history, now + Duration::from_secs(1), Some(f32::NAN));
         record_sensor_sample(&mut history, now + Duration::from_secs(2), Some(12.0));
-        assert_eq!(history.iter().map(|sample| sample.1).collect::<Vec<_>>(), vec![Some(0.0), None, Some(12.0)]);
+        assert_eq!(
+            history.iter().map(|sample| sample.1).collect::<Vec<_>>(),
+            vec![Some(0.0), None, Some(12.0)]
+        );
         record_sensor_sample(&mut history, now + Duration::from_secs(63), Some(8.0));
-        assert_eq!(history.iter().map(|sample| sample.1).collect::<Vec<_>>(), vec![Some(8.0)]);
+        assert_eq!(
+            history.iter().map(|sample| sample.1).collect::<Vec<_>>(),
+            vec![Some(8.0)]
+        );
         assert_eq!(reported_sensor_value(None, 1), "—");
         assert_eq!(reported_sensor_value(Some(0.0), 1), "0.0");
     }
 
-
     #[test]
     fn sudo_retries_resume_after_writes_instead_of_recreating_files() {
-        let action = PendingSudoAction::CreateService { def: crate::systemd::NewServiceDefinition::default() };
-        assert!(matches!(action.clone().authenticated_retry("Unit file created, but daemon reload failed: sudo: a password is required"), PendingSudoAction::ServiceAction { action: "finish-create", .. }));
-        assert!(matches!(action.authenticated_retry("sudo: a password is required"), PendingSudoAction::CreateService { .. }));
-        let dropin = PendingSudoAction::CreateDropIn { path: "/x.service.d/override.conf".into(), content: "[Service]".into(), user_mode: true };
-        assert!(matches!(dropin.authenticated_retry("Drop-in created, but daemon reload failed: sudo: a password is required"), PendingSudoAction::SaveUnitFile { user_mode: true, .. }));
+        let action = PendingSudoAction::CreateService {
+            def: crate::systemd::NewServiceDefinition::default(),
+        };
+        assert!(matches!(
+            action.clone().authenticated_retry(
+                "Unit file created, but daemon reload failed: sudo: a password is required"
+            ),
+            PendingSudoAction::ServiceAction {
+                action: "finish-create",
+                ..
+            }
+        ));
+        assert!(matches!(
+            action.authenticated_retry("sudo: a password is required"),
+            PendingSudoAction::CreateService { .. }
+        ));
+        let dropin = PendingSudoAction::CreateDropIn {
+            path: "/x.service.d/override.conf".into(),
+            content: "[Service]".into(),
+            user_mode: true,
+        };
+        assert!(matches!(
+            dropin.authenticated_retry(
+                "Drop-in created, but daemon reload failed: sudo: a password is required"
+            ),
+            PendingSudoAction::SaveUnitFile {
+                user_mode: true,
+                ..
+            }
+        ));
     }
-
-
 
     #[test]
     fn systemd_work_is_isolated_by_host_scope_and_operation() {
-        let read = PendingSudoAction::ReadUnitFile { path: "/etc/systemd/system/app.service".into(), user_mode: false };
-        let user_read = PendingSudoAction::ReadUnitFile { path: "/etc/systemd/system/app.service".into(), user_mode: true };
-        let save = PendingSudoAction::SaveUnitFile { path: "/etc/systemd/system/app.service".into(), content: "draft".into(), user_mode: false };
+        let read = PendingSudoAction::ReadUnitFile {
+            path: "/etc/systemd/system/app.service".into(),
+            user_mode: false,
+        };
+        let user_read = PendingSudoAction::ReadUnitFile {
+            path: "/etc/systemd/system/app.service".into(),
+            user_mode: true,
+        };
+        let save = PendingSudoAction::SaveUnitFile {
+            path: "/etc/systemd/system/app.service".into(),
+            content: "draft".into(),
+            user_mode: false,
+        };
         assert_ne!(read.key(None), read.key(Some("remote")));
         assert_ne!(read.key(None), user_read.key(None));
         assert_ne!(read.key(None), save.key(None));
-        let start = PendingSudoAction::ServiceAction { unit: "app.service".into(), action: "start", user_mode: false };
-        let stop = PendingSudoAction::ServiceAction { unit: "app.service".into(), action: "stop", user_mode: false };
+        let start = PendingSudoAction::ServiceAction {
+            unit: "app.service".into(),
+            action: "start",
+            user_mode: false,
+        };
+        let stop = PendingSudoAction::ServiceAction {
+            unit: "app.service".into(),
+            action: "stop",
+            user_mode: false,
+        };
         assert_eq!(start.key(None), stop.key(None)); // Opposing controls cannot run together.
     }
-
 
     #[test]
     fn other_listeners_are_filtered_by_process_ownership_not_port() {
         let pid = std::process::id();
         let mut sys = System::new();
-        sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(pid)]), false, sysinfo::ProcessRefreshKind::nothing());
-        let listener = crate::scanner::ListenerInfo { proto: "TCP".into(), port: 5173, pid: Some(pid), start_marker: None, name: "node".into() };
+        sys.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(pid)]),
+            false,
+            sysinfo::ProcessRefreshKind::nothing(),
+        );
+        let listener = crate::scanner::ListenerInfo {
+            proto: "TCP".into(),
+            port: 5173,
+            pid: Some(pid),
+            start_marker: None,
+            name: "node".into(),
+        };
         assert!(!listener_is_managed(&listener, &BTreeSet::new(), &sys));
         assert!(listener_is_managed(&listener, &BTreeSet::from([pid]), &sys));
-        assert!(!listener_is_managed(&listener, &BTreeSet::from([u32::MAX]), &sys));
-        let unknown = crate::scanner::ListenerInfo { pid: None, ..listener.clone() };
+        assert!(!listener_is_managed(
+            &listener,
+            &BTreeSet::from([u32::MAX]),
+            &sys
+        ));
+        let unknown = crate::scanner::ListenerInfo {
+            pid: None,
+            ..listener.clone()
+        };
         assert!(!listener_is_managed(&unknown, &BTreeSet::from([pid]), &sys));
-        let parent = sys.process(sysinfo::Pid::from_u32(pid)).unwrap().parent().unwrap().as_u32();
-        assert!(listener_is_managed(&listener, &BTreeSet::from([parent]), &sys));
+        let parent = sys
+            .process(sysinfo::Pid::from_u32(pid))
+            .unwrap()
+            .parent()
+            .unwrap()
+            .as_u32();
+        assert!(listener_is_managed(
+            &listener,
+            &BTreeSet::from([parent]),
+            &sys
+        ));
     }
 
     #[test]
@@ -4782,18 +6327,55 @@ mod layout_tests {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let id = ui.make_persistent_id("measured_row_test");
                 let layout = ProcessRowLayout {
-                    width: ui.available_width().to_bits(), scale: 1.0_f32.to_bits(),
-                    expanded: true, console: true, metrics: None,
+                    width: ui.available_width().to_bits(),
+                    scale: 1.0_f32.to_bits(),
+                    expanded: true,
+                    console: true,
+                    metrics: None,
                 };
-                ui.ctx().data_mut(|data| data.insert_temp(id, MeasuredProcessRow { layout, height: 240.0 }));
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        id,
+                        MeasuredProcessRow {
+                            layout,
+                            height: 240.0,
+                        },
+                    )
+                });
                 let start = ui.cursor().min;
-                ui.set_clip_rect(egui::Rect::from_min_size(start + egui::vec2(0.0, 600.0), egui::vec2(400.0, 100.0)));
-                assert!(!skip_measured_process_row(ui, id, ProcessRowLayout { expanded: false, ..layout }));
-                assert!(!skip_measured_process_row(ui, id, ProcessRowLayout { console: false, ..layout }));
-                assert!(!skip_measured_process_row(ui, id, ProcessRowLayout { width: 200.0_f32.to_bits(), ..layout }));
+                ui.set_clip_rect(egui::Rect::from_min_size(
+                    start + egui::vec2(0.0, 600.0),
+                    egui::vec2(400.0, 100.0),
+                ));
+                assert!(!skip_measured_process_row(
+                    ui,
+                    id,
+                    ProcessRowLayout {
+                        expanded: false,
+                        ..layout
+                    }
+                ));
+                assert!(!skip_measured_process_row(
+                    ui,
+                    id,
+                    ProcessRowLayout {
+                        console: false,
+                        ..layout
+                    }
+                ));
+                assert!(!skip_measured_process_row(
+                    ui,
+                    id,
+                    ProcessRowLayout {
+                        width: 200.0_f32.to_bits(),
+                        ..layout
+                    }
+                ));
                 assert_eq!(ui.cursor().min, start);
                 assert!(skip_measured_process_row(ui, id, layout));
-                assert!((ui.cursor().min.y - start.y - 240.0 - ui.spacing().item_spacing.y).abs() < 0.5);
+                assert!(
+                    (ui.cursor().min.y - start.y - 240.0 - ui.spacing().item_spacing.y).abs() < 0.5
+                );
                 ui.set_clip_rect(ui.max_rect());
                 assert!(!skip_measured_process_row(ui, id, layout));
             });
@@ -4807,12 +6389,27 @@ mod layout_tests {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let mut p = crate::theme::ThemeMode::Dark.palette();
                 let mut logs = VecDeque::from([
-                    crate::service::LogEntry { timestamp: "12:00:01".into(), text: "first".into(), kind: LogKind::Stdout },
-                    crate::service::LogEntry { timestamp: "12:00:02".into(), text: "middle ".repeat(100).into(), kind: LogKind::Stdout },
-                    crate::service::LogEntry { timestamp: "12:00:03".into(), text: "last".into(), kind: LogKind::Stdout },
+                    crate::service::LogEntry {
+                        timestamp: "12:00:01".into(),
+                        text: "first".into(),
+                        kind: LogKind::Stdout,
+                    },
+                    crate::service::LogEntry {
+                        timestamp: "12:00:02".into(),
+                        text: "middle ".repeat(100).into(),
+                        kind: LogKind::Stdout,
+                    },
+                    crate::service::LogEntry {
+                        timestamp: "12:00:03".into(),
+                        text: "last".into(),
+                        kind: LogKind::Stdout,
+                    },
                 ]);
                 let first = cached_inline_console_galley(ui, 8000, &logs, &p);
-                assert!(Arc::ptr_eq(&first, &cached_inline_console_galley(ui, 8000, &logs, &p)));
+                assert!(Arc::ptr_eq(
+                    &first,
+                    &cached_inline_console_galley(ui, 8000, &logs, &p)
+                ));
                 logs[1].text = "updated ".repeat(100).into();
                 let updated = cached_inline_console_galley(ui, 8000, &logs, &p);
                 assert!(!Arc::ptr_eq(&first, &updated));
@@ -4835,19 +6432,31 @@ mod layout_tests {
             let p = crate::theme::ThemeMode::Dark.palette();
             let long_command = "/very/long/process/path/".repeat(80);
             let mut card = egui::Rect::NOTHING;
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 300.0))),
-                ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| {
-                    card = Frame::none().inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Command:");
-                            process_detail_value(ui, &long_command, p.text_secondary);
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 300.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(Frame::none())
+                        .show(ctx, |ui| {
+                            card = Frame::none()
+                                .inner_margin(egui::Margin::same(12.0))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label("Command:");
+                                        process_detail_value(ui, &long_command, p.text_secondary);
+                                    });
+                                })
+                                .response
+                                .rect;
                         });
-                    }).response.rect;
-                });
-            });
+                },
+            );
             assert!(card.right() <= width + 0.5);
         }
     }
@@ -4856,52 +6465,88 @@ mod layout_tests {
     fn console_viewport_keeps_list_height_stable_while_scrolling() {
         let p = crate::theme::ThemeMode::Dark.palette();
         let logs = VecDeque::from([crate::service::LogEntry {
-            timestamp: "12:00:00".into(), text: "A long console message ".repeat(100).into(), kind: LogKind::Stdout,
+            timestamp: "12:00:00".into(),
+            text: "A long console message ".repeat(100).into(),
+            kind: LogKind::Stdout,
         }]);
         let mut heights = Vec::new();
         for offset in [0.0, 180.0, 400.0] {
             let ctx = Context::default();
             let mut height = 0.0;
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 300.0))),
-                ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| {
-                    let outer = ScrollArea::vertical().id_salt("console_list_test")
-                        .scroll_offset(egui::vec2(0.0, offset)).show(ui, |ui| {
-                            for port in [8000, 8001, 8002] {
-                                let rect = render_inline_console_output(ui, port, Some(&logs), &p);
-                                assert!((rect.height() - 216.0).abs() < 0.5);
-                            }
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(500.0, 300.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(Frame::none())
+                        .show(ctx, |ui| {
+                            let outer = ScrollArea::vertical()
+                                .id_salt("console_list_test")
+                                .scroll_offset(egui::vec2(0.0, offset))
+                                .show(ui, |ui| {
+                                    for port in [8000, 8001, 8002] {
+                                        let rect =
+                                            render_inline_console_output(ui, port, Some(&logs), &p);
+                                        assert!((rect.height() - 216.0).abs() < 0.5);
+                                    }
+                                });
+                            height = outer.content_size.y;
                         });
-                    height = outer.content_size.y;
-                });
-            });
+                },
+            );
             heights.push(height);
         }
-        assert!(heights.iter().all(|height| (height - heights[0]).abs() < 0.5));
+        assert!(heights
+            .iter()
+            .all(|height| (height - heights[0]).abs() < 0.5));
     }
-
 
     #[test]
     fn console_output_preserves_copy_text_and_separates_timestamp_colours() {
         let logs = VecDeque::from([
-            crate::service::LogEntry { timestamp: "12:00:01".into(), text: "ready ✓\ncontinued".into(), kind: LogKind::Stdout },
-            crate::service::LogEntry { timestamp: "12:00:02".into(), text: "failed".into(), kind: LogKind::Error },
-            crate::service::LogEntry { timestamp: "12:00:03".into(), text: "warning".into(), kind: LogKind::Warning },
+            crate::service::LogEntry {
+                timestamp: "12:00:01".into(),
+                text: "ready ✓\ncontinued".into(),
+                kind: LogKind::Stdout,
+            },
+            crate::service::LogEntry {
+                timestamp: "12:00:02".into(),
+                text: "failed".into(),
+                kind: LogKind::Error,
+            },
+            crate::service::LogEntry {
+                timestamp: "12:00:03".into(),
+                text: "warning".into(),
+                kind: LogKind::Warning,
+            },
         ]);
         for mode in crate::theme::ThemeMode::all() {
             let p = mode.palette();
             let job = inline_console_log_layout(&logs, &p);
-            assert_eq!(job.text, "[12:00:01] ready ✓\ncontinued\n[12:00:02] failed\n[12:00:03] warning");
-            for (index, message_colour) in [p.log_stdout, p.log_stderr, p.log_warning].into_iter().enumerate() {
+            assert_eq!(
+                job.text,
+                "[12:00:01] ready ✓\ncontinued\n[12:00:02] failed\n[12:00:03] warning"
+            );
+            for (index, message_colour) in [p.log_stdout, p.log_stderr, p.log_warning]
+                .into_iter()
+                .enumerate()
+            {
                 assert_eq!(job.sections[index * 2].format.color, p.text_muted);
                 assert_eq!(job.sections[index * 2 + 1].format.color, message_colour);
             }
         }
-        assert!(inline_console_log_layout(&VecDeque::new(), &crate::theme::ThemeMode::Dark.palette()).text.is_empty());
+        assert!(inline_console_log_layout(
+            &VecDeque::new(),
+            &crate::theme::ThemeMode::Dark.palette()
+        )
+        .text
+        .is_empty());
     }
-
 
     #[test]
     fn notebook_tabs_keep_equal_width_and_one_baseline_as_count_grows() {
@@ -4911,25 +6556,51 @@ mod layout_tests {
                 for active_index in [0, count - 1] {
                     let ctx = Context::default();
                     let mut rects = Vec::new();
-                    let _ = ctx.run(egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(available, 100.0))),
-                        ..Default::default()
-                    }, |ctx| {
-                        egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| {
-                            let (width, gap) = notebook_tab_metrics(ui.available_width(), count);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = gap;
-                                for index in 0..count {
-                                    let mut label = egui::text::LayoutJob::default();
-                                    label.append("A long server name that must truncate", 0.0, egui::TextFormat {
-                                        font_id: egui::FontId::proportional(12.0), color: p.text_primary,
-                                        ..Default::default()
+                    let _ = ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(available, 100.0),
+                            )),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default()
+                                .frame(Frame::none())
+                                .show(ctx, |ui| {
+                                    let (width, gap) =
+                                        notebook_tab_metrics(ui.available_width(), count);
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = gap;
+                                        for index in 0..count {
+                                            let mut label = egui::text::LayoutJob::default();
+                                            label.append(
+                                                "A long server name that must truncate",
+                                                0.0,
+                                                egui::TextFormat {
+                                                    font_id: egui::FontId::proportional(12.0),
+                                                    color: p.text_primary,
+                                                    ..Default::default()
+                                                },
+                                            );
+                                            rects.push(
+                                                ui.push_id(index, |ui| {
+                                                    render_notebook_tab(
+                                                        ui,
+                                                        label,
+                                                        width,
+                                                        index == active_index,
+                                                        &p,
+                                                    )
+                                                })
+                                                .inner
+                                                .rect,
+                                            );
+                                        }
                                     });
-                                    rects.push(ui.push_id(index, |ui| render_notebook_tab(ui, label, width, index == active_index, &p)).inner.rect);
-                                }
-                            });
-                        });
-                    });
+                                });
+                        },
+                    );
                     assert_eq!(rects.len(), count);
                     for rect in &rects {
                         assert!((rect.width() - rects[0].width()).abs() < 0.1);
@@ -4943,10 +6614,16 @@ mod layout_tests {
         }
     }
 
-
     #[test]
     fn server_tab_order_handles_both_directions_and_no_op_drops() {
-        let keys = || vec!["a".to_string(), "b".to_string(), "c".to_string(), "d".to_string()];
+        let keys = || {
+            vec![
+                "a".to_string(),
+                "b".to_string(),
+                "c".to_string(),
+                "d".to_string(),
+            ]
+        };
         let mut order = keys();
         assert!(move_server_tab(&mut order, "a", "d", true));
         assert_eq!(order, vec!["b", "c", "d", "a"]);
@@ -4980,78 +6657,115 @@ mod layout_tests {
         let mut config: ConfigFile = serde_json::from_str(r#"{"servers":[]}"#).unwrap();
         assert!(config.server_tab_order.is_empty());
         config.server_tab_order = vec!["b".into(), "a".into()];
-        let loaded: ConfigFile = serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
+        let loaded: ConfigFile =
+            serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();
         assert_eq!(loaded.server_tab_order, vec!["b", "a"]);
         assert!(loaded.servers.is_empty());
     }
-
 
     #[test]
     fn compact_server_name_aligns_left_with_a_full_selection_target() {
         let ctx = Context::default();
         let palette = crate::theme::ThemeMode::Dark.palette();
         let mut title_rect = egui::Rect::NOTHING;
-        let output = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 150.0))),
-            ..Default::default()
-        }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                title_rect = render_server_card_title(ui, "Portfolio", 200.0, 24.0, false, &palette).rect;
-            });
-        });
-        let text_x = output.shapes.iter().find_map(|shape| {
-            if let egui::Shape::Text(text) = &shape.shape {
-                if text.galley.job.text == "Portfolio" { return Some(text.pos.x); }
-            }
-            None
-        }).expect("Server name should be painted");
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 150.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    title_rect =
+                        render_server_card_title(ui, "Portfolio", 200.0, 24.0, false, &palette)
+                            .rect;
+                });
+            },
+        );
+        let text_x = output
+            .shapes
+            .iter()
+            .find_map(|shape| {
+                if let egui::Shape::Text(text) = &shape.shape {
+                    if text.galley.job.text == "Portfolio" {
+                        return Some(text.pos.x);
+                    }
+                }
+                None
+            })
+            .expect("Server name should be painted");
         assert!((text_x - title_rect.left()).abs() < 1.0);
         assert_eq!(title_rect.width(), 200.0);
     }
 
-
     #[test]
     fn sidebar_content_starts_below_tabs_without_moving_right() {
         let ctx = Context::default();
-        let _ = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
-            ..Default::default()
-        }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.set_width(WORKSPACE_SIDEBAR_WIDTH);
-                    ui.set_height(400.0);
-                    let parent = ui.max_rect();
-                    let mut body = workspace_sidebar_body(ui, true);
-                    let first = body.label("Group filter").rect;
-                    let second = body.label("Server list").rect;
-                    assert_eq!(first.left(), parent.left());
-                    assert!(first.top() >= parent.top() + WORKSPACE_HEADER_HEIGHT);
-                    assert!(second.top() >= first.bottom());
-                    assert!(body.clip_rect().top() >= parent.top() + WORKSPACE_HEADER_HEIGHT);
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.set_width(WORKSPACE_SIDEBAR_WIDTH);
+                        ui.set_height(400.0);
+                        let parent = ui.max_rect();
+                        let mut body = workspace_sidebar_body(ui, true);
+                        let first = body.label("Group filter").rect;
+                        let second = body.label("Server list").rect;
+                        assert_eq!(first.left(), parent.left());
+                        assert!(first.top() >= parent.top() + WORKSPACE_HEADER_HEIGHT);
+                        assert!(second.top() >= first.bottom());
+                        assert!(body.clip_rect().top() >= parent.top() + WORKSPACE_HEADER_HEIGHT);
+                    });
                 });
-            });
-        });
+            },
+        );
     }
-
 
     #[test]
     fn sensor_cards_wrap_without_leaving_the_content_column() {
         for (width, expected_rows) in [(340.0, 4), (740.0, 2), (840.0, 1), (1000.0, 1)] {
             let ctx = Context::default();
             let mut cards = Vec::new();
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0))),
-                ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| {
-                    sensor_card_columns(ui, 4, |ui, index| {
-                        cards.push(ui.allocate_exact_size(egui::vec2(ui.available_width(), 60.0 + index as f32 * 20.0), egui::Sense::hover()).0);
-                    });
-                });
-            });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 800.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(Frame::none())
+                        .show(ctx, |ui| {
+                            sensor_card_columns(ui, 4, |ui, index| {
+                                cards.push(
+                                    ui.allocate_exact_size(
+                                        egui::vec2(
+                                            ui.available_width(),
+                                            60.0 + index as f32 * 20.0,
+                                        ),
+                                        egui::Sense::hover(),
+                                    )
+                                    .0,
+                                );
+                            });
+                        });
+                },
+            );
             assert_eq!(cards.len(), 4);
-            if expected_rows < 4 { assert_eq!(cards[0].top(), cards[1].top()); }
+            if expected_rows < 4 {
+                assert_eq!(cards[0].top(), cards[1].top());
+            }
             let mut rows: Vec<_> = cards.iter().map(|r| r.top()).collect();
             rows.dedup();
             assert_eq!(rows.len(), expected_rows);
@@ -5087,28 +6801,87 @@ fn render_big_stat_card(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.label(RichText::new(icon).size(15.0).color(accent_color));
-                ui.add(egui::Label::new(RichText::new(title).size(11.0).monospace().strong().color(text_muted)).truncate()).hover_tip(title);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(title)
+                            .size(11.0)
+                            .monospace()
+                            .strong()
+                            .color(text_muted),
+                    )
+                    .truncate(),
+                )
+                .hover_tip(title);
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                ui.add(egui::Label::new(RichText::new(hero_val).size(if hero_val.len() > 12 { 24.0 } else { 34.0 }).strong().color(ui.visuals().text_color())).truncate()).hover_tip(hero_val);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(hero_val)
+                            .size(if hero_val.len() > 12 { 24.0 } else { 34.0 })
+                            .strong()
+                            .color(ui.visuals().text_color()),
+                    )
+                    .truncate(),
+                )
+                .hover_tip(hero_val);
                 if !hero_unit.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(hero_unit).size(12.0).color(text_muted)).truncate()).hover_tip(hero_unit);
+                    ui.add(
+                        egui::Label::new(RichText::new(hero_unit).size(12.0).color(text_muted))
+                            .truncate(),
+                    )
+                    .hover_tip(hero_unit);
                 }
             });
             ui.add_space(2.0);
-            ui.add(egui::Label::new(RichText::new(subtitle).size(11.0).monospace().color(text_muted)).truncate()).hover_tip(subtitle);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(subtitle)
+                        .size(11.0)
+                        .monospace()
+                        .color(text_muted),
+                )
+                .truncate(),
+            )
+            .hover_tip(subtitle);
             ui.add_space(5.0);
             ui.horizontal(|ui| {
                 let width = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).max(0.0);
-                ui.add_sized(egui::vec2(width, 17.0), egui::Label::new(RichText::new(left_stat).size(10.0).monospace().color(text_muted)).truncate()).hover_tip(left_stat);
+                ui.add_sized(
+                    egui::vec2(width, 17.0),
+                    egui::Label::new(
+                        RichText::new(left_stat)
+                            .size(10.0)
+                            .monospace()
+                            .color(text_muted),
+                    )
+                    .truncate(),
+                )
+                .hover_tip(left_stat);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_sized(egui::vec2(width, 17.0), egui::Label::new(RichText::new(right_stat).size(10.0).monospace().color(text_muted)).truncate()).hover_tip(right_stat);
+                    ui.add_sized(
+                        egui::vec2(width, 17.0),
+                        egui::Label::new(
+                            RichText::new(right_stat)
+                                .size(10.0)
+                                .monospace()
+                                .color(text_muted),
+                        )
+                        .truncate(),
+                    )
+                    .hover_tip(right_stat);
                 });
             });
             ui.add_space(5.0);
-            draw_card_sparkline(ui, 44.0, sparkline_data, sparkline_max, dotted_ratio, accent_color);
+            draw_card_sparkline(
+                ui,
+                44.0,
+                sparkline_data,
+                sparkline_max,
+                dotted_ratio,
+                accent_color,
+            );
         });
 }
 
@@ -5120,14 +6893,20 @@ fn draw_dual_network_chart(
     peak_val: f32,
     accent: Color32,
 ) {
-    let (response, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let (response, painter) = ui.allocate_painter(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
     let rect = response.rect;
 
     painter.rect_filled(rect, Rounding::same(6.0), Color32::from_rgb(10, 14, 22));
 
     let y_base = rect.bottom() - 12.0;
     painter.line_segment(
-        [egui::pos2(rect.left() + 10.0, y_base), egui::pos2(rect.right() - 10.0, y_base)],
+        [
+            egui::pos2(rect.left() + 10.0, y_base),
+            egui::pos2(rect.right() - 10.0, y_base),
+        ],
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 8)),
     );
 
@@ -5163,7 +6942,10 @@ fn draw_dual_network_chart(
         .collect();
 
     for i in 0..(rx_pts.len() - 1) {
-        painter.line_segment([rx_pts[i], rx_pts[i + 1]], Stroke::new(1.8_f32, Color32::from_rgb(148, 163, 184)));
+        painter.line_segment(
+            [rx_pts[i], rx_pts[i + 1]],
+            Stroke::new(1.8_f32, Color32::from_rgb(148, 163, 184)),
+        );
     }
 
     let tx_pts: Vec<egui::Pos2> = tx_hist
@@ -5186,11 +6968,28 @@ fn draw_dual_network_chart(
         let b1 = egui::pos2(p1.x, y_base);
         let b2 = egui::pos2(p2.x, y_base);
         let idx = mesh.vertices.len() as u32;
-        mesh.vertices.push(egui::epaint::Vertex { pos: p1, uv: egui::epaint::WHITE_UV, color: c_top });
-        mesh.vertices.push(egui::epaint::Vertex { pos: p2, uv: egui::epaint::WHITE_UV, color: c_top });
-        mesh.vertices.push(egui::epaint::Vertex { pos: b2, uv: egui::epaint::WHITE_UV, color: c_bot });
-        mesh.vertices.push(egui::epaint::Vertex { pos: b1, uv: egui::epaint::WHITE_UV, color: c_bot });
-        mesh.indices.extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: p1,
+            uv: egui::epaint::WHITE_UV,
+            color: c_top,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: p2,
+            uv: egui::epaint::WHITE_UV,
+            color: c_top,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b2,
+            uv: egui::epaint::WHITE_UV,
+            color: c_bot,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: b1,
+            uv: egui::epaint::WHITE_UV,
+            color: c_bot,
+        });
+        mesh.indices
+            .extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
     }
     painter.add(egui::Shape::mesh(mesh));
 
@@ -5236,17 +7035,27 @@ fn sync_server_tab_order(order: &mut Vec<String>, keys: &[String]) {
     let mut seen = HashSet::new();
     order.retain(|key| keys.contains(key) && seen.insert(key.clone()));
     for key in keys {
-        if !order.contains(key) { order.push(key.clone()); }
+        if !order.contains(key) {
+            order.push(key.clone());
+        }
     }
 }
 
 fn move_server_tab(order: &mut Vec<String>, source: &str, target: &str, after: bool) -> bool {
-    let Some(from) = order.iter().position(|key| key == source) else { return false; };
-    let Some(to) = order.iter().position(|key| key == target) else { return false; };
-    if from == to { return false; }
+    let Some(from) = order.iter().position(|key| key == source) else {
+        return false;
+    };
+    let Some(to) = order.iter().position(|key| key == target) else {
+        return false;
+    };
+    if from == to {
+        return false;
+    }
     let insertion = to + usize::from(after);
     let insertion = insertion - usize::from(from < insertion);
-    if insertion == from { return false; }
+    if insertion == from {
+        return false;
+    }
     let key = order.remove(from);
     order.insert(insertion, key);
     true
@@ -5259,40 +7068,85 @@ fn notebook_tab_metrics(available: f32, count: usize) -> (f32, f32) {
     ((available - gap * (count - 1.0)) / count, gap)
 }
 
-fn render_notebook_tab(ui: &mut Ui, mut label: egui::text::LayoutJob, width: f32, active: bool, p: &crate::theme::ThemePalette) -> egui::Response {
+fn render_notebook_tab(
+    ui: &mut Ui,
+    mut label: egui::text::LayoutJob,
+    width: f32,
+    active: bool,
+    p: &crate::theme::ThemePalette,
+) -> egui::Response {
     // Exact geometry prevents text padding or ellipses from pushing narrow tabs out of the row.
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click_and_drag());
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), active, &label.text));
-    let fill = if response.is_pointer_button_down_on() { p.accent_subtle }
-        else if response.hovered() { p.bg_button_hover }
-        else if active { p.bg_subtle } else { Color32::TRANSPARENT };
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click_and_drag());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            active,
+            &label.text,
+        )
+    });
+    let fill = if response.is_pointer_button_down_on() {
+        p.accent_subtle
+    } else if response.hovered() {
+        p.bg_button_hover
+    } else if active {
+        p.bg_subtle
+    } else {
+        Color32::TRANSPARENT
+    };
     ui.painter().rect_filled(rect, Rounding::same(6.0), fill);
     let padding = (width / 8.0).min(10.0);
     label.wrap = egui::text::TextWrapping::truncate_at_width((width - padding * 2.0).max(0.0));
     let galley = ui.fonts(|fonts| fonts.layout_job(label));
-    let pos = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0);
-    ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())).galley(pos, galley, p.text_primary);
+    let pos = egui::pos2(
+        rect.center().x - galley.size().x / 2.0,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter()
+        .with_clip_rect(rect.intersect(ui.clip_rect()))
+        .galley(pos, galley, p.text_primary);
     if active {
         let inset = (width * 0.12).min(12.0);
-        ui.painter().rect_filled(egui::Rect::from_min_max(
-            egui::pos2(rect.left() + inset, rect.bottom() - 2.0),
-            egui::pos2(rect.right() - inset, rect.bottom()),
-        ), Rounding::same(1.0), p.accent);
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(rect.left() + inset, rect.bottom() - 2.0),
+                egui::pos2(rect.right() - inset, rect.bottom()),
+            ),
+            Rounding::same(1.0),
+            p.accent,
+        );
     }
     if response.has_focus() {
-        ui.painter().rect_stroke(rect, Rounding::same(6.0), Stroke::new(1.0_f32, p.accent));
+        ui.painter()
+            .rect_stroke(rect, Rounding::same(6.0), Stroke::new(1.0_f32, p.accent));
     }
     response
 }
 
 // Only hide a listener when its PID belongs to a managed process tree, never just its configured port.
-fn listener_is_managed(listener: &crate::scanner::ListenerInfo, managed_pids: &BTreeSet<u32>, sys: &System) -> bool {
-    if managed_pids.is_empty() { return false; }
-    let Some(mut pid) = listener.pid else { return false; };
+fn listener_is_managed(
+    listener: &crate::scanner::ListenerInfo,
+    managed_pids: &BTreeSet<u32>,
+    sys: &System,
+) -> bool {
+    if managed_pids.is_empty() {
+        return false;
+    }
+    let Some(mut pid) = listener.pid else {
+        return false;
+    };
     // Use the existing process cache; scrolling must not query the OS for each row.
     for _ in 0..=sys.processes().len() {
-        if managed_pids.contains(&pid) { return true; }
-        let Some(parent) = sys.process(sysinfo::Pid::from_u32(pid)).and_then(|process| process.parent()) else { return false; };
+        if managed_pids.contains(&pid) {
+            return true;
+        }
+        let Some(parent) = sys
+            .process(sysinfo::Pid::from_u32(pid))
+            .and_then(|process| process.parent())
+        else {
+            return false;
+        };
         pid = parent.as_u32();
     }
     false
@@ -5315,9 +7169,15 @@ struct MeasuredProcessRow {
 
 // Reuse actual heights so skipping offscreen cards does not shift the scroll position.
 fn skip_measured_process_row(ui: &mut Ui, id: egui::Id, layout: ProcessRowLayout) -> bool {
-    if let Some(measured) = ui.ctx().data_mut(|data| data.get_temp::<MeasuredProcessRow>(id)) {
+    if let Some(measured) = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<MeasuredProcessRow>(id))
+    {
         if measured.layout == layout && measured.height.is_finite() && measured.height > 0.0 {
-            let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), measured.height));
+            let rect = egui::Rect::from_min_size(
+                ui.cursor().min,
+                egui::vec2(ui.available_width(), measured.height),
+            );
             if !ui.clip_rect().expand(80.0).intersects(rect) {
                 ui.allocate_space(rect.size());
                 return true;
@@ -5333,12 +7193,25 @@ struct CachedConsoleGalley {
     galley: Arc<egui::Galley>,
 }
 
-fn cached_inline_console_galley(ui: &Ui, port: u16, logs: &VecDeque<crate::service::LogEntry>, p: &crate::theme::ThemePalette) -> Arc<egui::Galley> {
+fn cached_inline_console_galley(
+    ui: &Ui,
+    port: u16,
+    logs: &VecDeque<crate::service::LogEntry>,
+    p: &crate::theme::ThemePalette,
+) -> Arc<egui::Galley> {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     ui.available_width().to_bits().hash(&mut hasher);
     ui.ctx().pixels_per_point().to_bits().hash(&mut hasher);
-    [p.text_muted, p.log_stdout, p.log_stderr, p.log_warning, p.log_launcher, p.log_stdin].hash(&mut hasher);
+    [
+        p.text_muted,
+        p.log_stdout,
+        p.log_stderr,
+        p.log_warning,
+        p.log_launcher,
+        p.log_stdin,
+    ]
+    .hash(&mut hasher);
     logs.len().hash(&mut hasher);
     for entry in logs {
         entry.timestamp.hash(&mut hasher);
@@ -5347,13 +7220,26 @@ fn cached_inline_console_galley(ui: &Ui, port: u16, logs: &VecDeque<crate::servi
     }
     let fingerprint = hasher.finish();
     let id = ui.make_persistent_id(("console_text_layout", port));
-    if let Some(cached) = ui.ctx().data_mut(|data| data.get_temp::<CachedConsoleGalley>(id)) {
-        if cached.fingerprint == fingerprint { return cached.galley; }
+    if let Some(cached) = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<CachedConsoleGalley>(id))
+    {
+        if cached.fingerprint == fingerprint {
+            return cached.galley;
+        }
     }
     let mut job = inline_console_log_layout(logs, p);
     job.wrap.max_width = ui.available_width().max(0.0);
     let galley = ui.fonts(|fonts| fonts.layout_job(job));
-    ui.ctx().data_mut(|data| data.insert_temp(id, CachedConsoleGalley { fingerprint, galley: galley.clone() }));
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            id,
+            CachedConsoleGalley {
+                fingerprint,
+                galley: galley.clone(),
+            },
+        )
+    });
     galley
 }
 
@@ -5362,7 +7248,12 @@ fn process_detail_value(ui: &mut Ui, text: &str, color: Color32) -> egui::Respon
         .hover_tip(text)
 }
 
-fn render_inline_console_output(ui: &mut Ui, port: u16, logs: Option<&VecDeque<crate::service::LogEntry>>, p: &crate::theme::ThemePalette) -> egui::Rect {
+fn render_inline_console_output(
+    ui: &mut Ui,
+    port: u16,
+    logs: Option<&VecDeque<crate::service::LogEntry>>,
+    p: &crate::theme::ThemePalette,
+) -> egui::Rect {
     Frame::none().fill(p.terminal_bg).rounding(Rounding::same(8.0))
         .inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -5382,7 +7273,10 @@ fn render_inline_console_output(ui: &mut Ui, port: u16, logs: Option<&VecDeque<c
         }).response.rect
 }
 
-fn inline_console_log_layout(logs: &VecDeque<crate::service::LogEntry>, p: &crate::theme::ThemePalette) -> egui::text::LayoutJob {
+fn inline_console_log_layout(
+    logs: &VecDeque<crate::service::LogEntry>,
+    p: &crate::theme::ThemePalette,
+) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     for (index, entry) in logs.iter().enumerate() {
         let color = match entry.kind {
@@ -5392,62 +7286,129 @@ fn inline_console_log_layout(logs: &VecDeque<crate::service::LogEntry>, p: &crat
             LogKind::Stdin => p.log_stdin,
             LogKind::Stdout => p.log_stdout,
         };
-        job.append(&format!("{}[{}] ", if index == 0 { "" } else { "\n" }, entry.timestamp), 0.0, egui::TextFormat {
-            font_id: egui::FontId::monospace(10.5), color: p.text_muted, line_height: Some(14.0),
-            ..Default::default()
-        });
-        job.append(&entry.text, 0.0, egui::TextFormat {
-            font_id: egui::FontId::monospace(10.5), color, line_height: Some(14.0),
-            ..Default::default()
-        });
+        job.append(
+            &format!(
+                "{}[{}] ",
+                if index == 0 { "" } else { "\n" },
+                entry.timestamp
+            ),
+            0.0,
+            egui::TextFormat {
+                font_id: egui::FontId::monospace(10.5),
+                color: p.text_muted,
+                line_height: Some(14.0),
+                ..Default::default()
+            },
+        );
+        job.append(
+            &entry.text,
+            0.0,
+            egui::TextFormat {
+                font_id: egui::FontId::monospace(10.5),
+                color,
+                line_height: Some(14.0),
+                ..Default::default()
+            },
+        );
     }
     job
 }
 
-fn render_server_card_title(ui: &mut Ui, name: &str, width: f32, height: f32, selected: bool, p: &crate::theme::ThemePalette) -> egui::Response {
-    let row = ui.allocate_ui_with_layout(egui::vec2(width, height), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.set_width(width);
-        ui.add(egui::Label::new(RichText::new(name).size(12.5).strong()
-            .color(if selected { p.accent } else { p.text_primary }))
-            .truncate().halign(egui::Align::Min));
-    }).response;
+fn render_server_card_title(
+    ui: &mut Ui,
+    name: &str,
+    width: f32,
+    height: f32,
+    selected: bool,
+    p: &crate::theme::ThemePalette,
+) -> egui::Response {
+    let row = ui
+        .allocate_ui_with_layout(
+            egui::vec2(width, height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_width(width);
+                ui.add(
+                    egui::Label::new(RichText::new(name).size(12.5).strong().color(if selected {
+                        p.accent
+                    } else {
+                        p.text_primary
+                    }))
+                    .truncate()
+                    .halign(egui::Align::Min),
+                );
+            },
+        )
+        .response;
     let response = ui.interact(row.rect, row.id.with("select_output"), egui::Sense::click());
     let hint = format!("Show output for {}", name);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, &hint));
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, &hint)
+    });
     if response.has_focus() {
-        ui.painter().rect_stroke(row.rect, Rounding::same(4.0), Stroke::new(1.0_f32, p.accent));
+        ui.painter().rect_stroke(
+            row.rect,
+            Rounding::same(4.0),
+            Stroke::new(1.0_f32, p.accent),
+        );
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).hover_tip(hint)
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .hover_tip(hint)
 }
 
-fn render_modern_toggle_switch(ui: &mut Ui, on: &mut bool, p: &crate::theme::ThemePalette, label: &str) -> bool {
+fn render_modern_toggle_switch(
+    ui: &mut Ui,
+    on: &mut bool,
+    p: &crate::theme::ThemePalette,
+    label: &str,
+) -> bool {
     let (rect, mut response) = ui.allocate_exact_size(egui::vec2(30.0, 16.0), egui::Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
     }
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label));
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label)
+    });
     let how_on = ui.ctx().animate_bool(response.id, *on);
     let rounding = Rounding::same(8.0);
-    let fill = if *on { p.accent } else if response.hovered() { p.bg_button_hover } else { p.bg_button };
+    let fill = if *on {
+        p.accent
+    } else if response.hovered() {
+        p.bg_button_hover
+    } else {
+        p.bg_button
+    };
     ui.painter().rect_filled(rect, rounding, fill);
     if !*on {
-        ui.painter().rect_stroke(rect, rounding, Stroke::new(1.0_f32, p.text_muted));
+        ui.painter()
+            .rect_stroke(rect, rounding, Stroke::new(1.0_f32, p.text_muted));
     }
     if response.has_focus() {
-        ui.painter().rect_stroke(rect.expand(2.0), rounding, Stroke::new(1.5_f32, p.accent));
+        ui.painter()
+            .rect_stroke(rect.expand(2.0), rounding, Stroke::new(1.5_f32, p.accent));
     }
     let circle_x = egui::lerp((rect.left() + 8.0)..=(rect.right() - 8.0), how_on);
     let thumb = if *on { p.accent_text } else { p.text_secondary };
-    ui.painter().circle_filled(egui::pos2(circle_x, rect.center().y), 5.0, thumb);
+    ui.painter()
+        .circle_filled(egui::pos2(circle_x, rect.center().y), 5.0, thumb);
     let changed = response.changed();
     response.hover_tip(label);
     changed
 }
 
-
-fn draw_wifi_realtime_waveform(ui: &mut Ui, height: f32, rx_history: &VecDeque<f32>, tx_history: &VecDeque<f32>, accent: Color32) {
-    let (response, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+fn draw_wifi_realtime_waveform(
+    ui: &mut Ui,
+    height: f32,
+    rx_history: &VecDeque<f32>,
+    tx_history: &VecDeque<f32>,
+    accent: Color32,
+) {
+    let (response, painter) = ui.allocate_painter(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
     let rect = response.rect;
 
     painter.rect_filled(rect, Rounding::same(6.0), Color32::from_rgb(10, 15, 29));
@@ -5458,7 +7419,11 @@ fn draw_wifi_realtime_waveform(ui: &mut Ui, height: f32, rx_history: &VecDeque<f
     }
 
     // Dynamic scale ceiling calculation from current throughput telemetry (values are in MB/s)
-    let observed_max = rx_history.iter().chain(tx_history.iter()).copied().fold(0.0_f32, f32::max);
+    let observed_max = rx_history
+        .iter()
+        .chain(tx_history.iter())
+        .copied()
+        .fold(0.0_f32, f32::max);
     let scale_max = if observed_max <= 0.5 {
         1.0_f32
     } else if observed_max <= 2.0 {
@@ -5493,7 +7458,10 @@ fn draw_wifi_realtime_waveform(ui: &mut Ui, height: f32, rx_history: &VecDeque<f
     for (pct, left_label, right_label) in levels {
         let y = y_base - plot_h * pct;
         painter.line_segment(
-            [egui::pos2(rect.left() + left_offset, y), egui::pos2(rect.right() - right_offset, y)],
+            [
+                egui::pos2(rect.left() + left_offset, y),
+                egui::pos2(rect.right() - right_offset, y),
+            ],
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 8)),
         );
         painter.text(
@@ -5536,11 +7504,29 @@ fn draw_wifi_realtime_waveform(ui: &mut Ui, height: f32, rx_history: &VecDeque<f
         let idx = mesh_rx.vertices.len() as u32;
         let c_top = accent_with_alpha(accent, 35);
         let c_bot = accent_with_alpha(accent, 2);
-        mesh_rx.vertices.push(egui::epaint::Vertex { pos: p1, uv: egui::epaint::WHITE_UV, color: c_top });
-        mesh_rx.vertices.push(egui::epaint::Vertex { pos: p2, uv: egui::epaint::WHITE_UV, color: c_top });
-        mesh_rx.vertices.push(egui::epaint::Vertex { pos: b2, uv: egui::epaint::WHITE_UV, color: c_bot });
-        mesh_rx.vertices.push(egui::epaint::Vertex { pos: b1, uv: egui::epaint::WHITE_UV, color: c_bot });
-        mesh_rx.indices.extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
+        mesh_rx.vertices.push(egui::epaint::Vertex {
+            pos: p1,
+            uv: egui::epaint::WHITE_UV,
+            color: c_top,
+        });
+        mesh_rx.vertices.push(egui::epaint::Vertex {
+            pos: p2,
+            uv: egui::epaint::WHITE_UV,
+            color: c_top,
+        });
+        mesh_rx.vertices.push(egui::epaint::Vertex {
+            pos: b2,
+            uv: egui::epaint::WHITE_UV,
+            color: c_bot,
+        });
+        mesh_rx.vertices.push(egui::epaint::Vertex {
+            pos: b1,
+            uv: egui::epaint::WHITE_UV,
+            color: c_bot,
+        });
+        mesh_rx
+            .indices
+            .extend_from_slice(&[idx, idx + 1, idx + 2, idx, idx + 2, idx + 3]);
     }
     painter.add(egui::Shape::mesh(mesh_rx));
 
@@ -5561,7 +7547,10 @@ fn draw_wifi_realtime_waveform(ui: &mut Ui, height: f32, rx_history: &VecDeque<f
         .collect();
 
     for i in 0..(tx_pts.len() - 1) {
-        painter.line_segment([tx_pts[i], tx_pts[i + 1]], Stroke::new(1.6_f32, Color32::from_rgb(203, 213, 225)));
+        painter.line_segment(
+            [tx_pts[i], tx_pts[i + 1]],
+            Stroke::new(1.6_f32, Color32::from_rgb(203, 213, 225)),
+        );
     }
 
     // Glowing endpoint indicators at "Now"
@@ -5575,8 +7564,12 @@ fn draw_wifi_realtime_waveform(ui: &mut Ui, height: f32, rx_history: &VecDeque<f
 }
 
 fn thermal_samples_connected(previous: Instant, current: Instant, interval_secs: u32) -> bool {
-    interval_secs > 0 && current.checked_duration_since(previous)
-        .is_some_and(|elapsed| elapsed <= Duration::from_secs((interval_secs as u64 * 3).max(5)))
+    interval_secs > 0
+        && current
+            .checked_duration_since(previous)
+            .is_some_and(|elapsed| {
+                elapsed <= Duration::from_secs((interval_secs as u64 * 3).max(5))
+            })
 }
 
 #[cfg(test)]
@@ -5585,27 +7578,71 @@ mod thermal_history_gap_tests {
     #[test]
     fn missed_and_manual_samples_do_not_form_continuous_lines() {
         let now = Instant::now();
-        assert!(thermal_samples_connected(now, now + Duration::from_secs(2), 1));
-        assert!(!thermal_samples_connected(now, now + Duration::from_secs(6), 1));
-        assert!(!thermal_samples_connected(now, now + Duration::from_secs(2), 0));
-        assert!(!thermal_samples_connected(now, now - Duration::from_secs(1), 1));
+        assert!(thermal_samples_connected(
+            now,
+            now + Duration::from_secs(2),
+            1
+        ));
+        assert!(!thermal_samples_connected(
+            now,
+            now + Duration::from_secs(6),
+            1
+        ));
+        assert!(!thermal_samples_connected(
+            now,
+            now + Duration::from_secs(2),
+            0
+        ));
+        assert!(!thermal_samples_connected(
+            now,
+            now - Duration::from_secs(1),
+            1
+        ));
     }
 }
 
-fn draw_thermal_dual_waveform(ui: &mut Ui, height: f32, samples: &VecDeque<(Instant, f32, f32)>, accent: Color32, interval_secs: u32) {
-    let (response, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+fn draw_thermal_dual_waveform(
+    ui: &mut Ui,
+    height: f32,
+    samples: &VecDeque<(Instant, f32, f32)>,
+    accent: Color32,
+    interval_secs: u32,
+) {
+    let (response, painter) = ui.allocate_painter(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
     let rect = response.rect;
     painter.rect_filled(rect, Rounding::same(6.0), Color32::from_rgb(10, 14, 22));
     let plot = rect.shrink2(egui::vec2(12.0, 14.0));
     for ratio in [0.25_f32, 0.5, 0.75] {
         let y = plot.bottom() - ratio * plot.height();
-        draw_dotted_hline(&painter, y, plot.left(), plot.right(), Stroke::new(1.0_f32, Color32::from_white_alpha(12)), 4.0, 4.0);
+        draw_dotted_hline(
+            &painter,
+            y,
+            plot.left(),
+            plot.right(),
+            Stroke::new(1.0_f32, Color32::from_white_alpha(12)),
+            4.0,
+            4.0,
+        );
     }
     let Some(latest) = samples.back().map(|sample| sample.0) else {
-        painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Waiting for temperature samples", egui::FontId::proportional(11.0), Color32::from_rgb(148, 163, 184));
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Waiting for temperature samples",
+            egui::FontId::proportional(11.0),
+            Color32::from_rgb(148, 163, 184),
+        );
         return;
     };
-    let ceiling = samples.iter().flat_map(|sample| [sample.1, sample.2]).filter(|value| value.is_finite()).fold(100.0_f32, f32::max) + 5.0;
+    let ceiling = samples
+        .iter()
+        .flat_map(|sample| [sample.1, sample.2])
+        .filter(|value| value.is_finite())
+        .fold(100.0_f32, f32::max)
+        + 5.0;
     let mut any_reading = false;
     for (channel, color) in [(0, accent), (1, Color32::from_rgb(148, 163, 184))] {
         let mut previous: Option<(Instant, egui::Pos2)> = None;
@@ -5617,17 +7654,40 @@ fn draw_thermal_dual_waveform(ui: &mut Ui, height: f32, samples: &VecDeque<(Inst
             }
             any_reading = true;
             let age = latest.saturating_duration_since(timestamp).as_secs_f32();
-            let point = egui::pos2(plot.right() - (age / 60.0).clamp(0.0, 1.0) * plot.width(), plot.bottom() - (value / ceiling).clamp(0.0, 1.0) * plot.height());
-            if let Some((_, last)) = previous.filter(|(last_time, _)| thermal_samples_connected(*last_time, timestamp, interval_secs)) {
+            let point = egui::pos2(
+                plot.right() - (age / 60.0).clamp(0.0, 1.0) * plot.width(),
+                plot.bottom() - (value / ceiling).clamp(0.0, 1.0) * plot.height(),
+            );
+            if let Some((_, last)) = previous.filter(|(last_time, _)| {
+                thermal_samples_connected(*last_time, timestamp, interval_secs)
+            }) {
                 if channel == 0 {
                     let mut mesh = egui::Mesh::default();
-                    for (pos, color) in [(last, accent_with_alpha(color, 40)), (point, accent_with_alpha(color, 40)), (egui::pos2(point.x, plot.bottom()), accent_with_alpha(color, 2)), (egui::pos2(last.x, plot.bottom()), accent_with_alpha(color, 2))] {
-                        mesh.vertices.push(egui::epaint::Vertex { pos, uv: egui::epaint::WHITE_UV, color });
+                    for (pos, color) in [
+                        (last, accent_with_alpha(color, 40)),
+                        (point, accent_with_alpha(color, 40)),
+                        (
+                            egui::pos2(point.x, plot.bottom()),
+                            accent_with_alpha(color, 2),
+                        ),
+                        (
+                            egui::pos2(last.x, plot.bottom()),
+                            accent_with_alpha(color, 2),
+                        ),
+                    ] {
+                        mesh.vertices.push(egui::epaint::Vertex {
+                            pos,
+                            uv: egui::epaint::WHITE_UV,
+                            color,
+                        });
                     }
                     mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
                     painter.add(egui::Shape::mesh(mesh));
                 }
-                painter.line_segment([last, point], Stroke::new(if channel == 0 { 2.2_f32 } else { 1.8_f32 }, color));
+                painter.line_segment(
+                    [last, point],
+                    Stroke::new(if channel == 0 { 2.2_f32 } else { 1.8_f32 }, color),
+                );
             }
             previous = Some((timestamp, point));
         }
@@ -5636,10 +7696,15 @@ fn draw_thermal_dual_waveform(ui: &mut Ui, height: f32, samples: &VecDeque<(Inst
         }
     }
     if !any_reading {
-        painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Temperature readings unavailable", egui::FontId::proportional(11.0), Color32::from_rgb(148, 163, 184));
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Temperature readings unavailable",
+            egui::FontId::proportional(11.0),
+            Color32::from_rgb(148, 163, 184),
+        );
     }
 }
-
 
 impl LauncherApp {
     pub fn refresh_server_list(&mut self) {
@@ -5657,13 +7722,10 @@ impl LauncherApp {
             }
         }
         let (cmd, cwd) = read_proc_cmd_and_cwd(pid);
-        self.proc_info_cache.insert(pid, (cmd.clone(), cwd.clone(), Instant::now()));
+        self.proc_info_cache
+            .insert(pid, (cmd.clone(), cwd.clone(), Instant::now()));
         (cmd, cwd)
     }
-
-
-
-
 
     // ═════════════════════════════════════════════════════════════════════════
     // SCRIPTS TAB: Left Sidebar (List & Create) + Right Console Output
@@ -5716,16 +7778,28 @@ impl LauncherApp {
         self.script_executions.insert(script.id.clone(), exec);
     }
 
-
-
-
-
-
-
-    fn load_systemd_unit_files(&mut self, unit: &str, user_mode: bool, host_opt: Option<&SshRemoteHost>) -> (crate::systemd::UnitFilesInfo, bool) {
-        let cache_key = format!("{}:{}:{}", host_opt.map(|h| h.id.as_str()).unwrap_or("local"), unit, user_mode);
-        let cached = self.systemd_files_cache.lock().ok().and_then(|c| c.get(&cache_key).cloned());
-        let in_flight = self.systemd_files_in_flight.lock().map(|s| s.contains(&cache_key)).unwrap_or(false);
+    fn load_systemd_unit_files(
+        &mut self,
+        unit: &str,
+        user_mode: bool,
+        host_opt: Option<&SshRemoteHost>,
+    ) -> (crate::systemd::UnitFilesInfo, bool) {
+        let cache_key = format!(
+            "{}:{}:{}",
+            host_opt.map(|h| h.id.as_str()).unwrap_or("local"),
+            unit,
+            user_mode
+        );
+        let cached = self
+            .systemd_files_cache
+            .lock()
+            .ok()
+            .and_then(|c| c.get(&cache_key).cloned());
+        let in_flight = self
+            .systemd_files_in_flight
+            .lock()
+            .map(|s| s.contains(&cache_key))
+            .unwrap_or(false);
         if let Some((info, time)) = cached {
             if time.elapsed() < Duration::from_secs(30) {
                 return (info, false);
@@ -5741,10 +7815,28 @@ impl LauncherApp {
         (crate::systemd::UnitFilesInfo::default(), true)
     }
 
-    fn load_systemd_unit_dependencies(&mut self, unit: &str, user_mode: bool, host_opt: Option<&SshRemoteHost>) -> (crate::systemd::UnitDependenciesInfo, bool) {
-        let cache_key = format!("{}:{}:{}", host_opt.map(|h| h.id.as_str()).unwrap_or("local"), unit, user_mode);
-        let cached = self.systemd_deps_cache.lock().ok().and_then(|c| c.get(&cache_key).cloned());
-        let in_flight = self.systemd_deps_in_flight.lock().map(|s| s.contains(&cache_key)).unwrap_or(false);
+    fn load_systemd_unit_dependencies(
+        &mut self,
+        unit: &str,
+        user_mode: bool,
+        host_opt: Option<&SshRemoteHost>,
+    ) -> (crate::systemd::UnitDependenciesInfo, bool) {
+        let cache_key = format!(
+            "{}:{}:{}",
+            host_opt.map(|h| h.id.as_str()).unwrap_or("local"),
+            unit,
+            user_mode
+        );
+        let cached = self
+            .systemd_deps_cache
+            .lock()
+            .ok()
+            .and_then(|c| c.get(&cache_key).cloned());
+        let in_flight = self
+            .systemd_deps_in_flight
+            .lock()
+            .map(|s| s.contains(&cache_key))
+            .unwrap_or(false);
         if let Some((deps, time)) = cached {
             if time.elapsed() < Duration::from_secs(45) {
                 return (deps, false);
@@ -5760,23 +7852,55 @@ impl LauncherApp {
         (crate::systemd::UnitDependenciesInfo::default(), true)
     }
 
-
-
-    fn queue_systemd_action(&self, action: PendingSudoAction, host: Option<&SshRemoteHost>, password: Option<String>) {
+    fn queue_systemd_action(
+        &self,
+        action: PendingSudoAction,
+        host: Option<&SshRemoteHost>,
+        password: Option<String>,
+    ) {
         let host_lifetime = host.and_then(|host| self.remote_host_lifetime(host));
-        if host.is_some() && host_lifetime.is_none() { return; }
+        if host.is_some() && host_lifetime.is_none() {
+            return;
+        }
         let key = action.key(host.map(|host| host.id.as_str()));
-        if password.is_none() && self.sudo_popup.open && self.sudo_popup.pending.as_ref().is_some_and(|pending| pending.key(self.sudo_popup.host_id.as_deref()) == key) { return; }
-        if password.is_none() && matches!(action, PendingSudoAction::InspectUnit { .. } | PendingSudoAction::QueryEnabled { .. })
-            && self.service_query_errors.get(&key).is_some_and(|time| time.elapsed() < Duration::from_secs(5)) { return; }
-        if !self.systemd_actions_in_flight.lock().unwrap().insert(key.clone()) { return; }
+        if password.is_none()
+            && self.sudo_popup.open
+            && self
+                .sudo_popup
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.key(self.sudo_popup.host_id.as_deref()) == key)
+        {
+            return;
+        }
+        if password.is_none()
+            && matches!(
+                action,
+                PendingSudoAction::InspectUnit { .. } | PendingSudoAction::QueryEnabled { .. }
+            )
+            && self
+                .service_query_errors
+                .get(&key)
+                .is_some_and(|time| time.elapsed() < Duration::from_secs(5))
+        {
+            return;
+        }
+        if !self
+            .systemd_actions_in_flight
+            .lock()
+            .unwrap()
+            .insert(key.clone())
+        {
+            return;
+        }
         let from_popup = password.is_some();
         let host = host.cloned();
         let password = if matches!(action, PendingSudoAction::UnlockSensorAccess) {
             None
         } else {
             password.or_else(|| {
-                host.as_ref().and_then(|host| self.remote_sudo_passwords.get(&host.id).cloned())
+                host.as_ref()
+                    .and_then(|host| self.remote_sudo_passwords.get(&host.id).cloned())
                     .or_else(|| host.is_none().then(|| self.local_sudo_password.clone()))
             })
         };
@@ -5786,100 +7910,219 @@ impl LauncherApp {
             let pass = password.as_deref().filter(|password| !password.is_empty());
             let result = match &action {
                 PendingSudoAction::UnlockSensorAccess => {
-                    if host.is_some() { Err("Protected sensor access applies to the local host only.".into()) }
-                    else {
-                        crate::sensors::read_protected_hardware().and_then(|data| {
-                            sensor_collector.lock().unwrap().store_protected_hardware(data)
-                        }).map(SystemdActionValue::Message)
+                    if host.is_some() {
+                        Err("Protected sensor access applies to the local host only.".into())
+                    } else {
+                        crate::sensors::read_protected_hardware()
+                            .and_then(|data| {
+                                sensor_collector
+                                    .lock()
+                                    .unwrap()
+                                    .store_protected_hardware(data)
+                            })
+                            .map(SystemdActionValue::Message)
                     }
-                },
-                PendingSudoAction::SetChargeLimit { battery, limit } => crate::power::set_charge_limit(battery, *limit, host.as_ref(), pass).map(SystemdActionValue::Message),
-                PendingSudoAction::ServiceAction { unit, action, user_mode } => {
-                    if let Some(host) = &host { control_remote_service(host, unit, action, *user_mode, pass) }
-                    else { control_local_service(unit, action, *user_mode, pass) }.map(SystemdActionValue::Message)
                 }
-                PendingSudoAction::CreateService { def } => {
-                    if let Some(host) = &host { create_remote_service(host, def, pass) }
-                    else { create_local_service(def, pass) }.map(SystemdActionValue::Message)
+                PendingSudoAction::SetChargeLimit { battery, limit } => {
+                    crate::power::set_charge_limit(battery, *limit, host.as_ref(), pass)
+                        .map(SystemdActionValue::Message)
                 }
-                PendingSudoAction::SaveUnitFile { path, content, user_mode } => {
-                    if let Some(host) = &host { crate::systemd::write_remote_unit_file(host, path, content, *user_mode, pass) }
-                    else { write_local_unit_file(path, content, *user_mode, pass) }.map(SystemdActionValue::Message)
+                PendingSudoAction::ServiceAction {
+                    unit,
+                    action,
+                    user_mode,
+                } => if let Some(host) = &host {
+                    control_remote_service(host, unit, action, *user_mode, pass)
+                } else {
+                    control_local_service(unit, action, *user_mode, pass)
                 }
-                PendingSudoAction::CreateDropIn { path, content, user_mode } => {
-                    if let Some(host) = &host { crate::systemd::create_remote_drop_in(host, path, content, *user_mode, pass) }
-                    else { crate::systemd::create_local_drop_in(path, content, *user_mode, pass) }.map(SystemdActionValue::Message)
+                .map(SystemdActionValue::Message),
+                PendingSudoAction::CreateService { def } => if let Some(host) = &host {
+                    create_remote_service(host, def, pass)
+                } else {
+                    create_local_service(def, pass)
                 }
-                PendingSudoAction::DeleteDropIn { path, user_mode } => {
-                    if let Some(host) = &host { crate::systemd::delete_remote_drop_in(host, path, *user_mode, pass) }
-                    else { delete_local_drop_in(path, *user_mode, pass) }.map(SystemdActionValue::Message)
+                .map(SystemdActionValue::Message),
+                PendingSudoAction::SaveUnitFile {
+                    path,
+                    content,
+                    user_mode,
+                } => if let Some(host) = &host {
+                    crate::systemd::write_remote_unit_file(host, path, content, *user_mode, pass)
+                } else {
+                    write_local_unit_file(path, content, *user_mode, pass)
                 }
-                PendingSudoAction::ReadUnitFile { path, .. } => {
-                    if let Some(host) = &host { crate::systemd::read_remote_unit_file(host, path, pass) }
-                    else { crate::systemd::read_local_unit_file(path, pass) }.map(SystemdActionValue::FileContent)
+                .map(SystemdActionValue::Message),
+                PendingSudoAction::CreateDropIn {
+                    path,
+                    content,
+                    user_mode,
+                } => if let Some(host) = &host {
+                    crate::systemd::create_remote_drop_in(host, path, content, *user_mode, pass)
+                } else {
+                    crate::systemd::create_local_drop_in(path, content, *user_mode, pass)
                 }
-                PendingSudoAction::ReadJournal { unit, user_mode } => {
-                    if let Some(host) = &host { fetch_remote_journal(host, unit, *user_mode, 100, pass) }
-                    else { fetch_local_journal(unit, *user_mode, 100, pass) }.map(SystemdActionValue::Journal)
+                .map(SystemdActionValue::Message),
+                PendingSudoAction::DeleteDropIn { path, user_mode } => if let Some(host) = &host {
+                    crate::systemd::delete_remote_drop_in(host, path, *user_mode, pass)
+                } else {
+                    delete_local_drop_in(path, *user_mode, pass)
                 }
-                PendingSudoAction::QueryEnabled { unit, user_mode } => {
-                    if let Some(host) = &host { crate::systemd::is_remote_service_enabled(host, unit, *user_mode) }
-                    else { crate::systemd::is_local_service_enabled(unit, *user_mode) }.map(SystemdActionValue::Enabled)
+                .map(SystemdActionValue::Message),
+                PendingSudoAction::ReadUnitFile { path, .. } => if let Some(host) = &host {
+                    crate::systemd::read_remote_unit_file(host, path, pass)
+                } else {
+                    crate::systemd::read_local_unit_file(path, pass)
                 }
-                PendingSudoAction::InspectUnit { unit, user_mode } => {
-                    if let Some(host) = &host { crate::systemd::get_remote_unit_status(host, unit, *user_mode) }
-                    else { crate::systemd::get_local_unit_status(unit, *user_mode) }.map(SystemdActionValue::Status)
+                .map(SystemdActionValue::FileContent),
+                PendingSudoAction::ReadJournal { unit, user_mode } => if let Some(host) = &host {
+                    fetch_remote_journal(host, unit, *user_mode, 100, pass)
+                } else {
+                    fetch_local_journal(unit, *user_mode, 100, pass)
                 }
+                .map(SystemdActionValue::Journal),
+                PendingSudoAction::QueryEnabled { unit, user_mode } => if let Some(host) = &host {
+                    crate::systemd::is_remote_service_enabled(host, unit, *user_mode)
+                } else {
+                    crate::systemd::is_local_service_enabled(unit, *user_mode)
+                }
+                .map(SystemdActionValue::Enabled),
+                PendingSudoAction::InspectUnit { unit, user_mode } => if let Some(host) = &host {
+                    crate::systemd::get_remote_unit_status(host, unit, *user_mode)
+                } else {
+                    crate::systemd::get_local_unit_status(unit, *user_mode)
+                }
+                .map(SystemdActionValue::Status),
             };
             if let Ok(mut results) = results.lock() {
-                results.push_back(SystemdActionResult { key, action: Some(action), host_id: host.map(|host| host.id), host_lifetime, from_popup, result });
+                results.push_back(SystemdActionResult {
+                    key,
+                    action: Some(action),
+                    host_id: host.map(|host| host.id),
+                    host_lifetime,
+                    from_popup,
+                    result,
+                });
             }
         });
     }
 
     fn apply_systemd_results(&mut self) {
-        let results: Vec<_> = self.systemd_action_results.lock().unwrap().drain(..).collect();
+        let results: Vec<_> = self
+            .systemd_action_results
+            .lock()
+            .unwrap()
+            .drain(..)
+            .collect();
         for result in results {
-            if result.host_id.as_ref().is_some_and(|id| !self.remote_host_lifetimes.lock().unwrap().get(id).is_some_and(|current| result.host_lifetime.as_ref().is_some_and(|token| Arc::ptr_eq(current, token)))) { continue; }
-            self.systemd_actions_in_flight.lock().unwrap().remove(&result.key);
-            let host = result.host_id.as_ref().and_then(|id| self.ssh_hosts.iter().find(|host| &host.id == id)).cloned();
+            if result.host_id.as_ref().is_some_and(|id| {
+                !self
+                    .remote_host_lifetimes
+                    .lock()
+                    .unwrap()
+                    .get(id)
+                    .is_some_and(|current| {
+                        result
+                            .host_lifetime
+                            .as_ref()
+                            .is_some_and(|token| Arc::ptr_eq(current, token))
+                    })
+            }) {
+                continue;
+            }
+            self.systemd_actions_in_flight
+                .lock()
+                .unwrap()
+                .remove(&result.key);
+            let host = result
+                .host_id
+                .as_ref()
+                .and_then(|id| self.ssh_hosts.iter().find(|host| &host.id == id))
+                .cloned();
             let host_key = result.host_id.as_deref().unwrap_or("local");
             let current_host = self.selected_machine == host_key;
-            let matching_popup = self.sudo_popup.pending.as_ref().is_some_and(|pending| pending.key(self.sudo_popup.host_id.as_deref()) == result.key);
+            let matching_popup = self.sudo_popup.pending.as_ref().is_some_and(|pending| {
+                pending.key(self.sudo_popup.host_id.as_deref()) == result.key
+            });
             let Some(action) = result.action else {
                 if let Err(error) = result.result {
-                    if result.host_id.is_some() { *self.remote_service_action_msg.lock().unwrap() = Some(error); }
-                    else { self.service_action_msg = Some(error); }
+                    if result.host_id.is_some() {
+                        *self.remote_service_action_msg.lock().unwrap() = Some(error);
+                    } else {
+                        self.service_action_msg = Some(error);
+                    }
                 }
                 continue;
             };
             let action_scope = match &action {
-                PendingSudoAction::UnlockSensorAccess | PendingSudoAction::SetChargeLimit { .. } => false,
+                PendingSudoAction::UnlockSensorAccess
+                | PendingSudoAction::SetChargeLimit { .. } => false,
                 PendingSudoAction::CreateService { def } => def.is_user,
-                PendingSudoAction::ServiceAction { user_mode, .. } | PendingSudoAction::SaveUnitFile { user_mode, .. }
-                | PendingSudoAction::CreateDropIn { user_mode, .. } | PendingSudoAction::DeleteDropIn { user_mode, .. }
-                | PendingSudoAction::ReadUnitFile { user_mode, .. } | PendingSudoAction::ReadJournal { user_mode, .. }
-                | PendingSudoAction::QueryEnabled { user_mode, .. } | PendingSudoAction::InspectUnit { user_mode, .. } => *user_mode,
+                PendingSudoAction::ServiceAction { user_mode, .. }
+                | PendingSudoAction::SaveUnitFile { user_mode, .. }
+                | PendingSudoAction::CreateDropIn { user_mode, .. }
+                | PendingSudoAction::DeleteDropIn { user_mode, .. }
+                | PendingSudoAction::ReadUnitFile { user_mode, .. }
+                | PendingSudoAction::ReadJournal { user_mode, .. }
+                | PendingSudoAction::QueryEnabled { user_mode, .. }
+                | PendingSudoAction::InspectUnit { user_mode, .. } => *user_mode,
             };
-            let current_editor = current_host && self.systemd_editor_context.as_ref() == Some(&(host_key.to_string(), action_scope));
+            let current_editor = current_host
+                && self.systemd_editor_context.as_ref()
+                    == Some(&(host_key.to_string(), action_scope));
             match result.result {
                 Err(error) => {
-                    if matches!(action, PendingSudoAction::InspectUnit { .. } | PendingSudoAction::QueryEnabled { .. }) { self.service_query_errors.insert(result.key.clone(), Instant::now()); }
+                    if matches!(
+                        action,
+                        PendingSudoAction::InspectUnit { .. }
+                            | PendingSudoAction::QueryEnabled { .. }
+                    ) {
+                        self.service_query_errors
+                            .insert(result.key.clone(), Instant::now());
+                    }
                     if let PendingSudoAction::ReadUnitFile { path, .. } = &action {
-                        self.systemd_file_content_cache.lock().unwrap().insert(format!("{}:{}", host_key, path), Err(error.clone()));
+                        self.systemd_file_content_cache
+                            .lock()
+                            .unwrap()
+                            .insert(format!("{}:{}", host_key, path), Err(error.clone()));
                     }
                     if let PendingSudoAction::ReadJournal { unit, user_mode } = &action {
                         let scope = if *user_mode { "user" } else { "system" };
-                        if result.host_id.is_some() { self.remote_journal_logs.lock().unwrap().insert(format!("{}:{}:{}", host_key, unit, scope), format!("Error: {}", error)); }
-                        else { self.local_journal_logs.lock().unwrap().insert(format!("{}:{}", unit, scope), format!("Error: {}", error)); }
+                        if result.host_id.is_some() {
+                            self.remote_journal_logs.lock().unwrap().insert(
+                                format!("{}:{}:{}", host_key, unit, scope),
+                                format!("Error: {}", error),
+                            );
+                        } else {
+                            self.local_journal_logs
+                                .lock()
+                                .unwrap()
+                                .insert(format!("{}:{}", unit, scope), format!("Error: {}", error));
+                        }
                     }
-                    if current_host && matches!(action, PendingSudoAction::SetChargeLimit { .. }) { self.power_status_msg = Some((error.clone(), true, Instant::now())); }
-                    if current_host { self.systemd_file_status_msg = Some((error.clone(), true)); }
-                    if result.host_id.is_some() { *self.remote_service_action_msg.lock().unwrap() = Some(format!("Error: {}", error)); }
-                    else { self.service_action_msg = Some(format!("Error: {}", error)); }
-                    if !matches!(action, PendingSudoAction::UnlockSensorAccess) && crate::systemd::needs_sudo_password(&error) {
-                        if let Some(id) = &result.host_id { self.remote_sudo_passwords.remove(id); } else { self.local_sudo_password.clear(); }
-                        if (!result.from_popup || matching_popup) && (!self.sudo_popup.open || matching_popup) {
+                    if current_host && matches!(action, PendingSudoAction::SetChargeLimit { .. }) {
+                        self.power_status_msg = Some((error.clone(), true, Instant::now()));
+                    }
+                    if current_host {
+                        self.systemd_file_status_msg = Some((error.clone(), true));
+                    }
+                    if result.host_id.is_some() {
+                        *self.remote_service_action_msg.lock().unwrap() =
+                            Some(format!("Error: {}", error));
+                    } else {
+                        self.service_action_msg = Some(format!("Error: {}", error));
+                    }
+                    if !matches!(action, PendingSudoAction::UnlockSensorAccess)
+                        && crate::systemd::needs_sudo_password(&error)
+                    {
+                        if let Some(id) = &result.host_id {
+                            self.remote_sudo_passwords.remove(id);
+                        } else {
+                            self.local_sudo_password.clear();
+                        }
+                        if (!result.from_popup || matching_popup)
+                            && (!self.sudo_popup.open || matching_popup)
+                        {
                             self.sudo_popup.open = true;
                             self.sudo_popup.pending = Some(action.authenticated_retry(&error));
                             self.sudo_popup.host_id = result.host_id;
@@ -5887,7 +8130,9 @@ impl LauncherApp {
                             self.sudo_popup.error = result.from_popup.then_some(error);
                             self.sudo_popup.just_opened = true;
                         }
-                    } else if matching_popup && matches!(action, PendingSudoAction::UnlockSensorAccess) {
+                    } else if matching_popup
+                        && matches!(action, PendingSudoAction::UnlockSensorAccess)
+                    {
                         self.sudo_popup.error = Some(error);
                         self.sudo_popup.password_input.clear();
                     } else if matching_popup {
@@ -5907,9 +8152,16 @@ impl LauncherApp {
                     match value {
                         SystemdActionValue::FileContent(content) => {
                             if let PendingSudoAction::ReadUnitFile { path, .. } = &action {
-                                self.systemd_file_content_cache.lock().unwrap().insert(format!("{}:{}", host_key, path), Ok(content.clone()));
-                                if current_editor && self.systemd_selected_file.as_deref() == Some(path) && self.systemd_file_content == self.systemd_file_original {
-                                    self.systemd_file_content = content.clone(); self.systemd_file_original = content;
+                                self.systemd_file_content_cache
+                                    .lock()
+                                    .unwrap()
+                                    .insert(format!("{}:{}", host_key, path), Ok(content.clone()));
+                                if current_editor
+                                    && self.systemd_selected_file.as_deref() == Some(path)
+                                    && self.systemd_file_content == self.systemd_file_original
+                                {
+                                    self.systemd_file_content = content.clone();
+                                    self.systemd_file_original = content;
                                     self.systemd_file_status_msg = None;
                                 }
                             }
@@ -5917,58 +8169,144 @@ impl LauncherApp {
                         SystemdActionValue::Journal(logs) => {
                             if let PendingSudoAction::ReadJournal { unit, user_mode } = &action {
                                 let scope = if *user_mode { "user" } else { "system" };
-                                if result.host_id.is_some() { self.remote_journal_logs.lock().unwrap().insert(format!("{}:{}:{}", host_key, unit, scope), logs); }
-                                else { self.local_journal_logs.lock().unwrap().insert(format!("{}:{}", unit, scope), logs); }
+                                if result.host_id.is_some() {
+                                    self.remote_journal_logs
+                                        .lock()
+                                        .unwrap()
+                                        .insert(format!("{}:{}:{}", host_key, unit, scope), logs);
+                                } else {
+                                    self.local_journal_logs
+                                        .lock()
+                                        .unwrap()
+                                        .insert(format!("{}:{}", unit, scope), logs);
+                                }
                             }
                         }
                         SystemdActionValue::Enabled(enabled) => {
                             if let PendingSudoAction::QueryEnabled { unit, user_mode } = &action {
-                                self.service_enabled_cache.insert(format!("{}:{}:{}", host_key, unit, if *user_mode { "user" } else { "system" }), (enabled, Instant::now()));
+                                self.service_enabled_cache.insert(
+                                    format!(
+                                        "{}:{}:{}",
+                                        host_key,
+                                        unit,
+                                        if *user_mode { "user" } else { "system" }
+                                    ),
+                                    (enabled, Instant::now()),
+                                );
                             }
                         }
                         SystemdActionValue::Status(service) => {
-                            self.service_details_cache.insert(format!("{}:{}:{}", host_key, service.name, service.is_user), (service, Instant::now()));
+                            self.service_details_cache.insert(
+                                format!("{}:{}:{}", host_key, service.name, service.is_user),
+                                (service, Instant::now()),
+                            );
                         }
                         SystemdActionValue::Message(message) => {
-                            if result.host_id.is_some() { *self.remote_service_action_msg.lock().unwrap() = Some(message.clone()); }
-                            else { self.service_action_msg = Some(message.clone()); }
+                            if result.host_id.is_some() {
+                                *self.remote_service_action_msg.lock().unwrap() =
+                                    Some(message.clone());
+                            } else {
+                                self.service_action_msg = Some(message.clone());
+                            }
                             let mut refresh = None;
                             match &action {
-                                PendingSudoAction::UnlockSensorAccess => self.trigger_local_sensors_query(false, None),
-                                PendingSudoAction::SetChargeLimit { .. } => { if current_host { self.power_status_msg = Some((message.clone(), false, Instant::now())); if let Some(host) = host.clone() { self.trigger_remote_sensors_query(host); } else { self.trigger_local_sensors_query(false, None); } } },
-                                PendingSudoAction::ServiceAction { unit, user_mode, .. } => { refresh = Some((unit.clone(), *user_mode)); }
-                                PendingSudoAction::CreateService { def } => {
-                                    if let Ok(unit) = crate::systemd::service_unit_name(def) { refresh = Some((unit, def.is_user)); }
+                                PendingSudoAction::UnlockSensorAccess => {
+                                    self.trigger_local_sensors_query(false, None)
                                 }
-                                PendingSudoAction::SaveUnitFile { path, content, .. } | PendingSudoAction::CreateDropIn { path, content, .. } => {
-                                    self.systemd_file_content_cache.lock().unwrap().insert(format!("{}:{}", host_key, path), Ok(content.clone()));
-                                    if current_editor {
-                                        if matches!(action, PendingSudoAction::CreateDropIn { .. }) && self.systemd_file_content == self.systemd_file_original
-                                            && self.selected_service.as_ref().is_some_and(|unit| path.contains(&format!("/{}.d/", unit))) {
-                                            self.systemd_selected_file = Some(path.clone()); self.systemd_file_content = content.clone(); self.systemd_new_dropin_open = false;
+                                PendingSudoAction::SetChargeLimit { .. } => {
+                                    if current_host {
+                                        self.power_status_msg =
+                                            Some((message.clone(), false, Instant::now()));
+                                        if let Some(host) = host.clone() {
+                                            self.trigger_remote_sensors_query(host);
+                                        } else {
+                                            self.trigger_local_sensors_query(false, None);
                                         }
-                                        if self.systemd_selected_file.as_deref() == Some(path) { self.systemd_file_original = content.clone(); }
-                                        self.systemd_file_status_msg = Some((message.clone(), false));
+                                    }
+                                }
+                                PendingSudoAction::ServiceAction {
+                                    unit, user_mode, ..
+                                } => {
+                                    refresh = Some((unit.clone(), *user_mode));
+                                }
+                                PendingSudoAction::CreateService { def } => {
+                                    if let Ok(unit) = crate::systemd::service_unit_name(def) {
+                                        refresh = Some((unit, def.is_user));
+                                    }
+                                }
+                                PendingSudoAction::SaveUnitFile { path, content, .. }
+                                | PendingSudoAction::CreateDropIn { path, content, .. } => {
+                                    self.systemd_file_content_cache.lock().unwrap().insert(
+                                        format!("{}:{}", host_key, path),
+                                        Ok(content.clone()),
+                                    );
+                                    if current_editor {
+                                        if matches!(action, PendingSudoAction::CreateDropIn { .. })
+                                            && self.systemd_file_content
+                                                == self.systemd_file_original
+                                            && self.selected_service.as_ref().is_some_and(|unit| {
+                                                path.contains(&format!("/{}.d/", unit))
+                                            })
+                                        {
+                                            self.systemd_selected_file = Some(path.clone());
+                                            self.systemd_file_content = content.clone();
+                                            self.systemd_new_dropin_open = false;
+                                        }
+                                        if self.systemd_selected_file.as_deref() == Some(path) {
+                                            self.systemd_file_original = content.clone();
+                                        }
+                                        self.systemd_file_status_msg =
+                                            Some((message.clone(), false));
                                     }
                                     self.systemd_files_cache.lock().unwrap().clear();
                                 }
                                 PendingSudoAction::DeleteDropIn { path, .. } => {
-                                    self.systemd_file_content_cache.lock().unwrap().remove(&format!("{}:{}", host_key, path));
+                                    self.systemd_file_content_cache
+                                        .lock()
+                                        .unwrap()
+                                        .remove(&format!("{}:{}", host_key, path));
                                     self.systemd_files_cache.lock().unwrap().clear();
-                                    if current_editor && self.systemd_selected_file.as_deref() == Some(path) {
-                                        self.systemd_selected_file = None; self.systemd_file_content.clear(); self.systemd_file_original.clear();
-                                        self.systemd_file_status_msg = Some((message.clone(), false));
+                                    if current_editor
+                                        && self.systemd_selected_file.as_deref() == Some(path)
+                                    {
+                                        self.systemd_selected_file = None;
+                                        self.systemd_file_content.clear();
+                                        self.systemd_file_original.clear();
+                                        self.systemd_file_status_msg =
+                                            Some((message.clone(), false));
                                     }
                                 }
                                 _ => {}
                             }
-                            if let Some((unit, user_mode)) = refresh.filter(|_| result.host_id.is_none() || host.is_some()) {
-                                self.service_enabled_cache.remove(&format!("{}:{}:{}", host_key, unit, if user_mode { "user" } else { "system" }));
-                                self.service_details_cache.remove(&format!("{}:{}:{}", host_key, unit, user_mode));
-                                if let Some(host) = &host { self.trigger_remote_services_list(host, user_mode); }
-                                else if result.host_id.is_none() { self.trigger_local_services_list(user_mode); }
-                                self.queue_systemd_action(PendingSudoAction::InspectUnit { unit: unit.clone(), user_mode }, host.as_ref(), None);
-                                self.queue_systemd_action(PendingSudoAction::ReadJournal { unit, user_mode }, host.as_ref(), None);
+                            if let Some((unit, user_mode)) =
+                                refresh.filter(|_| result.host_id.is_none() || host.is_some())
+                            {
+                                self.service_enabled_cache.remove(&format!(
+                                    "{}:{}:{}",
+                                    host_key,
+                                    unit,
+                                    if user_mode { "user" } else { "system" }
+                                ));
+                                self.service_details_cache
+                                    .remove(&format!("{}:{}:{}", host_key, unit, user_mode));
+                                if let Some(host) = &host {
+                                    self.trigger_remote_services_list(host, user_mode);
+                                } else if result.host_id.is_none() {
+                                    self.trigger_local_services_list(user_mode);
+                                }
+                                self.queue_systemd_action(
+                                    PendingSudoAction::InspectUnit {
+                                        unit: unit.clone(),
+                                        user_mode,
+                                    },
+                                    host.as_ref(),
+                                    None,
+                                );
+                                self.queue_systemd_action(
+                                    PendingSudoAction::ReadJournal { unit, user_mode },
+                                    host.as_ref(),
+                                    None,
+                                );
                             }
                         }
                     }
@@ -5978,26 +8316,32 @@ impl LauncherApp {
     }
 
     fn execute_pending_sudo_action(&mut self, action: PendingSudoAction) {
-        let host = self.sudo_popup.host_id.as_ref().and_then(|id| self.ssh_hosts.iter().find(|host| &host.id == id)).cloned();
+        let host = self
+            .sudo_popup
+            .host_id
+            .as_ref()
+            .and_then(|id| self.ssh_hosts.iter().find(|host| &host.id == id))
+            .cloned();
         if self.sudo_popup.host_id.is_some() && host.is_none() {
-            self.sudo_popup.error = Some("The original remote host is no longer configured.".into());
+            self.sudo_popup.error =
+                Some("The original remote host is no longer configured.".into());
             return;
         }
         let password = self.sudo_popup.password_input.clone();
-        if password.is_empty() { self.sudo_popup.error = Some("Enter the sudo password for this host.".into()); return; }
+        if password.is_empty() {
+            self.sudo_popup.error = Some("Enter the sudo password for this host.".into());
+            return;
+        }
         if self.sudo_popup.remember_password {
-            if let Some(host) = &host { self.remote_sudo_passwords.insert(host.id.clone(), password.clone()); }
-            else { self.local_sudo_password = password.clone(); }
+            if let Some(host) = &host {
+                self.remote_sudo_passwords
+                    .insert(host.id.clone(), password.clone());
+            } else {
+                self.local_sudo_password = password.clone();
+            }
         }
         self.queue_systemd_action(action, host.as_ref(), Some(password));
     }
-
-
-
-
-
-
-
 
     #[inline]
     pub fn palette(&self) -> crate::theme::ThemePalette {
@@ -6028,29 +8372,6 @@ impl LauncherApp {
             "Local Host".to_string()
         }
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 }
 
 include!("adb_view.rs");

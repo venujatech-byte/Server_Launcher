@@ -1,8 +1,11 @@
-use crate::theme::CompactTooltip as _;
 use crate::commands::CommandModalState;
-use crate::config::{CustomAction, CustomLink, CustomScript, SavedCommand, ServerConfig, SshRemoteHost};
+use crate::config::{
+    CustomAction, CustomLink, CustomScript, SavedCommand, ServerConfig, SshRemoteHost,
+};
+use crate::remote_desktop::ui_kit as kit;
 use crate::scripts::ScriptModalState;
 use crate::systemd::NewServiceDefinition;
+use crate::theme::CompactTooltip as _;
 use crate::theme::ThemePalette;
 use egui::{Color32, Context, Key, RichText, Rounding, Stroke, Window};
 use std::collections::HashMap;
@@ -640,10 +643,17 @@ impl AddEditModalState {
         }
         self.port_str = port.to_string();
         self.command = command.to_string();
-        self.cwd = if cwd.is_empty() { ".".to_string() } else { cwd.to_string() };
+        self.cwd = if cwd.is_empty() {
+            ".".to_string()
+        } else {
+            cwd.to_string()
+        };
         self.group = "Imported".to_string();
         if port > 0 {
-            self.links.push(("Localhost".to_string(), format!("http://localhost:{}", port)));
+            self.links.push((
+                "Localhost".to_string(),
+                format!("http://localhost:{}", port),
+            ));
         }
     }
 
@@ -762,7 +772,8 @@ impl AddEditModalState {
                 .next()
                 .map(|(k, v)| (k.clone(), v))
                 .ok_or_else(|| "The servers object is empty.".to_string())?
-        } else if obj.contains_key("url") || obj.contains_key("command") || obj.contains_key("type") {
+        } else if obj.contains_key("url") || obj.contains_key("command") || obj.contains_key("type")
+        {
             let key = obj
                 .get("name")
                 .and_then(|v| v.as_str())
@@ -813,7 +824,9 @@ impl AddEditModalState {
                     .map(|s| {
                         let mut chars = s.chars();
                         match chars.next() {
-                            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                            Some(first) => {
+                                first.to_uppercase().collect::<String>() + chars.as_str()
+                            }
                             None => String::new(),
                         }
                     })
@@ -861,9 +874,7 @@ impl AddEditModalState {
                 self.actions
                     .push(("Test Ping".to_string(), self.command.clone()));
             }
-            if !self.url.trim().is_empty()
-                && !self.links.iter().any(|(l, _)| l == "MCP Endpoint")
-            {
+            if !self.url.trim().is_empty() && !self.links.iter().any(|(l, _)| l == "MCP Endpoint") {
                 self.links
                     .push(("MCP Endpoint".to_string(), self.url.trim().to_string()));
             }
@@ -1008,8 +1019,13 @@ impl AddEditModalState {
 pub enum ModalAction {
     SaveServer(ServerConfig, Option<String>),
     DeleteServer(String),
-    SaveSshHost(crate::config::SshRemoteHost, Option<String>),
+    SaveSshHost(
+        crate::config::SshRemoteHost,
+        Option<String>,
+        crate::remote_desktop::credentials::StagedCredentials,
+    ),
     DeleteSshHost(String),
+    NotifyError(String),
     ExecutePaletteAction(PaletteAction),
     None,
 }
@@ -1029,6 +1045,7 @@ pub enum PaletteAction {
     SetTheme(String),
     ToggleAppAutostart,
     ToggleServerAutostart(String),
+    OpenRemoteDesktop(String, crate::remote_desktop::credentials::DesktopProtocol),
 }
 
 #[derive(Default)]
@@ -1038,17 +1055,17 @@ pub struct CommandPaletteState {
     pub selected_idx: usize,
 }
 
-pub fn render_modal_titlebar(
-    ui: &mut egui::Ui,
-    title: &str,
-    is_open: &mut bool,
-) {
+pub fn render_modal_titlebar(ui: &mut egui::Ui, title: &str, is_open: &mut bool) {
     // In every popup dialog, ensure inputs have clean light grey text and clearly visible hint text
     ui.visuals_mut().override_text_color = Some(Color32::from_rgb(215, 220, 230));
-    ui.visuals_mut().widgets.inactive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(205, 210, 220));
-    ui.visuals_mut().widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(230, 235, 245));
-    ui.visuals_mut().widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(240, 242, 250));
-    ui.visuals_mut().widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(205, 210, 220));
+    ui.visuals_mut().widgets.inactive.fg_stroke =
+        Stroke::new(1.0_f32, Color32::from_rgb(205, 210, 220));
+    ui.visuals_mut().widgets.hovered.fg_stroke =
+        Stroke::new(1.0_f32, Color32::from_rgb(230, 235, 245));
+    ui.visuals_mut().widgets.active.fg_stroke =
+        Stroke::new(1.0_f32, Color32::from_rgb(240, 242, 250));
+    ui.visuals_mut().widgets.noninteractive.fg_stroke =
+        Stroke::new(1.0_f32, Color32::from_rgb(205, 210, 220));
     ui.visuals_mut().widgets.noninteractive.weak_bg_fill = Color32::from_rgb(180, 185, 195);
     ui.visuals_mut().text_cursor.stroke = Stroke::new(1.0_f32, Color32::from_rgb(205, 210, 220));
     ui.visuals_mut().extreme_bg_color = Color32::from_rgb(22, 25, 35);
@@ -1064,7 +1081,9 @@ pub fn render_modal_titlebar(
         let delta = resp.drag_delta();
         let layer_id = ui.layer_id();
         let offset_id = layer_id.id.with("modal_drag_offset");
-        let current_offset = ui.data(|d| d.get_temp::<egui::Vec2>(offset_id)).unwrap_or_default();
+        let current_offset = ui
+            .data(|d| d.get_temp::<egui::Vec2>(offset_id))
+            .unwrap_or_default();
         let new_offset = current_offset + delta;
         ui.data_mut(|d| d.insert_temp(offset_id, new_offset));
         ui.ctx().request_repaint();
@@ -1100,48 +1119,100 @@ pub fn render_modal_titlebar(
         egui::vec2(btn_w, btn_h),
     );
     let square_rect = egui::Rect::from_min_size(
-        egui::pos2(close_rect.min.x - btn_w - 2.0, rect.center().y - btn_h / 2.0),
+        egui::pos2(
+            close_rect.min.x - btn_w - 2.0,
+            rect.center().y - btn_h / 2.0,
+        ),
         egui::vec2(btn_w, btn_h),
     );
 
-    let square_resp = ui.interact(square_rect, ui.id().with("modal_square_btn"), egui::Sense::click());
+    let square_resp = ui.interact(
+        square_rect,
+        ui.id().with("modal_square_btn"),
+        egui::Sense::click(),
+    );
     if square_resp.hovered() {
-        painter.rect_filled(square_rect, Rounding::same(4.0), Color32::from_rgba_unmultiplied(255, 255, 255, 18));
+        painter.rect_filled(
+            square_rect,
+            Rounding::same(4.0),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+        );
     }
     let sq_center = square_rect.center();
     let sq_icon_rect = egui::Rect::from_center_size(sq_center, egui::vec2(8.5, 8.5));
     painter.rect_stroke(
         sq_icon_rect,
         Rounding::ZERO,
-        Stroke::new(1.1_f32, if square_resp.hovered() { Color32::from_rgb(220, 224, 235) } else { Color32::from_rgb(140, 146, 162) }),
+        Stroke::new(
+            1.1_f32,
+            if square_resp.hovered() {
+                Color32::from_rgb(220, 224, 235)
+            } else {
+                Color32::from_rgb(140, 146, 162)
+            },
+        ),
     );
 
-    let close_resp = ui.interact(close_rect, ui.id().with("modal_close_btn"), egui::Sense::click());
+    let close_resp = ui.interact(
+        close_rect,
+        ui.id().with("modal_close_btn"),
+        egui::Sense::click(),
+    );
     if close_resp.hovered() {
-        painter.rect_filled(close_rect, Rounding::same(4.0), Color32::from_rgb(220, 53, 69));
+        painter.rect_filled(
+            close_rect,
+            Rounding::same(4.0),
+            Color32::from_rgb(220, 53, 69),
+        );
     }
     let cl_center = close_rect.center();
     let d = 4.0;
     let cl_stroke = Stroke::new(
         1.2_f32,
-        if close_resp.hovered() { Color32::WHITE } else { Color32::from_rgb(140, 146, 162) },
+        if close_resp.hovered() {
+            Color32::WHITE
+        } else {
+            Color32::from_rgb(140, 146, 162)
+        },
     );
-    painter.line_segment([egui::pos2(cl_center.x - d, cl_center.y - d), egui::pos2(cl_center.x + d, cl_center.y + d)], cl_stroke);
-    painter.line_segment([egui::pos2(cl_center.x + d, cl_center.y - d), egui::pos2(cl_center.x - d, cl_center.y + d)], cl_stroke);
+    painter.line_segment(
+        [
+            egui::pos2(cl_center.x - d, cl_center.y - d),
+            egui::pos2(cl_center.x + d, cl_center.y + d),
+        ],
+        cl_stroke,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(cl_center.x + d, cl_center.y - d),
+            egui::pos2(cl_center.x - d, cl_center.y + d),
+        ],
+        cl_stroke,
+    );
 
     if close_resp.clicked() {
         *is_open = false;
     }
 }
 
-pub fn render_add_edit_modal(ctx: &Context, state: &mut AddEditModalState, palette: &ThemePalette) -> ModalAction {
-    if !state.open { return ModalAction::None; }
+pub fn render_add_edit_modal(
+    ctx: &Context,
+    state: &mut AddEditModalState,
+    palette: &ThemePalette,
+) -> ModalAction {
+    if !state.open {
+        return ModalAction::None;
+    }
     if ctx.input(|input| input.key_pressed(Key::Escape)) {
         state.open = false;
         return ModalAction::None;
     }
     let mut action = ModalAction::None;
-    let title = if state.is_edit { "Edit Server" } else { "Add Server" };
+    let title = if state.is_edit {
+        "Edit Server"
+    } else {
+        "Add Server"
+    };
     let screen = ctx.screen_rect();
     let modal_w = 560.0_f32.min((screen.width() - 48.0).max(200.0));
     let max_h = 640.0_f32.min((screen.height() - 60.0).max(200.0));
@@ -1348,7 +1419,9 @@ pub fn render_add_edit_modal(ctx: &Context, state: &mut AddEditModalState, palet
                 });
             });
         });
-    if !window_open || !is_open { state.open = false; }
+    if !window_open || !is_open {
+        state.open = false;
+    }
     action
 }
 
@@ -1416,11 +1489,18 @@ pub fn render_command_palette(
         .anchor(egui::Align2::CENTER_TOP, [0.0, 70.0])
         .default_height(400.0)
         .max_height(max_h)
-        .frame(egui::Frame::none().fill(palette.bg_card).rounding(14.0)
-            .inner_margin(14.0).shadow(egui::epaint::Shadow {
-                offset: egui::vec2(0.0, 4.0), blur: 16.0, spread: 0.0,
-                color: Color32::from_black_alpha(120),
-            }))
+        .frame(
+            egui::Frame::none()
+                .fill(palette.bg_card)
+                .rounding(14.0)
+                .inner_margin(14.0)
+                .shadow(egui::epaint::Shadow {
+                    offset: egui::vec2(0.0, 4.0),
+                    blur: 16.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(120),
+                }),
+        )
         .show(ctx, |ui| {
             *ui.visuals_mut() = palette.egui_visuals();
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -1435,7 +1515,11 @@ pub fn render_command_palette(
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .button(RichText::new(crate::lucide::X).size(12.0).color(palette.text_secondary))
+                        .button(
+                            RichText::new(crate::lucide::X)
+                                .size(12.0)
+                                .color(palette.text_secondary),
+                        )
                         .clicked()
                     {
                         state.open = false;
@@ -1452,7 +1536,10 @@ pub fn render_command_palette(
 
             let res = ui.add(
                 egui::TextEdit::singleline(&mut state.query)
-                    .hint_text(RichText::new("Search servers, actions, groups, or links…").color(palette.text_muted))
+                    .hint_text(
+                        RichText::new("Search servers, actions, groups, or links…")
+                            .color(palette.text_muted),
+                    )
                     .font(egui::FontId::proportional(12.0))
                     .margin(egui::vec2(8.0, 6.0))
                     .desired_width(f32::INFINITY),
@@ -1470,17 +1557,33 @@ pub fn render_command_palette(
                     } else {
                         for (i, (label, act)) in filtered.iter().enumerate() {
                             let selected = i == state.selected_idx;
-                            let text = RichText::new(label).size(12.0)
-                                .color(if selected { palette.accent_text } else { palette.text_secondary });
+                            let text = RichText::new(label).size(12.0).color(if selected {
+                                palette.accent_text
+                            } else {
+                                palette.text_secondary
+                            });
                             let row = egui::Button::new(text)
-                                .fill(if selected { palette.accent } else { palette.bg_card })
-                                .stroke(Stroke::NONE).rounding(8.0)
+                                .fill(if selected {
+                                    palette.accent
+                                } else {
+                                    palette.bg_card
+                                })
+                                .stroke(Stroke::NONE)
+                                .rounding(8.0)
                                 .wrap_mode(egui::TextWrapMode::Truncate);
                             let width = ui.available_width();
-                            let resp = ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-                                ui.add_sized([width, 27.0], row)
-                            }).inner.hover_tip(label);
-                            if selected && ui.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp)) {
+                            let resp = ui
+                                .with_layout(
+                                    egui::Layout::top_down_justified(egui::Align::Min),
+                                    |ui| ui.add_sized([width, 27.0], row),
+                                )
+                                .inner
+                                .hover_tip(label);
+                            if selected
+                                && ui.input(|i| {
+                                    i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp)
+                                })
+                            {
                                 resp.scroll_to_me(None);
                             }
                             if resp.clicked() {
@@ -1508,8 +1611,28 @@ pub fn render_command_palette(
     action
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum RemotePcTab {
+    #[default]
+    General,
+    Ssh,
+    Rdp,
+    Vnc,
+}
+
 #[derive(Default)]
 pub struct SshHostModalState {
+    tab: RemotePcTab,
+    scroll_to_top: bool,
+    vnc_advanced_open: bool,
+    vnc_notes_open: bool,
+    vnc_port_text: String,
+    rdp_probe: crate::remote_desktop::probe::ProbeControl,
+    vnc_probe: crate::remote_desktop::probe::ProbeControl,
+    server_detection: crate::remote_desktop::probe::ServerDetection,
+    rdp_password: crate::remote_desktop::editor::PasswordDraft,
+    vnc_password: crate::remote_desktop::editor::PasswordDraft,
+    pending_save: Option<std::sync::mpsc::Receiver<RemotePcSaveResult>>,
     pub open: bool,
     pub is_edit: bool,
     pub editing_id: Option<String>,
@@ -1525,10 +1648,86 @@ pub struct SshHostModalState {
     pending_test: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     pub use_agent: bool,
     pub strict_host_key: bool,
+    ssh_credential_ref: Option<String>,
+    rdp: Option<crate::remote_desktop::profile::RdpProfile>,
+    vnc: Option<crate::remote_desktop::profile::VncProfile>,
 }
 
+type RemotePcSaveResult = Result<
+    (
+        crate::config::SshRemoteHost,
+        crate::remote_desktop::credentials::StagedCredentials,
+    ),
+    String,
+>;
+
 impl SshHostModalState {
+    fn remote_detection_host(&self) -> crate::config::SshRemoteHost {
+        let mut vnc = self.vnc.clone();
+        if let (Some(profile), Some(port)) = (
+            vnc.as_mut(),
+            crate::remote_desktop::editor::vnc_port(&self.vnc_port_text, &self.host),
+        ) {
+            profile.port = port;
+        }
+        crate::config::SshRemoteHost {
+            id: self
+                .editing_id
+                .clone()
+                .unwrap_or_else(|| "remote-probe".into()),
+            name: self.name.clone(),
+            host: self.host.clone(),
+            port: self.port_str.parse().unwrap_or(22),
+            user: self.user.clone(),
+            key_path: self.key_path.clone(),
+            password: self.password.clone(),
+            credential_ref: self.ssh_credential_ref.clone(),
+            remote_cwd: self.remote_cwd.clone(),
+            use_agent: self.use_agent,
+            strict_host_key: self.strict_host_key,
+            rdp: self.rdp.clone(),
+            vnc,
+        }
+    }
+
+    pub(crate) fn clear_desktop_passwords(&mut self) {
+        self.pending_save = None;
+        self.rdp_password = Default::default();
+        self.vnc_password = Default::default();
+    }
+
+    fn save_desktop_passwords(&mut self, mut host: crate::config::SshRemoteHost, ctx: &Context) {
+        use crate::remote_desktop::credentials::{DesktopProtocol, StagedCredentials};
+        let rdp = self.rdp_password.value.clone();
+        let vnc = self.vnc_password.value.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.pending_save = Some(receiver);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let mut staged = StagedCredentials::default();
+            let result = (|| {
+                staged
+                    .stage(&mut host, DesktopProtocol::Rdp, rdp)
+                    .map_err(|error| format!("RDP password: {error}"))?;
+                staged
+                    .stage(&mut host, DesktopProtocol::Vnc, vnc)
+                    .map_err(|error| format!("VNC password: {error}"))?;
+                Ok((host, staged))
+            })();
+            let _ = sender.send(result);
+            ctx.request_repaint();
+        });
+    }
+
     pub fn open_add(&mut self) {
+        self.tab = RemotePcTab::General;
+        self.rdp_probe = Default::default();
+        self.scroll_to_top = true;
+        self.vnc_advanced_open = true;
+        self.vnc_notes_open = true;
+        self.vnc_probe = Default::default();
+        self.server_detection = Default::default();
+        self.clear_desktop_passwords();
         self.open = true;
         self.is_edit = false;
         self.editing_id = None;
@@ -1544,9 +1743,35 @@ impl SshHostModalState {
         self.pending_test = None;
         self.use_agent = true;
         self.strict_host_key = false;
+        self.ssh_credential_ref = None;
+        self.rdp = None;
+        self.vnc = None;
+        self.vnc_port_text = "5900".into();
+    }
+
+    pub(crate) fn open_desktop(
+        &mut self,
+        host: &crate::config::SshRemoteHost,
+        protocol: crate::remote_desktop::credentials::DesktopProtocol,
+    ) {
+        use crate::remote_desktop::credentials::DesktopProtocol;
+        self.open_edit(host);
+        self.tab = match protocol {
+            DesktopProtocol::Rdp => RemotePcTab::Rdp,
+            DesktopProtocol::Vnc => RemotePcTab::Vnc,
+        };
+        self.scroll_to_top = true;
     }
 
     pub fn open_edit(&mut self, h: &crate::config::SshRemoteHost) {
+        self.tab = RemotePcTab::General;
+        self.rdp_probe = Default::default();
+        self.scroll_to_top = true;
+        self.vnc_advanced_open = true;
+        self.vnc_notes_open = true;
+        self.vnc_probe = Default::default();
+        self.server_detection = Default::default();
+        self.clear_desktop_passwords();
         self.open = true;
         self.is_edit = true;
         self.editing_id = Some(h.id.clone());
@@ -1562,18 +1787,43 @@ impl SshHostModalState {
         self.pending_test = None;
         self.use_agent = h.use_agent;
         self.strict_host_key = h.strict_host_key;
+        self.ssh_credential_ref = h.credential_ref.clone();
+        self.rdp = h.rdp.clone();
+        self.vnc = h.vnc.clone();
+        self.vnc_port_text = h
+            .vnc
+            .as_ref()
+            .map_or(5900, |profile| profile.port)
+            .to_string();
     }
 }
 
-pub fn render_ssh_host_modal(ctx: &Context, state: &mut SshHostModalState, palette: &ThemePalette, timeout_seconds: u32) -> ModalAction {
+pub fn render_ssh_host_modal(
+    ctx: &Context,
+    state: &mut SshHostModalState,
+    palette: &ThemePalette,
+    timeout_seconds: u32,
+    desktop_defaults: &crate::config::RemoteDesktopSettings,
+    config_path: &std::path::Path,
+) -> ModalAction {
+    if !state.open
+        && (state.server_detection.action_running() || state.server_detection.dialog_open())
+    {
+        state.open = true;
+    }
     if !state.open {
         state.pending_test = None;
+        state.clear_desktop_passwords();
         return ModalAction::None;
     }
 
-    if ctx.input(|i| i.key_pressed(Key::Escape)) {
+    if ctx.input(|i| i.key_pressed(Key::Escape))
+        && !state.server_detection.action_running()
+        && !state.server_detection.dialog_open()
+    {
         state.open = false;
         state.pending_test = None;
+        state.clear_desktop_passwords();
         return ModalAction::None;
     }
 
@@ -1581,359 +1831,1217 @@ pub fn render_ssh_host_modal(ctx: &Context, state: &mut SshHostModalState, palet
         use std::sync::mpsc::TryRecvError;
         state.test_result = match receiver.try_recv() {
             Ok(result) => Some(result),
-            Err(TryRecvError::Disconnected) => Some(Err("SSH connection test ended unexpectedly.".into())),
+            Err(TryRecvError::Disconnected) => {
+                Some(Err("SSH connection test ended unexpectedly.".into()))
+            }
             Err(TryRecvError::Empty) => None,
         };
         if state.test_result.is_some() {
             state.pending_test = None;
         }
     }
+    if let Some(receiver) = &state.pending_save {
+        use std::sync::mpsc::TryRecvError;
+        match receiver.try_recv() {
+            Ok(Ok((host, staged))) => {
+                state.open = false;
+                state.pending_save = None;
+                return ModalAction::SaveSshHost(host, state.editing_id.clone(), staged);
+            }
+            Ok(Err(error)) => {
+                state.pending_save = None;
+                return ModalAction::NotifyError(format!("Save failed: {error}"));
+            }
+            Err(TryRecvError::Disconnected) => {
+                state.pending_save = None;
+                return ModalAction::NotifyError("The save operation ended unexpectedly.".into());
+            }
+            Err(TryRecvError::Empty) => {}
+        }
+    }
+
+    // Darken the background behind the open remote-pc modal so it reads as a modal dialog.
+    if state.open {
+        let screen_rect = ctx.screen_rect();
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        painter.rect_filled(screen_rect, Rounding::ZERO, Color32::from_black_alpha(140));
+    }
+
+    let saving = state.pending_save.is_some();
     let testing = state.pending_test.is_some();
+    let parent_locked =
+        state.server_detection.action_running() || state.server_detection.dialog_open();
 
     let mut action = ModalAction::None;
-    let title = if state.is_edit { "Edit SSH Remote PC" } else { "Add SSH Remote PC" };
+    let mut validation_error = None;
+    let title = if state.is_edit {
+        "Edit Remote PC"
+    } else {
+        "Add Remote PC"
+    };
 
     let screen = ctx.screen_rect();
-    let modal_w = 560.0_f32.min((screen.width() - 48.0).max(200.0));
-    let max_h = 640.0_f32.min((screen.height() - 60.0).max(200.0));
+    // Window's frame adds the 20px side margins around the content area.
+    let modal_w = 560.0_f32.min((screen.width() - 72.0).max(160.0));
+    let max_h = 500.0_f32.min((screen.height() - 60.0).max(200.0));
     let mut window_open = state.open;
     let mut is_open = state.open;
+
     Window::new(RichText::new(title).size(17.0).strong())
         .id(egui::Id::new("add_edit_ssh_host_modal_window"))
         .open(&mut window_open)
-        .collapsible(false).resizable(false).movable(true)
-        .default_pos(screen.center()).pivot(egui::Align2::CENTER_CENTER)
-        .min_width(modal_w).max_width(modal_w)
-        .default_height(max_h).max_height(max_h)
-        .frame(egui::Frame::none().fill(palette.bg_card)
-            .stroke(Stroke::NONE).rounding(Rounding::same(14.0))
-            .shadow(egui::epaint::Shadow { offset: egui::vec2(0.0, 4.0), blur: 16.0, spread: 0.0, color: Color32::from_black_alpha(120) })
-            .inner_margin(egui::Margin::same(18.0)))
+        .collapsible(false)
+        .resizable(false)
+        .movable(true)
+        .min_width(modal_w)
+        .max_width(modal_w)
+        .min_height(max_h)
+        .max_height(max_h)
+        .default_pos(screen.center())
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_size(egui::vec2(modal_w, max_h))
+        .frame(
+            egui::Frame::none()
+                .fill(kit::WINDOW)
+                .stroke(Stroke::NONE)
+                .rounding(Rounding::same(14.0))
+                .shadow(egui::epaint::Shadow {
+                    offset: egui::vec2(0.0, 4.0),
+                    blur: 16.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(120),
+                })
+                .inner_margin(egui::Margin::same(20.0)),
+        )
         .show(ctx, |ui| {
             *ui.visuals_mut() = palette.egui_visuals();
-            ui.spacing_mut().interact_size.y = 26.0;
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
-            ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
-            ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
-            ui.style_mut().text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(11.5));
-            ui.style_mut().text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.5));
-            ui.visuals_mut().widgets.inactive.weak_bg_fill = palette.bg_button;
-            ui.visuals_mut().widgets.inactive.bg_fill = palette.bg_button;
-            ui.visuals_mut().widgets.hovered.weak_bg_fill = palette.bg_card_active;
-            ui.visuals_mut().widgets.active.weak_bg_fill = palette.accent_subtle;
-            ui.add_space(4.0);
-            ui.set_max_width(ui.available_width());
+            kit::apply_text_styles(ui);
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
+            ui.spacing_mut().interact_size.y = 29.0;
+            ui.spacing_mut().button_padding = egui::vec2(9.0, 4.0);
+            ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
+            ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
+            ui.visuals_mut().widgets.active.bg_stroke = Stroke::NONE;
+            ui.visuals_mut().widgets.inactive.rounding = Rounding::same(9.0);
+            ui.visuals_mut().widgets.hovered.rounding = Rounding::same(9.0);
+            ui.visuals_mut().widgets.active.rounding = Rounding::same(9.0);
+            let column_width = modal_w;
+            ui.set_width(column_width);
+            ui.set_min_width(column_width);
+            ui.set_max_width(column_width);
 
-            egui::ScrollArea::vertical()
-                .id_salt("ssh_host_form")
-                .max_width(ui.available_width())
-                .max_height((max_h - 145.0).max(80.0))
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-            if testing { ui.disable(); }
-            ui.label(RichText::new("Configure an SSH connection. Required fields are marked *.").size(11.5).color(palette.text_muted));
-            ui.add_space(4.0);
+            let total_height = ui.available_height();
+            let tab_height = 36.0;
+            let footer_height = 58.0;
+            let content_height = (total_height - tab_height - footer_height).max(80.0);
 
-            // ── Card: Automatic SSH Config Import Banner ──
-            egui::Frame::none()
-                .fill(palette.bg_subtle)
-                .stroke(Stroke::NONE)
-                .rounding(Rounding::same(8.0))
-                .inner_margin(egui::Margin::symmetric(12.0, 10.0))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        egui::Frame::none()
-                            .fill(palette.bg_button)
-                            .rounding(Rounding::same(8.0))
-                            .inner_margin(egui::Margin::same(6.0))
-                            .show(ui, |ui| {
-                                ui.label(RichText::new(crate::lucide::ZAP).size(13.0).color(palette.accent));
-                            });
-                        ui.add_space(6.0);
-                        ui.vertical(|ui| {
-                            ui.set_width((ui.available_width() - 110.0).max(0.0));
-                            ui.label(RichText::new("Automatic SSH config import available").size(12.0).strong().color(palette.text_primary));
-                            ui.label(RichText::new("Auto-detect hosts and identities defined in ~/.ssh/config").size(10.5).color(palette.text_muted));
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let scan_btn = egui::Button::new(RichText::new("Scan Hosts").size(11.0).color(palette.text_primary))
-                                .fill(palette.bg_button)
-                                .stroke(Stroke::NONE)
-                                .rounding(Rounding::same(8.0));
-                            if ui.add(scan_btn).clicked() {
-                                let imported = crate::remote::import_from_ssh_config();
-                                if let Some(first) = imported.first() {
-                                    state.name = first.name.clone();
-                                    state.host = first.host.clone();
-                                    state.port_str = first.port.to_string();
-                                    state.user = first.user.clone();
-                                    state.key_path = first.key_path.clone();
-                                    state.test_result = Some(Ok(format!("Detected '{}' ({} hosts in ~/.ssh/config)", first.name, imported.len())));
+            ui.vertical(|ui| {
+                ui.add_space(4.0);
+
+                // Pinned segmented tab row.
+                egui::Frame::none()
+                    .fill(kit::CARD)
+                    .rounding(Rounding::same(12.0))
+                    .stroke(Stroke::NONE)
+                    .inner_margin(egui::Margin::symmetric(3.0, 3.0))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                        ui.set_width(column_width - 6.0);
+                        ui.horizontal(|ui| {
+                            let tab_width = ui.available_width() / 4.0;
+                            let detection_host = state.remote_detection_host();
+                            for (tab, label) in [
+                                (RemotePcTab::General, "General"),
+                                (RemotePcTab::Ssh, "SSH"),
+                                (RemotePcTab::Rdp, "RDP"),
+                                (RemotePcTab::Vnc, "VNC"),
+                            ] {
+                                let active = state.tab == tab;
+                                let label = if active {
+                                    RichText::new(label).size(12.0).strong().color(Color32::WHITE)
                                 } else {
-                                    state.test_result = Some(Err("No hosts found in ~/.ssh/config".to_string()));
+                                    RichText::new(label).size(12.0).color(kit::LABEL)
+                                };
+                                let response = ui.add(
+                                    egui::Button::new(label)
+                                    .fill(if active {
+                                        kit::ACCENT
+                                    } else {
+                                        Color32::TRANSPARENT
+                                    })
+                                    .stroke(Stroke::NONE)
+                                    .rounding(Rounding::same(9.0))
+                                    .min_size(egui::vec2(tab_width, 30.0)),
+                                );
+                                if response.clicked() {
+                                    state.tab = tab;
+                                    state.scroll_to_top = true;
+                                    ctx.request_repaint();
                                 }
+                                let protocol = match tab {
+                                    RemotePcTab::Rdp => Some(
+                                        crate::remote_desktop::credentials::DesktopProtocol::Rdp,
+                                    ),
+                                    RemotePcTab::Vnc => Some(
+                                        crate::remote_desktop::credentials::DesktopProtocol::Vnc,
+                                    ),
+                                    _ => None,
+                                };
+                                if let Some(indicator) = protocol.and_then(|protocol| {
+                                    state.server_detection.indicator(&detection_host, protocol)
+                                }) {
+                                    let color = match indicator {
+                                        "●" => kit::SUCCESS,
+                                        "◐" => kit::WARNING,
+                                        "!" => kit::DANGER,
+                                        _ => kit::MUTED,
+                                    };
+                                    ui.painter().circle_filled(
+                                        response.rect.right_top()
+                                            + egui::vec2(-8.0, 6.0),
+                                        3.0,
+                                        color,
+                                    );
+                                }
+                                kit::focus_ring(ui, &response, response.rect, 9.0);
                             }
                         });
                     });
-                });
 
-            ui.add_space(4.0);
+                ui.add_space(8.0);
 
-            // Display Name *
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                ui.label(RichText::new("Display Name").size(12.0).strong().color(palette.text_primary));
-                ui.label(RichText::new("*").size(12.0).strong().color(palette.danger));
-            });
-            ui.add(
-                egui::TextEdit::singleline(&mut state.name)
-                    .hint_text(RichText::new("e.g. Dev Cloud Server, Staging VPS").color(palette.text_muted))
-                    .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).clip_text(true)
-                    .desired_width(ui.available_width()),
-            );
-            ui.add_space(4.0);
-
-            // Host & Port row
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        ui.label(RichText::new("Host / IP Address").size(12.0).strong().color(palette.text_primary));
-                        ui.label(RichText::new("*").size(12.0).strong().color(palette.danger));
-                    });
-                    let host_w = (ui.available_width() - 95.0).max(80.0);
-                    ui.add_sized(
-                        [host_w, 20.0],
-                        egui::TextEdit::singleline(&mut state.host)
-                            .hint_text(RichText::new("e.g. 192.168.1.100 or vps.example.com").color(palette.text_muted))
-                            .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).clip_text(true),
-                    );
-                });
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        ui.label(RichText::new("Port").size(12.0).strong().color(palette.text_primary));
-                        ui.label(RichText::new("*").size(12.0).strong().color(palette.danger));
-                    });
-                    ui.add(
-                        egui::TextEdit::singleline(&mut state.port_str)
-                            .hint_text(RichText::new("22").color(palette.text_muted))
-                            .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).clip_text(true)
-                            .desired_width(75.0),
-                    );
-                });
-            });
-            ui.add_space(4.0);
-
-            // SSH Username *
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                ui.label(RichText::new("SSH Username").size(12.0).strong().color(palette.text_primary));
-                ui.label(RichText::new("*").size(12.0).strong().color(palette.danger));
-            });
-            ui.add(
-                egui::TextEdit::singleline(&mut state.user)
-                    .hint_text(RichText::new("ubuntu").color(palette.text_muted))
-                    .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).clip_text(true)
-                    .desired_width(ui.available_width()),
-            );
-            ui.add_space(4.0);
-
-            // SSH Private Key Path (optional)
-            ui.label(RichText::new("SSH Private Key Path (optional if using agent/default)").size(12.0).strong().color(palette.text_primary));
-            ui.horizontal(|ui| {
-                let browse_w = 85.0;
-                let input_w = (ui.available_width() - browse_w - ui.spacing().item_spacing.x).max(80.0);
-                ui.add_sized(
-                    [input_w, 20.0],
-                    egui::TextEdit::singleline(&mut state.key_path)
-                        .hint_text(RichText::new("e.g. ~/.ssh/id_ed25519 or /home/user/.ssh/id_rsa").color(palette.text_muted))
-                        .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).clip_text(true),
+                // Pinned content viewport: the only scrolling region.
+                let viewport_rect = egui::Rect::from_min_size(
+                    egui::pos2(ui.cursor().left() - 20.0, ui.cursor().top()),
+                    egui::vec2(column_width + 40.0, content_height),
                 );
-                let browse_btn = egui::Button::new(RichText::new(format!("{} Browse...", crate::lucide::FOLDER)).size(11.0).color(palette.text_secondary))
-                    .fill(palette.bg_button)
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(8.0));
-                if ui.add(browse_btn).clicked() {
-                    if let Some(path) = rfd::FileDialog::new().pick_file() {
-                        state.key_path = path.to_string_lossy().to_string();
-                    }
+                let content_clip = ui.clip_rect();
+                ui.set_clip_rect(content_clip.expand2(egui::vec2(20.0, 0.0)));
+                let mut scroll_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(viewport_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                scroll_ui.set_clip_rect(ui.clip_rect().intersect(viewport_rect));
+                let content_width = column_width;
+                let reset_scroll = state.scroll_to_top;
+                state.scroll_to_top = false;
+                let mut scroll = egui::ScrollArea::vertical()
+                    .id_salt("edit_remote_pc_content")
+                    .scroll(egui::Vec2b::new(false, true))
+                    .scroll_bar_visibility(
+                        egui::containers::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                    )
+                    .auto_shrink([false, false])
+                    .max_height(content_height)
+                    .min_scrolled_height(content_height);
+                if reset_scroll {
+                    scroll = scroll.vertical_scroll_offset(0.0);
                 }
-            });
-            ui.add_space(4.0);
+                let output = scroll.show(&mut scroll_ui, |ui| {
+                            ui.set_width(column_width + 40.0);
+                            ui.set_min_width(column_width + 40.0);
+                            ui.set_max_width(column_width + 40.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space(20.0);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(content_width, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                            ui.set_width(content_width);
+                            ui.set_min_width(content_width);
+                            ui.set_max_width(content_width);
+                            ui.add_space(4.0);
+                            if testing || saving || parent_locked {
+                                ui.disable();
+                            }
 
-            // SSH Password (optional)
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("SSH Password (optional if using key/agent)").size(12.0).strong().color(palette.text_primary));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let eye_label = if state.show_password {
-                        format!("{} Hide", crate::lucide::EYE_OFF)
+                            match state.tab {
+                                RemotePcTab::General => {
+                                    kit::strip_card(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new("Auto-detect from ~/.ssh/config")
+                                                    .size(11.0)
+                                                    .color(kit::TEXT),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if kit::compact_button(
+                                                        ui,
+                                                        RichText::new("Scan Hosts").size(11.0),
+                                                        palette,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        let imported =
+                                                            crate::remote::import_from_ssh_config();
+                                                        if let Some(first) = imported.first() {
+                                                            state.name = first.name.clone();
+                                                            state.host = first.host.clone();
+                                                            state.port_str = first.port.to_string();
+                                                            state.user = first.user.clone();
+                                                            state.key_path = first.key_path.clone();
+                                                            state.test_result = Some(Ok(format!(
+                                                                "Detected '{}' ({} hosts in ~/.ssh/config)",
+                                                                first.name,
+                                                                imported.len()
+                                                            )));
+                                                        } else {
+                                                            state.test_result = Some(Err(
+                                                                "No hosts found in ~/.ssh/config"
+                                                                    .to_string(),
+                                                            ));
+                                                        }
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    });
+
+                                    ui.add_space(12.0);
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::SERVER,
+                                        "Host details",
+                                        |ui| {
+                                            kit::field_label(ui, "Display Name", true, palette);
+                                            kit::text_field(
+                                                ui,
+                                                &mut state.name,
+                                                "e.g. Dev Cloud Server, Staging VPS",
+                                                false,
+                                                palette,
+                                            );
+                                            ui.add_space(12.0);
+                                            kit::two_fields(
+                                                ui,
+                                                |ui| {
+                                                    kit::field_label(
+                                                        ui,
+                                                        "Host / IP Address",
+                                                        true,
+                                                        palette,
+                                                    );
+                                                    kit::text_field(
+                                                        ui,
+                                                        &mut state.host,
+                                                        "192.168.1.100 or vps.example.com",
+                                                        false,
+                                                        palette,
+                                                    )
+                                                },
+                                                |ui| {
+                                                    kit::field_label(ui, "Port", false, palette);
+                                                    kit::text_field(
+                                                        ui,
+                                                        &mut state.port_str,
+                                                        "22",
+                                                        false,
+                                                        palette,
+                                                    )
+                                                },
+                                            );
+                                            ui.add_space(12.0);
+                                            // Non-obvious: this optional label was 11.5
+                                            // before the restyle, unlike the 12px field labels.
+                                            ui.label(
+                                                RichText::new("Default Remote Directory (optional)")
+                                                    .size(11.5)
+                                                    .color(kit::LABEL),
+                                            );
+                                            kit::text_field(
+                                                ui,
+                                                &mut state.remote_cwd,
+                                                "/var/www or /home/ubuntu/app",
+                                                false,
+                                                palette,
+                                            );
+                                        },
+                                    );
+                                }
+                                RemotePcTab::Ssh => {
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::PLUG,
+                                        "Connection",
+                                        |ui| {
+                                            kit::two_fields(
+                                                ui,
+                                                |ui| {
+                                                    kit::field_label(
+                                                        ui,
+                                                        "SSH Port",
+                                                        true,
+                                                        palette,
+                                                    );
+                                                    kit::text_field(
+                                                        ui,
+                                                        &mut state.port_str,
+                                                        "22",
+                                                        false,
+                                                        palette,
+                                                    )
+                                                },
+                                                |ui| {
+                                                    kit::field_label(
+                                                        ui,
+                                                        "SSH Username",
+                                                        true,
+                                                        palette,
+                                                    );
+                                                    kit::text_field(
+                                                        ui,
+                                                        &mut state.user,
+                                                        "ubuntu",
+                                                        false,
+                                                        palette,
+                                                    )
+                                                },
+                                            );
+                                        },
+                                    );
+
+                                    ui.add_space(12.0);
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::LOCK,
+                                        "Authentication",
+                                        |ui| {
+                                            kit::field_label(
+                                                ui,
+                                                "SSH Private Key Path (optional if using agent/default)",
+                                                false,
+                                                palette,
+                                            );
+                                            ui.horizontal(|ui| {
+                                                let browse_width = 108.0;
+                                                let input_width =
+                                                    (ui.available_width() - browse_width - 8.0)
+                                                        .max(80.0);
+                                                ui.allocate_ui_with_layout(
+                                                    egui::vec2(input_width, 0.0),
+                                                    egui::Layout::top_down(egui::Align::Min),
+                                                    |ui| {
+                                                        ui.set_width(input_width);
+                                                        kit::text_field(
+                                                            ui,
+                                                            &mut state.key_path,
+                                                            "e.g. ~/.ssh/id_ed25519 or /home/user/.ssh/id_rsa",
+                                                            false,
+                                                            palette,
+                                                        );
+                                                    },
+                                                );
+                                                ui.add_space(8.0);
+                                                if kit::secondary_button(
+                                                    ui,
+                                                    RichText::new(format!(
+                                                        "{} Browse...",
+                                                        crate::lucide::FOLDER
+                                                    ))
+                                                    .size(11.0),
+                                                    palette,
+                                                )
+                                                .clicked()
+                                                {
+                                                    if let Some(path) =
+                                                        rfd::FileDialog::new().pick_file()
+                                                    {
+                                                        state.key_path =
+                                                            path.to_string_lossy().to_string();
+                                                    }
+                                                }
+                                            });
+
+                                            ui.add_space(12.0);
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(
+                                                        "SSH Password (optional if using key/agent)",
+                                                    )
+                                                    .size(12.0)
+                                                    .strong()
+                                                    .color(kit::LABEL),
+                                                );
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(egui::Align::Center),
+                                                    |ui| {
+                                                        let toggle = if state.show_password {
+                                                            format!(
+                                                                "{} Hide",
+                                                                crate::lucide::EYE_OFF
+                                                            )
+                                                        } else {
+                                                            format!("{} Show", crate::lucide::EYE)
+                                                        };
+                                                        if kit::compact_button(
+                                                            ui,
+                                                            toggle,
+                                                            palette,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            state.show_password =
+                                                                !state.show_password;
+                                                        }
+                                                    },
+                                                );
+                                            });
+                                            kit::text_field(
+                                                ui,
+                                                &mut state.password,
+                                                "Enter SSH password (for password-based authentication)",
+                                                !state.show_password,
+                                                palette,
+                                            );
+
+                                            ui.add_space(12.0);
+                                            kit::two_fields(
+                                                ui,
+                                                |ui| {
+                                                    kit::switch(
+                                                        ui,
+                                                        &mut state.use_agent,
+                                                        "Use local SSH agent authentication",
+                                                        None,
+                                                        palette,
+                                                    )
+                                                },
+                                                |ui| {
+                                                    kit::switch(
+                                                        ui,
+                                                        &mut state.strict_host_key,
+                                                        "Strict host key check",
+                                                        None,
+                                                        palette,
+                                                    )
+                                                },
+                                            );
+                                        },
+                                    );
+
+                                    ui.add_space(12.0);
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::ZAP,
+                                        "Test connection",
+                                        |ui| {
+                                            let test_enabled = !testing
+                                                && !saving
+                                                && !state.host.trim().is_empty();
+                                            let ssh_status = if testing {
+                                                kit::TestStatus::Checking
+                                            } else {
+                                                match state.test_result.clone() {
+                                                    Some(Ok(message)) => {
+                                                        kit::TestStatus::Success(message)
+                                                    }
+                                                    Some(Err(error)) => {
+                                                        kit::TestStatus::Failure {
+                                                        text: error.clone(),
+                                                        tooltip: error,
+                                                    }
+                                                    }
+                                                    None => kit::TestStatus::Untested,
+                                                }
+                                            };
+                                            kit::test_status(
+                                                ui,
+                                                palette,
+                                                RichText::new(format!(
+                                                    "{} Test SSH Connection",
+                                                    crate::lucide::ZAP
+                                                ))
+                                                .color(palette.accent)
+                                                .into(),
+                                                test_enabled,
+                                                ssh_status,
+                                                || {
+                                                    let port = state
+                                                        .port_str
+                                                        .trim()
+                                                        .parse::<u16>()
+                                                        .unwrap_or(22);
+                                                    let host_obj = crate::config::SshRemoteHost {
+                                                        id: "test".to_string(),
+                                                        name: state.name.clone(),
+                                                        host: state.host.clone(),
+                                                        port,
+                                                        user: state.user.clone(),
+                                                        key_path: state.key_path.clone(),
+                                                        password: state.password.clone(),
+                                                        credential_ref: None,
+                                                        remote_cwd: state.remote_cwd.clone(),
+                                                        use_agent: state.use_agent,
+                                                        strict_host_key: state.strict_host_key,
+                                                        rdp: state.rdp.clone(),
+                                                        vnc: state.vnc.clone(),
+                                                    };
+                                                    let (sender, receiver) =
+                                                        std::sync::mpsc::channel();
+                                                    state.test_result = None;
+                                                    state.pending_test = Some(receiver);
+                                                    let ctx = ctx.clone();
+                                                    std::thread::spawn(move || {
+                                                        let _ = sender.send(
+                                                            crate::remote::test_ssh_connection(
+                                                                &host_obj,
+                                                                timeout_seconds,
+                                                            ),
+                                                        );
+                                                        ctx.request_repaint();
+                                                    });
+                                                },
+                                            );
+                                        },
+                                    );
+                                }
+                                RemotePcTab::Rdp => {
+                                    use crate::remote_desktop::credentials::DesktopProtocol;
+                                    let protocol = DesktopProtocol::Rdp;
+                                    let detection_host = state.remote_detection_host();
+                                    let timeout = std::time::Duration::from_secs(u64::from(
+                                        timeout_seconds.clamp(5, 120),
+                                    ));
+                                    state.server_detection.show(
+                                        ui,
+                                        &detection_host,
+                                        protocol,
+                                        timeout,
+                                        config_path,
+                                        palette,
+                                    );
+                                    let mut notices = Vec::new();
+                                    if let Some(port) = state
+                                        .server_detection
+                                        .take_action_port_update(&detection_host, protocol)
+                                    {
+                                        let profile = state.rdp.get_or_insert_with(Default::default);
+                                        profile.port = port;
+                                        profile.port_auto = true;
+                                        profile.port_manual = Some(false);
+                                        notices.push(format!(
+                                            "Port {port} applied from the post-action scan."
+                                        ));
+                                    }
+                                    let configured_port =
+                                        state.rdp.as_ref().map_or(3389, |profile| profile.port);
+                                    if let Some(port) = state.server_detection.suggested_port(
+                                        &detection_host,
+                                        protocol,
+                                        configured_port,
+                                    ) {
+                                        notices
+                                            .push(format!("Detected RDP listener on port {port}."));
+                                        let use_response = ui.button(format!("Use {port}"));
+                                        kit::focus_ring(
+                                            ui,
+                                            &use_response,
+                                            use_response.rect,
+                                            10.0,
+                                        );
+                                        if use_response.clicked() {
+                                            let profile =
+                                                state.rdp.get_or_insert_with(Default::default);
+                                            profile.port = port;
+                                            profile.port_auto = true;
+                                            profile.port_manual = Some(false);
+                                        }
+                                    }
+
+                                    kit::strip_card(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            state.server_detection.show_strip(
+                                                ui,
+                                                &detection_host,
+                                                protocol,
+                                                timeout,
+                                                palette,
+                                            );
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                ui.add_space(8.0);
+                                                crate::remote_desktop::editor::rdp_enable_switch(ui, &mut state.rdp, desktop_defaults, palette);
+                                            });
+                                        });
+                                        if detection_host.host.trim().is_empty()
+                                            || detection_host.user.trim().is_empty()
+                                        {
+                                            kit::hint(ui, "Enter the SSH host and username to scan.");
+                                        }
+                                        for notice in &notices { kit::status_line(ui, notice); }
+                                    });
+
+                                    ui.add_space(12.0);
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::SHIELD,
+                                        "Connection & security",
+                                        |ui| {
+                                            crate::remote_desktop::editor::rdp_connection(
+                                                ui,
+                                                &mut state.rdp,
+                                                desktop_defaults,
+                                                palette,
+                                            );
+                                        },
+                                    );
+
+                                    ui.add_space(12.0);
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::LOCK,
+                                        "Credentials",
+                                        |ui| {
+                                            crate::remote_desktop::editor::rdp_credentials(
+                                                ui,
+                                                &mut state.rdp,
+                                                &mut state.rdp_password,
+                                                palette,
+                                            );
+                                            ui.add_space(12.0);
+                                            let request = if state
+                                                .rdp
+                                                .as_ref()
+                                                .is_some_and(|profile| profile.enabled)
+                                            {
+                                                let (port, security, tunnel_via_ssh, gateway) = {
+                                                    let profile = state.rdp.as_ref().unwrap();
+                                                    (
+                                                        profile.port,
+                                                        profile.security,
+                                                        profile.tunnel_via_ssh,
+                                                        (!profile.gateway.trim().is_empty())
+                                                            .then(|| profile.gateway.clone()),
+                                                    )
+                                                };
+                                                if state.host.trim().is_empty() || port == 0 {
+                                                    None
+                                                } else {
+                                                    let mut ssh_host = state.remote_detection_host();
+                                                    ssh_host.password.clear();
+                                                    Some(crate::remote_desktop::probe::ProbeRequest {
+                                                        host: state
+                                                            .host
+                                                            .trim()
+                                                            .trim_matches(['[', ']'])
+                                                            .into(),
+                                                        port,
+                                                        protocol,
+                                                        rdp_security: security,
+                                                        ssh_host: Some(ssh_host),
+                                                        tunnel_via_ssh,
+                                                        gateway,
+                                                        config_path: Some(config_path.to_owned()),
+                                                    })
+                                                }
+                                            } else {
+                                                None
+                                            };
+                                            state.rdp_probe.show(
+                                                ui,
+                                                request,
+                                                "Enter the host and port first.",
+                                                timeout,
+                                                palette,
+                                            );
+                                        },
+                                    );
+
+                                    ui.add_space(12.0);
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::MONITOR,
+                                        "Display & performance",
+                                        |ui| {
+                                            crate::remote_desktop::editor::rdp_display(
+                                                ui,
+                                                &mut state.rdp,
+                                                desktop_defaults,
+                                                palette,
+                                            );
+                                        },
+                                    );
+
+                                    ui.add_space(12.0);
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::KEYBOARD,
+                                        "Input & sharing",
+                                        |ui| {
+                                            crate::remote_desktop::editor::rdp_input(
+                                                ui,
+                                                &mut state.rdp,
+                                                palette,
+                                            );
+                                        },
+                                    );
+
+                                    ui.add_space(12.0);
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::FOLDER,
+                                        "Devices & session",
+                                        |ui| {
+                                            crate::remote_desktop::editor::rdp_devices(
+                                                ui,
+                                                &mut state.rdp,
+                                                palette,
+                                            );
+                                        },
+                                    );
+                                }
+                                RemotePcTab::Vnc => {
+                                    use crate::remote_desktop::credentials::DesktopProtocol;
+                                    let protocol = DesktopProtocol::Vnc;
+                                    let detection_host = state.remote_detection_host();
+                                    let timeout = std::time::Duration::from_secs(u64::from(
+                                        timeout_seconds.clamp(5, 120),
+                                    ));
+                                    state.server_detection.show(
+                                        ui,
+                                        &detection_host,
+                                        protocol,
+                                        timeout,
+                                        config_path,
+                                        palette,
+                                    );
+                                    let mut notices = Vec::new();
+                                    if let Some(port) = state
+                                        .server_detection
+                                        .take_action_port_update(&detection_host, protocol)
+                                    {
+                                        state.vnc_port_text = port.to_string();
+                                        let profile =
+                                            state.vnc.get_or_insert_with(Default::default);
+                                        profile.port = port;
+                                        profile.port_auto = true;
+                                        profile.port_manual = Some(false);
+                                        notices.push(format!(
+                                            "Port {port} applied from the post-action scan."
+                                        ));
+                                    }
+                                    let configured_port =
+                                        state.vnc.as_ref().map_or(5900, |profile| profile.port);
+                                    let displays =
+                                        state.server_detection.vnc_displays(&detection_host);
+                                    if displays.len() > 1 {
+                                        notices.push("Detected displays:".to_owned());
+                                        for display in &displays {
+                                            let label = format!(
+                                                "{} → {}{}",
+                                                display.display,
+                                                display.port,
+                                                display.user.as_deref().map_or(
+                                                    String::new(),
+                                                    |user| format!(" · {user}")
+                                                )
+                                            );
+                                            let display_response = ui.selectable_label(
+                                                configured_port == display.port,
+                                                label,
+                                            );
+                                            kit::focus_ring(
+                                                ui,
+                                                &display_response,
+                                                display_response.rect,
+                                                10.0,
+                                            );
+                                            if display_response.clicked() {
+                                                state.vnc_port_text = display.port.to_string();
+                                                let profile =
+                                                    state.vnc.get_or_insert_with(Default::default);
+                                                profile.port = display.port;
+                                                profile.port_auto = true;
+                                                profile.port_manual = Some(false);
+                                            }
+                                        }
+                                    } else if let Some(port) = state.server_detection.suggested_port(
+                                        &detection_host,
+                                        protocol,
+                                        configured_port,
+                                    ) {
+                                        notices
+                                            .push(format!("Detected VNC listener on port {port}."));
+                                        let use_response = ui.button(format!("Use {port}"));
+                                        kit::focus_ring(
+                                            ui,
+                                            &use_response,
+                                            use_response.rect,
+                                            10.0,
+                                        );
+                                        if use_response.clicked() {
+                                            state.vnc_port_text = port.to_string();
+                                            let profile =
+                                                state.vnc.get_or_insert_with(Default::default);
+                                            profile.port = port;
+                                            profile.port_auto = true;
+                                            profile.port_manual = Some(false);
+                                        }
+                                    }
+
+                                    kit::strip_card(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            state.server_detection.show_strip(ui, &detection_host, protocol, timeout, palette);
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                ui.add_space(8.0);
+                                                crate::remote_desktop::editor::vnc_enable_switch(ui, &mut state.vnc, &state.host, desktop_defaults, palette);
+                                            });
+                                        });
+                                        if detection_host.host.trim().is_empty()
+                                            || detection_host.user.trim().is_empty()
+                                        {
+                                            kit::hint(ui, "Enter the SSH host and username to scan.");
+                                        }
+                                        for notice in &notices { kit::status_line(ui, notice); }
+                                    });
+
+                                    ui.add_space(12.0);
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::PLUG,
+                                        "Connection",
+                                        |ui| {
+                                            crate::remote_desktop::editor::vnc_connection(
+                                                ui,
+                                                &mut state.vnc,
+                                                &mut state.vnc_port_text,
+                                                &state.host,
+                                                desktop_defaults,
+                                                palette,
+                                            );
+                                        },
+                                    );
+
+                                    ui.add_space(12.0);
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::LOCK,
+                                        "Credentials",
+                                        |ui| {
+                                            crate::remote_desktop::editor::vnc_credentials(
+                                                ui,
+                                                &mut state.vnc,
+                                                &mut state.vnc_password,
+                                                palette,
+                                            );
+                                            ui.add_space(12.0);
+                                            let tunnel_via_ssh = if let Some(profile) = state
+                                                .vnc
+                                                .as_ref()
+                                                .filter(|profile| profile.enabled)
+                                            {
+                                                Some(profile.tunnel_via_ssh)
+                                            } else {
+                                                None
+                                            };
+                                            let request = tunnel_via_ssh.and_then(|tunnel_via_ssh| {
+                                                crate::remote_desktop::editor::vnc_port(
+                                                    &state.vnc_port_text,
+                                                    &state.host,
+                                                )
+                                                .filter(|_| !state.host.trim().is_empty())
+                                                .map(|port| {
+                                                    let mut ssh_host =
+                                                        state.remote_detection_host();
+                                                    ssh_host.password.clear();
+                                                    crate::remote_desktop::probe::ProbeRequest {
+                                                        host: state
+                                                            .host
+                                                            .trim()
+                                                            .trim_matches(['[', ']'])
+                                                            .into(),
+                                                        port,
+                                                        protocol,
+                                                        rdp_security: Default::default(),
+                                                        ssh_host: Some(ssh_host),
+                                                        tunnel_via_ssh,
+                                                        gateway: None,
+                                                        config_path: Some(config_path.to_owned()),
+                                                    }
+                                                })
+                                            });
+                                            state.vnc_probe.show(
+                                                ui,
+                                                request,
+                                                "Enter the host and a valid port or display first.",
+                                                timeout,
+                                                palette,
+                                            );
+                                        },
+                                    );
+
+                                    ui.add_space(12.0);
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::ACTIVITY,
+                                        "Display & clipboard",
+                                        |ui| {
+                                            crate::remote_desktop::editor::vnc_display(
+                                                ui,
+                                                &mut state.vnc,
+                                                desktop_defaults,
+                                                palette,
+                                            );
+                                        },
+                                    );
+
+                                    ui.add_space(12.0);
+                                    kit::card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::SPARKLES,
+                                        "Behavior",
+                                        |ui| {
+                                            crate::remote_desktop::editor::vnc_behavior(
+                                                ui,
+                                                &mut state.vnc,
+                                                palette,
+                                            );
+                                        },
+                                    );
+
+                                    ui.add_space(12.0);
+                                    kit::collapsible_card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::SLIDERS,
+                                        "Advanced",
+                                        &mut state.vnc_advanced_open,
+                                        |ui| {
+                                            crate::remote_desktop::editor::vnc_advanced(
+                                                ui,
+                                                &mut state.vnc,
+                                                palette,
+                                            );
+                                        },
+                                    );
+
+                                    ui.add_space(12.0);
+                                    kit::collapsible_card(
+                                        ui,
+                                        palette,
+                                        crate::lucide::INFO,
+                                        "Notes",
+                                        &mut state.vnc_notes_open,
+                                        |ui| {
+                                            crate::remote_desktop::editor::vnc_notes(
+                                                ui,
+                                                palette,
+                                            );
+                                        },
+                                    );
+                                }
+                            }
+
+                            validation_error = if state.name.trim().is_empty()
+                                || state.host.trim().is_empty()
+                            {
+                                Some("General: enter a display name and host address.")
+                            } else if state
+                                .port_str
+                                .trim()
+                                .parse::<u16>()
+                                .ok()
+                                .filter(|port| *port > 0)
+                                .is_none()
+                            {
+                                Some("SSH: enter a port from 1 to 65535.")
+                            } else if state.user.trim().is_empty() {
+                                Some("SSH: enter a username.")
+                            } else if state.rdp.as_ref().is_some_and(|profile| {
+                                profile.enabled
+                                    && (profile.port == 0
+                                        || (!profile.same_username_as_ssh
+                                            && profile.username.trim().is_empty())
+                                        || (profile.resolution
+                                            == crate::remote_desktop::profile::Resolution::Fixed
+                                            && (!(1..=8192).contains(&profile.width)
+                                                || !(1..=8192).contains(&profile.height))))
+                            }) {
+                                Some("RDP: check the port, username, and fixed resolution.")
+                            } else if state.vnc.as_ref().is_some_and(|profile| {
+                                profile.enabled
+                                    && crate::remote_desktop::editor::vnc_port(
+                                        &state.vnc_port_text,
+                                        &state.host,
+                                    )
+                                    .is_none()
+                            }) {
+                                Some("VNC: enter a valid port or display for this host.")
+                            } else {
+                                None
+                            };
+
+                            if saving {
+                                ui.add_space(10.0);
+                                ui.label(
+                                    RichText::new("Saving credentials…")
+                                        .size(12.0)
+                                        .color(kit::MUTED),
+                                );
+                            }
+                        ui.add_space(20.0);
+                                    },
+                                );
+                            });
+                        });
+                ui.allocate_space(egui::vec2(column_width, content_height));
+                kit::paint_overlay_scrollbar(ui, &output);
+                ui.set_clip_rect(content_clip);
+
+                ui.add_space(2.0);
+
+                // Pinned footer: unchanged button styles, minus the SSH test controls.
+                ui.vertical(|ui| {
+                    if let Some(error) = validation_error {
+                        ui.label(RichText::new(error).size(12.0).color(kit::DANGER));
                     } else {
-                        format!("{} Show", crate::lucide::EYE)
-                    };
-                    if ui.small_button(eye_label).clicked() {
-                        state.show_password = !state.show_password;
+                        ui.allocate_space(egui::vec2(ui.available_width(), 14.0));
                     }
-                });
-            });
-            ui.add(
-                egui::TextEdit::singleline(&mut state.password)
-                    .password(!state.show_password)
-                    .hint_text(RichText::new("Enter SSH password (for password-based authentication)").color(palette.text_muted))
-                    .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).clip_text(true)
-                    .desired_width(ui.available_width()),
-            );
-            ui.add_space(4.0);
-
-            // Default Remote Directory (optional)
-            ui.label(RichText::new("Default Remote Directory (optional)").size(12.0).strong().color(palette.text_primary));
-            ui.add(
-                egui::TextEdit::singleline(&mut state.remote_cwd)
-                    .hint_text(RichText::new("e.g. /var/www or /home/ubuntu/app").color(palette.text_muted))
-                    .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).clip_text(true)
-                    .desired_width(ui.available_width()),
-            );
-            ui.add_space(4.0);
-
-            // Checkboxes: Use local SSH agent authentication & Strict host key check
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut state.use_agent, RichText::new("Use local SSH agent authentication").size(11.5).color(palette.text_secondary));
-                ui.add_space(12.0);
-                ui.checkbox(&mut state.strict_host_key, RichText::new("Strict host key check").size(11.5).color(palette.text_secondary));
-            });
-                });
-            ui.add_space(4.0);
-            ui.separator();
-            ui.add_space(6.0);
-
-            // Connection feedback stays separate from the final actions.
-            // Footer
-            ui.horizontal(|ui| {
-                // Test Connection button
-                let test_btn = egui::Button::new(RichText::new(format!("{} Test Connection", crate::lucide::ZAP)).size(11.5).color(palette.accent))
-                    .fill(palette.bg_button)
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(8.0));
-                if ui.add_enabled(!testing && !state.host.trim().is_empty(), test_btn).clicked() {
-                    let port = state.port_str.trim().parse::<u16>().unwrap_or(22);
-                    let host_obj = crate::config::SshRemoteHost {
-                        id: "test".to_string(),
-                        name: state.name.clone(),
-                        host: state.host.clone(),
-                        port,
-                        user: state.user.clone(),
-                        key_path: state.key_path.clone(),
-                        password: state.password.clone(),
-                        credential_ref: None,
-                        remote_cwd: state.remote_cwd.clone(),
-                        use_agent: state.use_agent,
-                        strict_host_key: state.strict_host_key,
-                    };
-                    let (sender, receiver) = std::sync::mpsc::channel();
-                    state.test_result = None;
-                    state.pending_test = Some(receiver);
-                    let ctx = ctx.clone();
-                    std::thread::spawn(move || {
-                        let _ = sender.send(crate::remote::test_ssh_connection(&host_obj, timeout_seconds));
-                        ctx.request_repaint();
-                    });
-                }
-
-                ui.add_space(6.0);
-                if state.pending_test.is_some() {
-                    ui.spinner();
-                    ui.label(RichText::new("Testing connection…").size(11.0).color(palette.text_muted));
-                } else if let Some(res) = &state.test_result {
-                    match res {
-                        Ok(msg) => {
-                            ui.label(RichText::new("●").size(9.0).color(palette.success));
-                            ui.add(egui::Label::new(RichText::new(msg).size(11.0).color(palette.success)).truncate()).hover_tip(msg);
-                        }
-                        Err(err) => {
-                            ui.label(RichText::new("●").size(9.0).color(palette.danger));
-                            ui.add(egui::Label::new(RichText::new(err).size(11.0).color(palette.danger)).truncate()).hover_tip(err);
-                        }
-                    }
-                } else {
-                    ui.label(RichText::new("●").size(9.0).color(Color32::from_rgb(0, 210, 160)));
-                    ui.label(RichText::new("Ready to register").size(11.0).monospace().color(Color32::from_rgb(120, 126, 142)));
-                }
-
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if state.is_edit {
-                    if let Some(id_to_del) = state.editing_id.clone() {
-                        let del_btn = egui::Button::new(RichText::new("Delete Host").size(11.5).color(palette.danger))
+                    ui.horizontal(|ui| {
+                    if state.is_edit {
+                        if let Some(id_to_del) = state.editing_id.clone() {
+                            let del_btn = egui::Button::new(
+                                RichText::new("Delete Host").size(11.5).color(palette.danger),
+                            )
                             .fill(palette.danger_subtle);
-                        if ui.add(del_btn).clicked() {
-                            action = ModalAction::DeleteSshHost(id_to_del);
-                            state.open = false;
+                            let delete_response =
+                                ui.add_enabled(!saving && !parent_locked, del_btn);
+                            kit::focus_ring(ui, &delete_response, delete_response.rect, 10.0);
+                            if delete_response.clicked() {
+                                action = ModalAction::DeleteSshHost(id_to_del);
+                                state.open = false;
+                            }
                         }
                     }
-                }
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let save_btn = egui::Button::new(RichText::new("Save Host").size(12.0).strong().color(palette.accent_text))
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let save_btn = egui::Button::new(
+                            RichText::new("Save Host")
+                                .size(12.0)
+                                .strong()
+                                .color(palette.accent_text),
+                        )
                         .fill(palette.accent)
                         .rounding(Rounding::same(8.0))
                         .min_size(egui::vec2(95.0, 28.0));
 
-                    if ui.add(save_btn).clicked() && !state.host.trim().is_empty() {
-                        let port = state.port_str.trim().parse::<u16>().unwrap_or(22);
-                        let name = if state.name.trim().is_empty() {
-                            state.host.trim().to_string()
-                        } else {
-                            state.name.trim().to_string()
-                        };
-                        let id = state.editing_id.clone().unwrap_or_else(|| {
-                            format!("ssh_{}", uuid_short())
-                        });
+                        let save_response = ui.add_enabled(
+                            !testing && !saving && !parent_locked && validation_error.is_none(),
+                            save_btn,
+                        );
+                        kit::focus_ring(ui, &save_response, save_response.rect, 8.0);
+                        if save_response.clicked() {
+                            let port = state.port_str.trim().parse::<u16>().unwrap_or(22);
+                            let name = if state.name.trim().is_empty() {
+                                state.host.trim().to_string()
+                            } else {
+                                state.name.trim().to_string()
+                            };
+                            let id = state
+                                .editing_id
+                                .clone()
+                                .unwrap_or_else(|| format!("ssh_{}", uuid_short()));
 
-                        let host_obj = crate::config::SshRemoteHost {
-                            id,
-                            name,
-                            host: state.host.trim().to_string(),
-                            port,
-                            user: if state.user.trim().is_empty() { "ubuntu".to_string() } else { state.user.trim().to_string() },
-                            key_path: state.key_path.trim().to_string(),
-                            password: state.password.trim().to_string(),
-                            credential_ref: None,
-                            remote_cwd: state.remote_cwd.trim().to_string(),
-                            use_agent: state.use_agent,
-                            strict_host_key: state.strict_host_key,
-                        };
+                            let host_obj = crate::config::SshRemoteHost {
+                                id,
+                                name,
+                                host: state.host.trim().to_string(),
+                                port,
+                                user: if state.user.trim().is_empty() {
+                                    "ubuntu".to_string()
+                                } else {
+                                    state.user.trim().to_string()
+                                },
+                                key_path: state.key_path.trim().to_string(),
+                                password: state.password.trim().to_string(),
+                                credential_ref: None,
+                                remote_cwd: state.remote_cwd.trim().to_string(),
+                                use_agent: state.use_agent,
+                                strict_host_key: state.strict_host_key,
+                                rdp: state.rdp.clone(),
+                                vnc: state.vnc.clone().map(|mut profile| {
+                                    if let Some(port) = crate::remote_desktop::editor::vnc_port(
+                                        &state.vnc_port_text,
+                                        &state.host,
+                                    ) {
+                                        profile.port = port;
+                                    }
+                                    profile
+                                }),
+                            };
 
-                        action = ModalAction::SaveSshHost(host_obj, state.editing_id.clone());
-                        state.open = false;
-                        is_open = false;
-                    }
+                            if state.rdp_password.value.is_empty()
+                                && state.vnc_password.value.is_empty()
+                            {
+                                action = ModalAction::SaveSshHost(
+                                    host_obj,
+                                    state.editing_id.clone(),
+                                    Default::default(),
+                                );
+                                state.open = false;
+                                is_open = false;
+                            } else {
+                                state.save_desktop_passwords(host_obj, ctx);
+                            }
+                        }
 
-                    let cancel_btn = egui::Button::new(RichText::new("Cancel").size(12.0).color(palette.text_secondary))
+                        let cancel_btn = egui::Button::new(
+                            RichText::new("Cancel")
+                                .size(12.0)
+                                .color(palette.text_secondary),
+                        )
                         .fill(palette.bg_button)
                         .stroke(Stroke::NONE)
                         .rounding(Rounding::same(8.0))
                         .min_size(egui::vec2(75.0, 28.0));
-                    if ui.add(cancel_btn).clicked() {
-                        state.open = false;
-                        is_open = false;
-                    }
+                        let cancel_response = ui.add_enabled(!parent_locked, cancel_btn);
+                        kit::focus_ring(ui, &cancel_response, cancel_response.rect, 8.0);
+                        if cancel_response.clicked() {
+                            state.open = false;
+                            is_open = false;
+                        }
+                    });
+                    });
                 });
+
+                ui.add_space(4.0);
             });
         });
 
+    if parent_locked {
+        is_open = true;
+        window_open = true;
+    }
     if !is_open || !window_open {
         state.open = false;
     }
     if !state.open {
         state.pending_test = None;
+        state.clear_desktop_passwords();
     }
     action
 }
 
 fn uuid_short() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let d = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
     format!("{:x}", d.as_millis() % 0xffffff)
 }
 
@@ -2104,13 +3212,19 @@ pub fn render_script_modal(
     state: &mut ScriptModalState,
     palette: &ThemePalette,
 ) -> Option<CustomScript> {
-    if !state.open { return None; }
+    if !state.open {
+        return None;
+    }
     if ctx.input(|input| input.key_pressed(Key::Escape)) {
         state.open = false;
         return None;
     }
     let mut result = None;
-    let title = if state.is_edit { "Edit script" } else { "New script" };
+    let title = if state.is_edit {
+        "Edit script"
+    } else {
+        "New script"
+    };
     let screen = ctx.screen_rect();
     let modal_w = 560.0_f32.min((screen.width() - 64.0).max(200.0));
     let max_h = 560.0_f32.min((screen.height() - 96.0).max(200.0));
@@ -2119,50 +3233,91 @@ pub fn render_script_modal(
     Window::new(RichText::new(title).size(17.0).strong())
         .id(egui::Id::new("script_modal_dialog"))
         .open(&mut window_open)
-        .collapsible(false).resizable(false).movable(true)
-        .default_pos(screen.center()).pivot(egui::Align2::CENTER_CENTER)
-        .min_width(modal_w).max_width(modal_w)
+        .collapsible(false)
+        .resizable(false)
+        .movable(true)
+        .default_pos(screen.center())
+        .pivot(egui::Align2::CENTER_CENTER)
+        .min_width(modal_w)
+        .max_width(modal_w)
         .fixed_size(egui::vec2(modal_w, max_h))
-        .frame(egui::Frame::none().fill(palette.bg_card).stroke(Stroke::NONE)
-            .rounding(Rounding::same(14.0))
-            .shadow(egui::epaint::Shadow { offset: egui::vec2(0.0, 4.0), blur: 16.0, spread: 0.0, color: Color32::from_black_alpha(120) })
-            .inner_margin(egui::Margin::same(18.0)))
+        .frame(
+            egui::Frame::none()
+                .fill(palette.bg_card)
+                .stroke(Stroke::NONE)
+                .rounding(Rounding::same(14.0))
+                .shadow(egui::epaint::Shadow {
+                    offset: egui::vec2(0.0, 4.0),
+                    blur: 16.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(120),
+                })
+                .inner_margin(egui::Margin::same(18.0)),
+        )
         .show(ctx, |ui| {
             *ui.visuals_mut() = palette.egui_visuals();
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
             ui.spacing_mut().interact_size.y = 26.0;
             ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
-            ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
-            ui.style_mut().text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(11.5));
-            ui.style_mut().text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.5));
+            ui.style_mut()
+                .text_styles
+                .insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
+            ui.style_mut()
+                .text_styles
+                .insert(egui::TextStyle::Button, egui::FontId::proportional(11.5));
+            ui.style_mut()
+                .text_styles
+                .insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.5));
             ui.visuals_mut().widgets.inactive.weak_bg_fill = palette.bg_button;
-            ui.label(RichText::new("Save a reusable script for this host.").size(11.5).color(palette.text_muted));
+            ui.label(
+                RichText::new("Save a reusable script for this host.")
+                    .size(11.5)
+                    .color(palette.text_muted),
+            );
             ui.add_space(8.0);
-            let body_height = (ui.available_height() - 40.0 - 2.0 * ui.spacing().item_spacing.y).max(0.0);
-            egui::ScrollArea::vertical().id_salt(("script_modal_body", &state.id))
-                .max_height(body_height).auto_shrink([false, false]).drag_to_scroll(false)
+            let body_height =
+                (ui.available_height() - 40.0 - 2.0 * ui.spacing().item_spacing.y).max(0.0);
+            egui::ScrollArea::vertical()
+                .id_salt(("script_modal_body", &state.id))
+                .max_height(body_height)
+                .auto_shrink([false, false])
+                .drag_to_scroll(false)
                 .show(ui, |ui| {
                     if let Some(error) = &state.error {
                         ui.label(RichText::new(error).size(11.5).color(palette.danger));
                     }
                     // Script name and interpreter use the same field sizing as the server form.
                     ui.label(RichText::new("Script name *").size(12.0).strong());
-                    ui.add(egui::TextEdit::singleline(&mut state.name)
-                        .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0))
-                        .min_size(egui::vec2(0.0, 30.0)).clip_text(true).desired_width(ui.available_width())
-                        .hint_text(RichText::new("e.g. Health check or database backup").color(palette.text_muted)));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.name)
+                            .text_color(palette.text_secondary)
+                            .margin(egui::vec2(8.0, 6.0))
+                            .min_size(egui::vec2(0.0, 30.0))
+                            .clip_text(true)
+                            .desired_width(ui.available_width())
+                            .hint_text(
+                                RichText::new("e.g. Health check or database backup")
+                                    .color(palette.text_muted),
+                            ),
+                    );
                     ui.add_space(8.0);
                     // Shell / interpreter selection preserves the saved interpreter when editing.
                     ui.horizontal(|ui| {
                         ui.set_min_height(30.0);
                         ui.label(RichText::new("Interpreter").size(12.0).strong());
                         egui::ComboBox::from_id_salt("script_shell_combo")
-                            .selected_text(RichText::new(&state.shell).color(palette.text_secondary))
+                            .selected_text(
+                                RichText::new(&state.shell).color(palette.text_secondary),
+                            )
                             .width(160.0_f32.min(ui.available_width().max(0.0)))
                             .show_ui(ui, |ui| {
                                 if cfg!(windows) && state.host_id.is_none() {
                                     for shell in ["powershell.exe", "pwsh", "cmd.exe", "python"] {
-                                        ui.selectable_value(&mut state.shell, shell.to_string(), shell);
+                                        ui.selectable_value(
+                                            &mut state.shell,
+                                            shell.to_string(),
+                                            shell,
+                                        );
                                     }
                                 }
                                 for shell in ["bash", "sh", "python3", "zsh"] {
@@ -2174,13 +3329,29 @@ pub fn render_script_modal(
                     // The directory gets a full row so long paths cannot displace Browse.
                     ui.label(RichText::new("Working directory").size(12.0).strong());
                     ui.horizontal(|ui| {
-                        let width = (ui.available_width() - 76.0 - ui.spacing().item_spacing.x).max(0.0);
-                        ui.add_sized([width, 30.0], egui::TextEdit::singleline(&mut state.cwd)
-                            .text_color(palette.text_secondary).font(egui::TextStyle::Monospace)
-                            .margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0)).clip_text(true)
-                            .hint_text(RichText::new("Optional · current directory").color(palette.text_muted)));
-                        let browse = egui::Button::new(RichText::new("Browse…").size(11.5).color(palette.text_secondary))
-                            .fill(palette.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(8.0));
+                        let width =
+                            (ui.available_width() - 76.0 - ui.spacing().item_spacing.x).max(0.0);
+                        ui.add_sized(
+                            [width, 30.0],
+                            egui::TextEdit::singleline(&mut state.cwd)
+                                .text_color(palette.text_secondary)
+                                .font(egui::TextStyle::Monospace)
+                                .margin(egui::vec2(8.0, 6.0))
+                                .min_size(egui::vec2(0.0, 30.0))
+                                .clip_text(true)
+                                .hint_text(
+                                    RichText::new("Optional · current directory")
+                                        .color(palette.text_muted),
+                                ),
+                        );
+                        let browse = egui::Button::new(
+                            RichText::new("Browse…")
+                                .size(11.5)
+                                .color(palette.text_secondary),
+                        )
+                        .fill(palette.bg_button)
+                        .stroke(Stroke::NONE)
+                        .rounding(Rounding::same(8.0));
                         if ui.add_sized([76.0, 30.0], browse).clicked() {
                             if let Some(path) = rfd::FileDialog::new().pick_folder() {
                                 state.cwd = path.to_string_lossy().into_owned();
@@ -2189,25 +3360,54 @@ pub fn render_script_modal(
                     });
                     ui.add_space(8.0);
                     // Startup behaviour stays explicit and separate from the code editor.
-                    egui::Frame::none().fill(palette.bg_subtle).rounding(Rounding::same(10.0))
-                        .inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                    egui::Frame::none()
+                        .fill(palette.bg_subtle)
+                        .rounding(Rounding::same(10.0))
+                        .inner_margin(egui::Margin::same(8.0))
+                        .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.checkbox(&mut state.autostart, RichText::new("Run automatically").size(11.5).color(palette.text_primary));
-                            ui.label(RichText::new("Run when the launcher opens or connects to this host.").size(10.5).color(palette.text_muted));
+                            ui.checkbox(
+                                &mut state.autostart,
+                                RichText::new("Run automatically")
+                                    .size(11.5)
+                                    .color(palette.text_primary),
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "Run when the launcher opens or connects to this host.",
+                                )
+                                .size(10.5)
+                                .color(palette.text_muted),
+                            );
                         });
                     ui.add_space(8.0);
                     ui.label(RichText::new("Script content *").size(12.0).strong());
                     let editor_height = (body_height - 300.0).clamp(120.0, 280.0);
-                    egui::Frame::none().fill(palette.terminal_bg).rounding(Rounding::same(8.0))
-                        .inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
-                            egui::ScrollArea::vertical().id_salt(("script_modal_editor", &state.id))
-                                .min_scrolled_height(editor_height).max_height(editor_height)
-                                .auto_shrink([false, false]).drag_to_scroll(false).show(ui, |ui| {
-                                    ui.add(egui::TextEdit::multiline(&mut state.script_body).code_editor()
-                                        .text_color(palette.text_secondary).frame(false)
-                                        .hint_text(RichText::new("Enter your script…").color(palette.text_muted))
-                                        .desired_rows(1).desired_width(ui.available_width())
-                                        .min_size(egui::vec2(0.0, editor_height)));
+                    egui::Frame::none()
+                        .fill(palette.terminal_bg)
+                        .rounding(Rounding::same(8.0))
+                        .inner_margin(egui::Margin::same(8.0))
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt(("script_modal_editor", &state.id))
+                                .min_scrolled_height(editor_height)
+                                .max_height(editor_height)
+                                .auto_shrink([false, false])
+                                .drag_to_scroll(false)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut state.script_body)
+                                            .code_editor()
+                                            .text_color(palette.text_secondary)
+                                            .frame(false)
+                                            .hint_text(
+                                                RichText::new("Enter your script…")
+                                                    .color(palette.text_muted),
+                                            )
+                                            .desired_rows(1)
+                                            .desired_width(ui.available_width())
+                                            .min_size(egui::vec2(0.0, editor_height)),
+                                    );
                                 });
                         });
                 });
@@ -2216,9 +3416,15 @@ pub fn render_script_modal(
             ui.horizontal(|ui| {
                 ui.set_min_height(30.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let save = egui::Button::new(RichText::new(format!("{} Save script", crate::lucide::SAVE)).size(11.5).color(palette.accent_text))
-                        .fill(palette.accent).stroke(Stroke::NONE).rounding(Rounding::same(8.0))
-                        .min_size(egui::vec2(104.0, 30.0));
+                    let save = egui::Button::new(
+                        RichText::new(format!("{} Save script", crate::lucide::SAVE))
+                            .size(11.5)
+                            .color(palette.accent_text),
+                    )
+                    .fill(palette.accent)
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(egui::vec2(104.0, 30.0));
                     if ui.add(save).clicked() {
                         if state.name.trim().is_empty() {
                             state.error = Some("Script name cannot be empty".to_string());
@@ -2226,22 +3432,36 @@ pub fn render_script_modal(
                             state.error = Some("Script body cannot be empty".to_string());
                         } else {
                             result = Some(CustomScript {
-                                id: state.id.clone(), name: state.name.trim().to_string(), script: state.script_body.clone(),
-                                shell: state.shell.trim().to_string(), cwd: state.cwd.trim().to_string(),
-                                autostart: state.autostart, host_id: state.host_id.clone(),
+                                id: state.id.clone(),
+                                name: state.name.trim().to_string(),
+                                script: state.script_body.clone(),
+                                shell: state.shell.trim().to_string(),
+                                cwd: state.cwd.trim().to_string(),
+                                autostart: state.autostart,
+                                host_id: state.host_id.clone(),
                             });
                             state.open = false;
                             is_open = false;
                         }
                     }
-                    let cancel = egui::Button::new(RichText::new("Cancel").size(11.5).color(palette.text_secondary))
-                        .fill(palette.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(8.0))
-                        .min_size(egui::vec2(76.0, 30.0));
-                    if ui.add(cancel).clicked() { is_open = false; }
+                    let cancel = egui::Button::new(
+                        RichText::new("Cancel")
+                            .size(11.5)
+                            .color(palette.text_secondary),
+                    )
+                    .fill(palette.bg_button)
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(egui::vec2(76.0, 30.0));
+                    if ui.add(cancel).clicked() {
+                        is_open = false;
+                    }
                 });
             });
         });
-    if !window_open || !is_open { state.open = false; }
+    if !window_open || !is_open {
+        state.open = false;
+    }
     result
 }
 
@@ -2253,13 +3473,19 @@ pub fn render_command_modal(
     state: &mut CommandModalState,
     palette: &ThemePalette,
 ) -> Option<SavedCommand> {
-    if !state.open { return None; }
+    if !state.open {
+        return None;
+    }
     if ctx.input(|input| input.key_pressed(Key::Escape)) {
         state.open = false;
         return None;
     }
     let mut result = None;
-    let title = if state.is_edit { "Edit command" } else { "Save command" };
+    let title = if state.is_edit {
+        "Edit command"
+    } else {
+        "Save command"
+    };
     let screen = ctx.screen_rect();
     let modal_w = 520.0_f32.min((screen.width() - 64.0).max(200.0));
     let max_h = 480.0_f32.min((screen.height() - 96.0).max(200.0));
@@ -2378,7 +3604,9 @@ pub fn render_command_modal(
                 });
             });
         });
-    if !window_open || !is_open { state.open = false; }
+    if !window_open || !is_open {
+        state.open = false;
+    }
     result
 }
 
@@ -2405,7 +3633,9 @@ pub fn render_new_service_modal(
     state: &mut NewServiceModalState,
     palette: &ThemePalette,
 ) -> Option<NewServiceDefinition> {
-    if !state.open { return None; }
+    if !state.open {
+        return None;
+    }
     if ctx.input(|input| input.key_pressed(Key::Escape)) {
         state.open = false;
         return None;
@@ -2419,37 +3649,70 @@ pub fn render_new_service_modal(
     Window::new(RichText::new("New systemd service").size(17.0).strong())
         .id(egui::Id::new("new_systemd_service_modal_dialog"))
         .open(&mut window_open)
-        .collapsible(false).resizable(false).movable(true)
-        .default_pos(screen.center()).pivot(egui::Align2::CENTER_CENTER)
-        .min_width(modal_w).max_width(modal_w)
+        .collapsible(false)
+        .resizable(false)
+        .movable(true)
+        .default_pos(screen.center())
+        .pivot(egui::Align2::CENTER_CENTER)
+        .min_width(modal_w)
+        .max_width(modal_w)
         .fixed_size(egui::vec2(modal_w, max_h))
-        .frame(egui::Frame::none().fill(palette.bg_card).stroke(Stroke::NONE)
-            .rounding(Rounding::same(14.0))
-            .shadow(egui::epaint::Shadow { offset: egui::vec2(0.0, 4.0), blur: 16.0, spread: 0.0, color: Color32::from_black_alpha(120) })
-            .inner_margin(egui::Margin::same(18.0)))
+        .frame(
+            egui::Frame::none()
+                .fill(palette.bg_card)
+                .stroke(Stroke::NONE)
+                .rounding(Rounding::same(14.0))
+                .shadow(egui::epaint::Shadow {
+                    offset: egui::vec2(0.0, 4.0),
+                    blur: 16.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(120),
+                })
+                .inner_margin(egui::Margin::same(18.0)),
+        )
         .show(ctx, |ui| {
             *ui.visuals_mut() = palette.egui_visuals();
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
             ui.spacing_mut().interact_size.y = 26.0;
             ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
-            ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
-            ui.style_mut().text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(11.5));
-            ui.style_mut().text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.5));
+            ui.style_mut()
+                .text_styles
+                .insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
+            ui.style_mut()
+                .text_styles
+                .insert(egui::TextStyle::Button, egui::FontId::proportional(11.5));
+            ui.style_mut()
+                .text_styles
+                .insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.5));
             ui.visuals_mut().widgets.inactive.weak_bg_fill = palette.bg_button;
-            ui.label(RichText::new("Configure a service, then create and enable its unit.").size(11.5).color(palette.text_muted));
+            ui.label(
+                RichText::new("Configure a service, then create and enable its unit.")
+                    .size(11.5)
+                    .color(palette.text_muted),
+            );
             if let Some(error) = &state.error {
                 ui.label(RichText::new(error).size(11.5).color(palette.danger));
             }
             ui.add_space(8.0);
-            let body_height = (ui.available_height() - 40.0 - 2.0 * ui.spacing().item_spacing.y).max(0.0);
-            egui::ScrollArea::vertical().id_salt("new_service_form")
-                .max_height(body_height).auto_shrink([false, false]).drag_to_scroll(false)
+            let body_height =
+                (ui.available_height() - 40.0 - 2.0 * ui.spacing().item_spacing.y).max(0.0);
+            egui::ScrollArea::vertical()
+                .id_salt("new_service_form")
+                .max_height(body_height)
+                .auto_shrink([false, false])
+                .drag_to_scroll(false)
                 .show(ui, |ui| {
                     // Unit name
                     ui.label(RichText::new("Service unit name *").size(12.0).strong());
-                    ui.add(egui::TextEdit::singleline(&mut state.def.name).text_color(palette.text_secondary)
-                        .margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0)).clip_text(true)
-                        .desired_width(ui.available_width()).hint_text(RichText::new("my-app.service").color(palette.text_muted)));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.def.name)
+                            .text_color(palette.text_secondary)
+                            .margin(egui::vec2(8.0, 6.0))
+                            .min_size(egui::vec2(0.0, 30.0))
+                            .clip_text(true)
+                            .desired_width(ui.available_width())
+                            .hint_text(RichText::new("my-app.service").color(palette.text_muted)),
+                    );
                     ui.add_space(8.0);
                     // Scope and restart policy stack on narrower displays.
                     let columns = if ui.available_width() >= 420.0 { 2 } else { 1 };
@@ -2457,19 +3720,41 @@ pub fn render_new_service_modal(
                         cols[0].vertical(|ui| {
                             ui.label(RichText::new("Scope").size(12.0).strong());
                             egui::ComboBox::from_id_salt("service_scope_combo")
-                                .selected_text(RichText::new(if state.def.is_user { "User (--user)" } else { "System" }).size(11.5).color(palette.text_secondary))
-                                .width(ui.available_width()).show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut state.def.is_user, true, "User (--user)");
+                                .selected_text(
+                                    RichText::new(if state.def.is_user {
+                                        "User (--user)"
+                                    } else {
+                                        "System"
+                                    })
+                                    .size(11.5)
+                                    .color(palette.text_secondary),
+                                )
+                                .width(ui.available_width())
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut state.def.is_user,
+                                        true,
+                                        "User (--user)",
+                                    );
                                     ui.selectable_value(&mut state.def.is_user, false, "System");
                                 });
                         });
                         cols[columns - 1].vertical(|ui| {
                             ui.label(RichText::new("Restart policy").size(12.0).strong());
                             egui::ComboBox::from_id_salt("service_restart_combo")
-                                .selected_text(RichText::new(&state.def.restart).size(11.5).color(palette.text_secondary))
-                                .width(ui.available_width()).show_ui(ui, |ui| {
+                                .selected_text(
+                                    RichText::new(&state.def.restart)
+                                        .size(11.5)
+                                        .color(palette.text_secondary),
+                                )
+                                .width(ui.available_width())
+                                .show_ui(ui, |ui| {
                                     for policy in ["always", "on-failure", "no"] {
-                                        ui.selectable_value(&mut state.def.restart, policy.to_string(), policy);
+                                        ui.selectable_value(
+                                            &mut state.def.restart,
+                                            policy.to_string(),
+                                            policy,
+                                        );
                                     }
                                 });
                         });
@@ -2477,39 +3762,84 @@ pub fn render_new_service_modal(
                     ui.add_space(8.0);
                     // Description
                     ui.label(RichText::new("Description").size(12.0).strong());
-                    ui.add(egui::TextEdit::singleline(&mut state.def.description).text_color(palette.text_secondary)
-                        .margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0)).clip_text(true)
-                        .desired_width(ui.available_width()).hint_text(RichText::new("My background service").color(palette.text_muted)));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.def.description)
+                            .text_color(palette.text_secondary)
+                            .margin(egui::vec2(8.0, 6.0))
+                            .min_size(egui::vec2(0.0, 30.0))
+                            .clip_text(true)
+                            .desired_width(ui.available_width())
+                            .hint_text(
+                                RichText::new("My background service").color(palette.text_muted),
+                            ),
+                    );
                     ui.add_space(8.0);
                     // ExecStart: executable and arguments
                     ui.label(RichText::new("ExecStart *").size(12.0).strong());
-                    ui.add(egui::TextEdit::singleline(&mut state.def.exec_start).font(egui::TextStyle::Monospace)
-                        .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0))
-                        .clip_text(true).desired_width(ui.available_width())
-                        .hint_text(RichText::new("/usr/bin/python3 /home/user/app/server.py").color(palette.text_muted)));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.def.exec_start)
+                            .font(egui::TextStyle::Monospace)
+                            .text_color(palette.text_secondary)
+                            .margin(egui::vec2(8.0, 6.0))
+                            .min_size(egui::vec2(0.0, 30.0))
+                            .clip_text(true)
+                            .desired_width(ui.available_width())
+                            .hint_text(
+                                RichText::new("/usr/bin/python3 /home/user/app/server.py")
+                                    .color(palette.text_muted),
+                            ),
+                    );
                     ui.add_space(8.0);
                     // Working directory
-                    ui.label(RichText::new("Working directory (optional)").size(12.0).strong());
-                    ui.add(egui::TextEdit::singleline(&mut state.def.working_dir).font(egui::TextStyle::Monospace)
-                        .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0))
-                        .clip_text(true).desired_width(ui.available_width())
-                        .hint_text(RichText::new("/home/user/app").color(palette.text_muted)));
+                    ui.label(
+                        RichText::new("Working directory (optional)")
+                            .size(12.0)
+                            .strong(),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.def.working_dir)
+                            .font(egui::TextStyle::Monospace)
+                            .text_color(palette.text_secondary)
+                            .margin(egui::vec2(8.0, 6.0))
+                            .min_size(egui::vec2(0.0, 30.0))
+                            .clip_text(true)
+                            .desired_width(ui.available_width())
+                            .hint_text(RichText::new("/home/user/app").color(palette.text_muted)),
+                    );
                     ui.add_space(8.0);
                     // Environment
                     ui.label(RichText::new("Environment (optional)").size(12.0).strong());
-                    ui.add(egui::TextEdit::singleline(&mut state.def.environment).font(egui::TextStyle::Monospace)
-                        .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0))
-                        .clip_text(true).desired_width(ui.available_width())
-                        .hint_text(RichText::new("PORT=8080 NODE_ENV=production").color(palette.text_muted)));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.def.environment)
+                            .font(egui::TextStyle::Monospace)
+                            .text_color(palette.text_secondary)
+                            .margin(egui::vec2(8.0, 6.0))
+                            .min_size(egui::vec2(0.0, 30.0))
+                            .clip_text(true)
+                            .desired_width(ui.available_width())
+                            .hint_text(
+                                RichText::new("PORT=8080 NODE_ENV=production")
+                                    .color(palette.text_muted),
+                            ),
+                    );
                     ui.add_space(8.0);
                     // Generated preview remains read-only and selectable.
                     egui::CollapsingHeader::new(RichText::new("Preview unit file").size(11.5))
-                        .id_salt("new_service_preview").show(ui, |ui| {
+                        .id_salt("new_service_preview")
+                        .show(ui, |ui| {
                             let preview = state.def.generate_service_content();
-                            egui::ScrollArea::vertical().id_salt("new_service_preview_scroll").max_height(160.0)
-                                .drag_to_scroll(false).show(ui, |ui| {
-                                    ui.add(egui::TextEdit::multiline(&mut preview.as_str()).font(egui::TextStyle::Monospace)
-                                        .text_color(palette.text_secondary).desired_rows(6).desired_width(ui.available_width()));
+                            egui::ScrollArea::vertical()
+                                .id_salt("new_service_preview_scroll")
+                                .max_height(160.0)
+                                .drag_to_scroll(false)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut preview.as_str())
+                                            .font(egui::TextStyle::Monospace)
+                                            .text_color(palette.text_secondary)
+                                            .desired_rows(6)
+                                            .desired_width(ui.available_width()),
+                                    );
                                 });
                         });
                 });
@@ -2518,9 +3848,15 @@ pub fn render_new_service_modal(
             ui.horizontal(|ui| {
                 ui.set_min_height(30.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let create = egui::Button::new(RichText::new(format!("{} Create & enable", crate::lucide::PLAY_FILLED)).size(11.5).color(palette.accent_text))
-                        .fill(palette.accent).stroke(Stroke::NONE).rounding(Rounding::same(8.0))
-                        .min_size(egui::vec2(140.0, 30.0));
+                    let create = egui::Button::new(
+                        RichText::new(format!("{} Create & enable", crate::lucide::PLAY_FILLED))
+                            .size(11.5)
+                            .color(palette.accent_text),
+                    )
+                    .fill(palette.accent)
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(egui::vec2(140.0, 30.0));
                     if ui.add(create).clicked() {
                         if state.def.name.trim().is_empty() {
                             state.error = Some("Service name cannot be empty".to_string());
@@ -2532,14 +3868,24 @@ pub fn render_new_service_modal(
                             is_open = false;
                         }
                     }
-                    let cancel = egui::Button::new(RichText::new("Cancel").size(11.5).color(palette.text_secondary))
-                        .fill(palette.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(8.0))
-                        .min_size(egui::vec2(76.0, 30.0));
-                    if ui.add(cancel).clicked() { is_open = false; }
+                    let cancel = egui::Button::new(
+                        RichText::new("Cancel")
+                            .size(11.5)
+                            .color(palette.text_secondary),
+                    )
+                    .fill(palette.bg_button)
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(egui::vec2(76.0, 30.0));
+                    if ui.add(cancel).clicked() {
+                        is_open = false;
+                    }
                 });
             });
         });
-    if !window_open || !is_open { state.open = false; }
+    if !window_open || !is_open {
+        state.open = false;
+    }
     result
 }
 
@@ -2601,102 +3947,176 @@ pub fn render_remote_start_server_modal(
     Window::new(RichText::new(title).size(17.0).strong())
         .id(egui::Id::new("remote_start_server_modal_dialog"))
         .open(&mut window_open)
-        .collapsible(false).resizable(false).movable(true)
-        .default_pos(screen.center()).pivot(egui::Align2::CENTER_CENTER)
-        .min_width(modal_w).max_width(modal_w)
+        .collapsible(false)
+        .resizable(false)
+        .movable(true)
+        .default_pos(screen.center())
+        .pivot(egui::Align2::CENTER_CENTER)
+        .min_width(modal_w)
+        .max_width(modal_w)
         .max_height(max_h)
-        .frame(egui::Frame::none().fill(palette.bg_card)
-            .stroke(Stroke::NONE).rounding(Rounding::same(14.0))
-            .shadow(egui::epaint::Shadow { offset: egui::vec2(0.0, 4.0), blur: 16.0, spread: 0.0, color: Color32::from_black_alpha(120) })
-            .inner_margin(egui::Margin::same(18.0)))
+        .frame(
+            egui::Frame::none()
+                .fill(palette.bg_card)
+                .stroke(Stroke::NONE)
+                .rounding(Rounding::same(14.0))
+                .shadow(egui::epaint::Shadow {
+                    offset: egui::vec2(0.0, 4.0),
+                    blur: 16.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(120),
+                })
+                .inner_margin(egui::Margin::same(18.0)),
+        )
         .show(ctx, |ui| {
             *ui.visuals_mut() = palette.egui_visuals();
             ui.spacing_mut().interact_size.y = 26.0;
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
             ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
-            ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
-            ui.style_mut().text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(11.5));
-            ui.style_mut().text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.5));
+            ui.style_mut()
+                .text_styles
+                .insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
+            ui.style_mut()
+                .text_styles
+                .insert(egui::TextStyle::Button, egui::FontId::proportional(11.5));
+            ui.style_mut()
+                .text_styles
+                .insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.5));
             ui.visuals_mut().widgets.inactive.weak_bg_fill = palette.bg_button;
             ui.visuals_mut().widgets.inactive.bg_fill = palette.bg_button;
             ui.visuals_mut().widgets.hovered.weak_bg_fill = palette.bg_card_active;
             ui.visuals_mut().widgets.active.weak_bg_fill = palette.accent_subtle;
             ui.add_space(4.0);
 
-            egui::ScrollArea::vertical().id_salt("remote_start_form")
-                .max_height((max_h - 100.0).max(80.0)).show(ui, |ui| {
-            // Subtitle: Target host info
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Target Host:").size(11.0).color(palette.text_muted));
-                egui::Frame::none()
-                    .fill(palette.accent_subtle)
-                    .rounding(Rounding::same(8.0))
-                    .inner_margin(egui::Margin::symmetric(8.0, 2.0))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(&state.host_name).size(11.0).strong().color(palette.accent));
+            egui::ScrollArea::vertical()
+                .id_salt("remote_start_form")
+                .max_height((max_h - 100.0).max(80.0))
+                .show(ui, |ui| {
+                    // Subtitle: Target host info
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Target Host:")
+                                .size(11.0)
+                                .color(palette.text_muted),
+                        );
+                        egui::Frame::none()
+                            .fill(palette.accent_subtle)
+                            .rounding(Rounding::same(8.0))
+                            .inner_margin(egui::Margin::symmetric(8.0, 2.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(&state.host_name)
+                                        .size(11.0)
+                                        .strong()
+                                        .color(palette.accent),
+                                );
+                            });
                     });
-            });
-            ui.add_space(4.0);
+                    ui.add_space(4.0);
 
-            if let Some(ref err) = state.error {
-                egui::Frame::none()
-                    .fill(palette.danger_subtle)
-                    .rounding(Rounding::same(8.0))
-                    .inner_margin(egui::Margin::symmetric(10.0, 6.0))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(format!("{} {}", crate::lucide::ALERT_TRIANGLE, err)).size(11.0).color(palette.danger));
-                    });
-                ui.add_space(4.0);
-            }
+                    if let Some(ref err) = state.error {
+                        egui::Frame::none()
+                            .fill(palette.danger_subtle)
+                            .rounding(Rounding::same(8.0))
+                            .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} {}",
+                                        crate::lucide::ALERT_TRIANGLE,
+                                        err
+                                    ))
+                                    .size(11.0)
+                                    .color(palette.danger),
+                                );
+                            });
+                        ui.add_space(4.0);
+                    }
 
-            // Server Name
-            ui.label(RichText::new("Server / Service Name:").size(11.5).strong().color(palette.text_primary));
-            ui.add(
-                egui::TextEdit::singleline(&mut state.name)
-                    .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0))
-                    .hint_text(RichText::new("e.g. web-app, node-backend, nginx").color(palette.text_muted))
-                    .desired_width(ui.available_width()),
-            );
-            ui.add_space(4.0);
+                    // Server Name
+                    ui.label(
+                        RichText::new("Server / Service Name:")
+                            .size(11.5)
+                            .strong()
+                            .color(palette.text_primary),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.name)
+                            .text_color(palette.text_secondary)
+                            .margin(egui::vec2(8.0, 6.0))
+                            .hint_text(
+                                RichText::new("e.g. web-app, node-backend, nginx")
+                                    .color(palette.text_muted),
+                            )
+                            .desired_width(ui.available_width()),
+                    );
+                    ui.add_space(4.0);
 
-            // Port (optional)
-            ui.label(RichText::new("Port (optional):").size(11.5).strong().color(palette.text_primary));
-            ui.add(
-                egui::TextEdit::singleline(&mut state.port)
-                    .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0))
-                    .hint_text(RichText::new("e.g. 8080 or 3000").color(palette.text_muted))
-                    .desired_width(ui.available_width()),
-            );
-            ui.add_space(4.0);
+                    // Port (optional)
+                    ui.label(
+                        RichText::new("Port (optional):")
+                            .size(11.5)
+                            .strong()
+                            .color(palette.text_primary),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.port)
+                            .text_color(palette.text_secondary)
+                            .margin(egui::vec2(8.0, 6.0))
+                            .hint_text(RichText::new("e.g. 8080 or 3000").color(palette.text_muted))
+                            .desired_width(ui.available_width()),
+                    );
+                    ui.add_space(4.0);
 
-            // Command
-            ui.label(RichText::new("Launch Command:").size(11.5).strong().color(palette.text_primary));
-            ui.add(
-                egui::TextEdit::singleline(&mut state.command)
-                    .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0))
-                    .hint_text(RichText::new("e.g. python3 -m http.server 8080 or npm run dev").color(palette.text_muted))
-                    .desired_width(ui.available_width()),
-            );
-            ui.add_space(4.0);
+                    // Command
+                    ui.label(
+                        RichText::new("Launch Command:")
+                            .size(11.5)
+                            .strong()
+                            .color(palette.text_primary),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.command)
+                            .text_color(palette.text_secondary)
+                            .margin(egui::vec2(8.0, 6.0))
+                            .hint_text(
+                                RichText::new("e.g. python3 -m http.server 8080 or npm run dev")
+                                    .color(palette.text_muted),
+                            )
+                            .desired_width(ui.available_width()),
+                    );
+                    ui.add_space(4.0);
 
-            // Working directory
-            ui.label(RichText::new("Working Directory:").size(11.5).strong().color(palette.text_primary));
-            ui.add(
-                egui::TextEdit::singleline(&mut state.cwd)
-                    .text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0))
-                    .hint_text(RichText::new("e.g. /var/www or ~/projects/app").color(palette.text_muted))
-                    .desired_width(ui.available_width()),
-            );
-            ui.add_space(14.0);
-
+                    // Working directory
+                    ui.label(
+                        RichText::new("Working Directory:")
+                            .size(11.5)
+                            .strong()
+                            .color(palette.text_primary),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.cwd)
+                            .text_color(palette.text_secondary)
+                            .margin(egui::vec2(8.0, 6.0))
+                            .hint_text(
+                                RichText::new("e.g. /var/www or ~/projects/app")
+                                    .color(palette.text_muted),
+                            )
+                            .desired_width(ui.available_width()),
+                    );
+                    ui.add_space(14.0);
                 });
             // Buttons
             ui.horizontal(|ui| {
-                let btn_cancel = egui::Button::new(RichText::new("Cancel").size(12.0).color(palette.text_secondary))
-                    .fill(palette.bg_button)
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(8.0))
-                    .min_size(egui::vec2(75.0, 28.0));
+                let btn_cancel = egui::Button::new(
+                    RichText::new("Cancel")
+                        .size(12.0)
+                        .color(palette.text_secondary),
+                )
+                .fill(palette.bg_button)
+                .stroke(Stroke::NONE)
+                .rounding(Rounding::same(8.0))
+                .min_size(egui::vec2(75.0, 28.0));
                 if ui.add(btn_cancel).clicked() {
                     state.open = false;
                     is_open = false;
@@ -2704,7 +4124,10 @@ pub fn render_remote_start_server_modal(
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let btn_start = egui::Button::new(
-                        RichText::new(format!("{} Start Server", crate::lucide::PLAY)).size(12.0).strong().color(palette.accent_text),
+                        RichText::new(format!("{} Start Server", crate::lucide::PLAY))
+                            .size(12.0)
+                            .strong()
+                            .color(palette.accent_text),
                     )
                     .fill(palette.accent)
                     .rounding(Rounding::same(8.0))
@@ -2719,7 +4142,11 @@ pub fn render_remote_start_server_modal(
                                 if let Ok(p) = state.port.trim().parse::<u16>() {
                                     format!("port_{}", p)
                                 } else {
-                                    cmd_trimmed.split_whitespace().next().unwrap_or("remote_server").to_string()
+                                    cmd_trimmed
+                                        .split_whitespace()
+                                        .next()
+                                        .unwrap_or("remote_server")
+                                        .to_string()
                                 }
                             } else {
                                 state.name.trim().to_string()
@@ -2842,7 +4269,11 @@ pub fn render_sudo_modal(
             render_modal_titlebar(ui, &title, &mut is_open);
             ui.add_space(10.0);
 
-            let script_name = state.script.as_ref().map(|s| s.name.as_str()).unwrap_or("Script");
+            let script_name = state
+                .script
+                .as_ref()
+                .map(|s| s.name.as_str())
+                .unwrap_or("Script");
             let target_desc = if let Some(ref h) = state.host_name {
                 format!("Target Host: {}", h)
             } else {
@@ -2856,14 +4287,21 @@ pub fn render_sudo_modal(
                 .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(crate::lucide::SHIELD).size(22.0).color(palette.accent));
+                        ui.label(
+                            RichText::new(crate::lucide::SHIELD)
+                                .size(22.0)
+                                .color(palette.accent),
+                        );
                         ui.add_space(6.0);
                         ui.vertical(|ui| {
                             ui.label(
-                                RichText::new(format!("'{}' requires sudo / root privileges", script_name))
-                                    .size(12.5)
-                                    .strong()
-                                    .color(palette.text_primary),
+                                RichText::new(format!(
+                                    "'{}' requires sudo / root privileges",
+                                    script_name
+                                ))
+                                .size(12.5)
+                                .strong()
+                                .color(palette.text_primary),
                             );
                             ui.label(
                                 RichText::new(target_desc)
@@ -2884,7 +4322,11 @@ pub fn render_sudo_modal(
                     .inner_margin(egui::Margin::symmetric(10.0, 6.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(crate::lucide::X).size(12.0).color(palette.danger));
+                            ui.label(
+                                RichText::new(crate::lucide::X)
+                                    .size(12.0)
+                                    .color(palette.danger),
+                            );
                             ui.label(RichText::new(err).size(11.5).color(palette.danger));
                         });
                     });
@@ -2899,29 +4341,40 @@ pub fn render_sudo_modal(
             );
             ui.add_space(4.0);
 
-            let text_edit_response = ui.horizontal(|ui| {
-                let avail_w = (ui.available_width() - 36.0).max(100.0);
-                let text_edit = egui::TextEdit::singleline(&mut state.password)
-                    .password(!state.show_password)
-                    .hint_text("Enter root/sudo password...")
-                    .desired_width(avail_w);
-                let resp = ui.add(text_edit);
-                if state.auto_focus_requested {
-                    resp.request_focus();
-                    state.auto_focus_requested = false;
-                }
+            let text_edit_response = ui
+                .horizontal(|ui| {
+                    let avail_w = (ui.available_width() - 36.0).max(100.0);
+                    let text_edit = egui::TextEdit::singleline(&mut state.password)
+                        .password(!state.show_password)
+                        .hint_text("Enter root/sudo password...")
+                        .desired_width(avail_w);
+                    let resp = ui.add(text_edit);
+                    if state.auto_focus_requested {
+                        resp.request_focus();
+                        state.auto_focus_requested = false;
+                    }
 
-                let eye_btn = egui::Button::new(
-                    RichText::new(if state.show_password { crate::lucide::EYE_OFF } else { crate::lucide::EYE }).size(12.0),
-                )
-                .fill(Color32::from_rgb(30, 34, 48))
-                .rounding(Rounding::same(6.0));
-                if ui.add(eye_btn).hover_tip("Toggle password visibility").clicked() {
-                    state.show_password = !state.show_password;
-                }
+                    let eye_btn = egui::Button::new(
+                        RichText::new(if state.show_password {
+                            crate::lucide::EYE_OFF
+                        } else {
+                            crate::lucide::EYE
+                        })
+                        .size(12.0),
+                    )
+                    .fill(Color32::from_rgb(30, 34, 48))
+                    .rounding(Rounding::same(6.0));
+                    if ui
+                        .add(eye_btn)
+                        .hover_tip("Toggle password visibility")
+                        .clicked()
+                    {
+                        state.show_password = !state.show_password;
+                    }
 
-                resp
-            }).inner;
+                    resp
+                })
+                .inner;
 
             if text_edit_response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 submit_requested = true;
@@ -2929,9 +4382,12 @@ pub fn render_sudo_modal(
 
             ui.add_space(6.0);
             ui.label(
-                RichText::new(format!("{} Password is securely provided via askpass helper and not saved.", crate::lucide::LOCK))
-                    .size(10.5)
-                    .color(palette.text_muted),
+                RichText::new(format!(
+                    "{} Password is securely provided via askpass helper and not saved.",
+                    crate::lucide::LOCK
+                ))
+                .size(10.5)
+                .color(palette.text_muted),
             );
 
             ui.add_space(14.0);
@@ -2953,9 +4409,7 @@ pub fn render_sudo_modal(
                     }
 
                     let btn_cancel = egui::Button::new(
-                        RichText::new("Cancel")
-                            .size(12.0)
-                            .color(palette.text_muted),
+                        RichText::new("Cancel").size(12.0).color(palette.text_muted),
                     )
                     .fill(Color32::from_rgb(30, 34, 48))
                     .rounding(Rounding::same(8.0))
@@ -3222,7 +4676,8 @@ pub fn render_remote_reboot_modal(
 
     if submit_requested {
         if state.password.trim().is_empty() {
-            state.error = Some("Password is required to authorize sudo reboot on remote device.".to_string());
+            state.error =
+                Some("Password is required to authorize sudo reboot on remote device.".to_string());
         } else {
             result = Some((host, state.password.clone()));
             state.close();
@@ -3453,7 +4908,9 @@ pub fn render_remote_shutdown_modal(
 
     if submit_requested {
         if state.password.trim().is_empty() {
-            state.error = Some("Password is required to authorize sudo poweroff on remote device.".to_string());
+            state.error = Some(
+                "Password is required to authorize sudo poweroff on remote device.".to_string(),
+            );
         } else {
             result = Some((host, state.password.clone()));
             state.close();
@@ -3490,17 +4947,19 @@ mod tests {
         assert_eq!(modal.group, "MCP");
         assert_eq!(modal.headers.len(), 1);
         assert_eq!(modal.headers[0].0, "X-Goog-Api-Key");
-        assert_eq!(
-            modal.headers[0].1,
-            "YOUR_API_KEY"
-        );
+        assert_eq!(modal.headers[0].1, "YOUR_API_KEY");
         assert!(modal.command.contains("curl -i"));
         assert!(modal.command.contains("X-Goog-Api-Key"));
 
-        let cfg = modal.to_server_config().expect("Should convert to ServerConfig");
+        let cfg = modal
+            .to_server_config()
+            .expect("Should convert to ServerConfig");
         assert_eq!(cfg.key, "stitch");
         assert_eq!(cfg.server_type.as_deref(), Some("http"));
-        assert_eq!(cfg.url.as_deref(), Some("https://stitch.googleapis.com/mcp"));
+        assert_eq!(
+            cfg.url.as_deref(),
+            Some("https://stitch.googleapis.com/mcp")
+        );
         assert_eq!(cfg.group, "MCP");
     }
 
@@ -3519,7 +4978,10 @@ mod tests {
 
         modal.open_for_script(script.clone(), None);
         assert!(modal.open);
-        assert_eq!(modal.script.as_ref().map(|s| s.name.as_str()), Some("Test Sudo"));
+        assert_eq!(
+            modal.script.as_ref().map(|s| s.name.as_str()),
+            Some("Test Sudo")
+        );
         assert_eq!(modal.host_id, None);
         assert!(modal.password.is_empty());
         assert!(modal.auto_focus_requested);
@@ -3538,7 +5000,9 @@ mod tests {
 
         modal.open_add();
 
-        assert!(sender.send(Ok("Connected to previous host".into())).is_err());
+        assert!(sender
+            .send(Ok("Connected to previous host".into()))
+            .is_err());
         assert!(modal.test_result.is_none());
     }
 
@@ -3557,10 +5021,15 @@ mod tests {
             remote_cwd: "".to_string(),
             use_agent: true,
             strict_host_key: false,
+            rdp: None,
+            vnc: None,
         };
         modal.open_for_host(&host);
         assert!(modal.open);
-        assert_eq!(modal.host.as_ref().map(|h| h.name.as_str()), Some("My Server"));
+        assert_eq!(
+            modal.host.as_ref().map(|h| h.name.as_str()),
+            Some("My Server")
+        );
         assert_eq!(modal.password, "saved_pass");
         assert!(modal.auto_focus_requested);
 
@@ -3585,10 +5054,15 @@ mod tests {
             remote_cwd: "".to_string(),
             use_agent: true,
             strict_host_key: false,
+            rdp: None,
+            vnc: None,
         };
         modal.open_for_host(&host);
         assert!(modal.open);
-        assert_eq!(modal.host.as_ref().map(|h| h.name.as_str()), Some("My Server"));
+        assert_eq!(
+            modal.host.as_ref().map(|h| h.name.as_str()),
+            Some("My Server")
+        );
         assert_eq!(modal.password, "saved_pass");
         assert!(modal.auto_focus_requested);
 
@@ -3625,9 +5099,21 @@ mod tests {
         );
 
         for (idx, tpl) in SERVER_TEMPLATES.iter().enumerate() {
-            assert!(!tpl.name.trim().is_empty(), "Template name cannot be empty at {}", idx);
-            assert!(!tpl.command.trim().is_empty(), "Template command cannot be empty for {}", tpl.name);
-            assert!(!tpl.group.trim().is_empty(), "Template group cannot be empty for {}", tpl.name);
+            assert!(
+                !tpl.name.trim().is_empty(),
+                "Template name cannot be empty at {}",
+                idx
+            );
+            assert!(
+                !tpl.command.trim().is_empty(),
+                "Template command cannot be empty for {}",
+                tpl.name
+            );
+            assert!(
+                !tpl.group.trim().is_empty(),
+                "Template group cannot be empty for {}",
+                tpl.name
+            );
 
             let mut modal = AddEditModalState::default();
             modal.open_new();
@@ -3638,7 +5124,11 @@ mod tests {
             assert_eq!(modal.stop_command, tpl.stop_command);
             assert_eq!(modal.port_str, tpl.port.to_string());
             assert_eq!(modal.group, tpl.group);
-            assert!(!modal.key.is_empty(), "Key must not be empty after template apply: {}", tpl.name);
+            assert!(
+                !modal.key.is_empty(),
+                "Key must not be empty after template apply: {}",
+                tpl.name
+            );
 
             let config_res = modal.to_server_config();
             assert!(
@@ -3652,7 +5142,10 @@ mod tests {
 
     #[test]
     fn test_server_dialog_render_preserves_configuration() {
-        for mode in [crate::theme::ThemeMode::Dark, crate::theme::ThemeMode::Light] {
+        for mode in [
+            crate::theme::ThemeMode::Dark,
+            crate::theme::ThemeMode::Light,
+        ] {
             for size in [egui::vec2(800.0, 700.0), egui::vec2(360.0, 480.0)] {
                 let ctx = egui::Context::default();
                 let palette = mode.palette();
@@ -3665,16 +5158,27 @@ mod tests {
                 state.port_str = "8080".into();
                 state.env_text = "EXAMPLE=value".into();
                 state.actions.push(("Build".into(), "npm run build".into()));
-                state.links.push(("Local".into(), "http://localhost:8080".into()));
+                state
+                    .links
+                    .push(("Local".into(), "http://localhost:8080".into()));
                 state.autostart = true;
                 state.auto_restart = true;
                 state.own_console = true;
                 let expected = serde_json::to_value(state.to_server_config().unwrap()).unwrap();
-                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                };
                 let _ = ctx.run(input, |ctx| {
-                    assert!(matches!(render_add_edit_modal(ctx, &mut state, &palette), ModalAction::None));
+                    assert!(matches!(
+                        render_add_edit_modal(ctx, &mut state, &palette),
+                        ModalAction::None
+                    ));
                 });
-                assert_eq!(serde_json::to_value(state.to_server_config().unwrap()).unwrap(), expected);
+                assert_eq!(
+                    serde_json::to_value(state.to_server_config().unwrap()).unwrap(),
+                    expected
+                );
                 assert!(state.open);
             }
         }
@@ -3690,14 +5194,22 @@ mod tests {
                 let visuals = ui.visuals();
 
                 // Input typed text must render in light grey
-                let text_color = visuals.override_text_color.expect("override_text_color must be set");
-                assert!(text_color.r() >= 200 && text_color.g() >= 200 && text_color.b() >= 200,
-                    "Input text color must be light grey, got {:?}", text_color);
+                let text_color = visuals
+                    .override_text_color
+                    .expect("override_text_color must be set");
+                assert!(
+                    text_color.r() >= 200 && text_color.g() >= 200 && text_color.b() >= 200,
+                    "Input text color must be light grey, got {:?}",
+                    text_color
+                );
 
                 // Placeholders (weak_text_color) must also render in light grey
                 let weak_color = visuals.weak_text_color();
-                assert!(weak_color.r() >= 180 && weak_color.g() >= 180 && weak_color.b() >= 180,
-                    "Placeholder text color must be light grey, got {:?}", weak_color);
+                assert!(
+                    weak_color.r() >= 180 && weak_color.g() >= 180 && weak_color.b() >= 180,
+                    "Placeholder text color must be light grey, got {:?}",
+                    weak_color
+                );
 
                 // Inactive and noninteractive strokes must be light grey
                 assert!(visuals.widgets.inactive.fg_stroke.color.r() >= 190);
@@ -3706,5 +5218,3 @@ mod tests {
         });
     }
 }
-
-

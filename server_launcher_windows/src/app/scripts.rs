@@ -9,15 +9,25 @@ impl LauncherApp {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.set_min_height(26.0);
-                ui.label(RichText::new("Custom scripts").size(12.0).strong().color(p.text_primary));
+                ui.label(
+                    RichText::new("Custom scripts")
+                        .size(12.0)
+                        .strong()
+                        .color(p.text_primary),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let btn_new = egui::Button::new(
-                        RichText::new(format!("{} New script", crate::lucide::PLUS)).size(11.0).color(p.accent_text),
+                        RichText::new(format!("{} New script", crate::lucide::PLUS))
+                            .size(11.0)
+                            .color(p.accent_text),
                     )
-                    .fill(p.accent).stroke(Stroke::NONE)
-                    .rounding(Rounding::same(8.0)).min_size(egui::vec2(94.0, 24.0));
+                    .fill(p.accent)
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(egui::vec2(94.0, 24.0));
                     if ui.add(btn_new).clicked() {
-                        self.script_modal.open_create(host_id.map(|s| s.to_string()));
+                        self.script_modal
+                            .open_create(host_id.map(|s| s.to_string()));
                     }
                 });
             });
@@ -25,15 +35,28 @@ impl LauncherApp {
             ui.add_space(6.0);
 
             // Match the visible search surface and muted hints used elsewhere.
-            Frame::none().fill(p.bg_button).stroke(Stroke::new(1.0_f32, p.border))
-                .rounding(Rounding::same(8.0)).inner_margin(egui::Margin::symmetric(8.0, 4.0))
+            Frame::none()
+                .fill(p.bg_button)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .rounding(Rounding::same(8.0))
+                .inner_margin(egui::Margin::symmetric(8.0, 4.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(crate::lucide::SEARCH).size(11.0).color(p.text_muted));
-                        ui.add(egui::TextEdit::singleline(&mut self.script_search_query)
-                            .font(egui::FontId::proportional(11.5)).text_color(p.text_secondary)
-                            .hint_text(RichText::new("Filter scripts…").color(p.text_muted))
-                            .frame(false).margin(egui::Vec2::ZERO).clip_text(true).desired_width(ui.available_width()));
+                        ui.label(
+                            RichText::new(crate::lucide::SEARCH)
+                                .size(11.0)
+                                .color(p.text_muted),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.script_search_query)
+                                .font(egui::FontId::proportional(11.5))
+                                .text_color(p.text_secondary)
+                                .hint_text(RichText::new("Filter scripts…").color(p.text_muted))
+                                .frame(false)
+                                .margin(egui::Vec2::ZERO)
+                                .clip_text(true)
+                                .desired_width(ui.available_width()),
+                        );
                     });
                 });
 
@@ -45,7 +68,9 @@ impl LauncherApp {
                 .iter()
                 .filter(|s| {
                     s.host_id.as_deref() == host_id
-                        && (q.is_empty() || s.name.to_lowercase().contains(&q) || s.script.to_lowercase().contains(&q))
+                        && (q.is_empty()
+                            || s.name.to_lowercase().contains(&q)
+                            || s.script.to_lowercase().contains(&q))
                 })
                 .cloned()
                 .collect();
@@ -53,9 +78,17 @@ impl LauncherApp {
             if machine_scripts.is_empty() {
                 ui.add_space(20.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("No scripts found").size(12.0).color(p.text_muted));
+                    ui.label(
+                        RichText::new("No scripts found")
+                            .size(12.0)
+                            .color(p.text_muted),
+                    );
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Click '+ New Script' to create one.").size(11.0).color(p.text_muted));
+                    ui.label(
+                        RichText::new("Click '+ New Script' to create one.")
+                            .size(11.0)
+                            .color(p.text_muted),
+                    );
                 });
                 return;
             }
@@ -72,7 +105,12 @@ impl LauncherApp {
                     let mut to_delete = None;
 
                     for s in &machine_scripts {
-                        let is_selected = self.selected_script_id.as_deref().or_else(|| self.scripts.iter().find(|script| script.host_id.as_deref() == host_id).map(|script| script.id.as_str())) == Some(s.id.as_str());
+                        let is_selected = self.selected_script_id.as_deref().or_else(|| {
+                            self.scripts
+                                .iter()
+                                .find(|script| script.host_id.as_deref() == host_id)
+                                .map(|script| script.id.as_str())
+                        }) == Some(s.id.as_str());
                         let is_running = self
                             .script_executions
                             .get(&s.id)
@@ -80,83 +118,169 @@ impl LauncherApp {
                             .map(|st| matches!(*st, ScriptRunStatus::Running))
                             .unwrap_or(false);
 
-                        ui.push_id(("script_card", host_id, &s.id), |ui| Frame::none()
-                            .fill(if is_selected { p.bg_card_active } else { p.bg_card })
-                            .stroke(Stroke::NONE)
-                            .rounding(Rounding::same(12.0))
-                            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.set_max_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.set_min_height(20.0);
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                                    ui.painter().circle_filled(dot.center(), 3.0, if is_running { p.success } else { p.text_muted });
-                                    let shell_width = 76.0;
-                                    let name_width = (ui.available_width() - shell_width - ui.spacing().item_spacing.x).max(0.0);
-                                    if render_server_card_title(ui, &s.name, name_width, 20.0, is_selected, &p).clicked() {
-                                        self.selected_script_id = Some(s.id.clone());
-                                    }
-                                    ui.add_sized([shell_width, 20.0], egui::Label::new(
-                                        RichText::new(&s.shell).size(10.0).monospace().color(p.text_muted))
-                                        .truncate().halign(egui::Align::Max)).hover_tip(&s.shell);
-                                });
-
-                                if s.autostart || !s.cwd.is_empty() {
-                                    ui.add_space(2.0);
+                        ui.push_id(("script_card", host_id, &s.id), |ui| {
+                            Frame::none()
+                                .fill(if is_selected {
+                                    p.bg_card_active
+                                } else {
+                                    p.bg_card
+                                })
+                                .stroke(Stroke::NONE)
+                                .rounding(Rounding::same(12.0))
+                                .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.set_max_width(ui.available_width());
                                     ui.horizontal(|ui| {
-                                        if s.autostart {
-                                            ui.label(
-                                                RichText::new(format!("{} Startup", crate::lucide::ZAP))
+                                        ui.set_min_height(20.0);
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        let (dot, _) = ui.allocate_exact_size(
+                                            egui::vec2(8.0, 8.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().circle_filled(
+                                            dot.center(),
+                                            3.0,
+                                            if is_running { p.success } else { p.text_muted },
+                                        );
+                                        let shell_width = 76.0;
+                                        let name_width = (ui.available_width()
+                                            - shell_width
+                                            - ui.spacing().item_spacing.x)
+                                            .max(0.0);
+                                        if render_server_card_title(
+                                            ui,
+                                            &s.name,
+                                            name_width,
+                                            20.0,
+                                            is_selected,
+                                            &p,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.selected_script_id = Some(s.id.clone());
+                                        }
+                                        ui.add_sized(
+                                            [shell_width, 20.0],
+                                            egui::Label::new(
+                                                RichText::new(&s.shell)
+                                                    .size(10.0)
+                                                    .monospace()
+                                                    .color(p.text_muted),
+                                            )
+                                            .truncate()
+                                            .halign(egui::Align::Max),
+                                        )
+                                        .hover_tip(&s.shell);
+                                    });
+
+                                    if s.autostart || !s.cwd.is_empty() {
+                                        ui.add_space(2.0);
+                                        ui.horizontal(|ui| {
+                                            if s.autostart {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "{} Startup",
+                                                        crate::lucide::ZAP
+                                                    ))
                                                     .size(10.0)
                                                     .color(p.warning),
-                                            );
-                                        }
-                                        if !s.cwd.is_empty() {
-                                            let cwd_w = (ui.available_width() - 4.0).max(40.0);
-                                            ui.add_sized(
-                                                [cwd_w, 14.0],
-                                                egui::Label::new(
-                                                    RichText::new(format!("{} {}", crate::lucide::FOLDER, s.cwd))
+                                                );
+                                            }
+                                            if !s.cwd.is_empty() {
+                                                let cwd_w = (ui.available_width() - 4.0).max(40.0);
+                                                ui.add_sized(
+                                                    [cwd_w, 14.0],
+                                                    egui::Label::new(
+                                                        RichText::new(format!(
+                                                            "{} {}",
+                                                            crate::lucide::FOLDER,
+                                                            s.cwd
+                                                        ))
                                                         .size(10.0)
                                                         .color(p.text_muted),
+                                                    )
+                                                    .truncate()
+                                                    .halign(egui::Align::Min),
                                                 )
-                                                .truncate().halign(egui::Align::Min),
-                                            ).hover_tip(&s.cwd);
-                                        }
-                                    });
-                                }
-
-                                ui.add_space(4.0);
-
-                                ui.horizontal(|ui| {
-                                    ui.set_min_height(24.0);
-                                    let button = if is_running {
-                                        egui::Button::new(RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED)).size(10.5).color(Color32::WHITE))
-                                            .fill(p.danger)
-                                    } else {
-                                        egui::Button::new(RichText::new(format!("{} Run", crate::lucide::PLAY_FILLED)).size(10.5).color(p.accent_text))
-                                            .fill(p.accent)
-                                    }.stroke(Stroke::NONE).rounding(Rounding::same(8.0)).min_size(egui::vec2(68.0, 24.0));
-                                    if ui.add(button).clicked() {
-                                        if is_running { to_stop = Some(s.id.clone()); }
-                                        else { to_run = Some(s.clone()); }
+                                                .hover_tip(&s.cwd);
+                                            }
+                                        });
                                     }
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        let delete = egui::Button::new(RichText::new(crate::lucide::TRASH).size(11.0).color(p.text_muted))
-                                            .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(6.0));
-                                        if ui.add_sized([24.0, 24.0], delete).hover_tip("Delete script").clicked() {
-                                            to_delete = Some(s.id.clone());
+
+                                    ui.add_space(4.0);
+
+                                    ui.horizontal(|ui| {
+                                        ui.set_min_height(24.0);
+                                        let button = if is_running {
+                                            egui::Button::new(
+                                                RichText::new(format!(
+                                                    "{} Stop",
+                                                    crate::lucide::STOP_FILLED
+                                                ))
+                                                .size(10.5)
+                                                .color(Color32::WHITE),
+                                            )
+                                            .fill(p.danger)
+                                        } else {
+                                            egui::Button::new(
+                                                RichText::new(format!(
+                                                    "{} Run",
+                                                    crate::lucide::PLAY_FILLED
+                                                ))
+                                                .size(10.5)
+                                                .color(p.accent_text),
+                                            )
+                                            .fill(p.accent)
                                         }
-                                        let edit = egui::Button::new(RichText::new(crate::lucide::PENCIL).size(11.0).color(p.text_secondary))
-                                            .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(6.0));
-                                        if ui.add_sized([24.0, 24.0], edit).hover_tip("Edit script").clicked() {
-                                            to_edit = Some(s.clone());
+                                        .stroke(Stroke::NONE)
+                                        .rounding(Rounding::same(8.0))
+                                        .min_size(egui::vec2(68.0, 24.0));
+                                        if ui.add(button).clicked() {
+                                            if is_running {
+                                                to_stop = Some(s.id.clone());
+                                            } else {
+                                                to_run = Some(s.clone());
+                                            }
                                         }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let delete = egui::Button::new(
+                                                    RichText::new(crate::lucide::TRASH)
+                                                        .size(11.0)
+                                                        .color(p.text_muted),
+                                                )
+                                                .fill(p.bg_button)
+                                                .stroke(Stroke::NONE)
+                                                .rounding(Rounding::same(6.0));
+                                                if ui
+                                                    .add_sized([24.0, 24.0], delete)
+                                                    .hover_tip("Delete script")
+                                                    .clicked()
+                                                {
+                                                    to_delete = Some(s.id.clone());
+                                                }
+                                                let edit = egui::Button::new(
+                                                    RichText::new(crate::lucide::PENCIL)
+                                                        .size(11.0)
+                                                        .color(p.text_secondary),
+                                                )
+                                                .fill(p.bg_button)
+                                                .stroke(Stroke::NONE)
+                                                .rounding(Rounding::same(6.0));
+                                                if ui
+                                                    .add_sized([24.0, 24.0], edit)
+                                                    .hover_tip("Edit script")
+                                                    .clicked()
+                                                {
+                                                    to_edit = Some(s.clone());
+                                                }
+                                            },
+                                        );
                                     });
-                                });
-                            }));
+                                })
+                        });
 
                         ui.add_space(10.0);
                     }
@@ -187,7 +311,11 @@ impl LauncherApp {
         });
     }
 
-    pub(in crate::app) fn render_scripts_right_panel(&mut self, ui: &mut Ui, host_id: Option<&str>) {
+    pub(in crate::app) fn render_scripts_right_panel(
+        &mut self,
+        ui: &mut Ui,
+        host_id: Option<&str>,
+    ) {
         let p = self.palette();
         let selected_id = self.selected_script_id.clone().or_else(|| {
             self.scripts
@@ -196,9 +324,9 @@ impl LauncherApp {
                 .map(|s| s.id.clone())
         });
 
-        let script = selected_id.as_ref().and_then(|id| {
-            self.scripts.iter().find(|s| &s.id == id).cloned()
-        });
+        let script = selected_id
+            .as_ref()
+            .and_then(|id| self.scripts.iter().find(|s| &s.id == id).cloned());
 
         match script {
             Some(s) => {

@@ -47,11 +47,17 @@ fn checked_output(output: std::process::Output, context: &str) -> Result<String,
 
 const SERVICE_OUTPUT_LIMIT: usize = 2 * 1024 * 1024;
 
-fn read_service_output(mut source: impl std::io::Read, limit: usize) -> std::io::Result<(Vec<u8>, bool)> {
+fn read_service_output(
+    mut source: impl std::io::Read,
+    limit: usize,
+) -> std::io::Result<(Vec<u8>, bool)> {
     use std::io::Read;
 
     let mut output = Vec::new();
-    source.by_ref().take(limit as u64).read_to_end(&mut output)?;
+    source
+        .by_ref()
+        .take(limit as u64)
+        .read_to_end(&mut output)?;
     let mut extra = [0];
     let exceeded = source.read(&mut extra)? != 0;
     if exceeded {
@@ -93,7 +99,14 @@ fn run_command(mut command: Command, password: Option<&str>) -> Result<String, S
     if stdout_exceeded || stderr_exceeded {
         return Err("Service command output exceeded the 2 MiB limit.".into());
     }
-    checked_output(std::process::Output { status, stdout, stderr }, "Service command")
+    checked_output(
+        std::process::Output {
+            status,
+            stdout,
+            stderr,
+        },
+        "Service command",
+    )
 }
 
 #[cfg(not(windows))]
@@ -262,7 +275,11 @@ pub fn service_unit_name(def: &NewServiceDefinition) -> Result<String, String> {
     {
         return Err("Unsupported restart policy".into());
     }
-    let name = if name.ends_with(".service") { name.to_string() } else { format!("{}.service", name) };
+    let name = if name.ends_with(".service") {
+        name.to_string()
+    } else {
+        format!("{}.service", name)
+    };
     validate_unit_name(&name)?;
     Ok(name)
 }
@@ -326,18 +343,24 @@ fn validate_drop_in(path: &str) -> Result<(), String> {
 
 fn validate_unit_write_path(path: &str, user_mode: bool) -> Result<(), String> {
     let relative = if user_mode {
-        path.strip_prefix("~/.config/systemd/user/")
-            .or_else(|| path.split_once("/systemd/user/")
+        path.strip_prefix("~/.config/systemd/user/").or_else(|| {
+            path.split_once("/systemd/user/")
                 .filter(|(home, _)| home.starts_with('/') && home.len() > 1)
-                .map(|(_, relative)| relative))
+                .map(|(_, relative)| relative)
+        })
     } else {
         path.strip_prefix("/etc/systemd/system/")
     };
     let Some(relative) = relative else {
-        return Err("Unit files can only be written inside the Systemd configuration directory.".into());
+        return Err(
+            "Unit files can only be written inside the Systemd configuration directory.".into(),
+        );
     };
-    if relative.is_empty() || path.contains(['\n', '\r', '\0'])
-        || relative.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+    if relative.is_empty()
+        || path.contains(['\n', '\r', '\0'])
+        || relative
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
     {
         return Err("Invalid Systemd configuration path.".into());
     }
@@ -347,10 +370,19 @@ fn validate_unit_write_path(path: &str, user_mode: bool) -> Result<(), String> {
 #[cfg(not(windows))]
 fn validate_local_unit_path(path: &str, user_mode: bool) -> Result<(PathBuf, PathBuf), String> {
     let target = PathBuf::from(path);
-    let root = if user_mode { user_unit_directory()? } else { PathBuf::from("/etc/systemd/system") };
-    let relative = target.strip_prefix(&root).map_err(|_| "Unit files can only be written inside the Systemd configuration directory.".to_string())?;
-    if !target.is_absolute() || relative.as_os_str().is_empty()
-        || relative.components().any(|part| !matches!(part, std::path::Component::Normal(_)))
+    let root = if user_mode {
+        user_unit_directory()?
+    } else {
+        PathBuf::from("/etc/systemd/system")
+    };
+    let relative = target.strip_prefix(&root).map_err(|_| {
+        "Unit files can only be written inside the Systemd configuration directory.".to_string()
+    })?;
+    if !target.is_absolute()
+        || relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
     {
         return Err("Invalid Systemd configuration path.".into());
     }
@@ -360,11 +392,17 @@ fn validate_local_unit_path(path: &str, user_mode: bool) -> Result<(PathBuf, Pat
 #[cfg(not(windows))]
 fn validate_local_unit_target(path: &str, user_mode: bool) -> Result<(PathBuf, PathBuf), String> {
     let (target, root) = validate_local_unit_path(path, user_mode)?;
-    let root = fs::canonicalize(&root).map_err(|error| format!("Could not resolve Systemd configuration directory: {error}"))?;
-    let parent = target.parent().ok_or_else(|| "Invalid unit file path".to_string())?;
-    let parent = fs::canonicalize(parent).map_err(|error| format!("Could not resolve unit file directory: {error}"))?;
+    let root = fs::canonicalize(&root)
+        .map_err(|error| format!("Could not resolve Systemd configuration directory: {error}"))?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| "Invalid unit file path".to_string())?;
+    let parent = fs::canonicalize(parent)
+        .map_err(|error| format!("Could not resolve unit file directory: {error}"))?;
     if !parent.starts_with(&root) {
-        return Err("Unit file destination resolves outside the Systemd configuration directory.".into());
+        return Err(
+            "Unit file destination resolves outside the Systemd configuration directory.".into(),
+        );
     }
     validate_regular_unit_file(&target)?;
     Ok((target, root))
@@ -381,15 +419,26 @@ fn validate_regular_unit_file(target: &std::path::Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn validate_local_unit_parent(parent: &std::path::Path, root: &std::path::Path) -> Result<(), String> {
-    let parent = fs::canonicalize(parent).map_err(|error| format!("Could not resolve unit file directory: {error}"))?;
-    if parent.starts_with(root) { Ok(()) } else {
+fn validate_local_unit_parent(
+    parent: &std::path::Path,
+    root: &std::path::Path,
+) -> Result<(), String> {
+    let parent = fs::canonicalize(parent)
+        .map_err(|error| format!("Could not resolve unit file directory: {error}"))?;
+    if parent.starts_with(root) {
+        Ok(())
+    } else {
         Err("Unit file destination resolves outside the Systemd configuration directory.".into())
     }
 }
 
 #[cfg(not(windows))]
-fn write_privileged_unit_content(path: &str, content: &str, user_mode: bool, password: Option<&str>) -> Result<(), String> {
+fn write_privileged_unit_content(
+    path: &str,
+    content: &str,
+    user_mode: bool,
+    password: Option<&str>,
+) -> Result<(), String> {
     use std::io::Write;
     let (target, root) = validate_local_unit_target(path, user_mode)?;
     let temporary = std::env::temp_dir().join(format!(
@@ -880,21 +929,30 @@ pub fn write_local_unit_file(
 ) -> Result<String, String> {
     let (target, root) = validate_local_unit_target(path, user_mode)?;
     // Permissions, not /home or /.config substrings, determine whether sudo is needed.
-    let parent = target.parent().ok_or_else(|| "Invalid unit file path".to_string())?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| "Invalid unit file path".to_string())?;
     validate_local_unit_parent(parent, &root)?;
     let write = (|| {
         use std::io::Write;
-        let mode = fs::metadata(&target).ok().map(|metadata| metadata.permissions());
+        let mode = fs::metadata(&target)
+            .ok()
+            .map(|metadata| metadata.permissions());
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;
         temp.write_all(content.as_bytes())?;
         temp.as_file().sync_all()?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = mode.map(|permissions| permissions.mode() & 0o777).unwrap_or(0o644);
-            temp.as_file().set_permissions(fs::Permissions::from_mode(mode))?;
+            let mode = mode
+                .map(|permissions| permissions.mode() & 0o777)
+                .unwrap_or(0o644);
+            temp.as_file()
+                .set_permissions(fs::Permissions::from_mode(mode))?;
         }
-        temp.persist(&target).map(|_| ()).map_err(|error| error.error)
+        temp.persist(&target)
+            .map(|_| ())
+            .map_err(|error| error.error)
     })();
     match write {
         Ok(()) => {}
@@ -1067,7 +1125,12 @@ pub fn validate_drop_in_name(name: &str) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn create_unit_file(path: &str, content: &str, user_mode: bool, password: Option<&str>) -> Result<(), String> {
+fn create_unit_file(
+    path: &str,
+    content: &str,
+    user_mode: bool,
+    password: Option<&str>,
+) -> Result<(), String> {
     use std::io::Write;
     validate_local_unit_path(path, user_mode)?;
     let target = PathBuf::from(path);
@@ -1231,9 +1294,15 @@ mod tests {
     #[test]
     fn service_output_drains_bytes_beyond_the_limit() {
         let mut source = std::io::Cursor::new(b"abcd");
-        assert_eq!(read_service_output(&mut source, 4).unwrap(), (b"abcd".to_vec(), false));
+        assert_eq!(
+            read_service_output(&mut source, 4).unwrap(),
+            (b"abcd".to_vec(), false)
+        );
         source.set_position(0);
-        assert_eq!(read_service_output(&mut source, 2).unwrap(), (b"ab".to_vec(), true));
+        assert_eq!(
+            read_service_output(&mut source, 2).unwrap(),
+            (b"ab".to_vec(), true)
+        );
         assert_eq!(source.position(), 4);
     }
 
@@ -1275,17 +1344,23 @@ mod tests {
     fn unit_writes_stay_in_configuration_overrides_and_reject_symlinks() {
         assert!(validate_unit_write_path("/etc/systemd/system/app.service", false).is_ok());
         assert!(validate_unit_write_path("~/.config/systemd/user/app.service", true).is_ok());
-        for path in ["/usr/lib/systemd/system/app.service", "/etc/passwd", "/etc/systemd/system/../passwd"] {
+        for path in [
+            "/usr/lib/systemd/system/app.service",
+            "/etc/passwd",
+            "/etc/systemd/system/../passwd",
+        ] {
             assert!(validate_unit_write_path(path, false).is_err(), "{path}");
         }
 
-        let outside = std::env::temp_dir().join(format!("sl-unit-outside-{}.service", std::process::id()));
+        let outside =
+            std::env::temp_dir().join(format!("sl-unit-outside-{}.service", std::process::id()));
         fs::write(&outside, "preserve").unwrap();
         assert!(validate_unit_write_path(outside.to_str().unwrap(), false).is_err());
         assert_eq!(fs::read_to_string(&outside).unwrap(), "preserve");
         fs::remove_file(outside).unwrap();
 
-        let directory = std::env::temp_dir().join(format!("sl-unit-link-test-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("sl-unit-link-test-{}", std::process::id()));
         let target = directory.join("target");
         let link = directory.join("link.service");
         let _ = fs::remove_dir_all(&directory);

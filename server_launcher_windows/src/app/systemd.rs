@@ -7,12 +7,16 @@ impl LauncherApp {
     pub(in crate::app) fn render_systemd_left_panel(&mut self, ui: &mut Ui, host_id: Option<&str>) {
         let p = self.palette();
         let user_mode = if let Some(hid) = host_id {
-            *self.remote_services_user.entry(hid.to_string()).or_insert(true)
+            *self
+                .remote_services_user
+                .entry(hid.to_string())
+                .or_insert(true)
         } else {
             self.local_services_user
         };
         let host_opt = host_id.and_then(|hid| self.ssh_hosts.iter().find(|h| h.id == hid).cloned());
-        let s_key = host_id.map(|hid| format!("{}:{}", hid, if user_mode { "user" } else { "system" }));
+        let s_key =
+            host_id.map(|hid| format!("{}:{}", hid, if user_mode { "user" } else { "system" }));
 
         ui.set_width(ui.available_width());
         ui.set_max_width(ui.available_width());
@@ -22,14 +26,30 @@ impl LauncherApp {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.set_min_height(26.0);
-                ui.label(RichText::new(if cfg!(windows) && host_id.is_none() { "Windows services" } else { "Systemd services" }).size(12.0).strong().color(p.text_primary));
+                ui.label(
+                    RichText::new(if cfg!(windows) && host_id.is_none() {
+                        "Windows services"
+                    } else {
+                        "Systemd services"
+                    })
+                    .size(12.0)
+                    .strong()
+                    .color(p.text_primary),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let btn_new = egui::Button::new(
-                        RichText::new(format!("{} New service", crate::lucide::PLUS)).size(11.0).color(p.accent_text),
+                        RichText::new(format!("{} New service", crate::lucide::PLUS))
+                            .size(11.0)
+                            .color(p.accent_text),
                     )
                     .fill(p.accent)
-                    .stroke(Stroke::NONE).rounding(Rounding::same(8.0)).min_size(egui::vec2(0.0, 24.0));
-                    if ui.add_enabled(!cfg!(windows) || host_id.is_some(), btn_new).clicked() {
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(egui::vec2(0.0, 24.0));
+                    if ui
+                        .add_enabled(!cfg!(windows) || host_id.is_some(), btn_new)
+                        .clicked()
+                    {
                         self.systemd_modal.open();
                         self.systemd_modal.def.is_user = user_mode;
                     }
@@ -41,14 +61,25 @@ impl LauncherApp {
             // Scope & Refresh Row
             ui.horizontal(|ui| {
                 ui.set_min_height(26.0);
-                let user_btn = egui::Button::new(
-                    RichText::new("User (--user)")
-                        .size(10.5)
-                        .color(if user_mode { p.accent } else { p.text_secondary }),
-                )
-                .fill(if user_mode { p.accent_subtle } else { p.bg_button })
-                .stroke(Stroke::NONE).rounding(Rounding::same(8.0)).min_size(egui::vec2(0.0, 24.0));
-                if ui.add_enabled(!cfg!(windows) || host_id.is_some(), user_btn).clicked() {
+                let user_btn = egui::Button::new(RichText::new("User (--user)").size(10.5).color(
+                    if user_mode {
+                        p.accent
+                    } else {
+                        p.text_secondary
+                    },
+                ))
+                .fill(if user_mode {
+                    p.accent_subtle
+                } else {
+                    p.bg_button
+                })
+                .stroke(Stroke::NONE)
+                .rounding(Rounding::same(8.0))
+                .min_size(egui::vec2(0.0, 24.0));
+                if ui
+                    .add_enabled(!cfg!(windows) || host_id.is_some(), user_btn)
+                    .clicked()
+                {
                     if let Some(hid) = host_id {
                         self.remote_services_user.insert(hid.to_string(), true);
                         if let Some(host) = &host_opt {
@@ -60,13 +91,20 @@ impl LauncherApp {
                     }
                 }
 
-                let sys_btn = egui::Button::new(
-                    RichText::new("System")
-                        .size(10.5)
-                        .color(if !user_mode { p.accent } else { p.text_secondary }),
-                )
-                .fill(if !user_mode { p.accent_subtle } else { p.bg_button })
-                .stroke(Stroke::NONE).rounding(Rounding::same(8.0)).min_size(egui::vec2(0.0, 24.0));
+                let sys_btn =
+                    egui::Button::new(RichText::new("System").size(10.5).color(if !user_mode {
+                        p.accent
+                    } else {
+                        p.text_secondary
+                    }))
+                    .fill(if !user_mode {
+                        p.accent_subtle
+                    } else {
+                        p.bg_button
+                    })
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(egui::vec2(0.0, 24.0));
                 if ui.add(sys_btn).clicked() {
                     if let Some(hid) = host_id {
                         self.remote_services_user.insert(hid.to_string(), false);
@@ -81,7 +119,16 @@ impl LauncherApp {
 
                 if host_id.is_none() && !self.local_sudo_password.is_empty() {
                     ui.add_space(4.0);
-                    if ui.button(RichText::new(format!("{} Sudo [{}]", crate::lucide::KEY, crate::lucide::X)).size(10.0).color(p.success))
+                    if ui
+                        .button(
+                            RichText::new(format!(
+                                "{} Sudo [{}]",
+                                crate::lucide::KEY,
+                                crate::lucide::X
+                            ))
+                            .size(10.0)
+                            .color(p.success),
+                        )
                         .hover_tip("Sudo password cached for this session. Click to clear/forget.")
                         .clicked()
                     {
@@ -90,9 +137,19 @@ impl LauncherApp {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let btn_ref = egui::Button::new(RichText::new(crate::lucide::REFRESH_CW).size(11.0).color(p.text_secondary))
-                        .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(6.0));
-                    if ui.add_sized([24.0, 24.0], btn_ref).hover_tip("Refresh services list").clicked() {
+                    let btn_ref = egui::Button::new(
+                        RichText::new(crate::lucide::REFRESH_CW)
+                            .size(11.0)
+                            .color(p.text_secondary),
+                    )
+                    .fill(p.bg_button)
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(6.0));
+                    if ui
+                        .add_sized([24.0, 24.0], btn_ref)
+                        .hover_tip("Refresh services list")
+                        .clicked()
+                    {
                         if host_id.is_some() {
                             if let Some(host) = &host_opt {
                                 self.trigger_remote_services_list(host, user_mode);
@@ -111,8 +168,16 @@ impl LauncherApp {
                 self.local_services_loaded = true;
                 self.trigger_local_services_list(self.local_services_user);
             } else if let (Some(host), Some(ref key)) = (&host_opt, &s_key) {
-                let has_cached = self.remote_services.lock().map(|m| m.contains_key(key)).unwrap_or(false);
-                let is_in_flight = self.remote_services_in_flight.lock().map(|s| s.contains(key)).unwrap_or(false);
+                let has_cached = self
+                    .remote_services
+                    .lock()
+                    .map(|m| m.contains_key(key))
+                    .unwrap_or(false);
+                let is_in_flight = self
+                    .remote_services_in_flight
+                    .lock()
+                    .map(|s| s.contains(key))
+                    .unwrap_or(false);
                 if !has_cached && !is_in_flight {
                     self.trigger_remote_services_list(host, user_mode);
                 }
@@ -128,14 +193,28 @@ impl LauncherApp {
             }
 
             // A visible search surface with muted hint text.
-            Frame::none().fill(p.bg_button).stroke(Stroke::new(1.0_f32, p.border))
-                .rounding(Rounding::same(8.0)).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
+            Frame::none()
+                .fill(p.bg_button)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .rounding(Rounding::same(8.0))
+                .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(crate::lucide::SEARCH).size(11.0).color(p.text_muted));
-                        ui.add(egui::TextEdit::singleline(&mut self.service_search_query)
-                            .font(egui::FontId::proportional(11.5)).text_color(p.text_secondary)
-                            .hint_text(RichText::new("Filter services…").color(p.text_muted))
-                            .frame(false).margin(egui::Vec2::ZERO).clip_text(true).desired_width(ui.available_width()));
+                        ui.label(
+                            RichText::new(crate::lucide::SEARCH)
+                                .size(11.0)
+                                .color(p.text_muted),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.service_search_query)
+                                .font(egui::FontId::proportional(11.5))
+                                .text_color(p.text_secondary)
+                                .hint_text(RichText::new("Filter services…").color(p.text_muted))
+                                .frame(false)
+                                .margin(egui::Vec2::ZERO)
+                                .clip_text(true)
+                                .desired_width(ui.available_width()),
+                        );
                     });
                 });
 
@@ -143,15 +222,27 @@ impl LauncherApp {
 
             let q = self.service_search_query.trim().to_lowercase();
             let services_list: Vec<SystemdService> = if let Some(ref key) = s_key {
-                self.remote_services.lock().map(|m| m.get(key).cloned().unwrap_or_default()).unwrap_or_default()
+                self.remote_services
+                    .lock()
+                    .map(|m| m.get(key).cloned().unwrap_or_default())
+                    .unwrap_or_default()
             } else {
-                self.local_services_cache.lock().map(|m| m.get(&user_mode).cloned().unwrap_or_default()).unwrap_or_else(|_| self.local_services.clone())
+                self.local_services_cache
+                    .lock()
+                    .map(|m| m.get(&user_mode).cloned().unwrap_or_default())
+                    .unwrap_or_else(|_| self.local_services.clone())
             };
 
             let is_services_loading = if let Some(ref k) = s_key {
-                self.remote_services_in_flight.lock().map(|s| s.contains(k)).unwrap_or(false)
+                self.remote_services_in_flight
+                    .lock()
+                    .map(|s| s.contains(k))
+                    .unwrap_or(false)
             } else {
-                self.local_services_in_flight.lock().map(|s| s.contains(&user_mode)).unwrap_or(false)
+                self.local_services_in_flight
+                    .lock()
+                    .map(|s| s.contains(&user_mode))
+                    .unwrap_or(false)
             };
 
             let filtered_services: Vec<SystemdService> = services_list
@@ -170,26 +261,70 @@ impl LauncherApp {
                     if is_services_loading {
                         ui.spinner();
                         ui.add_space(6.0);
-                        ui.label(RichText::new("Loading services...").size(12.0).color(p.text_muted));
+                        ui.label(
+                            RichText::new("Loading services...")
+                                .size(12.0)
+                                .color(p.text_muted),
+                        );
                     } else if let Some(ref key) = s_key {
-                        let err_opt = self.remote_services_errors.lock().ok()
+                        let err_opt = self
+                            .remote_services_errors
+                            .lock()
+                            .ok()
                             .and_then(|e| e.get(key).cloned())
                             .filter(|e| !e.is_empty()); // skip empty error strings
                         if let Some(err) = err_opt {
-                            ui.label(RichText::new(format!("{} Failed to load services", crate::lucide::ALERT_TRIANGLE)).size(12.0).strong().color(p.danger));
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} Failed to load services",
+                                    crate::lucide::ALERT_TRIANGLE
+                                ))
+                                .size(12.0)
+                                .strong()
+                                .color(p.danger),
+                            );
                             ui.add_space(4.0);
                             ui.label(RichText::new(&err).size(11.0).color(p.danger));
                             ui.add_space(8.0);
-                            ui.label(RichText::new(format!("Click '{}' to retry.", crate::lucide::REFRESH_CW)).size(11.0).color(p.text_muted));
+                            ui.label(
+                                RichText::new(format!(
+                                    "Click '{}' to retry.",
+                                    crate::lucide::REFRESH_CW
+                                ))
+                                .size(11.0)
+                                .color(p.text_muted),
+                            );
                         } else {
-                            ui.label(RichText::new("No services found").size(12.0).color(p.text_muted));
+                            ui.label(
+                                RichText::new("No services found")
+                                    .size(12.0)
+                                    .color(p.text_muted),
+                            );
                             ui.add_space(4.0);
-                            ui.label(RichText::new(format!("Click '{}' to refresh or switch scope (User / System).", crate::lucide::REFRESH_CW)).size(11.0).color(p.text_muted));
+                            ui.label(
+                                RichText::new(format!(
+                                    "Click '{}' to refresh or switch scope (User / System).",
+                                    crate::lucide::REFRESH_CW
+                                ))
+                                .size(11.0)
+                                .color(p.text_muted),
+                            );
                         }
                     } else {
-                        ui.label(RichText::new("No services found").size(12.0).color(p.text_muted));
+                        ui.label(
+                            RichText::new("No services found")
+                                .size(12.0)
+                                .color(p.text_muted),
+                        );
                         ui.add_space(4.0);
-                        ui.label(RichText::new(format!("Click '{}' to scan or switch scope.", crate::lucide::REFRESH_CW)).size(11.0).color(p.text_muted));
+                        ui.label(
+                            RichText::new(format!(
+                                "Click '{}' to scan or switch scope.",
+                                crate::lucide::REFRESH_CW
+                            ))
+                            .size(11.0)
+                            .color(p.text_muted),
+                        );
                     }
                 });
                 return;
@@ -210,35 +345,91 @@ impl LauncherApp {
                         let is_failed = s.is_failed();
                         let is_selected = self.selected_service.as_deref() == Some(&s.name);
 
-                        let card_resp = ui.push_id(("service_card", host_id, user_mode, &s.name), |ui| Frame::none()
-                            .fill(if is_selected { p.bg_card_active } else { p.bg_card })
-                            .stroke(Stroke::NONE).rounding(Rounding::same(10.0))
-                            .inner_margin(egui::Margin::symmetric(10.0, 8.0)).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.set_max_width(ui.available_width());
-                                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
-                                ui.spacing_mut().interact_size.y = 18.0;
-                                ui.set_min_height(38.0);
-                                ui.horizontal(|ui| {
-                                    ui.set_min_height(20.0);
-                                    let colour = if is_active { p.success } else if is_failed { p.danger } else { p.text_muted };
-                                    let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-                                    ui.painter().circle_filled(dot.center(), 3.0, colour);
-                                    let name_width = (ui.available_width() - 74.0).max(0.0);
-                                    ui.add_sized([name_width, 20.0], egui::Label::new(
-                                        RichText::new(&s.name).size(11.5).strong().color(if is_selected { p.accent } else { p.text_primary }))
-                                        .truncate().halign(egui::Align::Min)).hover_tip(&s.name);
-                                    ui.add_sized([68.0, 20.0], egui::Label::new(
-                                        RichText::new(&s.sub_state).size(10.0).color(colour))
-                                        .truncate().halign(egui::Align::Max)).hover_tip(&s.sub_state);
-                                });
-                                let description = if s.description.is_empty() || s.description == s.name {
-                                    format!("{} service · {}", if user_mode { "User" } else { "System" }, s.load_state)
-                                } else { s.description.clone() };
-                                ui.add_sized([ui.available_width(), 14.0], egui::Label::new(
-                                    RichText::new(&description).size(10.5).color(p.text_muted))
-                                    .truncate().halign(egui::Align::Min)).hover_tip(&description);
-                            })).inner;
+                        let card_resp = ui
+                            .push_id(("service_card", host_id, user_mode, &s.name), |ui| {
+                                Frame::none()
+                                    .fill(if is_selected {
+                                        p.bg_card_active
+                                    } else {
+                                        p.bg_card
+                                    })
+                                    .stroke(Stroke::NONE)
+                                    .rounding(Rounding::same(10.0))
+                                    .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.set_max_width(ui.available_width());
+                                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                                        ui.spacing_mut().interact_size.y = 18.0;
+                                        ui.set_min_height(38.0);
+                                        ui.horizontal(|ui| {
+                                            ui.set_min_height(20.0);
+                                            let colour = if is_active {
+                                                p.success
+                                            } else if is_failed {
+                                                p.danger
+                                            } else {
+                                                p.text_muted
+                                            };
+                                            let (dot, _) = ui.allocate_exact_size(
+                                                egui::vec2(8.0, 8.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            ui.painter().circle_filled(dot.center(), 3.0, colour);
+                                            let name_width = (ui.available_width() - 74.0).max(0.0);
+                                            ui.add_sized(
+                                                [name_width, 20.0],
+                                                egui::Label::new(
+                                                    RichText::new(&s.name)
+                                                        .size(11.5)
+                                                        .strong()
+                                                        .color(if is_selected {
+                                                            p.accent
+                                                        } else {
+                                                            p.text_primary
+                                                        }),
+                                                )
+                                                .truncate()
+                                                .halign(egui::Align::Min),
+                                            )
+                                            .hover_tip(&s.name);
+                                            ui.add_sized(
+                                                [68.0, 20.0],
+                                                egui::Label::new(
+                                                    RichText::new(&s.sub_state)
+                                                        .size(10.0)
+                                                        .color(colour),
+                                                )
+                                                .truncate()
+                                                .halign(egui::Align::Max),
+                                            )
+                                            .hover_tip(&s.sub_state);
+                                        });
+                                        let description = if s.description.is_empty()
+                                            || s.description == s.name
+                                        {
+                                            format!(
+                                                "{} service · {}",
+                                                if user_mode { "User" } else { "System" },
+                                                s.load_state
+                                            )
+                                        } else {
+                                            s.description.clone()
+                                        };
+                                        ui.add_sized(
+                                            [ui.available_width(), 14.0],
+                                            egui::Label::new(
+                                                RichText::new(&description)
+                                                    .size(10.5)
+                                                    .color(p.text_muted),
+                                            )
+                                            .truncate()
+                                            .halign(egui::Align::Min),
+                                        )
+                                        .hover_tip(&description);
+                                    })
+                            })
+                            .inner;
 
                         let whole_card_click = ui.interact(
                             card_resp.response.rect,
@@ -251,7 +442,6 @@ impl LauncherApp {
                         if whole_card_click.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-
                     }
 
                     if let Some(unit) = selected {
@@ -261,52 +451,127 @@ impl LauncherApp {
         });
     }
 
-    pub(in crate::app) fn render_systemd_right_panel(&mut self, ui: &mut Ui, host_id: Option<&str>) {
+    pub(in crate::app) fn render_systemd_right_panel(
+        &mut self,
+        ui: &mut Ui,
+        host_id: Option<&str>,
+    ) {
         let p = self.palette();
         let user_mode = if let Some(hid) = host_id {
-            *self.remote_services_user.entry(hid.to_string()).or_insert(true)
+            *self
+                .remote_services_user
+                .entry(hid.to_string())
+                .or_insert(true)
         } else {
             self.local_services_user
         };
         let host_opt = host_id.and_then(|hid| self.ssh_hosts.iter().find(|h| h.id == hid).cloned());
-        let s_key = host_id.map(|hid| format!("{}:{}", hid, if user_mode { "user" } else { "system" }));
+        let s_key =
+            host_id.map(|hid| format!("{}:{}", hid, if user_mode { "user" } else { "system" }));
 
         let services_list: Vec<SystemdService> = if let Some(ref key) = s_key {
-            self.remote_services.lock().map(|m| m.get(key).cloned().unwrap_or_default()).unwrap_or_default()
+            self.remote_services
+                .lock()
+                .map(|m| m.get(key).cloned().unwrap_or_default())
+                .unwrap_or_default()
         } else {
-            self.local_services_cache.lock().unwrap().get(&user_mode).cloned().unwrap_or_default()
+            self.local_services_cache
+                .lock()
+                .unwrap()
+                .get(&user_mode)
+                .cloned()
+                .unwrap_or_default()
         };
 
         let selected_unit = self.selected_service.clone();
-        let detail_key = selected_unit.as_ref().map(|unit| format!("{}:{}:{}", host_id.unwrap_or("local"), unit, user_mode));
+        let detail_key = selected_unit
+            .as_ref()
+            .map(|unit| format!("{}:{}:{}", host_id.unwrap_or("local"), unit, user_mode));
         if let (Some(unit), Some(key)) = (&selected_unit, &detail_key) {
-            if self.service_details_cache.get(key).is_none_or(|(_, time)| time.elapsed() >= Duration::from_secs(5)) {
-                self.queue_systemd_action(PendingSudoAction::InspectUnit { unit: unit.clone(), user_mode }, host_opt.as_ref(), None);
+            if self
+                .service_details_cache
+                .get(key)
+                .is_none_or(|(_, time)| time.elapsed() >= Duration::from_secs(5))
+            {
+                self.queue_systemd_action(
+                    PendingSudoAction::InspectUnit {
+                        unit: unit.clone(),
+                        user_mode,
+                    },
+                    host_opt.as_ref(),
+                    None,
+                );
             }
         }
-        let service_opt = detail_key.as_ref().and_then(|key| self.service_details_cache.get(key).map(|(service, _)| service.clone()))
-            .or_else(|| selected_unit.as_ref().and_then(|unit| services_list.iter().find(|service| &service.name == unit).cloned()));
+        let service_opt = detail_key
+            .as_ref()
+            .and_then(|key| {
+                self.service_details_cache
+                    .get(key)
+                    .map(|(service, _)| service.clone())
+            })
+            .or_else(|| {
+                selected_unit.as_ref().and_then(|unit| {
+                    services_list
+                        .iter()
+                        .find(|service| &service.name == unit)
+                        .cloned()
+                })
+            });
 
         match service_opt {
             Some(s) => {
                 let is_active = s.is_active();
                 let is_failed = s.is_failed();
 
-                let control_key = PendingSudoAction::ServiceAction { unit: s.name.clone(), action: "start", user_mode }.key(host_id);
-                let is_action_in_flight = self.systemd_actions_in_flight.lock().unwrap().contains(&control_key);
-                let journal_key = PendingSudoAction::ReadJournal { unit: s.name.clone(), user_mode }.key(host_id);
-                let is_journal_in_flight = self.systemd_actions_in_flight.lock().unwrap().contains(&journal_key);
-                let local_j_key = format!("{}:{}", s.name, if user_mode { "user" } else { "system" });
-                let j_key = host_id.map(|host| format!("{}:{}:{}", host, s.name, if user_mode { "user" } else { "system" }));
+                let control_key = PendingSudoAction::ServiceAction {
+                    unit: s.name.clone(),
+                    action: "start",
+                    user_mode,
+                }
+                .key(host_id);
+                let is_action_in_flight = self
+                    .systemd_actions_in_flight
+                    .lock()
+                    .unwrap()
+                    .contains(&control_key);
+                let journal_key = PendingSudoAction::ReadJournal {
+                    unit: s.name.clone(),
+                    user_mode,
+                }
+                .key(host_id);
+                let is_journal_in_flight = self
+                    .systemd_actions_in_flight
+                    .lock()
+                    .unwrap()
+                    .contains(&journal_key);
+                let local_j_key =
+                    format!("{}:{}", s.name, if user_mode { "user" } else { "system" });
+                let j_key = host_id.map(|host| {
+                    format!(
+                        "{}:{}:{}",
+                        host,
+                        s.name,
+                        if user_mode { "user" } else { "system" }
+                    )
+                });
 
                 // Auto-fetch journal logs on first selection if not yet loaded
                 if let (Some(host), Some(ref jk)) = (&host_opt, &j_key) {
-                    let has_logs = self.remote_journal_logs.lock().map(|m| m.contains_key(jk)).unwrap_or(false);
+                    let has_logs = self
+                        .remote_journal_logs
+                        .lock()
+                        .map(|m| m.contains_key(jk))
+                        .unwrap_or(false);
                     if !has_logs && !is_journal_in_flight {
                         self.trigger_remote_journal_fetch(host, &s.name, user_mode);
                     }
                 } else if host_id.is_none() {
-                    let has_logs = self.local_journal_logs.lock().map(|m| m.contains_key(&local_j_key)).unwrap_or(false);
+                    let has_logs = self
+                        .local_journal_logs
+                        .lock()
+                        .map(|m| m.contains_key(&local_j_key))
+                        .unwrap_or(false);
                     if !has_logs && !is_journal_in_flight {
                         self.trigger_local_journal_fetch(&s.name, user_mode);
                     }
@@ -652,7 +917,13 @@ impl LauncherApp {
         host_opt: Option<&SshRemoteHost>,
     ) {
         let p = self.palette();
-        let context = (host_opt.map(|host| host.id.as_str()).unwrap_or("local").to_string(), user_mode);
+        let context = (
+            host_opt
+                .map(|host| host.id.as_str())
+                .unwrap_or("local")
+                .to_string(),
+            user_mode,
+        );
         if self.systemd_editor_context.as_ref() != Some(&context) {
             if self.systemd_file_content != self.systemd_file_original {
                 ui.label(RichText::new("Unsaved edits belong to another host or scope. Return there to save or revert them before opening this editor.").color(p.warning));
@@ -664,7 +935,8 @@ impl LauncherApp {
             self.systemd_file_original.clear();
             self.systemd_file_status_msg = None;
         }
-        let (files_info, is_files_loading) = self.load_systemd_unit_files(&s.name, user_mode, host_opt);
+        let (files_info, is_files_loading) =
+            self.load_systemd_unit_files(&s.name, user_mode, host_opt);
 
         // Determine available files
         let mut available_paths = Vec::new();
@@ -672,7 +944,11 @@ impl LauncherApp {
             available_paths.push((fp.clone(), false, s.name.clone()));
         }
         for dp in &files_info.drop_in_paths {
-            let name = Path::new(dp).file_name().and_then(|n| n.to_str()).unwrap_or(dp).to_string();
+            let name = Path::new(dp)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(dp)
+                .to_string();
             available_paths.push((dp.clone(), true, name));
         }
 
@@ -682,15 +958,28 @@ impl LauncherApp {
         }
 
         let cur_path = self.systemd_selected_file.clone().unwrap_or_default();
-        let file_cache_key = format!("{}:{}", host_opt.map(|h| h.id.as_str()).unwrap_or("local"), cur_path);
-        let read_key = PendingSudoAction::ReadUnitFile { path: cur_path.clone(), user_mode }.key(host_opt.map(|host| host.id.as_str()));
-        let is_content_in_flight = self.systemd_actions_in_flight.lock().unwrap().contains(&read_key);
+        let file_cache_key = format!(
+            "{}:{}",
+            host_opt.map(|h| h.id.as_str()).unwrap_or("local"),
+            cur_path
+        );
+        let read_key = PendingSudoAction::ReadUnitFile {
+            path: cur_path.clone(),
+            user_mode,
+        }
+        .key(host_opt.map(|host| host.id.as_str()));
+        let is_content_in_flight = self
+            .systemd_actions_in_flight
+            .lock()
+            .unwrap()
+            .contains(&read_key);
 
         // Auto-read selected file into editor if cached or trigger async read
         if !cur_path.is_empty() {
             if let Ok(cache) = self.systemd_file_content_cache.lock() {
                 if let Some(Ok(content)) = cache.get(&file_cache_key) {
-                    if self.systemd_file_original.is_empty() && self.systemd_file_content.is_empty() {
+                    if self.systemd_file_original.is_empty() && self.systemd_file_content.is_empty()
+                    {
                         self.systemd_file_content = content.clone();
                         self.systemd_file_original = content.clone();
                     }
@@ -701,73 +990,156 @@ impl LauncherApp {
         }
 
         // File selector strip: long unit names cannot push the action controls offscreen.
-        ScrollArea::horizontal().id_salt(("unit_file_tabs", host_opt.map(|host| host.id.as_str()), &s.name))
-            .auto_shrink([false, true]).max_height(30.0).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.set_min_height(24.0);
-            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
-            ui.label(RichText::new("Unit Files:").size(11.5).strong().color(p.text_muted));
-            if is_files_loading {
-                ui.spinner();
-            }
+        ScrollArea::horizontal()
+            .id_salt((
+                "unit_file_tabs",
+                host_opt.map(|host| host.id.as_str()),
+                &s.name,
+            ))
+            .auto_shrink([false, true])
+            .max_height(30.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_min_height(24.0);
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    ui.label(
+                        RichText::new("Unit Files:")
+                            .size(11.5)
+                            .strong()
+                            .color(p.text_muted),
+                    );
+                    if is_files_loading {
+                        ui.spinner();
+                    }
 
-            let mut switch_to_path = None;
-            for (path, is_dropin, label) in &available_paths {
-                let is_current = self.systemd_selected_file.as_deref() == Some(path.as_str());
-                let icon = if *is_dropin { crate::lucide::PACKAGE } else { crate::lucide::FILE_TEXT };
-                let btn = egui::Button::new(
-                    RichText::new(format!("{} {}", icon, label))
-                        .size(11.0)
-                        .color(if is_current { p.accent_text } else { p.text_secondary }),
-                )
-                .fill(if is_current { p.accent } else { p.bg_button })
-                .stroke(if is_current { Stroke::NONE } else { Stroke::new(1.0_f32, p.border.gamma_multiply(0.5)) })
-                .rounding(Rounding::same(8.0)).wrap_mode(egui::TextWrapMode::Truncate);
-                let file_width = ui.fonts(|fonts| fonts.layout_no_wrap(label.clone(), egui::FontId::proportional(11.0), p.text_primary).size().x + 28.0).min(180.0);
-                if ui.add_sized([file_width, 24.0], btn).hover_tip(format!("Path: {}\nType: {}", path, if *is_dropin { "Drop-In Override" } else { "Primary Unit File" })).clicked() {
-                    switch_to_path = Some(path.clone());
-                }
-            }
+                    let mut switch_to_path = None;
+                    for (path, is_dropin, label) in &available_paths {
+                        let is_current =
+                            self.systemd_selected_file.as_deref() == Some(path.as_str());
+                        let icon = if *is_dropin {
+                            crate::lucide::PACKAGE
+                        } else {
+                            crate::lucide::FILE_TEXT
+                        };
+                        let btn = egui::Button::new(
+                            RichText::new(format!("{} {}", icon, label))
+                                .size(11.0)
+                                .color(if is_current {
+                                    p.accent_text
+                                } else {
+                                    p.text_secondary
+                                }),
+                        )
+                        .fill(if is_current { p.accent } else { p.bg_button })
+                        .stroke(if is_current {
+                            Stroke::NONE
+                        } else {
+                            Stroke::new(1.0_f32, p.border.gamma_multiply(0.5))
+                        })
+                        .rounding(Rounding::same(8.0))
+                        .wrap_mode(egui::TextWrapMode::Truncate);
+                        let file_width = ui
+                            .fonts(|fonts| {
+                                fonts
+                                    .layout_no_wrap(
+                                        label.clone(),
+                                        egui::FontId::proportional(11.0),
+                                        p.text_primary,
+                                    )
+                                    .size()
+                                    .x
+                                    + 28.0
+                            })
+                            .min(180.0);
+                        if ui
+                            .add_sized([file_width, 24.0], btn)
+                            .hover_tip(format!(
+                                "Path: {}\nType: {}",
+                                path,
+                                if *is_dropin {
+                                    "Drop-In Override"
+                                } else {
+                                    "Primary Unit File"
+                                }
+                            ))
+                            .clicked()
+                        {
+                            switch_to_path = Some(path.clone());
+                        }
+                    }
 
-            if let Some(new_p) = switch_to_path {
-                if self.systemd_file_content != self.systemd_file_original {
-                    self.systemd_file_status_msg = Some(("Save or revert changes before switching files.".into(), true));
-                    return;
-                }
-                self.systemd_selected_file = Some(new_p.clone());
-                self.systemd_file_status_msg = None;
-                let target_file_cache_key = format!("{}:{}", host_opt.map(|h| h.id.as_str()).unwrap_or("local"), new_p);
-                let cached_opt = self.systemd_file_content_cache.lock().ok().and_then(|c| c.get(&target_file_cache_key).cloned());
-                if let Some(Ok(content)) = cached_opt {
-                    self.systemd_file_content = content.clone();
-                    self.systemd_file_original = content;
-                } else {
-                    self.systemd_file_content.clear();
-                    self.systemd_file_original.clear();
-                    self.trigger_systemd_file_read(&new_p, user_mode, host_opt);
-                }
-            }
-
-        });
-        });
+                    if let Some(new_p) = switch_to_path {
+                        if self.systemd_file_content != self.systemd_file_original {
+                            self.systemd_file_status_msg = Some((
+                                "Save or revert changes before switching files.".into(),
+                                true,
+                            ));
+                            return;
+                        }
+                        self.systemd_selected_file = Some(new_p.clone());
+                        self.systemd_file_status_msg = None;
+                        let target_file_cache_key = format!(
+                            "{}:{}",
+                            host_opt.map(|h| h.id.as_str()).unwrap_or("local"),
+                            new_p
+                        );
+                        let cached_opt = self
+                            .systemd_file_content_cache
+                            .lock()
+                            .ok()
+                            .and_then(|c| c.get(&target_file_cache_key).cloned());
+                        if let Some(Ok(content)) = cached_opt {
+                            self.systemd_file_content = content.clone();
+                            self.systemd_file_original = content;
+                        } else {
+                            self.systemd_file_content.clear();
+                            self.systemd_file_original.clear();
+                            self.trigger_systemd_file_read(&new_p, user_mode, host_opt);
+                        }
+                    }
+                });
+            });
         ui.horizontal(|ui| {
             ui.set_min_height(24.0);
             // + New Drop-In Button
             let btn_new_dropin = egui::Button::new(
-                RichText::new(format!("{} New Drop-In", crate::lucide::PLUS)).size(11.0).strong().color(p.accent_text),
+                RichText::new(format!("{} New Drop-In", crate::lucide::PLUS))
+                    .size(11.0)
+                    .strong()
+                    .color(p.accent_text),
             )
             .fill(p.accent)
             .rounding(Rounding::same(999.0));
-            if ui.add(btn_new_dropin).hover_tip("Create a new configuration drop-in override (e.g. override.conf)").clicked() {
+            if ui
+                .add(btn_new_dropin)
+                .hover_tip("Create a new configuration drop-in override (e.g. override.conf)")
+                .clicked()
+            {
                 self.systemd_new_dropin_open = !self.systemd_new_dropin_open;
             }
 
             // Refresh Files button
-            let btn_ref = egui::Button::new(RichText::new(format!("{} Refresh", crate::lucide::REFRESH_CW)).size(11.0).color(p.text_secondary))
-                .fill(p.bg_button)
-                .rounding(Rounding::same(999.0));
-            if ui.add_enabled(self.systemd_file_content == self.systemd_file_original, btn_ref).hover_tip("Save or revert edits before reloading files from disk").clicked() {
-                let cache_key = format!("{}:{}:{}", host_opt.map(|h| h.id.as_str()).unwrap_or("local"), s.name, user_mode);
+            let btn_ref = egui::Button::new(
+                RichText::new(format!("{} Refresh", crate::lucide::REFRESH_CW))
+                    .size(11.0)
+                    .color(p.text_secondary),
+            )
+            .fill(p.bg_button)
+            .rounding(Rounding::same(999.0));
+            if ui
+                .add_enabled(
+                    self.systemd_file_content == self.systemd_file_original,
+                    btn_ref,
+                )
+                .hover_tip("Save or revert edits before reloading files from disk")
+                .clicked()
+            {
+                let cache_key = format!(
+                    "{}:{}:{}",
+                    host_opt.map(|h| h.id.as_str()).unwrap_or("local"),
+                    s.name,
+                    user_mode
+                );
                 if let Ok(mut c) = self.systemd_files_cache.lock() {
                     c.remove(&cache_key);
                 }
@@ -870,11 +1242,32 @@ impl LauncherApp {
         let cur_path = self.systemd_selected_file.clone().unwrap_or_default();
         let is_dropin = cur_path.contains(".d/");
         let is_modified = self.systemd_file_content != self.systemd_file_original;
-        let file_cache_key = format!("{}:{}", host_opt.map(|host| host.id.as_str()).unwrap_or("local"), cur_path);
-        let save_key = PendingSudoAction::SaveUnitFile { path: cur_path.clone(), content: String::new(), user_mode }.key(host_opt.map(|host| host.id.as_str()));
-        let delete_key = PendingSudoAction::DeleteDropIn { path: cur_path.clone(), user_mode }.key(host_opt.map(|host| host.id.as_str()));
-        let file_busy = { let work = self.systemd_actions_in_flight.lock().unwrap(); work.contains(&save_key) || work.contains(&delete_key) };
-        let file_loaded = self.systemd_file_content_cache.lock().unwrap().get(&file_cache_key).is_some_and(|content| content.is_ok());
+        let file_cache_key = format!(
+            "{}:{}",
+            host_opt.map(|host| host.id.as_str()).unwrap_or("local"),
+            cur_path
+        );
+        let save_key = PendingSudoAction::SaveUnitFile {
+            path: cur_path.clone(),
+            content: String::new(),
+            user_mode,
+        }
+        .key(host_opt.map(|host| host.id.as_str()));
+        let delete_key = PendingSudoAction::DeleteDropIn {
+            path: cur_path.clone(),
+            user_mode,
+        }
+        .key(host_opt.map(|host| host.id.as_str()));
+        let file_busy = {
+            let work = self.systemd_actions_in_flight.lock().unwrap();
+            work.contains(&save_key) || work.contains(&delete_key)
+        };
+        let file_loaded = self
+            .systemd_file_content_cache
+            .lock()
+            .unwrap()
+            .get(&file_cache_key)
+            .is_some_and(|content| content.is_ok());
 
         Frame::none()
             .fill(p.bg_card)
@@ -883,55 +1276,138 @@ impl LauncherApp {
             .inner_margin(egui::Margin::symmetric(10.0, 6.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let path_width = (ui.available_width() - 108.0 - if is_modified { 100.0 } else { 0.0 }).max(0.0);
-                    ui.add_sized([path_width, 20.0], egui::Label::new(RichText::new(format!("{} {}", if is_dropin { crate::lucide::PACKAGE } else { crate::lucide::FILE_TEXT }, &cur_path))
-                        .size(11.0).monospace().color(p.info)).truncate().halign(egui::Align::Min)).hover_tip(&cur_path);
-                    ui.label(RichText::new(if is_dropin { "Drop-in override" } else { "Primary unit" }).size(10.0).color(p.text_muted));
-                    if is_modified { ui.label(RichText::new("● Unsaved").size(10.5).color(p.warning)); }
+                    let path_width =
+                        (ui.available_width() - 108.0 - if is_modified { 100.0 } else { 0.0 })
+                            .max(0.0);
+                    ui.add_sized(
+                        [path_width, 20.0],
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "{} {}",
+                                if is_dropin {
+                                    crate::lucide::PACKAGE
+                                } else {
+                                    crate::lucide::FILE_TEXT
+                                },
+                                &cur_path
+                            ))
+                            .size(11.0)
+                            .monospace()
+                            .color(p.info),
+                        )
+                        .truncate()
+                        .halign(egui::Align::Min),
+                    )
+                    .hover_tip(&cur_path);
+                    ui.label(
+                        RichText::new(if is_dropin {
+                            "Drop-in override"
+                        } else {
+                            "Primary unit"
+                        })
+                        .size(10.0)
+                        .color(p.text_muted),
+                    );
+                    if is_modified {
+                        ui.label(RichText::new("● Unsaved").size(10.5).color(p.warning));
+                    }
                 });
                 // A horizontal row must size to its controls, leaving the remaining height for the editor.
                 ui.horizontal_wrapped(|ui| {
                     ui.set_min_height(24.0);
                     ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
-                        ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = 6.0;
 
-                        // Quick restart service button
-                        let btn_restart = egui::Button::new(RichText::new(format!("{} Restart Service", crate::lucide::REFRESH_CW)).size(10.5).color(p.text_secondary))
-                            .fill(p.bg_button)
-                            .rounding(Rounding::same(999.0));
-                        if ui.add(btn_restart).hover_tip("Restart service to activate new configuration").clicked() {
-                            self.queue_systemd_action(PendingSudoAction::ServiceAction { unit: s.name.clone(), action: "restart", user_mode }, host_opt, None);
-                        }
+                    // Quick restart service button
+                    let btn_restart = egui::Button::new(
+                        RichText::new(format!("{} Restart Service", crate::lucide::REFRESH_CW))
+                            .size(10.5)
+                            .color(p.text_secondary),
+                    )
+                    .fill(p.bg_button)
+                    .rounding(Rounding::same(999.0));
+                    if ui
+                        .add(btn_restart)
+                        .hover_tip("Restart service to activate new configuration")
+                        .clicked()
+                    {
+                        self.queue_systemd_action(
+                            PendingSudoAction::ServiceAction {
+                                unit: s.name.clone(),
+                                action: "restart",
+                                user_mode,
+                            },
+                            host_opt,
+                            None,
+                        );
+                    }
 
-                        // Delete Drop-In (if dropin)
-                        if is_dropin {
-                            let btn_del = egui::Button::new(RichText::new(format!("{} Delete Drop-In", crate::lucide::TRASH)).size(10.5).strong().color(Color32::WHITE))
-                                .fill(p.danger)
-                                .rounding(Rounding::same(999.0));
-                            if ui.add_enabled(!is_modified && !file_busy, btn_del).hover_tip("Save or revert edits before deleting this drop-in").clicked() {
-                                self.queue_systemd_action(PendingSudoAction::DeleteDropIn { path: cur_path.clone(), user_mode }, host_opt, None);
-                            }
-                        }
-
-                        // Revert Button
-                        if is_modified {
-                            let btn_revert = egui::Button::new(RichText::new("Revert").size(10.5).color(p.text_secondary))
-                                .fill(p.bg_button)
-                                .rounding(Rounding::same(999.0));
-                            if ui.add(btn_revert).hover_tip("Discard changes and restore original file").clicked() {
-                                self.systemd_file_content = self.systemd_file_original.clone();
-                            }
-                        }
-
-                        // Save & Reload Button
-                        let btn_save = egui::Button::new(
-                            RichText::new(format!("{} Save & Reload", crate::lucide::SAVE)).size(10.5).strong().color(Color32::WHITE),
+                    // Delete Drop-In (if dropin)
+                    if is_dropin {
+                        let btn_del = egui::Button::new(
+                            RichText::new(format!("{} Delete Drop-In", crate::lucide::TRASH))
+                                .size(10.5)
+                                .strong()
+                                .color(Color32::WHITE),
                         )
-                        .fill(if is_modified { p.accent } else { p.bg_button })
+                        .fill(p.danger)
                         .rounding(Rounding::same(999.0));
-                        if ui.add_enabled(file_loaded && is_modified && !file_busy, btn_save).hover_tip("Save file to disk and execute systemctl daemon-reload").clicked() {
-                            self.queue_systemd_action(PendingSudoAction::SaveUnitFile { path: cur_path.clone(), content: self.systemd_file_content.clone(), user_mode }, host_opt, None);
+                        if ui
+                            .add_enabled(!is_modified && !file_busy, btn_del)
+                            .hover_tip("Save or revert edits before deleting this drop-in")
+                            .clicked()
+                        {
+                            self.queue_systemd_action(
+                                PendingSudoAction::DeleteDropIn {
+                                    path: cur_path.clone(),
+                                    user_mode,
+                                },
+                                host_opt,
+                                None,
+                            );
                         }
+                    }
+
+                    // Revert Button
+                    if is_modified {
+                        let btn_revert = egui::Button::new(
+                            RichText::new("Revert").size(10.5).color(p.text_secondary),
+                        )
+                        .fill(p.bg_button)
+                        .rounding(Rounding::same(999.0));
+                        if ui
+                            .add(btn_revert)
+                            .hover_tip("Discard changes and restore original file")
+                            .clicked()
+                        {
+                            self.systemd_file_content = self.systemd_file_original.clone();
+                        }
+                    }
+
+                    // Save & Reload Button
+                    let btn_save = egui::Button::new(
+                        RichText::new(format!("{} Save & Reload", crate::lucide::SAVE))
+                            .size(10.5)
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(if is_modified { p.accent } else { p.bg_button })
+                    .rounding(Rounding::same(999.0));
+                    if ui
+                        .add_enabled(file_loaded && is_modified && !file_busy, btn_save)
+                        .hover_tip("Save file to disk and execute systemctl daemon-reload")
+                        .clicked()
+                    {
+                        self.queue_systemd_action(
+                            PendingSudoAction::SaveUnitFile {
+                                path: cur_path.clone(),
+                                content: self.systemd_file_content.clone(),
+                                user_mode,
+                            },
+                            host_opt,
+                            None,
+                        );
+                    }
                 });
             });
 
@@ -939,12 +1415,23 @@ impl LauncherApp {
         if let Some((ref msg, is_err)) = self.systemd_file_status_msg {
             ui.add_space(4.0);
             Frame::none()
-                .fill(if is_err { p.danger.gamma_multiply(0.2) } else { p.bg_card })
-                .stroke(Stroke::new(1.0_f32, if is_err { p.danger } else { p.accent }))
+                .fill(if is_err {
+                    p.danger.gamma_multiply(0.2)
+                } else {
+                    p.bg_card
+                })
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    if is_err { p.danger } else { p.accent },
+                ))
                 .rounding(Rounding::same(6.0))
                 .inner_margin(egui::Margin::symmetric(10.0, 4.0))
                 .show(ui, |ui| {
-                    ui.label(RichText::new(msg).size(11.0).color(if is_err { p.danger } else { p.accent }));
+                    ui.label(RichText::new(msg).size(11.0).color(if is_err {
+                        p.danger
+                    } else {
+                        p.accent
+                    }));
                 });
         }
 
@@ -961,16 +1448,22 @@ impl LauncherApp {
                 ui.set_height(edit_h);
                 ScrollArea::both()
                     .id_salt(("systemd_file_editor_scroll", &cur_path))
-                    .max_height(edit_h).drag_to_scroll(false)
+                    .max_height(edit_h)
+                    .drag_to_scroll(false)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.add(
                             egui::TextEdit::multiline(&mut self.systemd_file_content)
-                                .id_salt(("systemd_file_editor", &cur_path)).interactive(file_loaded && {
-                                    let work = self.systemd_actions_in_flight.lock().unwrap();
-                                    !work.contains(&save_key) && !work.contains(&delete_key)
-                                })
-                                .font(egui::FontId::monospace(11.5)).text_color(p.log_stdout).frame(false)
+                                .id_salt(("systemd_file_editor", &cur_path))
+                                .interactive(
+                                    file_loaded && {
+                                        let work = self.systemd_actions_in_flight.lock().unwrap();
+                                        !work.contains(&save_key) && !work.contains(&delete_key)
+                                    },
+                                )
+                                .font(egui::FontId::monospace(11.5))
+                                .text_color(p.log_stdout)
+                                .frame(false)
                                 .desired_width(f32::INFINITY)
                                 .desired_rows(25)
                                 .code_editor()
@@ -989,7 +1482,8 @@ impl LauncherApp {
         services_list: &[SystemdService],
     ) {
         let p = self.palette();
-        let (deps, is_deps_loading) = self.load_systemd_unit_dependencies(&s.name, user_mode, host_opt);
+        let (deps, is_deps_loading) =
+            self.load_systemd_unit_dependencies(&s.name, user_mode, host_opt);
 
         let mut navigate_to_unit: Option<String> = None;
 
@@ -1001,11 +1495,18 @@ impl LauncherApp {
             // History Back button
             if let Some(prev) = self.systemd_deps_history.last() {
                 let btn_back = egui::Button::new(
-                    RichText::new(format!("{} Back", crate::lucide::ARROW_LEFT)).size(11.0).strong().color(p.accent_text),
+                    RichText::new(format!("{} Back", crate::lucide::ARROW_LEFT))
+                        .size(11.0)
+                        .strong()
+                        .color(p.accent_text),
                 )
                 .fill(p.accent)
                 .rounding(Rounding::same(999.0));
-                if ui.add(btn_back).hover_tip(format!("Back to {}", prev)).clicked() {
+                if ui
+                    .add(btn_back)
+                    .hover_tip(format!("Back to {}", prev))
+                    .clicked()
+                {
                     let prev_unit = self.systemd_deps_history.pop().unwrap();
                     self.select_systemd_unit(&prev_unit, user_mode, host_opt);
                     return;
@@ -1017,44 +1518,86 @@ impl LauncherApp {
             }
 
             // Visible filter surface with the same compact sizing as the view controls.
-            Frame::none().fill(p.bg_button).stroke(Stroke::new(1.0_f32, p.border))
-                .rounding(Rounding::same(8.0)).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
+            Frame::none()
+                .fill(p.bg_button)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .rounding(Rounding::same(8.0))
+                .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                .show(ui, |ui| {
                     ui.set_width(184.0);
                     ui.spacing_mut().interact_size.y = 16.0;
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(crate::lucide::SEARCH).size(11.0).color(p.text_muted));
-                        ui.add_enabled(self.systemd_deps_view_mode == 0, egui::TextEdit::singleline(&mut self.systemd_deps_filter)
-                            .font(egui::FontId::proportional(11.5)).text_color(p.text_secondary)
-                            .hint_text(RichText::new("Filter dependencies…").color(p.text_muted))
-                            .frame(false).margin(egui::Vec2::ZERO).clip_text(true).desired_width(ui.available_width()));
+                        ui.label(
+                            RichText::new(crate::lucide::SEARCH)
+                                .size(11.0)
+                                .color(p.text_muted),
+                        );
+                        ui.add_enabled(
+                            self.systemd_deps_view_mode == 0,
+                            egui::TextEdit::singleline(&mut self.systemd_deps_filter)
+                                .font(egui::FontId::proportional(11.5))
+                                .text_color(p.text_secondary)
+                                .hint_text(
+                                    RichText::new("Filter dependencies…").color(p.text_muted),
+                                )
+                                .frame(false)
+                                .margin(egui::Vec2::ZERO)
+                                .clip_text(true)
+                                .desired_width(ui.available_width()),
+                        );
                     });
                 });
 
             // View Mode segmented buttons
-            let btn_cat = egui::Button::new(
-                RichText::new("Categorized").size(11.0).color(if self.systemd_deps_view_mode == 0 { p.accent_text } else { p.text_secondary }),
-            )
-            .fill(if self.systemd_deps_view_mode == 0 { p.accent } else { p.bg_button })
+            let btn_cat = egui::Button::new(RichText::new("Categorized").size(11.0).color(
+                if self.systemd_deps_view_mode == 0 {
+                    p.accent_text
+                } else {
+                    p.text_secondary
+                },
+            ))
+            .fill(if self.systemd_deps_view_mode == 0 {
+                p.accent
+            } else {
+                p.bg_button
+            })
             .rounding(Rounding::same(999.0));
             if ui.add(btn_cat).clicked() {
                 self.systemd_deps_view_mode = 0;
             }
 
-            let btn_tree = egui::Button::new(
-                RichText::new("Dependency Tree").size(11.0).color(if self.systemd_deps_view_mode == 1 { p.accent_text } else { p.text_secondary }),
-            )
-            .fill(if self.systemd_deps_view_mode == 1 { p.accent } else { p.bg_button })
+            let btn_tree = egui::Button::new(RichText::new("Dependency Tree").size(11.0).color(
+                if self.systemd_deps_view_mode == 1 {
+                    p.accent_text
+                } else {
+                    p.text_secondary
+                },
+            ))
+            .fill(if self.systemd_deps_view_mode == 1 {
+                p.accent
+            } else {
+                p.bg_button
+            })
             .rounding(Rounding::same(999.0));
             if ui.add(btn_tree).clicked() {
                 self.systemd_deps_view_mode = 1;
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let btn_ref = egui::Button::new(RichText::new(format!("{} Refresh", crate::lucide::REFRESH_CW)).size(11.0).color(p.text_secondary))
-                    .fill(p.bg_button)
-                    .rounding(Rounding::same(999.0));
+                let btn_ref = egui::Button::new(
+                    RichText::new(format!("{} Refresh", crate::lucide::REFRESH_CW))
+                        .size(11.0)
+                        .color(p.text_secondary),
+                )
+                .fill(p.bg_button)
+                .rounding(Rounding::same(999.0));
                 if ui.add(btn_ref).hover_tip("Refresh dependencies").clicked() {
-                    let cache_key = format!("{}:{}:{}", host_opt.map(|h| h.id.as_str()).unwrap_or("local"), s.name, user_mode);
+                    let cache_key = format!(
+                        "{}:{}:{}",
+                        host_opt.map(|h| h.id.as_str()).unwrap_or("local"),
+                        s.name,
+                        user_mode
+                    );
                     if let Ok(mut c) = self.systemd_deps_cache.lock() {
                         c.remove(&cache_key);
                     }
@@ -1065,12 +1608,21 @@ impl LauncherApp {
 
         ui.add_space(6.0);
 
-        if is_deps_loading && deps.requires.is_empty() && deps.wants.is_empty() && deps.after.is_empty() && deps.tree_output.is_empty() {
+        if is_deps_loading
+            && deps.requires.is_empty()
+            && deps.wants.is_empty()
+            && deps.after.is_empty()
+            && deps.tree_output.is_empty()
+        {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
                 ui.spinner();
                 ui.add_space(6.0);
-                ui.label(RichText::new("Resolving systemd dependency graph...").size(12.0).color(p.text_muted));
+                ui.label(
+                    RichText::new("Resolving systemd dependency graph...")
+                        .size(12.0)
+                        .color(p.text_muted),
+                );
             });
             return;
         }

@@ -1,9 +1,10 @@
 use super::*;
 
-mod listeners;
-mod files;
-mod terminal;
 mod connection;
+mod files;
+pub(crate) use files::DesktopUpload;
+mod listeners;
+mod terminal;
 
 fn request_remote_listener_refresh(ctx: &Context, host_id: String) {
     ctx.data_mut(|data| {
@@ -20,7 +21,10 @@ impl LauncherApp {
         let host = match host_opt {
             Some(h) => h,
             None => {
-                ui.label(RichText::new("Selected SSH host not found.").color(Color32::from_rgb(239, 68, 68)));
+                ui.label(
+                    RichText::new("Selected SSH host not found.")
+                        .color(Color32::from_rgb(239, 68, 68)),
+                );
                 return;
             }
         };
@@ -62,19 +66,32 @@ impl LauncherApp {
                 }
             }
 
-            let dialog_open = ui.ctx().data(|data| data.get_temp::<(crate::remote::RemoteListener, bool)>(
-                egui::Id::new(("ssh_listener_confirmation", &host.id))
-            )).is_some();
+            let dialog_open = ui
+                .ctx()
+                .data(|data| {
+                    data.get_temp::<(crate::remote::RemoteListener, bool)>(egui::Id::new((
+                        "ssh_listener_confirmation",
+                        &host.id,
+                    )))
+                })
+                .is_some();
             if self.active_sidebar_tab == SidebarTab::Apps {
-                if dialog_open { ui.disable(); }
-                let state = self.remote_apps_managers.entry(host.id.clone()).or_default();
+                if dialog_open {
+                    ui.disable();
+                }
+                let state = self
+                    .remote_apps_managers
+                    .entry(host.id.clone())
+                    .or_default();
                 ui.push_id(("ssh_apps", &host.id), |ui| {
                     crate::apps::ui::render_apps_page(state, ui, &p, Some(&host));
                 });
                 return;
             }
             if self.active_sidebar_tab == SidebarTab::Files {
-                if dialog_open { ui.disable(); }
+                if dialog_open {
+                    ui.disable();
+                }
                 self.render_remote_files(ui, &host);
                 return;
             }
@@ -94,47 +111,71 @@ impl LauncherApp {
                     .fill(p.bg_sidebar)
                     .inner_margin(WORKSPACE_SIDEBAR_MARGIN)
                     .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = ui.ctx().style().spacing.item_spacing.x;
-                    ui.set_width(left_w);
-                    ui.set_max_width(left_w);
-                    ui.set_height(total_h);
-                    ui.set_min_height(total_h);
-                    let mut body_ui = workspace_sidebar_body(ui, false);
-                    let ui = &mut body_ui;
-                    // Left panel content for active tab
-                    match self.active_sidebar_tab {
-                        SidebarTab::Servers => self.render_remote_servers_left_panel(ui, &host),
-                        SidebarTab::Scripts => self.render_scripts_left_panel(ui, Some(&host.id)),
-                        SidebarTab::Commands => self.render_commands_left_panel(ui, Some(&host.id)),
-                        SidebarTab::SystemMD => self.render_systemd_left_panel(ui, Some(&host.id)),
-                        SidebarTab::Sensors => self.render_sensors_left_panel(ui, Some(&host.id)),
-                        SidebarTab::Files | SidebarTab::Apps => unreachable!(),
-                    }
-                });
+                        ui.spacing_mut().item_spacing.x = ui.ctx().style().spacing.item_spacing.x;
+                        ui.set_width(left_w);
+                        ui.set_max_width(left_w);
+                        ui.set_height(total_h);
+                        ui.set_min_height(total_h);
+                        let mut body_ui = workspace_sidebar_body(ui, false);
+                        let ui = &mut body_ui;
+                        // Left panel content for active tab
+                        match self.active_sidebar_tab {
+                            SidebarTab::Servers => self.render_remote_servers_left_panel(ui, &host),
+                            SidebarTab::Scripts => {
+                                self.render_scripts_left_panel(ui, Some(&host.id))
+                            }
+                            SidebarTab::Commands => {
+                                self.render_commands_left_panel(ui, Some(&host.id))
+                            }
+                            SidebarTab::SystemMD => {
+                                self.render_systemd_left_panel(ui, Some(&host.id))
+                            }
+                            SidebarTab::Sensors => {
+                                self.render_sensors_left_panel(ui, Some(&host.id))
+                            }
+                            SidebarTab::Files | SidebarTab::Apps => unreachable!(),
+                        }
+                    });
 
                 ui.add_space(WORKSPACE_GAP);
                 let right_w = ui.available_width().max(0.0);
 
                 // RIGHT PANEL (Remaining width)
-                ui.allocate_ui_with_layout(egui::vec2(right_w, total_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    if dialog_open { ui.disable(); }
-                    ui.spacing_mut().item_spacing.x = ui.ctx().style().spacing.item_spacing.x;
-                    ui.set_width(right_w);
-                    ui.set_max_width(right_w);
-                    ui.set_height(total_h);
-                    ui.set_min_height(total_h);
-                    if self.active_sidebar_tab == SidebarTab::Sensors {
-                        ui.add_space(WORKSPACE_HEADER_HEIGHT);
-                    }
-                    match self.active_sidebar_tab {
-                        SidebarTab::Servers => self.render_remote_servers_right_panel(ui, &host),
-                        SidebarTab::Scripts => self.render_scripts_right_panel(ui, Some(&host.id)),
-                        SidebarTab::Commands => self.render_commands_right_panel(ui, Some(&host.id)),
-                        SidebarTab::SystemMD => self.render_systemd_right_panel(ui, Some(&host.id)),
-                        SidebarTab::Sensors => self.render_sensors_right_panel(ui, Some(&host.id)),
-                        SidebarTab::Files | SidebarTab::Apps => unreachable!(),
-                    }
-                });
+                ui.allocate_ui_with_layout(
+                    egui::vec2(right_w, total_h),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        if dialog_open {
+                            ui.disable();
+                        }
+                        ui.spacing_mut().item_spacing.x = ui.ctx().style().spacing.item_spacing.x;
+                        ui.set_width(right_w);
+                        ui.set_max_width(right_w);
+                        ui.set_height(total_h);
+                        ui.set_min_height(total_h);
+                        if self.active_sidebar_tab == SidebarTab::Sensors {
+                            ui.add_space(WORKSPACE_HEADER_HEIGHT);
+                        }
+                        match self.active_sidebar_tab {
+                            SidebarTab::Servers => {
+                                self.render_remote_servers_right_panel(ui, &host)
+                            }
+                            SidebarTab::Scripts => {
+                                self.render_scripts_right_panel(ui, Some(&host.id))
+                            }
+                            SidebarTab::Commands => {
+                                self.render_commands_right_panel(ui, Some(&host.id))
+                            }
+                            SidebarTab::SystemMD => {
+                                self.render_systemd_right_panel(ui, Some(&host.id))
+                            }
+                            SidebarTab::Sensors => {
+                                self.render_sensors_right_panel(ui, Some(&host.id))
+                            }
+                            SidebarTab::Files | SidebarTab::Apps => unreachable!(),
+                        }
+                    },
+                );
             });
             if dialog_open {
                 ui.scope(|ui| {

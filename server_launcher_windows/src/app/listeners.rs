@@ -22,9 +22,14 @@ fn process_row_window(
         }
         Some(offsets)
     });
-    let Some(offsets) = offsets else { return (0..len, 0.0, 0.0); };
+    let Some(offsets) = offsets else {
+        return (0..len, 0.0, 0.0);
+    };
 
-    let viewport = ui.clip_rect().expand(80.0).translate(-ui.cursor().min.to_vec2());
+    let viewport = ui
+        .clip_rect()
+        .expand(80.0)
+        .translate(-ui.cursor().min.to_vec2());
     let start = offsets[1..].partition_point(|&end| end < viewport.top());
     let end = offsets[..len].partition_point(|&start| start <= viewport.bottom());
     debug_assert!(start <= end && end <= len);
@@ -33,7 +38,10 @@ fn process_row_window(
 
 fn reserve_process_rows(ui: &mut Ui, height: f32) {
     if height > 0.0 {
-        let size = egui::vec2(ui.available_width(), (height - ui.spacing().item_spacing.y).max(0.0));
+        let size = egui::vec2(
+            ui.available_width(),
+            (height - ui.spacing().item_spacing.y).max(0.0),
+        );
         ui.allocate_space(size);
     }
 }
@@ -160,57 +168,115 @@ impl LauncherApp {
         }
         let p = self.palette();
         // Separate status from controls so the search field never competes with the heading.
-        let is_scanning = self.scanner.is_scanning.lock().map(|value| *value).unwrap_or(false);
+        let is_scanning = self
+            .scanner
+            .is_scanning
+            .lock()
+            .map(|value| *value)
+            .unwrap_or(false);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Servers on this PC").size(16.0).strong().color(p.text_primary));
+            ui.label(
+                RichText::new("Servers on this PC")
+                    .size(16.0)
+                    .strong()
+                    .color(p.text_primary),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if is_scanning {
                     ui.label(RichText::new("Scanning…").size(11.5).color(p.text_muted));
                     ui.spinner();
                 } else {
-                    ui.label(RichText::new(format!("Last scan {}", self.scanner.get_last_scan_time()))
-                        .size(11.5).color(p.text_muted));
+                    ui.label(
+                        RichText::new(format!("Last scan {}", self.scanner.get_last_scan_time()))
+                            .size(11.5)
+                            .color(p.text_muted),
+                    );
                 }
             });
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let search_width = (ui.available_width() - 96.0 - ui.spacing().item_spacing.x).max(60.0);
-            Frame::none().fill(p.bg_button).stroke(Stroke::new(1.0_f32, p.border))
-                .rounding(Rounding::same(6.0)).inner_margin(egui::Margin::symmetric(10.0, 4.0))
+            let search_width =
+                (ui.available_width() - 96.0 - ui.spacing().item_spacing.x).max(60.0);
+            Frame::none()
+                .fill(p.bg_button)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .rounding(Rounding::same(6.0))
+                .inner_margin(egui::Margin::symmetric(10.0, 4.0))
                 .show(ui, |ui| {
                     ui.set_width((search_width - 20.0).max(40.0));
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(crate::lucide::SEARCH).size(12.0).color(p.text_muted));
-                        let clear_width = if self.overview_search_query.is_empty() { 0.0 } else { 24.0 + ui.spacing().item_spacing.x };
+                        ui.label(
+                            RichText::new(crate::lucide::SEARCH)
+                                .size(12.0)
+                                .color(p.text_muted),
+                        );
+                        let clear_width = if self.overview_search_query.is_empty() {
+                            0.0
+                        } else {
+                            24.0 + ui.spacing().item_spacing.x
+                        };
                         let input_width = (ui.available_width() - clear_width).max(24.0);
-                        let response = ui.add_sized([input_width, 20.0],
-                            egui::TextEdit::singleline(&mut self.overview_search_query)
-                                .font(egui::FontId::proportional(13.0))
-                                .hint_text(RichText::new("Search servers, ports or commands").color(p.text_muted))
-                                .desired_width(input_width).frame(false))
+                        let response = ui
+                            .add_sized(
+                                [input_width, 20.0],
+                                egui::TextEdit::singleline(&mut self.overview_search_query)
+                                    .font(egui::FontId::proportional(13.0))
+                                    .hint_text(
+                                        RichText::new("Search servers, ports or commands")
+                                            .color(p.text_muted),
+                                    )
+                                    .desired_width(input_width)
+                                    .frame(false),
+                            )
                             .hover_tip("Search by server name, port or command · Ctrl+F");
                         if self.focus_overview_search {
                             response.request_focus();
                             self.focus_overview_search = false;
                             self.refresh_server_list();
                         }
-                        if response.changed() || (response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))) {
+                        if response.changed()
+                            || (response.lost_focus()
+                                && ui.input(|input| input.key_pressed(Key::Enter)))
+                        {
                             self.refresh_server_list();
                         }
-                        if !self.overview_search_query.is_empty() && ui.add_sized([24.0, 20.0],
-                            egui::Button::new(RichText::new(crate::lucide::X).size(12.0)).frame(false))
-                            .hover_tip("Clear search").clicked() {
+                        if !self.overview_search_query.is_empty()
+                            && ui
+                                .add_sized(
+                                    [24.0, 20.0],
+                                    egui::Button::new(RichText::new(crate::lucide::X).size(12.0))
+                                        .frame(false),
+                                )
+                                .hover_tip("Clear search")
+                                .clicked()
+                        {
                             self.overview_search_query.clear();
                             self.refresh_server_list();
                         }
                     });
                 });
-            let refresh_label = if is_scanning { "Scanning…" } else { "Refresh" };
-            if ui.add_enabled(!is_scanning, egui::Button::new(
-                RichText::new(format!("{} {refresh_label}", crate::lucide::REFRESH_CW)).size(12.0).color(p.accent))
-                .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(6.0))
-                .min_size(egui::vec2(96.0, 28.0))).hover_tip("Scan for running servers").clicked() {
+            let refresh_label = if is_scanning {
+                "Scanning…"
+            } else {
+                "Refresh"
+            };
+            if ui
+                .add_enabled(
+                    !is_scanning,
+                    egui::Button::new(
+                        RichText::new(format!("{} {refresh_label}", crate::lucide::REFRESH_CW))
+                            .size(12.0)
+                            .color(p.accent),
+                    )
+                    .fill(p.bg_button)
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(6.0))
+                    .min_size(egui::vec2(96.0, 28.0)),
+                )
+                .hover_tip("Scan for running servers")
+                .clicked()
+            {
                 self.refresh_server_list();
             }
         });

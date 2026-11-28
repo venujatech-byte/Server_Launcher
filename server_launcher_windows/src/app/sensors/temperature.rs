@@ -4,38 +4,98 @@ impl LauncherApp {
     // ─────────────────────────────────────────────────────────────────────────
     // SENSORS PAGE: Temperature Dashboard
     // ─────────────────────────────────────────────────────────────────────────
-    pub(in crate::app) fn render_sensors_temperature_page(&mut self, ui: &mut Ui, snap: &crate::sensors::SystemSensorsSnapshot, host_id: Option<&str>) {
+    pub(in crate::app) fn render_sensors_temperature_page(
+        &mut self,
+        ui: &mut Ui,
+        snap: &crate::sensors::SystemSensorsSnapshot,
+        host_id: Option<&str>,
+    ) {
         let p = self.palette();
         let accent = self.sensors_accent_color(&p);
         let is_remote = host_id.is_some();
 
-        let cpu_temp = snap.cpu_temp
-            .or_else(|| hottest_temperature_for_category(&snap.temp_sensors, crate::sensors::SensorCategory::Cpu))
+        let cpu_temp = snap
+            .cpu_temp
+            .or_else(|| {
+                hottest_temperature_for_category(
+                    &snap.temp_sensors,
+                    crate::sensors::SensorCategory::Cpu,
+                )
+            })
             .unwrap_or(f32::NAN);
 
-        let selected_gpu_temp = snap.gpus.get(self.selected_gpu_idx).and_then(|gpu| gpu.temp);
-        let gpu_temp = selected_gpu_temp.or_else(|| {
-            (snap.gpus.len() == 1).then(|| hottest_temperature_for_category(&snap.temp_sensors, crate::sensors::SensorCategory::Gpu)).flatten()
-        }).unwrap_or(f32::NAN);
-
-        let ram_temp = snap.ram_temp
-            .or_else(|| hottest_temperature_for_category(&snap.temp_sensors, crate::sensors::SensorCategory::Memory))
+        let selected_gpu_temp = snap
+            .gpus
+            .get(self.selected_gpu_idx)
+            .and_then(|gpu| gpu.temp);
+        let gpu_temp = selected_gpu_temp
+            .or_else(|| {
+                (snap.gpus.len() == 1)
+                    .then(|| {
+                        hottest_temperature_for_category(
+                            &snap.temp_sensors,
+                            crate::sensors::SensorCategory::Gpu,
+                        )
+                    })
+                    .flatten()
+            })
             .unwrap_or(f32::NAN);
 
-        let nvme_temp = snap.storage_temp
-            .or_else(|| hottest_temperature_for_category(&snap.temp_sensors, crate::sensors::SensorCategory::Storage))
+        let ram_temp = snap
+            .ram_temp
+            .or_else(|| {
+                hottest_temperature_for_category(
+                    &snap.temp_sensors,
+                    crate::sensors::SensorCategory::Memory,
+                )
+            })
             .unwrap_or(f32::NAN);
 
-        let vrm_temp = snap.temp_sensors.iter()
-            .find(|s| s.name.to_lowercase().contains("vrm") || s.name.to_lowercase().contains("motherboard") || s.name.to_lowercase().contains("pch"))
+        let nvme_temp = snap
+            .storage_temp
+            .or_else(|| {
+                hottest_temperature_for_category(
+                    &snap.temp_sensors,
+                    crate::sensors::SensorCategory::Storage,
+                )
+            })
+            .unwrap_or(f32::NAN);
+
+        let vrm_temp = snap
+            .temp_sensors
+            .iter()
+            .find(|s| {
+                s.name.to_lowercase().contains("vrm")
+                    || s.name.to_lowercase().contains("motherboard")
+                    || s.name.to_lowercase().contains("pch")
+            })
             .map(|s| s.temp)
             .unwrap_or(f32::NAN);
 
-        let temperature_text = |value: f32| if value.is_finite() { format!("{value:.1}") } else { "—".to_string() };
-        let selected_gpu_identity = snap.gpus.get(self.selected_gpu_idx).map(|gpu| {
-            if gpu.device_path.is_empty() { gpu.name.as_str() } else { gpu.device_path.as_str() }
-        }).unwrap_or("unavailable");
-        let history_id = egui::Id::new(("thermal_measured_history", host_id, self.selected_gpu_idx, selected_gpu_identity));
+        let temperature_text = |value: f32| {
+            if value.is_finite() {
+                format!("{value:.1}")
+            } else {
+                "—".to_string()
+            }
+        };
+        let selected_gpu_identity = snap
+            .gpus
+            .get(self.selected_gpu_idx)
+            .map(|gpu| {
+                if gpu.device_path.is_empty() {
+                    gpu.name.as_str()
+                } else {
+                    gpu.device_path.as_str()
+                }
+            })
+            .unwrap_or("unavailable");
+        let history_id = egui::Id::new((
+            "thermal_measured_history",
+            host_id,
+            self.selected_gpu_idx,
+            selected_gpu_identity,
+        ));
         let hardware_timestamp = snap.hardware_history_timestamp();
         let history = ui.ctx().data_mut(|data| {
             let history = data.get_temp_mut_or_default::<VecDeque<(Instant, f32, f32)>>(history_id);
@@ -43,16 +103,29 @@ impl LauncherApp {
                 if history.back().map(|sample| sample.0) != Some(timestamp) {
                     history.push_back((timestamp, cpu_temp, gpu_temp));
                 }
-                while history.front().is_some_and(|sample| timestamp.saturating_duration_since(sample.0).as_secs_f32() > 60.0) || history.len() > 120 {
+                while history.front().is_some_and(|sample| {
+                    timestamp.saturating_duration_since(sample.0).as_secs_f32() > 60.0
+                }) || history.len() > 120
+                {
                     history.pop_front();
                 }
             }
             debug_assert!(history.len() <= 120);
             history.clone()
         });
-        let cpu_peak = history.iter().map(|sample| sample.1).filter(|value| value.is_finite()).reduce(f32::max);
-        let gpu_peak = history.iter().map(|sample| sample.2).filter(|value| value.is_finite()).reduce(f32::max);
-        let sensor_limit = |category, value| matching_temperature_limit(&snap.temp_sensors, category, value).unwrap_or(f32::NAN);
+        let cpu_peak = history
+            .iter()
+            .map(|sample| sample.1)
+            .filter(|value| value.is_finite())
+            .reduce(f32::max);
+        let gpu_peak = history
+            .iter()
+            .map(|sample| sample.2)
+            .filter(|value| value.is_finite())
+            .reduce(f32::max);
+        let sensor_limit = |category, value| {
+            matching_temperature_limit(&snap.temp_sensors, category, value).unwrap_or(f32::NAN)
+        };
 
         ScrollArea::vertical()
             .id_salt("sensors_temp_scroll_v2")

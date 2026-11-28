@@ -58,22 +58,39 @@ pub fn classify_nominal_tdp_from_model_and_cores(model: &str, cores: usize) -> f
     }
 
     // P-series mobile (28W)
-    if model_line.contains(" p ") || model_line.contains("260p") || model_line.contains("340p") || model_line.contains("360p") {
+    if model_line.contains(" p ")
+        || model_line.contains("260p")
+        || model_line.contains("340p")
+        || model_line.contains("360p")
+    {
         return 28.0;
     }
 
     // Server / HEDT (125W - 250W)
-    if model_line.contains("xeon") || model_line.contains("epyc") || model_line.contains("threadripper") {
+    if model_line.contains("xeon")
+        || model_line.contains("epyc")
+        || model_line.contains("threadripper")
+    {
         return 180.0;
     }
 
     // Desktop unlocked K / KF / KS / X (105W - 125W)
-    if model_line.contains(" k ") || model_line.ends_with("k") || model_line.contains(" kf") || model_line.contains(" ks") || model_line.contains(" x") {
+    if model_line.contains(" k ")
+        || model_line.ends_with("k")
+        || model_line.contains(" kf")
+        || model_line.contains(" ks")
+        || model_line.contains(" x")
+    {
         return 125.0;
     }
 
     // Standard U-series mobile (15W)
-    if model_line.contains(" u ") || model_line.ends_with("u") || model_line.contains("g1") || model_line.contains("g4") || model_line.contains("g7") {
+    if model_line.contains(" u ")
+        || model_line.ends_with("u")
+        || model_line.contains("g1")
+        || model_line.contains("g4")
+        || model_line.contains("g7")
+    {
         return 15.0;
     }
 
@@ -123,10 +140,18 @@ pub fn calculate_turbo_tdp(nominal: f32) -> f32 {
 }
 
 /// Builds inputs for the illustrative power estimate from a reported cap or CPU model heuristic.
-pub fn tdp_profile_from_nominal_or_cpu(nominal_opt: Option<f32>, model_name: &str, core_count: usize) -> CpuTdpProfile {
+pub fn tdp_profile_from_nominal_or_cpu(
+    nominal_opt: Option<f32>,
+    model_name: &str,
+    core_count: usize,
+) -> CpuTdpProfile {
     let nominal_watts = if let Some(n) = nominal_opt {
         let rounded = (n * 2.0).round() / 2.0;
-        if rounded > 0.0 { rounded } else { 15.0 }
+        if rounded > 0.0 {
+            rounded
+        } else {
+            15.0
+        }
     } else {
         classify_nominal_tdp_from_model_and_cores(model_name, core_count)
     };
@@ -154,7 +179,9 @@ pub fn detect_cpu_tdp_capability() -> CpuTdpProfile {
                 // Constraint 0: PL1 (Long term)
                 let c0_file = path.join("constraint_0_power_limit_uw");
                 let c0_max_file = path.join("constraint_0_max_power_uw");
-                if let Ok(s) = fs::read_to_string(&c0_file).or_else(|_| fs::read_to_string(&c0_max_file)) {
+                if let Ok(s) =
+                    fs::read_to_string(&c0_file).or_else(|_| fs::read_to_string(&c0_max_file))
+                {
                     if let Ok(uw) = s.trim().parse::<u64>() {
                         if uw > 500_000 && uw < 1_000_000_000 {
                             let w = (uw as f32) / 1_000_000.0;
@@ -165,7 +192,9 @@ pub fn detect_cpu_tdp_capability() -> CpuTdpProfile {
                 // Constraint 1: PL2 (Short term / Peak Burst)
                 let c1_file = path.join("constraint_1_power_limit_uw");
                 let c1_max_file = path.join("constraint_1_max_power_uw");
-                if let Ok(s) = fs::read_to_string(&c1_file).or_else(|_| fs::read_to_string(&c1_max_file)) {
+                if let Ok(s) =
+                    fs::read_to_string(&c1_file).or_else(|_| fs::read_to_string(&c1_max_file))
+                {
                     if let Ok(uw) = s.trim().parse::<u64>() {
                         if uw > 500_000 && uw < 1_000_000_000 {
                             let w = (uw as f32) / 1_000_000.0;
@@ -208,7 +237,11 @@ pub fn detect_cpu_tdp_capability() -> CpuTdpProfile {
     // 3. Nominal TDP
     let nominal_watts = if let Some(pl1) = detected_pl1 {
         let rounded = (pl1 * 2.0).round() / 2.0;
-        if rounded > 0.0 { rounded } else { 15.0 }
+        if rounded > 0.0 {
+            rounded
+        } else {
+            15.0
+        }
     } else {
         classify_cpu_nominal_tdp()
     };
@@ -216,7 +249,11 @@ pub fn detect_cpu_tdp_capability() -> CpuTdpProfile {
     // The preset values feed the estimate only; this app does not apply power limits.
     let turbo_pl2_watts = if let Some(pl2) = detected_pl2 {
         let rounded = (pl2 * 2.0).round() / 2.0;
-        if rounded > nominal_watts { rounded } else { calculate_turbo_tdp(nominal_watts) }
+        if rounded > nominal_watts {
+            rounded
+        } else {
+            calculate_turbo_tdp(nominal_watts)
+        }
     } else {
         calculate_turbo_tdp(nominal_watts)
     };
@@ -228,18 +265,32 @@ pub fn detect_cpu_tdp_capability() -> CpuTdpProfile {
 }
 
 /// Set the kernel-reported charge limit for one explicitly selected battery.
-pub fn set_charge_limit(battery: &str, limit: u32, host: Option<&crate::config::SshRemoteHost>, password: Option<&str>) -> Result<String, String> {
-    if host.is_none() && !cfg!(target_os = "linux") { return Err("Local charge-limit control is available only on Linux".into()); }
-    if battery.is_empty() || !battery.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-') || !(1..=100).contains(&limit) {
+pub fn set_charge_limit(
+    battery: &str,
+    limit: u32,
+    host: Option<&crate::config::SshRemoteHost>,
+    password: Option<&str>,
+) -> Result<String, String> {
+    if host.is_none() && !cfg!(target_os = "linux") {
+        return Err("Local charge-limit control is available only on Linux".into());
+    }
+    if battery.is_empty()
+        || !battery
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        || !(1..=100).contains(&limit)
+    {
         return Err("Invalid battery or charge limit".into());
     }
-    let script = format!(r#"set -eu
+    let script = format!(
+        r#"set -eu
 p='/sys/class/power_supply/{battery}'
 [ "$(cat "$p/type")" = Battery ] || {{ echo 'Battery is no longer available' >&2; exit 1; }}
 f="$p/charge_control_end_threshold"
 [ -f "$f" ] || {{ echo 'Charge limit is unsupported by this battery' >&2; exit 1; }}
 printf '%s' '{limit}' > "$f"
-[ "$(cat "$f")" = '{limit}' ] || {{ echo 'Charge limit read-back did not match' >&2; exit 1; }}"#);
+[ "$(cat "$f")" = '{limit}' ] || {{ echo 'Charge limit read-back did not match' >&2; exit 1; }}"#
+    );
     if let Some(host) = host {
         crate::systemd::remote_script(host, &script, false, true, password)?;
     } else {

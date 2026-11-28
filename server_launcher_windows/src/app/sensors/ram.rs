@@ -4,7 +4,12 @@ impl LauncherApp {
     // ─────────────────────────────────────────────────────────────────────────
     // SENSORS PAGE: RAM Dashboard (Matching media_1792116273219_0ccb7bbe.png)
     // ─────────────────────────────────────────────────────────────────────────
-    pub(in crate::app) fn render_sensors_ram_page(&mut self, ui: &mut Ui, snap: &crate::sensors::SystemSensorsSnapshot, host_id: Option<&str>) {
+    pub(in crate::app) fn render_sensors_ram_page(
+        &mut self,
+        ui: &mut Ui,
+        snap: &crate::sensors::SystemSensorsSnapshot,
+        host_id: Option<&str>,
+    ) {
         let p = self.palette();
         let accent = self.sensors_accent_color(&p);
         ScrollArea::vertical()

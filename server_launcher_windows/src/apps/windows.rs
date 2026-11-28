@@ -64,7 +64,9 @@ fn find_win32_data_paths(name: &str, publisher: &str) -> Vec<AppDataPath> {
     let mut seen = HashSet::new();
     let candidates: Vec<&str> = [name.trim(), publisher.trim()]
         .into_iter()
-        .filter(|s| !s.is_empty() && !s.contains('\\') && !s.contains('/') && *s != "." && *s != "..")
+        .filter(|s| {
+            !s.is_empty() && !s.contains('\\') && !s.contains('/') && *s != "." && *s != ".."
+        })
         .collect();
 
     for (env_key, label, is_cache) in [
@@ -144,22 +146,35 @@ Get-ItemProperty $paths -ErrorAction SilentlyContinue |
         }
         let version = {
             let v = json_str(&item, "DisplayVersion");
-            if v.is_empty() { "—".to_string() } else { v }
+            if v.is_empty() {
+                "—".to_string()
+            } else {
+                v
+            }
         };
         let publisher = json_str(&item, "Publisher");
         let install_loc = {
             let l = json_str(&item, "InstallLocation");
-            if l.is_empty() { None } else { Some(l) }
+            if l.is_empty() {
+                None
+            } else {
+                Some(l)
+            }
         };
         let uninstall_str = {
             let u = json_str(&item, "UninstallString");
-            if u.is_empty() { None } else { Some(u) }
+            if u.is_empty() {
+                None
+            } else {
+                Some(u)
+            }
         };
         let size_bytes = item
             .get("EstimatedSize")
             .and_then(|x| x.as_u64())
             .map(|kb| kb.saturating_mul(1024));
-        let (installed_date, installed_timestamp) = parse_win_install_date(&json_str(&item, "InstallDate"));
+        let (installed_date, installed_timestamp) =
+            parse_win_install_date(&json_str(&item, "InstallDate"));
 
         let data_paths = find_win32_data_paths(&name, &publisher);
         let can_uninstall = uninstall_str.is_some();
@@ -170,7 +185,9 @@ Get-ItemProperty $paths -ErrorAction SilentlyContinue |
             source: AppSource::Win32,
             version,
             size_bytes,
-            size_display: size_bytes.map(format_bytes).unwrap_or_else(|| "—".to_string()),
+            size_display: size_bytes
+                .map(format_bytes)
+                .unwrap_or_else(|| "—".to_string()),
             publisher_or_origin: if publisher.is_empty() {
                 "Windows Registry".to_string()
             } else {
@@ -183,8 +200,10 @@ Get-ItemProperty $paths -ErrorAction SilentlyContinue |
             exec_cmd: None,
             uninstall_cmd: uninstall_str,
             desktop_file: None,
-            icon: base64::engine::general_purpose::STANDARD.decode(json_str(&item, "IconPng"))
-                .ok().and_then(|bytes| super::actions::decode_app_icon(&bytes)),
+            icon: base64::engine::general_purpose::STANDARD
+                .decode(json_str(&item, "IconPng"))
+                .ok()
+                .and_then(|bytes| super::actions::decode_app_icon(&bytes)),
             installed_date,
             installed_timestamp,
             update_available: None,
@@ -224,7 +243,11 @@ Get-AppxPackage |
         let publisher = json_str(&item, "Publisher");
         let install_loc = {
             let l = json_str(&item, "InstallLocation");
-            if l.is_empty() { None } else { Some(l) }
+            if l.is_empty() {
+                None
+            } else {
+                Some(l)
+            }
         };
 
         let mut data_paths = Vec::new();
@@ -261,28 +284,38 @@ Get-AppxPackage |
         let icon = install_loc.as_deref().and_then(|location| {
             let logo = json_str(&item, "Logo");
             let relative = Path::new(&logo);
-            if logo.is_empty() || !relative.components().all(|part| matches!(part, std::path::Component::Normal(_))) {
+            if logo.is_empty()
+                || !relative
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+            {
                 return None;
             }
             let path = Path::new(location).join(relative);
-            std::iter::once(path.clone()).chain([100, 125, 150, 200, 400].into_iter().filter_map(|scale| {
-                let stem = path.file_stem()?.to_str()?;
-                let ext = path.extension()?.to_str()?;
-                Some(path.with_file_name(format!("{stem}.scale-{scale}.{ext}")))
-            })).find_map(|path| {
-                let metadata = std::fs::metadata(&path).ok()?;
-                if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
-                    return None;
-                }
-                super::actions::decode_app_icon(&std::fs::read(path).ok()?)
-            })
+            std::iter::once(path.clone())
+                .chain([100, 125, 150, 200, 400].into_iter().filter_map(|scale| {
+                    let stem = path.file_stem()?.to_str()?;
+                    let ext = path.extension()?.to_str()?;
+                    Some(path.with_file_name(format!("{stem}.scale-{scale}.{ext}")))
+                }))
+                .find_map(|path| {
+                    let metadata = std::fs::metadata(&path).ok()?;
+                    if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
+                        return None;
+                    }
+                    super::actions::decode_app_icon(&std::fs::read(path).ok()?)
+                })
         });
 
         apps.push(AppEntry {
             id: full_name.clone(),
             name,
             source: AppSource::Appx,
-            version: if version.is_empty() { "—".to_string() } else { version },
+            version: if version.is_empty() {
+                "—".to_string()
+            } else {
+                version
+            },
             size_bytes: None,
             size_display: "—".to_string(),
             publisher_or_origin: if publisher.is_empty() {
@@ -861,7 +894,12 @@ pub fn run_uninstall(app: AppEntry, tx: Sender<AppsEvent>, ctx: egui::Context) {
     });
 }
 
-pub fn run_clear_data(app: AppEntry, mode: ClearDataMode, tx: Sender<AppsEvent>, ctx: egui::Context) {
+pub fn run_clear_data(
+    app: AppEntry,
+    mode: ClearDataMode,
+    tx: Sender<AppsEvent>,
+    ctx: egui::Context,
+) {
     std::thread::spawn(move || {
         let _ = tx.send(AppsEvent::TaskStarted {
             title: format!("Clearing data for {}", app.name),

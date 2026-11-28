@@ -4,14 +4,25 @@ impl LauncherApp {
     // ─────────────────────────────────────────────────────────────────────────
     // SENSORS PAGE: Bluetooth Dashboard
     // ─────────────────────────────────────────────────────────────────────────
-    pub(in crate::app) fn render_sensors_bluetooth_page(&mut self, ui: &mut Ui, snap: &crate::sensors::SystemSensorsSnapshot, host_id: Option<&str>) {
+    pub(in crate::app) fn render_sensors_bluetooth_page(
+        &mut self,
+        ui: &mut Ui,
+        snap: &crate::sensors::SystemSensorsSnapshot,
+        host_id: Option<&str>,
+    ) {
         #[cfg(windows)]
         if host_id.is_none() {
             if self.bluetooth_last_query.elapsed().as_secs() >= 15 {
                 self.trigger_bluetooth_query(Some(ui.ctx().clone()));
             }
-            let snapshot = self.bluetooth_snapshot.try_lock().map(|snapshot| snapshot.clone()).unwrap_or_default();
-            let query_in_flight = self.bluetooth_in_flight.load(std::sync::atomic::Ordering::SeqCst);
+            let snapshot = self
+                .bluetooth_snapshot
+                .try_lock()
+                .map(|snapshot| snapshot.clone())
+                .unwrap_or_default();
+            let query_in_flight = self
+                .bluetooth_in_flight
+                .load(std::sync::atomic::Ordering::SeqCst);
             let p = self.palette();
             let accent = self.sensors_accent_color(&p);
             Frame::none().fill(p.bg_card).rounding(Rounding::same(12.0))
@@ -57,15 +68,34 @@ impl LauncherApp {
             let hid = host_id.unwrap_or_default();
             let linux_host = snap.os_name.to_ascii_lowercase().contains("linux");
             let windows_host = snap.os_name.to_ascii_lowercase().contains("windows");
-            let last_fetch = self.remote_bluetooth_last_fetch.lock().unwrap().get(hid).copied();
-            let in_flight = self.remote_bluetooth_in_flight.lock().unwrap().contains(hid);
+            let last_fetch = self
+                .remote_bluetooth_last_fetch
+                .lock()
+                .unwrap()
+                .get(hid)
+                .copied();
+            let in_flight = self
+                .remote_bluetooth_in_flight
+                .lock()
+                .unwrap()
+                .contains(hid);
             let poll_interval = if windows_host { 15 } else { 5 };
-            if (linux_host || windows_host) && last_fetch.map_or(true, |time| time.elapsed() >= Duration::from_secs(poll_interval)) && !in_flight {
+            if (linux_host || windows_host)
+                && last_fetch.map_or(true, |time| {
+                    time.elapsed() >= Duration::from_secs(poll_interval)
+                })
+                && !in_flight
+            {
                 if let Some(host) = self.ssh_hosts.iter().find(|host| host.id == hid).cloned() {
                     self.trigger_remote_bluetooth_query(host, windows_host);
                 }
             }
-            let remote_snapshot = self.remote_bluetooth_snapshots.lock().unwrap().get(hid).cloned();
+            let remote_snapshot = self
+                .remote_bluetooth_snapshots
+                .lock()
+                .unwrap()
+                .get(hid)
+                .cloned();
             Frame::none().fill(p.bg_card).rounding(Rounding::same(12.0))
                 .inner_margin(egui::Margin::symmetric(14.0, 12.0)).show(ui, |ui| {
                     ui.label(RichText::new(format!("Bluetooth · {}", self.host_display_name(host_id))).size(18.0).strong().color(p.text_primary));

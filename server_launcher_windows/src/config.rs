@@ -100,6 +100,10 @@ pub struct SshRemoteHost {
     pub use_agent: bool,
     #[serde(default)]
     pub strict_host_key: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) rdp: Option<crate::remote_desktop::profile::RdpProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) vnc: Option<crate::remote_desktop::profile::VncProfile>,
 }
 
 fn ssh_agent_default() -> bool {
@@ -191,7 +195,65 @@ pub struct SshIdleSettings {
 
 impl Default for SshIdleSettings {
     fn default() -> Self {
-        Self { mode: SshIdleMode::default(), minutes: 5 }
+        Self {
+            mode: SshIdleMode::default(),
+            minutes: 5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteRecordingFormat {
+    #[default]
+    Mp4,
+    Webm,
+    PngSequence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteDesktopSettings {
+    pub default_quality: crate::remote_desktop::profile::Quality,
+    pub default_clipboard: crate::remote_desktop::profile::Clipboard,
+    pub default_scaling: crate::remote_desktop::profile::Scaling,
+    pub default_auto_reconnect: bool,
+    pub show_live_fps: bool,
+    pub host_key_enabled: bool,
+    pub clipboard_image_limit_mb: u8,
+    pub warn_unencrypted_vnc: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h264_library_path: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screenshot_folder: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording_folder: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ffmpeg_path: Option<PathBuf>,
+    pub recording_fps: u32,
+    pub recording_format: RemoteRecordingFormat,
+    pub copy_screenshots_to_clipboard: bool,
+}
+
+impl Default for RemoteDesktopSettings {
+    fn default() -> Self {
+        Self {
+            default_quality: crate::remote_desktop::profile::Quality::Auto,
+            default_clipboard: crate::remote_desktop::profile::Clipboard::Both,
+            default_scaling: crate::remote_desktop::profile::Scaling::Fit,
+            default_auto_reconnect: true,
+            show_live_fps: false,
+            host_key_enabled: true,
+            clipboard_image_limit_mb: 16,
+            warn_unencrypted_vnc: true,
+            h264_library_path: None,
+            screenshot_folder: None,
+            recording_folder: None,
+            ffmpeg_path: None,
+            recording_fps: 30,
+            recording_format: RemoteRecordingFormat::Mp4,
+            copy_screenshots_to_clipboard: false,
+        }
     }
 }
 
@@ -204,7 +266,10 @@ pub struct SshProbeTimeouts {
 
 impl Default for SshProbeTimeouts {
     fn default() -> Self {
-        Self { connection_test_seconds: 10, port_scan_seconds: 20 }
+        Self {
+            connection_test_seconds: 10,
+            port_scan_seconds: 20,
+        }
     }
 }
 
@@ -233,6 +298,8 @@ pub struct ConfigFile {
     pub ssh_idle: SshIdleSettings,
     #[serde(default)]
     pub ssh_probe_timeouts: SshProbeTimeouts,
+    #[serde(default)]
+    pub remote_desktop: RemoteDesktopSettings,
 }
 
 impl ConfigFile {
@@ -270,16 +337,22 @@ impl ConfigFile {
         use std::io::Write;
         // Resolve an existing symlink before replacing the file it points to.
         let target = if fs::symlink_metadata(path).is_ok() {
-            path.canonicalize().map_err(|e| format!("Config path error: {e}"))?
+            path.canonicalize()
+                .map_err(|e| format!("Config path error: {e}"))?
         } else {
             path.to_path_buf()
         };
-        let directory = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+        let directory = target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
         let mut temp = tempfile::NamedTempFile::new_in(directory)
             .map_err(|e| format!("Could not stage configuration: {e}"))?;
-        temp.write_all(content.as_bytes()).and_then(|()| temp.as_file().sync_all())
+        temp.write_all(content.as_bytes())
+            .and_then(|()| temp.as_file().sync_all())
             .map_err(|e| format!("Write error: {e}"))?;
-        temp.persist(&target).map_err(|e| format!("Could not replace configuration: {e}"))?;
+        temp.persist(&target)
+            .map_err(|e| format!("Could not replace configuration: {e}"))?;
         Ok(())
     }
 }
@@ -498,7 +571,10 @@ mod tests {
         assert_eq!(cfg.name, "Stitch");
         assert_eq!(cfg.group, "MCP");
         assert_eq!(cfg.server_type.as_deref(), Some("http"));
-        assert_eq!(cfg.url.as_deref(), Some("https://stitch.googleapis.com/mcp"));
+        assert_eq!(
+            cfg.url.as_deref(),
+            Some("https://stitch.googleapis.com/mcp")
+        );
         assert_eq!(
             cfg.headers.get("X-Goog-Api-Key").map(|s| s.as_str()),
             Some("YOUR_API_KEY")

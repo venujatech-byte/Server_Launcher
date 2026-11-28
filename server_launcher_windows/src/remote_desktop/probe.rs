@@ -1,0 +1,4730 @@
+use super::{
+    credentials::DesktopProtocol, profile::RdpSecurity, setup::plan::Intent, ui_kit as kit,
+};
+use egui::{Align2, Color32, Order, Rounding, Stroke};
+use std::{
+    io::{self, Read, Write},
+    net::{TcpStream, ToSocketAddrs},
+    time::{Duration, Instant},
+};
+
+type DetectionResult = Result<super::setup::model::ServiceInventoryReport, String>;
+type ActionResult = Result<usize, String>;
+
+// --- Service Manager UI-kit helpers (borderless, tonal surfaces) ---
+//
+// All surfaces use tonal tier fills with NO resting strokes. Separation comes
+// from fill, spacing and radius only. The only resting strokes in the dialog
+// are icon glyph strokes; focus rings are applied by the caller.
+
+/// Mix `accent` into `base` at fraction `t` (0 = base, 1 = accent).
+fn mix_tint(base: Color32, accent: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let m = |a: u8, b: u8| ((a as f32) * (1.0 - t) + (b as f32) * t).round() as u8;
+    Color32::from_rgba_unmultiplied(
+        m(base.r(), accent.r()),
+        m(base.g(), accent.g()),
+        m(base.b(), accent.b()),
+        m(base.a(), accent.a()),
+    )
+}
+
+/// Tonal tier fills mapped to the theme palette. `tier` 0..=5 walks
+/// surface < container < inset < well < high < highest.
+fn tier_fill(p: &crate::theme::ThemePalette, tier: u8) -> Color32 {
+    match tier {
+        0 => p.bg_card,
+        1 => p.bg_card,
+        2 => p.bg_subtle,
+        3 => p.bg_input,
+        4 => p.bg_button,
+        _ => p.bg_button_hover,
+    }
+}
+
+/// Tonal button fill: `percent`% of `color` over `base`, text = `color`.
+fn tonal_fill(base: Color32, color: Color32, percent: f32) -> Color32 {
+    mix_tint(base, color, percent / 100.0)
+}
+
+/// Borderless card frame with the given fill tier and radius.
+fn card_frame(p: &crate::theme::ThemePalette, tier: u8, radius: f32) -> egui::Frame {
+    egui::Frame::none()
+        .fill(tier_fill(p, tier))
+        .rounding(Rounding::same(radius))
+        .stroke(Stroke::NONE)
+        .inner_margin(egui::Margin::same(16.0))
+}
+
+/// Ghost icon button: no fill, hover = one tier up, size 34x34.
+fn icon_button(
+    ui: &mut egui::Ui,
+    icon: &str,
+    hover_tip: &str,
+    p: &crate::theme::ThemePalette,
+) -> egui::Response {
+    let btn = egui::Button::new(egui::RichText::new(icon).size(13.0))
+        .fill(Color32::TRANSPARENT)
+        .stroke(Stroke::NONE)
+        .rounding(Rounding::same(10.0))
+        .min_size(egui::vec2(34.0, 34.0));
+    let resp = ui.add(btn).on_hover_text(hover_tip);
+    if resp.hovered() {
+        ui.ctx().request_repaint();
+        let rect = resp.rect;
+        ui.painter().rect_filled(
+            rect,
+            Rounding::same(10.0),
+            mix_tint(tier_fill(p, 5), Color32::WHITE, 0.08),
+        );
+    }
+    resp
+}
+
+const VNC_RESOLUTIONS: &[(&str, &str)] = &[
+    ("1280 × 720", "1280x720"),
+    ("1366 × 768", "1366x768"),
+    ("1600 × 900", "1600x900"),
+    ("1920 × 1080", "1920x1080"),
+    ("2560 × 1440", "2560x1440"),
+    ("3840 × 2160", "3840x2160"),
+    ("Custom…", "custom"),
+];
+
+const VNC_DEPTHS: &[(&str, &str)] = &[("24-bit", "24"), ("16-bit", "16"), ("32-bit", "32")];
+
+fn dialog_window<'a>(
+    title: impl Into<egui::WidgetText> + 'a,
+    id: egui::Id,
+    palette: &crate::theme::ThemePalette,
+    screen: egui::Rect,
+) -> egui::Window<'a> {
+    egui::Window::new(title)
+        .id(id)
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .movable(false)
+        .order(Order::Tooltip)
+        .pivot(Align2::CENTER_CENTER)
+        .default_pos(screen.center())
+        .min_width((screen.width() - 32.0).clamp(280.0, 560.0))
+        .max_width((screen.width() - 32.0).clamp(280.0, 800.0))
+        .max_height((screen.height() - 40.0).max(260.0))
+        .frame(
+            egui::Frame::none()
+                .fill(palette.bg_card)
+                .rounding(Rounding::same(14.0))
+                .stroke(Stroke::NONE)
+                .shadow(egui::epaint::Shadow {
+                    offset: egui::vec2(0.0, 6.0),
+                    blur: 18.0,
+                    spread: 2.0,
+                    color: Color32::from_black_alpha(150),
+                })
+                .inner_margin(egui::Margin::same(24.0)),
+        )
+}
+
+fn subdialog_backdrop(
+    ctx: &egui::Context,
+    id: egui::Id,
+    palette: &crate::theme::ThemePalette,
+    cancel: &mut bool,
+    allow_cancel: bool,
+) {
+    let _ = palette;
+    egui::Area::new(id.with("backdrop"))
+        .order(Order::Foreground)
+        .anchor(Align2::LEFT_TOP, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            let size = ctx.screen_rect().size();
+            let response = ui.allocate_response(size, egui::Sense::click());
+            ui.painter().rect_filled(
+                response.rect,
+                Rounding::ZERO,
+                Color32::from_black_alpha(130),
+            );
+            if allow_cancel && response.clicked() {
+                *cancel = true;
+            }
+        });
+}
+
+fn apply_dialog_style(ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
+    *ui.visuals_mut() = palette.egui_visuals();
+    ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+    ui.spacing_mut().interact_size.y = 34.0;
+    ui.style_mut()
+        .text_styles
+        .insert(egui::TextStyle::Body, egui::FontId::proportional(12.5));
+    ui.style_mut()
+        .text_styles
+        .insert(egui::TextStyle::Button, egui::FontId::proportional(12.0));
+    ui.style_mut()
+        .text_styles
+        .insert(egui::TextStyle::Small, egui::FontId::proportional(10.5));
+    ui.style_mut()
+        .text_styles
+        .insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.0));
+    ui.style_mut().visuals.extreme_bg_color = tier_fill(palette, 3);
+}
+
+fn focus_lock(ctx: &egui::Context, response: &egui::Response, id: egui::Id, prefer_focus: bool) {
+    let widget_id = response.id;
+    if prefer_focus && !ctx.data(|data| data.get_temp::<bool>(id)).unwrap_or(false) {
+        response.request_focus();
+        ctx.data_mut(|data| data.insert_temp(id, true));
+    }
+    ctx.memory_mut(|memory| {
+        memory.set_focus_lock_filter(
+            widget_id,
+            egui::EventFilter {
+                tab: true,
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: false,
+            },
+        );
+    });
+}
+
+fn dialog_button<'a>(
+    ui: &mut egui::Ui,
+    label: impl Into<egui::WidgetText> + 'a,
+    tip: &'a str,
+    _p: &crate::theme::ThemePalette,
+) -> egui::Response {
+    ui.add(
+        egui::Button::new(label)
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
+            .rounding(Rounding::same(10.0))
+            .min_size(egui::vec2(32.0, 32.0)),
+    )
+    .on_hover_text(tip)
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn modal_code_block(
+    ui: &mut egui::Ui,
+    code: &str,
+    id: egui::Id,
+    palette: &crate::theme::ThemePalette,
+    copied: &mut Option<Instant>,
+) {
+    let width = ui.available_width();
+    egui::Frame::none()
+        .fill(tier_fill(palette, 3))
+        .rounding(Rounding::same(10.0))
+        .stroke(Stroke::NONE)
+        .inner_margin(egui::Margin::symmetric(12.0, 10.0))
+        .show(ui, |ui| {
+            ui.set_width(width);
+            ui.horizontal_top(|ui| {
+                let copy = dialog_button(ui, crate::lucide::COPY, "Copy", palette);
+                if copy.clicked() {
+                    ui.ctx().copy_text(code.to_owned());
+                    *copied = Some(Instant::now());
+                }
+                ui.add_space(6.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width().max(40.0), 0.0),
+                    egui::Layout::left_to_right(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::horizontal()
+                            .id_salt(id.with("scroll"))
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(code)
+                                            .monospace()
+                                            .small()
+                                            .color(palette.text_secondary),
+                                    )
+                                    .selectable(false),
+                                );
+                            });
+                    },
+                );
+            });
+            if copied.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
+                ui.label(egui::RichText::new("Copied").small().color(palette.success));
+            } else {
+                *copied = None;
+            }
+        });
+}
+
+fn vnc_session_command(dialog: &VncSessionDialog) -> String {
+    let resolution = VNC_RESOLUTIONS
+        .get(dialog.resolution_idx)
+        .map_or("1920x1080", |(_, value)| *value);
+    let geometry = if resolution == "custom" {
+        dialog
+            .custom_res
+            .clone()
+            .unwrap_or_else(|| "1920x1080".to_owned())
+    } else {
+        resolution.to_owned()
+    };
+    let depth = VNC_DEPTHS
+        .get(dialog.depth_idx)
+        .map_or("24", |(_, value)| *value);
+    let localhost = if dialog.localhost_disabled {
+        "no"
+    } else {
+        "yes"
+    };
+    format!(
+        "vncserver :{} -localhost {} -geometry {} -depth {}",
+        dialog.display, localhost, geometry, depth
+    )
+}
+
+fn report_owner_from_host(host: &crate::config::SshRemoteHost) -> String {
+    if host.user.trim().is_empty() {
+        "unknown".to_owned()
+    } else {
+        host.user.clone()
+    }
+}
+
+fn compact_tonal_button<'a>(text: &'a str, fill: Color32, text_color: Color32) -> egui::Button<'a> {
+    egui::Button::new(
+        egui::RichText::new(text)
+            .size(11.0)
+            .strong()
+            .color(text_color),
+    )
+    .fill(fill)
+    .stroke(Stroke::NONE)
+    .rounding(Rounding::same(8.0))
+    .min_size(egui::vec2(84.0, 28.0))
+}
+
+fn protocol_label(protocol: DesktopProtocol) -> &'static str {
+    match protocol {
+        DesktopProtocol::Rdp => "RDP",
+        DesktopProtocol::Vnc => "VNC",
+    }
+}
+
+fn with_auth_notice_once(info: &str) -> String {
+    let trimmed = info.trim_end().trim_end_matches('.').trim_end();
+    if trimmed
+        .to_ascii_lowercase()
+        .ends_with("authentication was not tested")
+    {
+        format!("{trimmed}.")
+    } else {
+        format!("{trimmed}. Authentication was not tested.")
+    }
+}
+
+fn format_history_timestamp(raw: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(raw) {
+        Ok(value) => value
+            .with_timezone(&chrono::Local)
+            .format("%-d %b %Y, %H:%M")
+            .to_string(),
+        Err(_) => raw.to_owned(),
+    }
+}
+
+fn friendly_firewall_hint(hint: &str) -> (&str, Option<&str>) {
+    let lower = hint.to_ascii_lowercase();
+    let needs_sudo = lower.starts_with("ufw:")
+        && (lower.contains("root")
+            || lower.contains("permission")
+            || lower.contains("sudo")
+            || lower.contains("not found"));
+    if needs_sudo {
+        ("Firewall: unknown (needs sudo to check)", Some(hint))
+    } else {
+        (hint, None)
+    }
+}
+
+fn host_detail_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &str,
+    palette: &crate::theme::ThemePalette,
+    tooltip: Option<&str>,
+) {
+    ui.horizontal_top(|ui| {
+        ui.set_width(ui.available_width());
+        ui.allocate_ui_with_layout(
+            egui::vec2(96.0, 0.0),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_width(96.0);
+                ui.label(egui::RichText::new(label).small().color(palette.text_muted));
+            },
+        );
+        ui.add_space(8.0);
+        let response = ui
+            .allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(value).color(palette.text_primary))
+                            .wrap(),
+                    );
+                },
+            )
+            .response;
+        if let Some(text) = tooltip {
+            response.on_hover_text(text);
+        }
+    });
+}
+
+fn footer_actions(
+    report: Option<&super::setup::model::ServiceInventoryReport>,
+    protocol: DesktopProtocol,
+    checking: bool,
+) -> Vec<(&'static str, Intent, bool)> {
+    use super::setup::model::ServiceState::*;
+    let Some(report) = report else {
+        return vec![
+            ("Restart", Intent::Restart, false),
+            ("Start", Intent::Start, false),
+        ];
+    };
+    let service = report.service(protocol);
+    let state = service.state();
+    let mut actions = match state {
+        RunningSystemd | RunningManual => {
+            vec![
+                ("Restart", Intent::Restart, true),
+                ("Stop", Intent::Stop, true),
+            ]
+        }
+        InstalledStopped => vec![("Start", Intent::Start, true)],
+        Failed => vec![
+            ("Start", Intent::Start, true),
+            ("Restart", Intent::Restart, true),
+        ],
+        NotInstalled => vec![("Install", Intent::InstallAndStart, true)],
+        Unknown => vec![
+            ("Restart", Intent::Restart, false),
+            ("Start", Intent::Start, false),
+        ],
+    };
+    if checking && state != NotInstalled {
+        actions = vec![
+            ("Restart", Intent::Restart, false),
+            ("Start", Intent::Start, false),
+        ];
+    }
+    actions
+}
+
+fn footer_button(
+    ui: &mut egui::Ui,
+    label: &'static str,
+    intent: Intent,
+    fill: Color32,
+    text_color: Color32,
+    enabled: bool,
+    disabled_reason: &str,
+    pending: bool,
+    requested_intent: &mut Option<Intent>,
+) {
+    let response = ui.add_enabled(enabled, compact_tonal_button(label, fill, text_color));
+    let response = if !enabled {
+        response.on_disabled_hover_text(disabled_reason)
+    } else {
+        response
+    };
+    if response.clicked() {
+        *requested_intent = Some(intent);
+    }
+    if pending {
+        ui.add(egui::Spinner::new().size(12.0));
+    }
+}
+
+/// Switch control: pill track with knob on the left, label + helper text right.
+/// Returns `true` if the toggle changed state this frame.
+fn show_service_footer(
+    ui: &mut egui::Ui,
+    report: Option<&super::setup::model::ServiceInventoryReport>,
+    protocol: DesktopProtocol,
+    palette: &crate::theme::ThemePalette,
+    busy: bool,
+    checking: bool,
+    pending_intent: Option<Intent>,
+    requested_intent: &mut Option<Intent>,
+) {
+    ui.separator();
+    ui.add_space(4.0);
+    let installed = report.is_some_and(|report| report.service(protocol).installed == Some(true));
+    let actions = footer_actions(report, protocol, checking);
+    let maintenance: Vec<(&'static str, Intent, Color32, f32)> = if installed {
+        vec![
+            ("Update", Intent::Update, palette.accent, 16.0),
+            ("Uninstall", Intent::Uninstall, palette.danger, 14.0),
+        ]
+    } else {
+        Vec::new()
+    };
+
+    ui.horizontal_wrapped(|ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for (label, intent, allowed) in actions {
+            let plan_error = report
+                .and_then(|report| super::setup::plan::build_plan(report, protocol, intent).err());
+            if protocol == DesktopProtocol::Vnc && plan_error.is_some() && allowed && !checking {
+                continue;
+            }
+            let enabled = allowed && !busy && plan_error.is_none();
+            let reason = if busy {
+                "Wait for the current action to finish."
+            } else if !allowed {
+                "Unavailable while checking the service."
+            } else {
+                plan_error.unwrap_or("Unavailable for this service state.")
+            };
+            let color = match intent {
+                Intent::Stop => palette.warning,
+                Intent::Start | Intent::Restart => palette.success,
+                _ => palette.accent,
+            };
+            footer_button(
+                ui,
+                label,
+                intent,
+                tonal_fill(palette.bg_card, color, 16.0),
+                color,
+                enabled,
+                reason,
+                pending_intent == Some(intent),
+                requested_intent,
+            );
+        }
+        ui.add_space(8.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            for (label, intent, color, percent) in maintenance.into_iter().rev() {
+                let plan_error = report.and_then(|report| {
+                    super::setup::plan::build_plan(report, protocol, intent).err()
+                });
+                if protocol == DesktopProtocol::Vnc && plan_error.is_some() {
+                    continue;
+                }
+                let enabled = !busy && plan_error.is_none();
+                let reason = if busy {
+                    "Wait for the current action to finish."
+                } else {
+                    plan_error.unwrap_or("Unavailable for this service state.")
+                };
+                footer_button(
+                    ui,
+                    label,
+                    intent,
+                    tonal_fill(palette.bg_card, color, percent),
+                    color,
+                    enabled,
+                    reason,
+                    pending_intent == Some(intent),
+                    requested_intent,
+                );
+            }
+        });
+    });
+}
+
+fn show_vnc_footer(
+    ui: &mut egui::Ui,
+    report: Option<&super::setup::model::ServiceInventoryReport>,
+    palette: &crate::theme::ThemePalette,
+    busy: bool,
+    checking: bool,
+    requested_vnc_action: &mut Option<VncFooterAction>,
+    requested_intent: &mut Option<Intent>,
+) {
+    use super::setup::model::ServiceState;
+    ui.separator();
+    ui.add_space(4.0);
+    let running = report.is_some_and(|report| {
+        matches!(
+            report.vnc.state(),
+            ServiceState::RunningManual | ServiceState::RunningSystemd
+        )
+    });
+    let enabled = report.is_some() && !busy && !checking;
+    let disabled_reason = if busy {
+        "Wait for the current action to finish."
+    } else if checking {
+        "Unavailable while checking the service."
+    } else {
+        "Scan the service first."
+    };
+    let installed = report.is_some_and(|report| report.vnc.installed == Some(true));
+
+    ui.horizontal_wrapped(|ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        if running {
+            let restart = ui.add_enabled(
+                enabled,
+                compact_tonal_button(
+                    "Restart VNC",
+                    tonal_fill(palette.bg_card, palette.accent, 16.0),
+                    palette.accent,
+                ),
+            );
+            if restart.clicked() {
+                *requested_vnc_action = Some(VncFooterAction::RestartSession);
+            }
+            let stop = ui.add_enabled(
+                enabled,
+                compact_tonal_button(
+                    "Stop VNC",
+                    tonal_fill(palette.bg_card, palette.danger, 14.0),
+                    palette.danger,
+                ),
+            );
+            if stop.clicked() {
+                *requested_vnc_action = Some(VncFooterAction::StopSession);
+            }
+        } else {
+            let start = ui.add_enabled(
+                enabled,
+                compact_tonal_button(
+                    "Start VNC",
+                    tonal_fill(palette.bg_card, palette.success, 16.0),
+                    palette.success,
+                ),
+            );
+            if start.clicked() {
+                *requested_vnc_action = Some(VncFooterAction::StartSession);
+            }
+        }
+        let test = ui.add_enabled(
+            enabled,
+            compact_tonal_button("Test login", tier_fill(palette, 4), palette.text_primary),
+        );
+        if test.clicked() {
+            *requested_vnc_action = Some(VncFooterAction::TestLogin);
+        }
+        if !enabled {
+            ui.label(
+                egui::RichText::new(disabled_reason)
+                    .small()
+                    .color(palette.text_muted),
+            );
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let maintenance: Vec<(&'static str, Intent, Color32, f32)> = if installed {
+                vec![
+                    ("Update", Intent::Update, palette.accent, 16.0),
+                    ("Uninstall", Intent::Uninstall, palette.danger, 14.0),
+                ]
+            } else {
+                Vec::new()
+            };
+            for (label, intent, color, percent) in maintenance.into_iter().rev() {
+                footer_button(
+                    ui,
+                    label,
+                    intent,
+                    tonal_fill(palette.bg_card, color, percent),
+                    color,
+                    enabled,
+                    disabled_reason,
+                    false,
+                    requested_intent,
+                );
+            }
+        });
+    });
+}
+
+fn switch(
+    ui: &mut egui::Ui,
+    on: &mut bool,
+    label: &str,
+    helper: &str,
+    p: &crate::theme::ThemePalette,
+) -> bool {
+    let track_w = 44.0;
+    let track_h = 22.0;
+    let knob_r = 9.0;
+    let mut toggled = false;
+    let row_width = ui.available_width();
+
+    ui.allocate_ui_with_layout(
+        egui::vec2(row_width, 29.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            let (track_rect, track_resp) =
+                ui.allocate_exact_size(egui::vec2(track_w, track_h), egui::Sense::click());
+            if track_resp.clicked() {
+                *on = !*on;
+                toggled = true;
+                ui.ctx().request_repaint();
+            }
+            let hovered = track_resp.hovered();
+            let track_fill = if *on { p.accent } else { tier_fill(p, 4) };
+            let knob_fill = if *on {
+                Color32::WHITE
+            } else {
+                mix_tint(tier_fill(p, 4), Color32::WHITE, 0.55)
+            };
+            let knob_x = if *on {
+                track_rect.max.x - knob_r - 4.0
+            } else {
+                track_rect.min.x + knob_r + 4.0
+            };
+            let track_color = if hovered {
+                mix_tint(track_fill, Color32::WHITE, 0.12)
+            } else {
+                track_fill
+            };
+            ui.painter()
+                .rect_filled(track_rect, Rounding::same(track_h / 2.0), track_color);
+            let knob_center = egui::pos2(knob_x, track_rect.center().y);
+            ui.painter().circle_filled(knob_center, knob_r, knob_fill);
+            if hovered {
+                ui.painter().circle_filled(
+                    knob_center,
+                    knob_r * 1.2,
+                    mix_tint(track_fill, Color32::WHITE, 0.22),
+                );
+            }
+            ui.add_space(10.0);
+            ui.add(
+                egui::Label::new(egui::RichText::new(label).strong().color(p.text_primary)).wrap(),
+            );
+        },
+    );
+    ui.horizontal_top(|ui| {
+        ui.add_space(track_w + 10.0);
+        ui.label(egui::RichText::new(helper).small().color(p.text_muted));
+    });
+
+    toggled
+}
+
+fn with_partial_progress(
+    result: ActionResult,
+    completed_steps: &[String],
+    total_steps: usize,
+) -> ActionResult {
+    let Err(error) = result else {
+        return result;
+    };
+    if completed_steps.is_empty() {
+        return Err(error);
+    }
+    let progress = format!(
+        "{}/{} approved step(s) completed: {}",
+        completed_steps.len(),
+        total_steps,
+        completed_steps.join(", ")
+    );
+    if error.starts_with("Cancelled") {
+        Err(format!("{error} Progress: {progress}."))
+    } else {
+        Err(format!("Partial completion ({progress}). {error}"))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VncFooterAction {
+    StartSession,
+    RestartSession,
+    StopSession,
+    TestLogin,
+}
+
+enum VncSessionEvent {
+    StepStarted { title: String },
+    StepFinished { title: String },
+    Finished { result: Result<String, String> },
+}
+
+struct VncSessionDialog {
+    host: crate::config::SshRemoteHost,
+    key: String,
+    timeout: Duration,
+    restart: bool,
+    display: u8,
+    resolution_idx: usize,
+    depth_idx: usize,
+    custom_res: Option<String>,
+    localhost_disabled: bool,
+    prefill_note: bool,
+    owner: String,
+    status: String,
+    error: Option<String>,
+    copied: Option<Instant>,
+    pending: Option<std::sync::mpsc::Receiver<VncSessionEvent>>,
+}
+
+struct VncLoginDialog {
+    host: crate::config::SshRemoteHost,
+    key: String,
+    config_path: std::path::PathBuf,
+    display: u8,
+    password: zeroize::Zeroizing<String>,
+    visible: bool,
+    status: Option<Result<String, String>>,
+    pending: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+}
+
+struct VncStopConfirm {
+    host: crate::config::SshRemoteHost,
+    key: String,
+    timeout: Duration,
+    display: u8,
+    pid: Option<u32>,
+    owner: String,
+    copied: Option<Instant>,
+}
+
+struct PendingAction {
+    host: crate::config::SshRemoteHost,
+    key: String,
+    protocol: DesktopProtocol,
+    plan: super::setup::plan::ActionPlan,
+    intent: super::setup::plan::Intent,
+    needs_password: bool,
+    sudo_available: bool,
+    password_attempts: u8,
+    focus_requested: bool,
+    review_copied: Option<Instant>,
+    distro: Option<String>,
+    prior_unit_active: Option<bool>,
+    prior_unit_enabled: Option<bool>,
+}
+
+#[derive(Default)]
+pub(crate) struct ServerDetection {
+    pending: Option<(String, std::sync::mpsc::Receiver<DetectionResult>)>,
+    last: Option<(String, DetectionResult, Instant)>,
+    history_cache: Option<(
+        String,
+        Result<Vec<super::setup::history::HistoryRecord>, String>,
+    )>,
+    action_review: Option<PendingAction>,
+    action_password: zeroize::Zeroizing<String>,
+    action_pending: Option<std::sync::mpsc::Receiver<super::setup::exec::ActionEvent>>,
+    action_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    scan_window_open: bool,
+    show_manual_instructions: bool,
+    vnc_display: u8,
+    vnc_resolution_idx: usize,
+    vnc_depth_idx: usize,
+    vnc_localhost_disabled: bool,
+    vnc_custom_res: Option<String>,
+    vnc_session_dialog: Option<VncSessionDialog>,
+    vnc_login_dialog: Option<VncLoginDialog>,
+    vnc_stop_confirm: Option<VncStopConfirm>,
+    vnc_stop_pending: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    vnc_stop_error: Option<String>,
+    vnc_auth_result: Option<(String, Result<String, String>)>,
+    manual_copied: Option<Instant>,
+    action_status: String,
+    action_logs: String,
+    action_history_warning: Option<(String, DesktopProtocol, String)>,
+    action_result: Option<(String, DesktopProtocol, ActionResult)>,
+    action_port_update: Option<(String, String, DesktopProtocol, Instant)>,
+    active_tab: ServiceTab,
+}
+
+/// Which body tab is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum ServiceTab {
+    #[default]
+    Status,
+    HostDetails,
+    ManualSteps,
+    RecentChanges,
+}
+
+impl ServerDetection {
+    pub(crate) fn action_running(&self) -> bool {
+        self.action_pending.is_some()
+    }
+
+    pub(crate) fn dialog_open(&self) -> bool {
+        self.action_review.is_some()
+            || self.vnc_session_dialog.is_some()
+            || self.vnc_login_dialog.is_some()
+            || self.vnc_stop_confirm.is_some()
+            || self.vnc_stop_pending.is_some()
+    }
+
+    /// Render only the compact service row: name, scan state and actions.
+    /// The enable switch is rendered by the caller at the right of this strip.
+    pub(crate) fn show_strip(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &crate::config::SshRemoteHost,
+        protocol: DesktopProtocol,
+        timeout: Duration,
+        palette: &crate::theme::ThemePalette,
+    ) {
+        let key = detection_key(host);
+        let can_scan = !host.host.trim().is_empty() && !host.user.trim().is_empty();
+        let has_current_result = self
+            .last
+            .as_ref()
+            .is_some_and(|(tested, _, _)| tested == &key);
+        let checking = self.pending.is_some();
+
+        let name = match protocol {
+            DesktopProtocol::Rdp => "xrdp service",
+            DesktopProtocol::Vnc => "TigerVNC service",
+        };
+        ui.add_sized(
+            [112.0, 29.0],
+            egui::Label::new(
+                egui::RichText::new(name)
+                    .size(12.0)
+                    .strong()
+                    .color(kit::TEXT),
+            ),
+        );
+        ui.add_space(8.0);
+        let action_width = if has_current_result && !self.scan_window_open {
+            192.0
+        } else {
+            88.0
+        };
+        ui.allocate_ui_with_layout(
+            egui::vec2(action_width, 29.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                if has_current_result && !self.scan_window_open {
+                    if kit::compact_button(ui, "Open status", palette).clicked() {
+                        self.scan_window_open = true;
+                    }
+                }
+                let scan_enabled = can_scan && !checking && ui.is_enabled();
+                let scan_response = ui.add_enabled(
+                    scan_enabled,
+                    kit::compact_button_widget_enabled(
+                        if has_current_result {
+                            "Scan again"
+                        } else {
+                            "Scan"
+                        },
+                        scan_enabled,
+                    ),
+                );
+                kit::focus_ring(ui, &scan_response, scan_response.rect, 10.0);
+                if scan_response.clicked() {
+                    self.scan_window_open = true;
+                    self.show_manual_instructions = false;
+                    self.start(host.clone(), key.clone(), timeout, ui.ctx().clone());
+                }
+            },
+        );
+        if checking {
+            ui.spinner();
+        }
+    }
+
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &crate::config::SshRemoteHost,
+        protocol: DesktopProtocol,
+        timeout: Duration,
+        config_path: &std::path::Path,
+        palette: &crate::theme::ThemePalette,
+    ) {
+        let key = detection_key(host);
+        if !self
+            .history_cache
+            .as_ref()
+            .is_some_and(|(cached_key, _)| cached_key == &key)
+        {
+            self.history_cache = Some((key.clone(), super::setup::history::recent_for_host(host)));
+        }
+        let events = self
+            .action_pending
+            .as_ref()
+            .map(|receiver| receiver.try_iter().collect::<Vec<_>>())
+            .unwrap_or_default();
+        for event in events {
+            match event {
+                super::setup::exec::ActionEvent::StepStarted {
+                    index,
+                    total,
+                    title,
+                } => {
+                    self.action_status = format!("Step {index}/{total}: {title}");
+                }
+                super::setup::exec::ActionEvent::StepFinished {
+                    index,
+                    total,
+                    title,
+                    output,
+                } => {
+                    self.action_status = format!("Completed {index}/{total}: {title}");
+                    if !output.trim().is_empty() {
+                        self.action_logs.push_str(&format!("\n{title}\n{output}"));
+                        let excess = self.action_logs.len().saturating_sub(24 * 1024);
+                        if excess > 0 {
+                            let boundary = self
+                                .action_logs
+                                .char_indices()
+                                .find(|(i, _)| *i >= excess)
+                                .map_or(self.action_logs.len(), |(i, _)| i);
+                            self.action_logs.drain(..boundary);
+                        }
+                    }
+                }
+                super::setup::exec::ActionEvent::HistoryWarning(warning) => {
+                    if let Some(action) = &self.action_review {
+                        self.action_history_warning =
+                            Some((action.key.clone(), action.protocol, warning));
+                    }
+                }
+                super::setup::exec::ActionEvent::Finished {
+                    result,
+                    completed_step_titles,
+                    total_steps,
+                } => {
+                    self.action_pending = None;
+                    self.action_cancel = None;
+                    self.history_cache = None;
+                    let rejected = matches!(&result, Err(error) if error.starts_with("Sudo password was rejected."));
+                    let retry = if rejected {
+                        self.action_review.as_mut().is_some_and(|action| {
+                            action.password_attempts += 1;
+                            action.password_attempts < 3
+                        })
+                    } else {
+                        false
+                    };
+                    if retry {
+                        if let Some(action) = &self.action_review {
+                            self.action_status = format!(
+                                "Sudo password was rejected ({}/3). Enter it again.",
+                                action.password_attempts
+                            );
+                        }
+                    } else if let Some(action) = self.action_review.take() {
+                        let result = if rejected {
+                            Err("Three sudo password attempts failed. Use the manual instructions or verify the account's sudo access.".into())
+                        } else {
+                            with_partial_progress(result, &completed_step_titles, total_steps)
+                        };
+                        if result.is_ok()
+                            && matches!(
+                                action.intent,
+                                super::setup::plan::Intent::Start
+                                    | super::setup::plan::Intent::Restart
+                                    | super::setup::plan::Intent::InstallAndStart
+                                    | super::setup::plan::Intent::Update
+                            )
+                        {
+                            self.action_port_update = Some((
+                                action.host.id.clone(),
+                                action.key.clone(),
+                                action.protocol,
+                                Instant::now(),
+                            ));
+                        }
+                        // For destructive actions (Uninstall) or successful installs, clear the
+                        // stale cached result immediately so the UI shows the scan placeholder
+                        // instead of the old state while the post-action rescan runs.
+                        if matches!(
+                            action.intent,
+                            super::setup::plan::Intent::Uninstall
+                                | super::setup::plan::Intent::InstallAndStart
+                        ) {
+                            self.last = None;
+                        }
+                        self.action_result = Some((action.key.clone(), action.protocol, result));
+                        self.start(action.host, action.key, timeout, ui.ctx().clone());
+                    }
+                    self.action_password.clear();
+                }
+            }
+        }
+        if let Some((_, receiver)) = &self.pending {
+            use std::sync::mpsc::TryRecvError;
+            match receiver.try_recv() {
+                Ok(result) => {
+                    self.last = self
+                        .pending
+                        .take()
+                        .map(|(key, _)| (key, result, Instant::now()));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.last = self.pending.take().map(|(key, _)| {
+                        (
+                            key,
+                            Err("The server scan stopped unexpectedly.".into()),
+                            Instant::now(),
+                        )
+                    });
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+
+        let can_scan = !host.host.trim().is_empty() && !host.user.trim().is_empty();
+        let has_current_result = self
+            .last
+            .as_ref()
+            .is_some_and(|(tested, _, _)| tested == &key);
+        let current_report = self
+            .last
+            .as_ref()
+            .filter(|(tested, result, _)| tested == &key && result.is_ok())
+            .and_then(|(_, result, _)| result.as_ref().ok())
+            .cloned();
+        let busy = self.action_review.is_some()
+            || self.action_pending.is_some()
+            || self
+                .vnc_session_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.pending.is_some())
+            || self
+                .vnc_login_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.pending.is_some())
+            || self.vnc_stop_pending.is_some();
+        let pending_intent = self.action_review.as_ref().map(|action| action.intent);
+        let checking = self.pending.is_some();
+        let auth_result = if protocol == DesktopProtocol::Vnc {
+            self.vnc_auth_result
+                .as_ref()
+                .filter(|(tested, _)| tested == &key)
+                .map(|(_, result)| result.clone())
+        } else {
+            None
+        };
+
+        let mut requested_intent = None;
+        let mut requested_undo = None;
+        let mut requested_vnc_action = None;
+        let mut request_manual_scan = false;
+        let mut open = self.scan_window_open;
+        if open {
+            let window_title = match protocol {
+                DesktopProtocol::Rdp => "Service Manager — xrdp",
+                DesktopProtocol::Vnc => "Service Manager — TigerVNC",
+            };
+            let screen = ui.ctx().screen_rect();
+            let window_w = 570.0_f32.min((screen.width() - 32.0).max(380.0));
+            let window_h = 680.0_f32.min((screen.height() - 48.0).max(380.0));
+            egui::Window::new(window_title)
+                .id(egui::Id::new(("service_manager_window", protocol as u8)))
+                .title_bar(false)
+                .resizable(false)
+                .fixed_size(egui::vec2(window_w, window_h))
+                .frame(
+                    egui::Frame::window(&ui.ctx().style())
+                        .inner_margin(egui::Margin::symmetric(20.0, 16.0))
+                        .stroke(Stroke::NONE)
+                        .shadow(egui::epaint::Shadow {
+                            offset: egui::vec2(0.0, 6.0),
+                            blur: 18.0,
+                            spread: 2.0,
+                            color: egui::Color32::from_black_alpha(140),
+                        }),
+                )
+                .show(ui.ctx(), |ui| {
+                    ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
+                    ui.style_mut().text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(11.5));
+                    ui.style_mut().text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(10.5));
+                    ui.style_mut().text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.0));
+                    *ui.visuals_mut() = palette.egui_visuals();
+                    // — compact custom title bar —
+                    ui.horizontal(|ui| {
+                        ui.add_space(2.0);
+                        // Protocol pill icon
+                        let proto_label = match protocol {
+                            DesktopProtocol::Rdp => "RDP",
+                            DesktopProtocol::Vnc => "VNC",
+                        };
+                        egui::Frame::none()
+                            .fill(tonal_fill(palette.bg_card, palette.accent, 14.0))
+                            .rounding(egui::Rounding::same(999.0))
+                            .stroke(Stroke::NONE)
+                            .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new(proto_label).size(10.0).strong().color(palette.accent_text));
+                            });
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new(match protocol {
+                                DesktopProtocol::Rdp => "xrdp",
+                                DesktopProtocol::Vnc => "TigerVNC",
+                            }).size(13.0).strong().color(palette.text_primary));
+                            ui.label(egui::RichText::new("Service Manager").size(10.5).color(palette.text_muted));
+                        });
+                        if self.pending.is_some() {
+                            ui.add_space(2.0);
+                            ui.spinner();
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            // Close button: x icon, ghost style
+                            if icon_button(ui, crate::lucide::X, "Close", palette).clicked() {
+                                open = false;
+                            }
+                            let scan_enabled = can_scan && self.pending.is_none();
+                            let scan_resp = icon_button(ui, crate::lucide::REFRESH_CW, "Scan again", palette);
+                            if scan_enabled && scan_resp.clicked() {
+                                self.start(host.clone(), key.clone(), timeout, ui.ctx().clone());
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    // Top tab bar: Status | Host details | Manual steps | Recent service changes.
+                    egui::Frame::none()
+                        .fill(tier_fill(palette, 1))
+                        .rounding(Rounding::same(10.0))
+                        .stroke(Stroke::NONE)
+                        .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                        .show(ui, |ui| {
+                            egui::ScrollArea::horizontal()
+                                .id_salt(("service_manager_tabs", protocol as u8))
+                                .scroll_bar_visibility(
+                                    egui::containers::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                                )
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        let tabs: &[(&str, ServiceTab)] = &[
+                                            ("Status", ServiceTab::Status),
+                                            ("Host details", ServiceTab::HostDetails),
+                                            ("Manual steps", ServiceTab::ManualSteps),
+                                            ("Recent service changes", ServiceTab::RecentChanges),
+                                        ];
+                                        for &(label, tab) in tabs {
+                                            let active = self.active_tab == tab;
+                                            let btn = egui::Button::new(
+                                                egui::RichText::new(label)
+                                                    .size(11.0)
+                                                    .strong()
+                                                    .color(if active {
+                                                        palette.accent_text
+                                                    } else {
+                                                        palette.text_muted
+                                                    }),
+                                            )
+                                            .fill(if active {
+                                                tonal_fill(palette.bg_card, palette.accent, 16.0)
+                                            } else {
+                                                Color32::TRANSPARENT
+                                            })
+                                            .stroke(Stroke::NONE)
+                                            .rounding(Rounding::same(8.0))
+                                            .min_size(egui::vec2(72.0, 30.0));
+                                            if ui.add(btn).clicked() {
+                                                self.active_tab = tab;
+                                            }
+                                        }
+                                    });
+                                });
+                        });
+                    let footer_height = if window_w - 40.0 < 460.0 { 92.0 } else { 58.0 };
+                    let content_height = (ui.available_height() - footer_height).max(80.0);
+                    ui.style_mut().spacing.scroll.floating = false;
+                    ui.style_mut().spacing.scroll.bar_width = 6.0;
+                    ui.style_mut().spacing.scroll.bar_inner_margin = 2.0;
+                    ui.style_mut().spacing.scroll.bar_outer_margin = 2.0;
+                    ui.style_mut().spacing.scroll.handle_min_length = 24.0;
+                    egui::ScrollArea::vertical()
+                        .id_salt((
+                            "service_manager_scroll",
+                            protocol as u8,
+                            self.active_tab as u8,
+                        ))
+                        .max_height(content_height)
+                        .min_scrolled_height(content_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.set_min_width(0.0);
+                    if self.pending.is_some() && !has_current_result {
+                        show_service_scan_placeholder(ui, protocol);
+                    }
+                    if let Some((_, result, _)) = self.last.as_ref().filter(|(tested, _, _)| tested == &key) {
+                        match result {
+                            Ok(report) => {
+                                let report = (*report).clone();
+                                let history = self
+                                    .history_cache
+                                    .as_ref()
+                                    .filter(|(history_key, _)| history_key == &key)
+                                    .map(|(_, result)| result);
+                                match self.active_tab {
+                                    ServiceTab::Status => {
+                                        let exposure_action = show_service_inventory(
+                                            ui,
+                                            &report,
+                                            protocol,
+                                            host.vnc.as_ref().map_or(0, |profile| profile.port),
+                                            &mut request_manual_scan,
+                                            auth_result.as_ref(),
+                                            palette,
+                                        );
+                                        if exposure_action == ExposureAction::LimitToLocalhost {
+                                            requested_intent =
+                                                Some(super::setup::plan::Intent::RestrictToLocalhost);
+                                        }
+                                    }
+                                    ServiceTab::HostDetails => {
+                                        Self::show_accordion_panel(
+                                            ui,
+                                            &report,
+                                            protocol,
+                                            host.vnc.as_ref().map_or(0, |profile| profile.port),
+                                                                                        &mut request_manual_scan,
+                                            &mut self.manual_copied,
+                                            palette,
+                                            ServiceTab::
+HostDetails,
+                                        );
+                                    }
+                                    ServiceTab::ManualSteps => {
+                                        Self::show_accordion_panel(
+                                            ui,
+                                            &report,
+                                            protocol,
+                                            host.vnc.as_ref().map_or(0, |profile| profile.port),
+                                                                                        &mut request_manual_scan,
+                                            &mut self.manual_copied,
+                                            palette,
+                                            ServiceTab::
+ManualSteps,
+                                        );
+                                    }
+                                    ServiceTab::RecentChanges => {
+                                        requested_undo = show_service_history(
+                                            ui,
+                                            host,
+                                            protocol,
+                                            &report,
+                                            history,
+                                            self.action_review.is_none() && self.action_pending.is_none(),
+                                            palette,
+                                        );
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                ui.colored_label(
+                                    ui.visuals().error_fg_color,
+                                    scan_error_hint(error).unwrap_or("Remote service scan failed."),
+                                );
+                                egui::CollapsingHeader::new("Scan error details")
+                                    .id_salt(("service_scan_error", protocol as u8))
+                                    .show(ui, |ui| {
+                                        let detail = error.chars().take(4096).collect::<String>();
+                                        ui.add(egui::Label::new(detail).wrap());
+                                    });
+                            }
+                        }
+                    }
+                        }); // end ScrollArea
+                    if protocol == DesktopProtocol::Vnc {
+                        show_vnc_footer(
+                            ui,
+                            current_report.as_ref(),
+                            palette,
+                            busy,
+                            checking,
+                            &mut requested_vnc_action,
+                            &mut requested_intent,
+                        );
+                    } else {
+                        show_service_footer(
+                            ui,
+                            current_report.as_ref(),
+                            protocol,
+                            palette,
+                            busy,
+                            checking,
+                            pending_intent,
+                            &mut requested_intent,
+                        );
+                    }
+                });
+            self.scan_window_open = open;
+        }
+        if request_manual_scan && self.pending.is_none() {
+            self.start(host.clone(), key.clone(), timeout, ui.ctx().clone());
+        }
+
+        if let Some(action) = requested_vnc_action {
+            let detected_display = current_report.as_ref().and_then(Self::report_vnc_display);
+            match action {
+                VncFooterAction::StartSession | VncFooterAction::RestartSession => {
+                    let restart = action == VncFooterAction::RestartSession;
+                    let display = if restart {
+                        detected_display.unwrap_or_else(|| self.vnc_display.max(1))
+                    } else {
+                        self.vnc_display.max(1)
+                    };
+                    self.vnc_display = display;
+                    self.vnc_session_dialog = Some(VncSessionDialog {
+                        host: host.clone(),
+                        key: key.clone(),
+                        timeout,
+                        restart,
+                        display,
+                        resolution_idx: self.vnc_resolution_idx,
+                        depth_idx: self.vnc_depth_idx,
+                        custom_res: self.vnc_custom_res.clone(),
+                        localhost_disabled: self.vnc_localhost_disabled,
+                        prefill_note: restart,
+                        owner: current_report
+                            .as_ref()
+                            .map(Self::report_owner)
+                            .unwrap_or_else(|| report_owner_from_host(host)),
+                        status: String::new(),
+                        error: None,
+                        copied: None,
+                        pending: None,
+                    });
+                }
+                VncFooterAction::StopSession => {
+                    if let Some(report) = current_report.as_ref() {
+                        self.vnc_stop_confirm = Some(VncStopConfirm {
+                            host: host.clone(),
+                            key: key.clone(),
+                            timeout,
+                            display: detected_display.unwrap_or_else(|| self.vnc_display.max(1)),
+                            pid: Self::report_pid(report),
+                            owner: Self::report_owner(report),
+                            copied: None,
+                        });
+                    }
+                }
+                VncFooterAction::TestLogin => {
+                    self.vnc_login_dialog = Some(VncLoginDialog {
+                        host: host.clone(),
+                        key: key.clone(),
+                        config_path: config_path.to_path_buf(),
+                        display: detected_display.unwrap_or_else(|| self.vnc_display.max(1)),
+                        password: zeroize::Zeroizing::new(String::new()),
+                        visible: false,
+                        status: None,
+                        pending: None,
+                    });
+                }
+            }
+        }
+
+        if let Some(intent) = requested_intent {
+            if let Some((_, Ok(report), _)) =
+                self.last.as_ref().filter(|(tested, _, _)| tested == &key)
+            {
+                if let Ok(plan) = super::setup::plan::build_plan(report, protocol, intent) {
+                    self.action_password.clear();
+                    self.action_review = Some(PendingAction {
+                        host: host.clone(),
+                        key: key.clone(),
+                        protocol,
+                        plan,
+                        intent,
+                        needs_password: report.uid != Some(0)
+                            && report.passwordless_sudo != Some(true),
+                        sudo_available: report.uid == Some(0)
+                            || report.sudo_available != Some(false),
+                        password_attempts: 0,
+                        focus_requested: false,
+                        review_copied: None,
+                        distro: report
+                            .os_pretty_name
+                            .clone()
+                            .or_else(|| report.os_id.clone()),
+                        prior_unit_active: report.service(protocol).unit_active,
+                        prior_unit_enabled: report.service(protocol).unit_enabled,
+                    });
+                }
+            }
+        }
+
+        if let Some(record) = requested_undo {
+            if protocol == DesktopProtocol::Rdp {
+                if let Some((_, Ok(report), _)) =
+                    self.last.as_ref().filter(|(tested, _, _)| tested == &key)
+                {
+                    let service = report.service(protocol);
+                    if service.unit_present == Some(true) {
+                        if let Ok(plan) = super::setup::plan::build_restore_plan(
+                            record.prior_unit_active,
+                            record.prior_unit_enabled,
+                            service.unit_active,
+                            service.unit_enabled,
+                        ) {
+                            self.action_password.clear();
+                            self.action_review = Some(PendingAction {
+                                host: host.clone(),
+                                key: key.clone(),
+                                protocol,
+                                plan,
+                                intent: super::setup::plan::Intent::RestoreState,
+                                needs_password: report.uid != Some(0)
+                                    && report.passwordless_sudo != Some(true),
+                                sudo_available: report.uid == Some(0)
+                                    || report.sudo_available != Some(false),
+                                password_attempts: 0,
+                                focus_requested: false,
+                                review_copied: None,
+                                distro: report
+                                    .os_pretty_name
+                                    .clone()
+                                    .or_else(|| report.os_id.clone()),
+                                prior_unit_active: service.unit_active,
+                                prior_unit_enabled: service.unit_enabled,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some((result_key, result_protocol, result)) = &self.action_result {
+            if result_key == &key && *result_protocol == protocol {
+                match result {
+                    Ok(count) => {
+                        ui.colored_label(
+                            ui.visuals().hyperlink_color,
+                            format!(
+                                "Action completed ({count} step(s)); checking the service again…"
+                            ),
+                        );
+                    }
+                    Err(error) => {
+                        let cancelled = error.starts_with("Cancelled");
+                        if cancelled {
+                            ui.colored_label(
+                                ui.visuals().warn_fg_color,
+                                format!("Remote action cancelled: {error}"),
+                            );
+                        } else {
+                            ui.colored_label(
+                                ui.visuals().error_fg_color,
+                                format!(
+                                    "Remote action failed. {}",
+                                    action_error_hint(error).unwrap_or(
+                                        "Review the remote output for the cause and next step."
+                                    )
+                                ),
+                            );
+                            egui::CollapsingHeader::new("Remote error details")
+                                .id_salt(("service_action_error", protocol as u8))
+                                .show(ui, |ui| {
+                                    let detail = error.chars().take(4096).collect::<String>();
+                                    ui.add(egui::Label::new(detail).wrap());
+                                });
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((warning_key, warning_protocol, warning)) = &self.action_history_warning {
+            if warning_key == &key && *warning_protocol == protocol {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    format!("Action ran, but local change history was not saved: {warning}"),
+                );
+            }
+        }
+        self.show_action_review(ui, &key, palette);
+        self.show_vnc_session_dialog(ui, palette);
+        self.show_vnc_stop_review(ui, palette);
+        self.show_vnc_login_dialog(ui, palette);
+    }
+
+    fn show_vnc_session_dialog(&mut self, ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
+        if self.vnc_session_dialog.is_none() {
+            return;
+        }
+        let id = egui::Id::new("vnc_session_dialog");
+        let ctx = ui.ctx().clone();
+        let allow_cancel = self
+            .vnc_session_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.pending.is_none());
+        let mut cancel = false;
+        let mut run = false;
+        subdialog_backdrop(&ctx, id, palette, &mut cancel, allow_cancel);
+        let events = self
+            .vnc_session_dialog
+            .as_ref()
+            .and_then(|dialog| dialog.pending.as_ref())
+            .map(|receiver| receiver.try_iter().collect::<Vec<_>>())
+            .unwrap_or_default();
+        if !events.is_empty() {
+            let mut finished: Option<Result<String, String>> = None;
+            {
+                let dialog = self.vnc_session_dialog.as_mut().unwrap();
+                for event in events {
+                    match event {
+                        VncSessionEvent::StepStarted { title } => {
+                            dialog.status = format!("{title}…")
+                        }
+                        VncSessionEvent::StepFinished { title } => {
+                            dialog.status = format!("{title} complete");
+                        }
+                        VncSessionEvent::Finished { result } => {
+                            dialog.pending = None;
+                            finished = Some(result);
+                        }
+                    }
+                }
+            }
+            if let Some(Ok(_)) = &finished {
+                let host = self.vnc_session_dialog.as_ref().unwrap().host.clone();
+                let key = self.vnc_session_dialog.as_ref().unwrap().key.clone();
+                let timeout = self.vnc_session_dialog.as_ref().unwrap().timeout;
+                self.vnc_session_dialog = None;
+                self.last = None;
+                self.history_cache = None;
+                self.start(host, key, timeout, ctx.clone());
+                return;
+            }
+            if let Some(Err(error)) = finished {
+                if let Some(dialog) = self.vnc_session_dialog.as_mut() {
+                    dialog.error = Some(error);
+                }
+            }
+        }
+
+        let screen = ctx.screen_rect();
+        dialog_window(
+            if self.vnc_session_dialog.as_ref().is_some_and(|dialog| dialog.restart) {
+                "Restart session"
+            } else {
+                "Start a session"
+            },
+            id.with("window"),
+            palette,
+            screen,
+        )
+        .show(&ctx, |ui| {
+            apply_dialog_style(ui, palette);
+            let Some(dialog) = self.vnc_session_dialog.as_mut() else {
+                return;
+            };
+            ui.horizontal(|ui| {
+                ui.strong(if dialog.restart { "Restart session" } else { "Start a session" });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let close = dialog_button(ui, crate::lucide::X, "Close", palette);
+                    focus_lock(&ctx, &close, id.with("close_focus"), false);
+                    if allow_cancel && close.clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            if dialog.prefill_note {
+                ui.label(
+                    egui::RichText::new("Resolution, color depth and network setting could not be read from the running process; defaults are prefilled.")
+                        .small()
+                        .color(palette.text_muted),
+                );
+                ui.add_space(6.0);
+            }
+            let total = ui.available_width();
+            let display_w = (total * 0.28).clamp(96.0, 180.0);
+            let field_h = 38.0;
+            egui::Grid::new("vnc_session_form")
+                .num_columns(3)
+                .spacing(egui::vec2(12.0, 8.0))
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("Display").small().color(palette.text_muted));
+                        ui.add_space(4.0);
+                        let mut disp_text = format!(":{}", dialog.display);
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut disp_text)
+                                .desired_width(display_w)
+                                .min_size(egui::vec2(display_w, field_h)),
+                        );
+                        if resp.changed() {
+                            if let Some(rest) = disp_text.strip_prefix(':') {
+                                if let Ok(value) = rest.parse::<u8>() {
+                                    dialog.display = value;
+                                }
+                            }
+                        }
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("Resolution").small().color(palette.text_muted));
+                        ui.add_space(4.0);
+                        egui::ComboBox::from_id_salt("vnc_session_resolution")
+                            .selected_text(VNC_RESOLUTIONS.get(dialog.resolution_idx).map_or("1920 × 1080", |(label, _)| *label))
+                            .width((total * 0.34).clamp(140.0, 220.0))
+                            .show_ui(ui, |ui| {
+                                for (index, (label, _)) in VNC_RESOLUTIONS.iter().enumerate() {
+                                    if ui.selectable_value(&mut dialog.resolution_idx, index, *label).changed()
+                                        && *label == "Custom…"
+                                        && dialog.custom_res.is_none()
+                                    {
+                                        dialog.custom_res = Some("1920x1080".to_owned());
+                                    }
+                                }
+                            });
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("Color depth").small().color(palette.text_muted));
+                        ui.add_space(4.0);
+                        egui::ComboBox::from_id_salt("vnc_session_depth")
+                            .selected_text(VNC_DEPTHS.get(dialog.depth_idx).map_or("24-bit", |(label, _)| *label))
+                            .width((total * 0.22).clamp(104.0, 160.0))
+                            .show_ui(ui, |ui| {
+                                for (index, (label, _)) in VNC_DEPTHS.iter().enumerate() {
+                                    ui.selectable_value(&mut dialog.depth_idx, index, *label);
+                                }
+                            });
+                    });
+                    ui.end_row();
+                });
+            if VNC_RESOLUTIONS.get(dialog.resolution_idx).map_or(false, |(_, value)| *value == "custom") {
+                let mut custom = dialog.custom_res.clone().unwrap_or_default();
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut custom)
+                        .desired_width(total)
+                        .min_size(egui::vec2(total, field_h))
+                        .hint_text("1920x1080"),
+                );
+                if resp.changed() {
+                    dialog.custom_res = Some(custom);
+                }
+            }
+            ui.add_space(10.0);
+            switch(
+                ui,
+                &mut dialog.localhost_disabled,
+                "Allow connections from other machines",
+                "Off keeps VNC reachable only through the SSH tunnel (recommended)",
+                palette,
+            );
+            if dialog.localhost_disabled {
+                ui.label(
+                    egui::RichText::new("Anyone on the network can reach this port. Use a strong password.")
+                        .small()
+                        .color(palette.warning),
+                );
+            }
+            ui.add_space(10.0);
+            let command = vnc_session_command(dialog);
+            let owner = dialog.owner.clone();
+            modal_code_block(ui, &format!("$ {command}"), id.with("preview"), palette, &mut dialog.copied);
+            ui.label(egui::RichText::new(format!("Runs as {owner}")).small().color(palette.text_muted));
+            if !dialog.status.is_empty() {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if dialog.pending.is_some() {
+                        ui.spinner();
+                    }
+                    ui.label(egui::RichText::new(&dialog.status).small().color(palette.text_secondary));
+                });
+            }
+            if let Some(error) = &dialog.error {
+                ui.add_space(4.0);
+                ui.colored_label(palette.danger, error);
+            }
+            ui.separator();
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
+                focus_lock(&ctx, &cancel_btn, id.with("cancel_focus"), false);
+                if allow_cancel && cancel_btn.clicked() {
+                    cancel = true;
+                }
+                ui.add_space(8.0);
+                let run_label = if dialog.restart { "Restart VNC" } else { "Start VNC" };
+                let run_btn = ui.add_enabled(
+                    allow_cancel,
+                    egui::Button::new(egui::RichText::new(run_label).strong().color(palette.accent_text))
+                        .fill(palette.accent)
+                        .stroke(Stroke::NONE)
+                        .rounding(Rounding::same(8.0))
+                        .min_size(egui::vec2(112.0, 34.0)),
+                );
+                focus_lock(&ctx, &run_btn, id.with("run_focus"), !dialog.restart);
+                if run_btn.clicked() {
+                    run = true;
+                }
+            });
+        });
+        if cancel && allow_cancel {
+            self.vnc_session_dialog = None;
+            return;
+        }
+        if run && allow_cancel {
+            self.spawn_vnc_session(&ctx);
+        }
+    }
+
+    fn spawn_vnc_session(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.vnc_session_dialog.as_ref() else {
+            return;
+        };
+        let command = vnc_session_command(dialog);
+        let display = dialog.display;
+        let steps: Vec<(&'static str, String)> = if dialog.restart {
+            vec![
+                (
+                    "Stopping old session",
+                    format!("vncserver -kill :{display} || true"),
+                ),
+                ("Starting new session", command),
+            ]
+        } else {
+            vec![("Starting session", command)]
+        };
+        let host = dialog.host.clone();
+        let timeout = dialog.timeout;
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let dialog = self.vnc_session_dialog.as_mut().unwrap();
+            dialog.pending = Some(rx);
+            dialog.error = None;
+            dialog.status = steps
+                .first()
+                .map_or(String::new(), |(title, _)| format!("{title}…"));
+        }
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            for (title, command) in steps {
+                let _ = tx.send(VncSessionEvent::StepStarted {
+                    title: title.to_owned(),
+                });
+                let command = crate::remote::build_ssh_command(&host, &command);
+                let result = crate::remote::ssh_probe_output(command, timeout)
+                    .and_then(|out| {
+                        if out.status.success() {
+                            Ok(String::new())
+                        } else {
+                            let detail = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                            Err(std::io::Error::other(if detail.is_empty() {
+                                "Command failed".into()
+                            } else {
+                                detail
+                            }))
+                        }
+                    })
+                    .map_err(|error| error.to_string());
+                if let Err(error) = result {
+                    let _ = tx.send(VncSessionEvent::Finished { result: Err(error) });
+                    ctx.request_repaint();
+                    return;
+                }
+                let _ = tx.send(VncSessionEvent::StepFinished {
+                    title: title.to_owned(),
+                });
+            }
+            let _ = tx.send(VncSessionEvent::Finished {
+                result: Ok(String::new()),
+            });
+            ctx.request_repaint();
+        });
+    }
+
+    fn show_vnc_login_dialog(&mut self, ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
+        if self.vnc_login_dialog.is_none() {
+            return;
+        }
+        let id = egui::Id::new("vnc_login_dialog");
+        let ctx = ui.ctx().clone();
+        let allow_cancel = self
+            .vnc_login_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.pending.is_none());
+        let mut cancel = false;
+        let mut test = false;
+        if allow_cancel && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            cancel = true;
+        }
+        subdialog_backdrop(&ctx, id, palette, &mut cancel, allow_cancel);
+
+        let results = self
+            .vnc_login_dialog
+            .as_ref()
+            .and_then(|dialog| dialog.pending.as_ref())
+            .map(|receiver| receiver.try_iter().collect::<Vec<_>>())
+            .unwrap_or_default();
+        if let Some(result) = results.into_iter().last() {
+            let key = self.vnc_login_dialog.as_ref().unwrap().key.clone();
+            if let Some(dialog) = self.vnc_login_dialog.as_mut() {
+                dialog.status = Some(result.clone());
+                dialog.pending = None;
+            }
+            self.vnc_auth_result = Some((key, result));
+        }
+
+        dialog_window("Test VNC login", id.with("window"), palette, ctx.screen_rect())
+            .show(&ctx, |ui| {
+                apply_dialog_style(ui, palette);
+                let Some(dialog) = self.vnc_login_dialog.as_mut() else {
+                    return;
+                };
+                ui.horizontal(|ui| {
+                    ui.strong("Test VNC login");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let close = dialog_button(ui, crate::lucide::X, "Close", palette);
+                        focus_lock(&ctx, &close, id.with("close_focus"), false);
+                        if allow_cancel && close.clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Display :{} · local port {}",
+                        dialog.display,
+                        5900u16.saturating_add(dialog.display as u16)
+                    ))
+                    .small()
+                    .color(palette.text_muted),
+                );
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("VNC password").small().color(palette.text_muted));
+                ui.add_space(4.0);
+                let mut input = (*dialog.password).clone();
+                let editor = egui::TextEdit::singleline(&mut input)
+                    .password(!dialog.visible)
+                    .desired_width(ui.available_width() - 40.0)
+                    .min_size(egui::vec2(ui.available_width() - 40.0, 34.0))
+                    .hint_text("Password used by the VNC server");
+                let password_resp = ui.add(editor);
+                focus_lock(
+                    &ctx,
+                    &password_resp,
+                    id.with("password_focus"),
+                    !ctx.data(|data| data.get_temp::<bool>(id.with("password_focus"))).unwrap_or(false),
+                );
+                if password_resp.changed() {
+                    dialog.password = zeroize::Zeroizing::new(input);
+                }
+                let eye_icon = if dialog.visible {
+                    crate::lucide::EYE_OFF
+                } else {
+                    crate::lucide::EYE
+                };
+                let eye = dialog_button(ui, eye_icon, "Show or hide password", palette);
+                if eye.clicked() {
+                    dialog.visible = !dialog.visible;
+                }
+                ui.label(
+                    egui::RichText::new("Classic VNC passwords use 6–8 characters; username authentication can be longer.")
+                        .small()
+                        .color(palette.text_muted),
+                );
+                if let Some(status) = &dialog.status {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let color = if status.is_ok() { palette.success } else { palette.danger };
+                        ui.painter().circle_filled(ui.cursor().min + egui::vec2(5.0, 7.0), 4.0, color);
+                        ui.add_space(10.0);
+                        ui.label(egui::RichText::new(match status {
+                            Ok(message) => message.as_str(),
+                            Err(error) => error.as_str(),
+                        }).small().color(color));
+                    });
+                }
+                ui.add_space(6.0);
+                ui.collapsing("Raw details", |ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "SSH tunnel → 127.0.0.1:{} → VNC authentication",
+                            5900u16.saturating_add(dialog.display as u16)
+                        ))
+                        .monospace()
+                        .small()
+                        .color(palette.text_muted),
+                    );
+                    if let Some(status) = &dialog.status {
+                        ui.label(
+                            egui::RichText::new(match status {
+                                Ok(message) => message.as_str(),
+                                Err(error) => error.as_str(),
+                            })
+                            .monospace()
+                            .small()
+                            .color(palette.text_muted),
+                        );
+                    }
+                });
+                ui.separator();
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
+                    if allow_cancel && cancel_btn.clicked() {
+                        cancel = true;
+                    }
+                    ui.add_space(8.0);
+                    let text = if dialog.pending.is_some() {
+                        "Testing…"
+                    } else {
+                        "Test login"
+                    };
+                    let test_btn = ui.add_enabled(
+                        allow_cancel && !dialog.password.is_empty(),
+                        egui::Button::new(egui::RichText::new(text).strong().color(palette.accent_text))
+                            .fill(palette.accent)
+                            .stroke(Stroke::NONE)
+                            .rounding(Rounding::same(8.0))
+                            .min_size(egui::vec2(104.0, 34.0)),
+                    );
+                    focus_lock(&ctx, &test_btn, id.with("test_focus"), false);
+                    if test_btn.clicked() {
+                        test = true;
+                    }
+                });
+            });
+        if cancel && allow_cancel {
+            self.vnc_login_dialog = None;
+            return;
+        }
+        if test && allow_cancel {
+            self.spawn_vnc_login(&ctx);
+        }
+    }
+
+    fn spawn_vnc_login(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = self.vnc_login_dialog.as_ref() else {
+            return;
+        };
+        let host = dialog.host.clone();
+        let config_path = dialog.config_path.clone();
+        let password = dialog.password.clone();
+        let port = 5900u16.saturating_add(dialog.display as u16);
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let dialog = self.vnc_login_dialog.as_mut().unwrap();
+            dialog.status = None;
+            dialog.pending = Some(rx);
+            dialog.password.clear();
+        }
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result =
+                super::vnc::authenticate_session(&host, Some(&config_path), port, &password);
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    fn show_vnc_stop_review(&mut self, ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
+        let mut rescan: Option<(crate::config::SshRemoteHost, String, Duration)> = None;
+        if let Some(rx) = &self.vnc_stop_pending {
+            let mut result = None;
+            for event in rx.try_iter() {
+                result = Some(event);
+            }
+            if let Some(result) = result {
+                self.vnc_stop_pending = None;
+                match result {
+                    Ok(_) => {
+                        if let Some(confirm) = self.vnc_stop_confirm.take() {
+                            rescan = Some((confirm.host, confirm.key, confirm.timeout));
+                            self.last = None;
+                            self.history_cache = None;
+                        }
+                    }
+                    Err(error) => self.vnc_stop_error = Some(error),
+                }
+            }
+        }
+        if let Some((host, key, timeout)) = rescan {
+            self.start(host, key, timeout, ui.ctx().clone());
+            return;
+        }
+
+        if self.vnc_stop_confirm.is_none() {
+            return;
+        }
+        let id = egui::Id::new("vnc_stop_review");
+        let ctx = ui.ctx().clone();
+        let running = self.vnc_stop_pending.is_some();
+        let mut cancel = false;
+        let mut stop = false;
+        if !running && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            cancel = true;
+        }
+        subdialog_backdrop(&ctx, id, palette, &mut cancel, !running);
+
+        dialog_window(
+            "Stop VNC session",
+            id.with("window"),
+            palette,
+            ctx.screen_rect(),
+        )
+        .show(&ctx, |ui| {
+            apply_dialog_style(ui, palette);
+            let Some(confirm) = self.vnc_stop_confirm.as_mut() else {
+                return;
+            };
+            ui.horizontal(|ui| {
+                ui.strong("Stop VNC session");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let close = dialog_button(ui, crate::lucide::X, "Close", palette);
+                    focus_lock(&ctx, &close, id.with("close_focus"), false);
+                    if !running && close.clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            ui.add(
+                egui::Label::new(egui::RichText::new(format!(
+                    "Stopping display :{} will disconnect everyone currently using it.",
+                    confirm.display
+                )))
+                .wrap(),
+            );
+            ui.add_space(8.0);
+            let detail = match confirm.pid {
+                Some(pid) => format!("PID {pid} · owned by {}", confirm.owner),
+                None => format!("Owner {}", confirm.owner),
+            };
+            ui.label(
+                egui::RichText::new(detail)
+                    .small()
+                    .color(palette.text_muted),
+            );
+            ui.add_space(8.0);
+            let command = format!("$ vncserver -kill :{}", confirm.display);
+            modal_code_block(
+                ui,
+                &command,
+                id.with("command"),
+                palette,
+                &mut confirm.copied,
+            );
+            if let Some(error) = &self.vnc_stop_error {
+                ui.add_space(6.0);
+                ui.colored_label(palette.danger, error);
+            }
+            ui.separator();
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
+                if !running && cancel_btn.clicked() {
+                    cancel = true;
+                }
+                ui.add_space(8.0);
+                let stop_btn = ui.add_enabled(
+                    !running,
+                    egui::Button::new(
+                        egui::RichText::new("Stop session")
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(palette.danger)
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(egui::vec2(110.0, 34.0)),
+                );
+                focus_lock(&ctx, &stop_btn, id.with("stop_focus"), true);
+                if stop_btn.clicked() {
+                    stop = true;
+                }
+            });
+        });
+        if cancel && !running {
+            self.vnc_stop_confirm = None;
+            self.vnc_stop_error = None;
+            return;
+        }
+        if stop && !running {
+            self.spawn_vnc_stop(&ctx);
+        }
+    }
+
+    fn spawn_vnc_stop(&mut self, ctx: &egui::Context) {
+        let Some(confirm) = self.vnc_stop_confirm.as_ref() else {
+            return;
+        };
+        let host = confirm.host.clone();
+        let timeout = confirm.timeout;
+        let display = confirm.display;
+        let command = format!("vncserver -kill :{display}");
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.vnc_stop_pending = Some(rx);
+        self.vnc_stop_error = None;
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let command = crate::remote::build_ssh_command(&host, &command);
+            let result = crate::remote::ssh_probe_output(command, timeout)
+                .and_then(|out| {
+                    if out.status.success() {
+                        Ok("Session stopped.".to_owned())
+                    } else {
+                        let detail = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                        Err(std::io::Error::other(if detail.is_empty() {
+                            "Command failed".to_owned()
+                        } else {
+                            detail
+                        }))
+                    }
+                })
+                .map_err(|error| error.to_string());
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+
+    #[cfg(test)]
+    fn valid_vnc_password(input: &zeroize::Zeroizing<String>) -> bool {
+        let len = input.len();
+        (6..=8).contains(&len)
+    }
+
+    fn report_owner(report: &super::setup::model::ServiceInventoryReport) -> String {
+        report
+            .vnc
+            .displays
+            .first()
+            .and_then(|d| d.user.as_deref())
+            .or(report.user.as_deref())
+            .unwrap_or("unknown")
+            .to_owned()
+    }
+
+    fn report_pid(report: &super::setup::model::ServiceInventoryReport) -> Option<u32> {
+        report.vnc.listeners.first().and_then(|l| l.pid)
+    }
+
+    fn report_vnc_display(report: &super::setup::model::ServiceInventoryReport) -> Option<u8> {
+        report
+            .vnc
+            .displays
+            .first()
+            .and_then(|d| d.display.strip_prefix(':'))
+            .and_then(|n| n.parse::<u8>().ok())
+    }
+
+    /// Expanded accordion panels appear in the scrollable body below the status card
+    /// (one open at a time, scrolled into view).
+    fn show_accordion_panel(
+        ui: &mut egui::Ui,
+        report: &super::setup::model::ServiceInventoryReport,
+        protocol: DesktopProtocol,
+        configured_port: u16,
+        request_manual_scan: &mut bool,
+        manual_copied: &mut Option<Instant>,
+        palette: &crate::theme::ThemePalette,
+        tab: ServiceTab,
+    ) {
+        use super::setup::model::InitSystem;
+        match tab {
+            ServiceTab::HostDetails => {
+                egui::Frame::none()
+                    .fill(tier_fill(palette, 2))
+                    .rounding(Rounding::same(12.0))
+                    .stroke(Stroke::NONE)
+                    .inner_margin(egui::Margin::same(16.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            egui::RichText::new("Host details")
+                                .size(14.0)
+                                .strong()
+                                .color(palette.text_primary),
+                        );
+                        ui.add_space(8.0);
+                        let os_name = report
+                            .os_pretty_name
+                            .as_deref()
+                            .or(report.os_id.as_deref())
+                            .unwrap_or("Operating system unknown");
+                        let os_value = match report.os_version.as_deref() {
+                            Some(version) if !version.trim().is_empty() => {
+                                format!("{os_name} {version}")
+                            }
+                            _ => os_name.to_owned(),
+                        };
+                        host_detail_row(ui, "OS", &os_value, palette, None);
+                        host_detail_row(
+                            ui,
+                            "Init system",
+                            match report.init_system {
+                                Some(InitSystem::Systemd) => "systemd",
+                                Some(InitSystem::Other) => "non-systemd init",
+                                Some(InitSystem::Unknown) | None => "init system unknown",
+                            },
+                            palette,
+                            None,
+                        );
+                        if let Some(package_manager) = &report.package_manager {
+                            host_detail_row(ui, "Packages", package_manager, palette, None);
+                        }
+                        match report.sudo_available {
+                            Some(false) => {
+                                host_detail_row(ui, "sudo", "unavailable", palette, None);
+                            }
+                            Some(true) => {
+                                let value = if report.passwordless_sudo == Some(true) {
+                                    "available without a password"
+                                } else {
+                                    "available; may require a password"
+                                };
+                                host_detail_row(ui, "sudo", value, palette, None);
+                            }
+                            None => host_detail_row(ui, "sudo", "unknown", palette, None),
+                        }
+                        if !report.desktop_sessions.is_empty() {
+                            host_detail_row(
+                                ui,
+                                "Desktop",
+                                &report.desktop_sessions.join(", "),
+                                palette,
+                                None,
+                            );
+                        }
+                        for hint in &report.firewall_hints {
+                            let (label, tooltip) = friendly_firewall_hint(hint);
+                            host_detail_row(ui, "Firewall", label, palette, tooltip);
+                        }
+                        if let Some(memory) = report.available_memory_mb {
+                            host_detail_row(
+                                ui,
+                                "Memory",
+                                &format!("{memory} MiB available"),
+                                palette,
+                                None,
+                            );
+                        }
+                        if let Some(disk) = report.free_disk_mb {
+                            host_detail_row(
+                                ui,
+                                "Disk",
+                                &format!("{disk} MiB free in home"),
+                                palette,
+                                None,
+                            );
+                        }
+                        if let Some(Ok(info)) = report.handshake(protocol) {
+                            ui.add_space(8.0);
+                            host_detail_row(
+                                ui,
+                                "Last check",
+                                &with_auth_notice_once(info),
+                                palette,
+                                None,
+                            );
+                        }
+                    });
+            }
+            ServiceTab::ManualSteps => {
+                egui::Frame::none()
+                .fill(tier_fill(palette, 2))
+                .rounding(Rounding::same(12.0))
+                .stroke(Stroke::NONE)
+                .inner_margin(egui::Margin::same(16.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(egui::RichText::new("Manual steps").size(14.0).strong().color(palette.text_primary));
+                    ui.add_space(8.0);
+                    let Some(instructions) = super::setup::manual::instructions(
+                        report.os_id.as_deref(),
+                        protocol,
+                        configured_port,
+                    ) else {
+                        ui.label("No automatic guidance is available for this distribution. Use its official xrdp/TigerVNC documentation. The app will not guess package or service commands.");
+                        return;
+                    };
+                    ui.label(instructions.note);
+                    show_manual_commands(ui, "Install manually", &instructions.install, manual_copied, palette);
+                    show_manual_commands(ui, "Start manually", &instructions.start, manual_copied, palette);
+                    show_manual_commands(ui, "Verify", &instructions.verify, manual_copied, palette);
+                    if ui.button("I did it manually, check again").clicked() {
+                        *request_manual_scan = true;
+                    }
+                });
+            }
+            ServiceTab::Status | ServiceTab::RecentChanges => {}
+        }
+    }
+
+    fn show_action_review(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: &str,
+        palette: &crate::theme::ThemePalette,
+    ) {
+        let Some(action) = self
+            .action_review
+            .as_ref()
+            .filter(|action| action.key == key)
+        else {
+            return;
+        };
+        let running = self.action_pending.is_some();
+        let focus_once = !action.focus_requested;
+        let destructive = is_destructive_intent(action.intent);
+        let mut review_copied = action.review_copied;
+        let mut approve = false;
+        let mut cancel = false;
+        let mut cancel_after_step = false;
+        let id = egui::Id::new(("service_action_review", key));
+        let ctx = ui.ctx().clone();
+        if !running && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            cancel = true;
+        }
+        subdialog_backdrop(&ctx, id, palette, &mut cancel, !running);
+        dialog_window("Review remote service action", id.with("window"), palette, ctx.screen_rect())
+            .show(&ctx, |ui| {
+                apply_dialog_style(ui, palette);
+                let Some(action) = self.action_review.as_ref().filter(|action| action.key == key) else {
+                    return;
+                };
+                ui.horizontal(|ui| {
+                    ui.strong("Service action review");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let close = dialog_button(ui, crate::lucide::X, "Close", palette);
+                        focus_lock(&ctx, &close, id.with("close_focus"), false);
+                        if !running && close.clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+                ui.add_space(10.0);
+
+                ui.label(egui::RichText::new(action.plan.summary).size(15.0).strong());
+                ui.label(
+                    egui::RichText::new("Review the commands below. Nothing runs until you click Run.")
+                        .small()
+                        .weak(),
+                );
+                ui.add_space(8.0);
+
+                let commands: Vec<String> = action
+                    .plan
+                    .steps
+                    .iter()
+                    .map(|step| {
+                        super::setup::exec::command_for_step(
+                            step,
+                            action.host.user == "root",
+                            action.needs_password,
+                        )
+                        .unwrap_or_else(|_| "Unsupported plan command".into())
+                    })
+                    .collect();
+                egui::ScrollArea::vertical()
+                    .id_salt(id.with("steps"))
+                    .max_height(300.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (idx, step) in action.plan.steps.iter().enumerate() {
+                            card_frame(palette, 2, 10.0).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal_top(|ui| {
+                                    let badge_color = if destructive { palette.danger } else { palette.accent };
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(format!("{:02}", idx + 1))
+                                                .monospace()
+                                                .small()
+                                                .strong()
+                                                .color(badge_color),
+                                        )
+                                        .selectable(false),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        egui::RichText::new(step.title)
+                                            .strong()
+                                            .color(palette.text_primary),
+                                    );
+                                });
+                                ui.add_space(4.0);
+                                ui.label(
+                                    egui::RichText::new(step.effect)
+                                        .small()
+                                        .color(palette.text_secondary),
+                                );
+                                ui.label(
+                                    egui::RichText::new(format!("↩ {}", step.undo_note))
+                                        .small()
+                                        .color(palette.text_muted),
+                                );
+                                ui.add_space(6.0);
+                                modal_code_block(
+                                    ui,
+                                    &commands[idx],
+                                    id.with(("command", idx)),
+                                    palette,
+                                    &mut review_copied,
+                                );
+                            });
+                            if idx + 1 < action.plan.steps.len() {
+                                ui.add_space(8.0);
+                            }
+                        }
+                    });
+
+                if !action.plan.warnings.is_empty() {
+                    ui.add_space(6.0);
+                    for warning in &action.plan.warnings {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("⚠").color(palette.warning));
+                            ui.label(egui::RichText::new(*warning).small().color(palette.warning));
+                        });
+                    }
+                }
+
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(4.0);
+
+                // — sudo / password section —
+                if !action.sudo_available {
+                    ui.colored_label(
+                        palette.danger,
+                        "sudo is not available for this SSH user. Use the manual instructions.",
+                    );
+                } else if action.needs_password {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "🔒 Administrator password — attempt {}/3 (used only for this action, never saved)",
+                            action.password_attempts + 1
+                        ))
+                        .size(12.0),
+                    );
+                    ui.add_space(3.0);
+                    let password_resp = ui.add(
+                        egui::TextEdit::singleline(&mut *self.action_password)
+                            .password(true)
+                            .hint_text("Enter sudo password…")
+                            .desired_width(f32::INFINITY),
+                    );
+                    focus_lock(
+                        &ctx,
+                        &password_resp,
+                        id.with("password_focus"),
+                        focus_once && self.action_password.is_empty(),
+                    );
+                } else {
+                    ui.label(
+                        egui::RichText::new("✓ No administrator password required for this action.")
+                            .small()
+                            .weak(),
+                    );
+                }
+
+                if self.action_status.starts_with("Sudo password was rejected") {
+                    ui.add_space(2.0);
+                    ui.colored_label(palette.danger, &self.action_status);
+                }
+
+                if running && !self.action_logs.is_empty() {
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt(id.with("logs"))
+                        .max_height(100.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&self.action_logs)
+                                        .monospace()
+                                        .small()
+                                        .color(palette.text_muted),
+                                )
+                                .wrap(),
+                            );
+                        });
+                }
+                ui.separator();
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if running {
+                        ui.spinner();
+                        ui.label(
+                            egui::RichText::new(if self.action_status.is_empty() {
+                                "Running approved steps…"
+                            } else {
+                                self.action_status.as_str()
+                            })
+                            .small()
+                            .color(palette.text_secondary),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let cancel_btn = dialog_button(ui, "Cancel after step", "Cancel after step", palette);
+                            if cancel_btn.clicked() {
+                                cancel_after_step = true;
+                            }
+                        });
+                    } else {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
+                            if cancel_btn.clicked() {
+                                cancel = true;
+                            }
+                            ui.add_space(8.0);
+                            let can_run = action.sudo_available
+                                && (!action.needs_password || !self.action_password.is_empty());
+                            let run_fill = if destructive { palette.danger } else { palette.accent };
+                            let run_text = if destructive { Color32::WHITE } else { palette.accent_text };
+                            let run_btn = ui.add_enabled(
+                                can_run,
+                                egui::Button::new(
+                                    egui::RichText::new(if destructive { "Run destructive action" } else { "Run" })
+                                        .strong()
+                                        .color(run_text),
+                                )
+                                .fill(run_fill)
+                                .stroke(Stroke::NONE)
+                                .rounding(Rounding::same(8.0))
+                                .min_size(egui::vec2(130.0, 34.0)),
+                            );
+                            focus_lock(&ctx, &run_btn, id.with("run_focus"), focus_once);
+                            if run_btn.clicked() {
+                                approve = true;
+                            }
+                        });
+                    }
+                });
+            });
+        if let Some(current) = self
+            .action_review
+            .as_mut()
+            .filter(|current| current.key == key)
+        {
+            current.review_copied = review_copied;
+            if focus_once {
+                current.focus_requested = true;
+            }
+        }
+        if cancel_after_step {
+            if let Some(cancel) = &self.action_cancel {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                self.action_status =
+                    "Cancellation requested; the current step will finish first.".into();
+            }
+        }
+        if cancel {
+            self.action_password.clear();
+            self.action_review = None;
+        }
+        if approve {
+            if let Some(action) = self.action_review.as_ref() {
+                let host = action.host.clone();
+                let plan = action.plan.clone();
+                let protocol = action.protocol;
+                let distro = action.distro.clone();
+                let prior_unit_active = action.prior_unit_active;
+                let prior_unit_enabled = action.prior_unit_enabled;
+                let password = if action.needs_password {
+                    Some(std::mem::take(&mut self.action_password))
+                } else {
+                    None
+                };
+                let (sender, receiver) = std::sync::mpsc::channel();
+                self.action_pending = Some(receiver);
+                self.action_status.clear();
+                self.action_logs.clear();
+                self.action_history_warning = None;
+                let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                self.action_cancel = Some(cancel.clone());
+                let ctx = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    let mut completed_steps = Vec::new();
+                    let mut completed_step_titles = Vec::new();
+                    let result = super::setup::exec::run_approved_plan(
+                        &host,
+                        &plan,
+                        password,
+                        &cancel,
+                        |event| {
+                            if let super::setup::exec::ActionEvent::StepFinished { index, .. } =
+                                &event
+                            {
+                                if let Some(step) = plan.steps.get(index.saturating_sub(1)) {
+                                    completed_steps.push(step.id.to_owned());
+                                    completed_step_titles.push(step.title.to_owned());
+                                }
+                            }
+                            let _ = sender.send(event);
+                            ctx.request_repaint();
+                        },
+                    );
+                    if !completed_steps.is_empty() {
+                        let action_completed =
+                            result.is_ok() || completed_steps.len() == plan.steps.len();
+                        if let Err(warning) = super::setup::history::record_action(
+                            &host,
+                            protocol.label(),
+                            plan.summary,
+                            distro.as_deref(),
+                            prior_unit_active,
+                            prior_unit_enabled,
+                            completed_steps,
+                            action_completed,
+                        ) {
+                            let _ = sender
+                                .send(super::setup::exec::ActionEvent::HistoryWarning(warning));
+                        }
+                    }
+                    let _ = sender.send(super::setup::exec::ActionEvent::Finished {
+                        result,
+                        completed_step_titles,
+                        total_steps: plan.steps.len(),
+                    });
+                    ctx.request_repaint();
+                });
+            }
+        }
+    }
+
+    pub(crate) fn indicator(
+        &self,
+        host: &crate::config::SshRemoteHost,
+        protocol: DesktopProtocol,
+    ) -> Option<&'static str> {
+        let key = detection_key(host);
+        let (_, result, _) = self.last.as_ref().filter(|(tested, _, scanned)| {
+            tested == &key && scanned.elapsed() < Duration::from_secs(60)
+        })?;
+        let report = result.as_ref().ok()?;
+        if let Some(handshake) = report.handshake(protocol) {
+            return Some(match (handshake, report.service(protocol).state()) {
+                (
+                    Ok(_),
+                    super::setup::model::ServiceState::RunningSystemd
+                    | super::setup::model::ServiceState::RunningManual,
+                ) => "●",
+                _ => "◐",
+            });
+        }
+        Some(match report.service(protocol).state() {
+            super::setup::model::ServiceState::NotInstalled => "○",
+            super::setup::model::ServiceState::InstalledStopped
+            | super::setup::model::ServiceState::RunningSystemd
+            | super::setup::model::ServiceState::RunningManual => "◐",
+            super::setup::model::ServiceState::Failed => "!",
+            super::setup::model::ServiceState::Unknown => "?",
+        })
+    }
+
+    pub(crate) fn suggested_port(
+        &self,
+        host: &crate::config::SshRemoteHost,
+        protocol: DesktopProtocol,
+        configured_port: u16,
+    ) -> Option<u16> {
+        let key = detection_key(host);
+        let (_, result, _) = self.last.as_ref().filter(|(tested, _, scanned)| {
+            tested == &key && scanned.elapsed() < Duration::from_secs(60)
+        })?;
+        find_port_suggestion(
+            result.as_ref().ok()?.service(protocol),
+            protocol,
+            configured_port,
+        )
+    }
+
+    pub(crate) fn take_action_port_update(
+        &mut self,
+        host: &crate::config::SshRemoteHost,
+        protocol: DesktopProtocol,
+    ) -> Option<u16> {
+        let (action_host_id, key, action_protocol, started) = self.action_port_update.as_ref()?;
+        if action_host_id != &host.id || *action_protocol != protocol {
+            return None;
+        }
+        if key != &detection_key(host) {
+            self.action_port_update = None;
+            return None;
+        }
+        if self.pending.is_some() {
+            return None;
+        }
+        let auto_assign_allowed = match protocol {
+            DesktopProtocol::Rdp => host.rdp.as_ref().map_or(true, |profile| {
+                profile.port_auto || profile.port_manual == Some(false)
+            }),
+            DesktopProtocol::Vnc => host.vnc.as_ref().map_or(true, |profile| {
+                profile.port_auto || profile.port_manual == Some(false)
+            }),
+        };
+        let report = self
+            .last
+            .as_ref()
+            .filter(|(tested, _, scanned)| tested == key && scanned >= started)
+            .and_then(|(_, result, _)| result.as_ref().ok());
+        let port = report.and_then(|report| {
+            let configured = match protocol {
+                DesktopProtocol::Rdp => host.rdp.as_ref().map_or(3389, |profile| profile.port),
+                DesktopProtocol::Vnc => host.vnc.as_ref().map_or(5900, |profile| profile.port),
+            };
+            find_port_suggestion(report.service(protocol), protocol, configured)
+        });
+        self.action_port_update = None;
+        if auto_assign_allowed {
+            port
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn vnc_displays(
+        &self,
+        host: &crate::config::SshRemoteHost,
+    ) -> Vec<super::setup::model::VncDisplay> {
+        let key = detection_key(host);
+        self.last
+            .as_ref()
+            .filter(|(tested, _, scanned)| {
+                tested == &key && scanned.elapsed() < Duration::from_secs(60)
+            })
+            .and_then(|(_, result, _)| result.as_ref().ok())
+            .map_or_else(Vec::new, |report| report.vnc.displays.clone())
+    }
+
+    fn start(
+        &mut self,
+        host: crate::config::SshRemoteHost,
+        key: String,
+        timeout: Duration,
+        ctx: egui::Context,
+    ) {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.vnc_auth_result = None;
+        self.pending = Some((key, receiver));
+        std::thread::spawn(move || {
+            let _ = sender.send(detect_servers(&host, timeout));
+            ctx.request_repaint();
+        });
+    }
+}
+
+fn action_error_hint(error: &str) -> Option<&'static str> {
+    let message = error
+        .chars()
+        .take(8192)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if message.contains("could not get lock")
+        || message.contains("unable to acquire")
+        || message.contains("lock-frontend")
+    {
+        Some("The package manager is busy. Let the current update finish, then retry.")
+    } else if message.contains("unable to locate package")
+        || message.contains("has no installation candidate")
+    {
+        Some("The package is unavailable from the configured repositories. Check the distribution and repository setup.")
+    } else if message.contains("not in the sudoers")
+        || message.contains("not allowed to execute")
+        || message.contains("sudo is not available")
+    {
+        Some("This SSH account does not have permission to run the approved administrator command.")
+    } else if message.contains("no space left on device") {
+        Some("The remote system is out of disk space. Free space before retrying.")
+    } else if message.contains("address already in use")
+        || message.contains("port is already allocated")
+    {
+        Some("The requested port is already in use. Rescan the host and choose an available port.")
+    } else if message.contains("selinux")
+        && (message.contains("denied") || message.contains("avc:"))
+    {
+        Some("SELinux blocked the service operation. Review the audit log and use the distribution's documented policy; do not disable SELinux.")
+    } else if message.contains("no desktop environment")
+        || message.contains("unable to start the session")
+        || message.contains("failed to start the desktop")
+    {
+        Some("The remote desktop service needs an installed desktop session. Check the manual instructions before adding one.")
+    } else if message.contains("temporary failure resolving")
+        || message.contains("could not resolve")
+        || message.contains("network is unreachable")
+        || message.contains("failed to fetch")
+    {
+        Some("The remote system could not reach its package source. Check its network and repository configuration.")
+    } else if message.contains("unit ") && message.contains("not found") {
+        Some("The expected systemd unit is missing. Rescan the host and use the manual instructions if it remains absent.")
+    } else if message.contains("timed out") || message.contains("deadline") {
+        Some("The remote command timed out. Check the server and retry when it is responsive.")
+    } else {
+        None
+    }
+}
+
+fn scan_error_hint(error: &str) -> Option<&'static str> {
+    let message = error
+        .chars()
+        .take(8192)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if message.contains("permission denied") || message.contains("authentication failed") {
+        Some("SSH authentication failed. Check the username, password, key path, and key permissions.")
+    } else if message.contains("could not resolve hostname")
+        || message.contains("temporary failure in name resolution")
+        || message.contains("name or service not known")
+    {
+        Some("The SSH host name could not be resolved. Check the host address and DNS settings.")
+    } else if message.contains("connection refused") {
+        Some("The SSH server refused the connection. Check the SSH port and server status.")
+    } else if message.contains("timed out") || message.contains("operation timeout") {
+        Some("The SSH connection timed out. Check the server and network; a firewall or security-group rule may be blocking it.")
+    } else if message.contains("no route to host") || message.contains("network is unreachable") {
+        Some("The SSH host is unreachable from this computer. Check its address and network route.")
+    } else {
+        None
+    }
+}
+
+fn probe_error_summary(error: &str) -> &'static str {
+    let message = error
+        .chars()
+        .take(8192)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if message.contains("connection refused") {
+        "No service accepted the connection. Check the remote service and port."
+    } else if message.contains("timed out") || message.contains("timeout") {
+        "The connection timed out. Check the server and network; a firewall or security-group rule may be blocking it."
+    } else if message.contains("dns:") {
+        "The host name could not be resolved. Check the remote address and DNS settings."
+    } else if message.contains("ssh tunnel:") {
+        "The SSH tunnel could not reach the remote desktop service. Check SSH access, the detected listener, and the port."
+    } else if message.contains("handshake:")
+        && (message.contains("unsupported") || message.contains("security type"))
+    {
+        "The server offered a protocol or security type this client does not support. Check the server's RDP/VNC security settings."
+    } else if message.contains("handshake:") {
+        "The port answered, but the protocol handshake failed. Confirm that the selected protocol and port match the server."
+    } else {
+        "The connection check failed. Expand the details to review the reported reason."
+    }
+}
+
+fn detection_key(host: &crate::config::SshRemoteHost) -> String {
+    use sha2::{Digest, Sha256};
+
+    let password_fingerprint = format!("{:x}", Sha256::digest(host.password.as_bytes()));
+    let rdp = host.rdp.as_ref();
+    let vnc = host.vnc.as_ref();
+    let rdp_security = rdp.map_or_else(
+        || "none".into(),
+        |profile| format!("{:?}", profile.security),
+    );
+    format!(
+        "{}:{}@{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        host.id,
+        host.port,
+        host.host,
+        host.user,
+        host.key_path,
+        host.credential_ref.as_deref().unwrap_or_default(),
+        host.use_agent,
+        host.strict_host_key,
+        host.remote_cwd,
+        password_fingerprint,
+        rdp.is_some_and(|profile| profile.enabled),
+        rdp.map_or(0, |profile| profile.port),
+        rdp_security,
+        rdp.is_some_and(|profile| profile.tunnel_via_ssh),
+        rdp.map_or("", |profile| profile.gateway.as_str()),
+        vnc.is_some_and(|profile| profile.enabled),
+        vnc.map_or(0, |profile| profile.port),
+        vnc.is_some_and(|profile| profile.tunnel_via_ssh)
+    )
+}
+
+fn detect_servers(host: &crate::config::SshRemoteHost, timeout: Duration) -> DetectionResult {
+    let mut report = super::setup::detect::scan(host, timeout)?;
+    if let Some(profile) = host.rdp.as_ref().filter(|profile| profile.enabled) {
+        if let Some(port) = detected_port(&report.rdp, DesktopProtocol::Rdp, profile.port) {
+            let mut ssh_host = host.clone();
+            ssh_host.password.clear();
+            let request = ProbeRequest {
+                host: host.host.trim().trim_matches(['[', ']']).to_owned(),
+                port,
+                protocol: DesktopProtocol::Rdp,
+                rdp_security: profile.security,
+                ssh_host: Some(ssh_host),
+                tunnel_via_ssh: profile.tunnel_via_ssh,
+                gateway: (!profile.gateway.trim().is_empty()).then(|| profile.gateway.clone()),
+                config_path: None,
+            };
+            report.rdp_handshake = Some(run_with_target(
+                &request,
+                tunnel_target(&report.rdp.listeners, port),
+                timeout,
+            ));
+        }
+    }
+    if let Some(profile) = host.vnc.as_ref().filter(|profile| profile.enabled) {
+        if let Some(port) = detected_port(&report.vnc, DesktopProtocol::Vnc, profile.port) {
+            let mut ssh_host = host.clone();
+            ssh_host.password.clear();
+            let request = ProbeRequest {
+                host: host.host.trim().trim_matches(['[', ']']).to_owned(),
+                port,
+                protocol: DesktopProtocol::Vnc,
+                rdp_security: RdpSecurity::default(),
+                ssh_host: Some(ssh_host),
+                tunnel_via_ssh: profile.tunnel_via_ssh,
+                gateway: None,
+                config_path: None,
+            };
+            report.vnc_handshake = Some(run_with_target(
+                &request,
+                tunnel_target(&report.vnc.listeners, port),
+                timeout,
+            ));
+        }
+    }
+    Ok(report)
+}
+
+fn detected_port(
+    service: &super::setup::model::ServiceInventory,
+    protocol: DesktopProtocol,
+    configured_port: u16,
+) -> Option<u16> {
+    let detected_display = (protocol == DesktopProtocol::Vnc)
+        .then(|| {
+            service
+                .displays
+                .iter()
+                .find(|display| display.port == configured_port)
+                .or_else(|| service.displays.iter().min_by_key(|display| display.port))
+                .map(|display| display.port)
+        })
+        .flatten();
+    detected_display.or_else(|| {
+        service
+            .listeners
+            .iter()
+            .find(|listener| listener.port == configured_port)
+            .or_else(|| {
+                service
+                    .listeners
+                    .iter()
+                    .min_by_key(|listener| listener.port)
+            })
+            .map(|listener| listener.port)
+    })
+}
+
+fn tunnel_target(
+    listeners: &[super::setup::model::Listener],
+    port: u16,
+) -> Option<std::net::IpAddr> {
+    use std::net::{IpAddr, Ipv4Addr};
+
+    let mut specific = None;
+    for listener in listeners.iter().filter(|listener| listener.port == port) {
+        let address = listener.address.trim_matches(['[', ']']);
+        if address == "*" || address == "localhost" {
+            return Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        }
+        if let Ok(address) = address.parse::<IpAddr>() {
+            if address.is_unspecified() || address.is_loopback() {
+                return Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+            }
+            specific = Some(address);
+        }
+    }
+    specific
+}
+
+pub(crate) fn tunnel_target_for_session(
+    host: &crate::config::SshRemoteHost,
+    protocol: DesktopProtocol,
+    port: u16,
+) -> std::net::IpAddr {
+    use std::net::{IpAddr, Ipv4Addr};
+
+    super::setup::detect::scan(host, Duration::from_secs(5))
+        .ok()
+        .and_then(|report| tunnel_target(&report.service(protocol).listeners, port))
+        .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
+}
+
+fn find_port_suggestion(
+    service: &super::setup::model::ServiceInventory,
+    protocol: DesktopProtocol,
+    configured_port: u16,
+) -> Option<u16> {
+    let detected = detected_port(service, protocol, configured_port)?;
+    (detected != configured_port).then_some(detected)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExposureAction {
+    None,
+    LimitToLocalhost,
+}
+
+fn show_service_inventory(
+    ui: &mut egui::Ui,
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
+    configured_port: u16,
+    request_manual_scan: &mut bool,
+    auth_result: Option<&Result<String, String>>,
+    p: &crate::theme::ThemePalette,
+) -> ExposureAction {
+    let _ = configured_port;
+    let _ = request_manual_scan;
+    let service = report.service(protocol);
+    let handshake = report.handshake(protocol);
+
+    // Status card: hero + check strip only. No borders; separation via tier fill.
+    card_frame(p, 1, 16.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        show_status_hero(ui, report, protocol, p);
+        ui.add_space(12.0);
+        egui::Frame::none()
+            .fill(tier_fill(p, 2))
+            .rounding(Rounding::same(10.0))
+            .stroke(Stroke::NONE)
+            .inner_margin(egui::Margin::same(12.0))
+            .show(ui, |ui| {
+                show_check_strip(ui, report, protocol, handshake.or(auth_result), p);
+            });
+    });
+
+    let mut action = ExposureAction::None;
+    if service.exposure() == super::setup::model::Exposure::AllInterfaces {
+        action = show_exposure_warning(ui, report, protocol, p);
+    }
+    action
+}
+
+fn status_line(
+    readiness: super::setup::model::Readiness,
+    protocol: DesktopProtocol,
+) -> (&'static str, Color32) {
+    use super::setup::model::Readiness::*;
+    match readiness {
+        Ready => ("Running and ready", Color32::from_rgb(0, 210, 160)),
+        InstalledStopped => ("Installed, not running", p_warn()),
+        Failed => ("Service failed", p_danger()),
+        RunningSystemd => ("Running · handshake not tested", p_warn()),
+        RunningManual => ("Running process · handshake not tested", p_warn()),
+        RunningNotReachable => ("Running, not reachable", p_warn()),
+        NotReachable => ("Connection check failed", p_warn()),
+        HandshakeSucceededUnconfirmed => ("Handshake succeeded", p_warn()),
+        NotInstalled => ("Not installed", p_muted()),
+        LimitedDetection => ("Limited detection", p_muted()),
+        Unknown => ("Status unknown", p_muted()),
+    }
+}
+
+fn p_warn() -> Color32 {
+    Color32::from_rgb(245, 158, 11)
+}
+fn p_danger() -> Color32 {
+    Color32::from_rgb(235, 87, 87)
+}
+fn p_muted() -> Color32 {
+    Color32::from_rgb(123, 131, 148)
+}
+
+fn is_destructive_intent(intent: Intent) -> bool {
+    matches!(
+        intent,
+        Intent::Stop | Intent::Uninstall | Intent::RestrictToLocalhost
+    )
+}
+
+fn show_status_hero(
+    ui: &mut egui::Ui,
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
+    p: &crate::theme::ThemePalette,
+) {
+    use super::setup::model::Readiness;
+    let readiness = report.readiness(protocol);
+    let (headline, dot_color) = status_line(readiness, protocol);
+    let host = report.user.as_deref().unwrap_or("the host");
+
+    let subtitle = match readiness {
+        Readiness::Ready => format!("{} handshake succeeded on {host}", protocol_label(protocol)),
+        _ => headline.to_owned(),
+    };
+
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+        let pill_text = match protocol {
+            DesktopProtocol::Vnc => service_display_pill(report),
+            DesktopProtocol::Rdp => service_listener_pill(report),
+        };
+        if let Some(pill) = pill_text {
+            egui::Frame::none()
+                .fill(tier_fill(p, 3))
+                .rounding(Rounding::same(999.0))
+                .stroke(Stroke::NONE)
+                .inner_margin(egui::Margin::symmetric(10.0, 4.0))
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(pill).small().color(p.text_secondary));
+                });
+            ui.add_space(8.0);
+        }
+
+        ui.horizontal_top(|ui| {
+            ui.set_min_width(0.0);
+            let (dot_rect, _dot_resp) =
+                ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+            let center = dot_rect.center();
+            ui.painter().circle_filled(center, 7.0, tier_fill(p, 2));
+            ui.painter().circle_filled(center, 3.0, dot_color);
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.set_min_width(0.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(headline)
+                            .size(18.0)
+                            .strong()
+                            .color(p.text_primary),
+                    )
+                    .wrap(),
+                );
+                ui.add(
+                    egui::Label::new(egui::RichText::new(subtitle).small().color(p.text_muted))
+                        .wrap(),
+                );
+            });
+        });
+    });
+}
+
+fn service_display_pill(report: &super::setup::model::ServiceInventoryReport) -> Option<String> {
+    report
+        .vnc
+        .displays
+        .first()
+        .map(|d| format!("Display {} → :{}", d.display, d.port))
+}
+
+fn service_listener_pill(report: &super::setup::model::ServiceInventoryReport) -> Option<String> {
+    report
+        .rdp
+        .listeners
+        .first()
+        .map(|l| format!("Port {}", l.port))
+}
+
+fn show_check_strip(
+    ui: &mut egui::Ui,
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
+    handshake: Option<&Result<String, String>>,
+    p: &crate::theme::ThemePalette,
+) {
+    let service = report.service(protocol);
+    let installed_val = match (service.installed, service.version.as_deref()) {
+        (Some(true), Some(v)) => v.to_owned(),
+        (Some(true), None) => "Detected".into(),
+        (Some(false), _) => "Not installed".into(),
+        (None, _) => "Unknown".into(),
+    };
+    let svc_active = service.unit_active == Some(true) || service.manual_process == Some(true);
+    let svc_val = if service.manual_process == Some(true) {
+        "Manual process"
+    } else if service.unit_active == Some(true) {
+        "Systemd active"
+    } else if service.unit_active == Some(false) {
+        "Inactive"
+    } else {
+        "Unavailable"
+    };
+    let hs_ok = matches!(handshake, Some(Ok(_)));
+    let hs_val = match handshake {
+        Some(Ok(_)) => {
+            if protocol == DesktopProtocol::Vnc {
+                "VNC 3.8"
+            } else {
+                "RDP OK"
+            }
+        }
+        Some(Err(_)) => "Failed",
+        None => "Not tested",
+    };
+    let ssh_user = report.user.as_deref().unwrap_or("unknown");
+
+    let items: &[(&str, bool, &str)] = &[
+        ("SSH", true, ssh_user),
+        ("Installed", service.installed == Some(true), &installed_val),
+        ("Service", svc_active, svc_val),
+        ("Handshake", hs_ok, hs_val),
+    ];
+
+    let gap = 10.0;
+    let column_width = (ui.available_width() - gap) / 2.0;
+    for chunk in items.chunks(2) {
+        ui.horizontal_top(|ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.x = gap;
+            for &(title, ok, val) in chunk {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(column_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(column_width);
+                        check_item(ui, title, ok, val, p);
+                    },
+                );
+            }
+        });
+        ui.add_space(8.0);
+    }
+
+    if service.unit_failed == Some(true) {
+        ui.add_space(8.0);
+        ui.colored_label(p.danger, "Service unit reports a failed state");
+    }
+}
+
+fn check_item(ui: &mut egui::Ui, title: &str, ok: bool, val: &str, p: &crate::theme::ThemePalette) {
+    let glyph = if ok { "✓" } else { "✗" };
+    let badge_fill = if ok { p.success } else { p.danger };
+    let (badge_rect, _badge_resp) =
+        ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
+    let center = badge_rect.center();
+    ui.painter().circle_filled(center, 9.0, badge_fill);
+    ui.painter().text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        egui::FontId::proportional(12.0),
+        Color32::WHITE,
+    );
+    ui.add_space(8.0);
+    ui.vertical(|ui| {
+        ui.set_min_width(0.0);
+        ui.add(egui::Label::new(egui::RichText::new(title).small().color(p.text_muted)).wrap());
+        let val_resp = ui.add(
+            egui::Label::new(
+                egui::RichText::new(val)
+                    .small()
+                    .strong()
+                    .color(p.text_primary),
+            )
+            .wrap(),
+        );
+        if val.len() > 22 {
+            val_resp.on_hover_text(val);
+        }
+    });
+}
+
+fn show_exposure_warning(
+    ui: &mut egui::Ui,
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
+    p: &crate::theme::ThemePalette,
+) -> ExposureAction {
+    let port = match protocol {
+        DesktopProtocol::Rdp => report
+            .rdp
+            .listeners
+            .iter()
+            .find(|l| l.port != 0)
+            .map_or(3389, |l| l.port),
+        DesktopProtocol::Vnc => report
+            .vnc
+            .displays
+            .iter()
+            .map(|d| d.port)
+            .chain(report.vnc.listeners.iter().map(|l| l.port))
+            .max()
+            .unwrap_or(5900),
+    };
+
+    let mut action = ExposureAction::None;
+    let frame = egui::Frame::none()
+        .fill(tonal_fill(p.bg_card, p.warning, 18.0))
+        .rounding(Rounding::same(10.0))
+        .stroke(Stroke::NONE)
+        .inner_margin(egui::Margin::symmetric(14.0, 10.0));
+    let frame_response = frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let body = format!(
+            "Port {port} accepts connections from any machine on the network. Limit it to this machine and connect through the SSH tunnel."
+        );
+        let button = |width: f32| {
+            egui::Button::new(
+                egui::RichText::new("Limit to this machine")
+                    .size(11.0)
+                    .strong()
+                    .color(p.warning),
+            )
+            .fill(tonal_fill(p.bg_card, p.warning, 22.0))
+            .stroke(Stroke::NONE)
+            .rounding(Rounding::same(8.0))
+            .min_size(egui::vec2(width, 28.0))
+        };
+
+        if ui.available_width() >= 460.0 {
+            let button_width = 174.0;
+            let text_width = (ui.available_width() - button_width - 46.0).max(160.0);
+            ui.horizontal(|ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(egui::RichText::new("⚠").size(16.0).color(p.warning));
+                ui.allocate_ui_with_layout(
+                    egui::vec2(text_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(text_width);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new("Open to your whole network")
+                                    .size(12.0)
+                                    .strong()
+                                    .color(p.warning),
+                            )
+                            .wrap(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(body).small().color(p.text_secondary),
+                            )
+                            .wrap(),
+                        );
+                    },
+                );
+                if ui.add(button(button_width)).clicked() {
+                    action = ExposureAction::LimitToLocalhost;
+                }
+            });
+        } else {
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_top(|ui| {
+                    ui.label(egui::RichText::new("⚠").size(16.0).color(p.warning));
+                    ui.add_space(8.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new("Open to your whole network")
+                                .size(12.0)
+                                .strong()
+                                .color(p.warning),
+                        )
+                        .wrap(),
+                    );
+                });
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(egui::RichText::new(body).small().color(p.text_secondary))
+                        .wrap(),
+                );
+                ui.add_space(8.0);
+                let full_width = ui.available_width();
+                if ui.add(button(full_width)).clicked() {
+                    action = ExposureAction::LimitToLocalhost;
+                }
+            });
+        }
+    });
+    let card_response = ui.interact(
+        frame_response.response.rect,
+        egui::Id::new(("service_exposure_warning", protocol as u8)),
+        egui::Sense::click(),
+    );
+    if card_response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if card_response.clicked() {
+        action = ExposureAction::LimitToLocalhost;
+    }
+    action
+}
+
+fn show_service_history(
+    ui: &mut egui::Ui,
+    host: &crate::config::SshRemoteHost,
+    protocol: DesktopProtocol,
+    report: &super::setup::model::ServiceInventoryReport,
+    history: Option<&Result<Vec<super::setup::history::HistoryRecord>, String>>,
+    allow_undo: bool,
+    palette: &crate::theme::ThemePalette,
+) -> Option<super::setup::history::HistoryRecord> {
+    let records = match history {
+        Some(Ok(records)) => records
+            .iter()
+            .filter(|record| record.protocol == protocol.label())
+            .collect::<Vec<_>>(),
+        Some(Err(error)) => {
+            egui::Frame::none()
+                .fill(tier_fill(palette, 2))
+                .rounding(Rounding::same(12.0))
+                .stroke(Stroke::NONE)
+                .inner_margin(egui::Margin::same(16.0))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new("Recent service changes")
+                            .size(14.0)
+                            .strong()
+                            .color(palette.text_primary),
+                    );
+                    ui.add_space(8.0);
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        format!("History unavailable: {error}"),
+                    );
+                });
+            return None;
+        }
+        None => return None,
+    };
+    if records.is_empty() {
+        egui::Frame::none()
+            .fill(tier_fill(palette, 2))
+            .rounding(Rounding::same(12.0))
+            .stroke(Stroke::NONE)
+            .inner_margin(egui::Margin::same(16.0))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new("Recent service changes")
+                        .size(14.0)
+                        .strong()
+                        .color(palette.text_primary),
+                );
+                ui.add_space(8.0);
+                ui.label("No service changes recorded yet.");
+            });
+        return None;
+    }
+
+    let mut requested_undo = None;
+    egui::Frame::none()
+        .fill(tier_fill(palette, 2))
+        .rounding(Rounding::same(12.0))
+        .stroke(Stroke::NONE)
+        .inner_margin(egui::Margin::same(16.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                egui::RichText::new("Recent service changes")
+                    .size(14.0)
+                    .strong()
+                    .color(palette.text_primary),
+            );
+            ui.add_space(8.0);
+            for (index, record) in records.iter().enumerate() {
+                egui::Frame::none()
+                    .fill(tier_fill(palette, 3))
+                    .rounding(Rounding::same(10.0))
+                    .stroke(Stroke::NONE)
+                    .inner_margin(egui::Margin::same(10.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            ui.set_width(ui.available_width());
+                            ui.strong(&record.action);
+                            let timestamp = format_history_timestamp(&record.at);
+                            let response = ui.label(
+                                egui::RichText::new(timestamp)
+                                    .small()
+                                    .color(palette.text_muted),
+                            );
+                            response.on_hover_text(&record.at);
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+                            if let Some(distro) = &record.distro {
+                                ui.weak(distro);
+                            }
+                            ui.weak(if record.completed { "Complete" } else { "Partial" });
+                            ui.weak(format!("{} step(s)", record.completed_steps.len()));
+                            if index == 0 && protocol == DesktopProtocol::Rdp {
+                                let service = report.service(protocol);
+                                let reason = if !allow_undo {
+                                    Some("Wait for the current action to finish.")
+                                } else if service.unit_present != Some(true) {
+                                    Some("Undo needs a known prior state and current systemd status.")
+                                } else {
+                                    super::setup::plan::build_restore_plan(
+                                        record.prior_unit_active,
+                                        record.prior_unit_enabled,
+                                        service.unit_active,
+                                        service.unit_enabled,
+                                    )
+                                    .err()
+                                };
+                                let response = ui.add_enabled(
+                                    reason.is_none(),
+                                    egui::Button::new("Undo").min_size(egui::vec2(54.0, 24.0)),
+                                );
+                                if let Some(reason) = reason {
+                                    response.on_disabled_hover_text(reason);
+                                } else if response.clicked() {
+                                    requested_undo = Some((**record).clone());
+                                }
+                            }
+                        });
+                    });
+                ui.add_space(8.0);
+            }
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!(
+                        "History for {} · {}@{}:{}",
+                        host.name, host.user, host.host, host.port
+                    ))
+                    .small()
+                    .color(palette.text_muted),
+                )
+                .wrap(),
+            );
+        });
+    requested_undo
+}
+
+fn show_service_scan_placeholder(ui: &mut egui::Ui, protocol: DesktopProtocol) {
+    let service_name = match protocol {
+        DesktopProtocol::Rdp => "xrdp",
+        DesktopProtocol::Vnc => "TigerVNC",
+    };
+    egui::Frame::group(ui.style())
+        .rounding(egui::Rounding::same(10.0))
+        .inner_margin(10.0)
+        .show(ui, |ui| {
+            ui.set_min_height(180.0);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.strong(format!("Checking {service_name} over SSH…"));
+            });
+            ui.add_space(8.0);
+            for check in [
+                "SSH host",
+                "Operating system and service package",
+                "Service state",
+                "Listening port and bind address",
+                "Protocol handshake",
+            ] {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("◌").color(ui.visuals().weak_text_color()));
+                    ui.label(egui::RichText::new(check).color(ui.visuals().weak_text_color()));
+                });
+            }
+        });
+}
+
+fn show_manual_commands(
+    ui: &mut egui::Ui,
+    title: &str,
+    commands: &[String],
+    copied: &mut Option<Instant>,
+    palette: &crate::theme::ThemePalette,
+) {
+    egui::CollapsingHeader::new(title)
+        .id_salt(title)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if ui
+                .add(compact_tonal_button(
+                    "Copy all",
+                    tonal_fill(palette.bg_card, palette.accent, 14.0),
+                    palette.accent_text,
+                ))
+                .clicked()
+            {
+                ui.ctx().copy_text(commands.join("\n"));
+                *copied = Some(Instant::now());
+            }
+            if copied.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
+                ui.label(egui::RichText::new("Copied").small().color(palette.success));
+            } else {
+                *copied = None;
+            }
+            ui.add_space(8.0);
+            for (index, command) in commands.iter().enumerate() {
+                ui.push_id((title, index), |ui| {
+                    egui::Frame::none()
+                        .fill(tier_fill(palette, 3))
+                        .rounding(Rounding::same(8.0))
+                        .stroke(Stroke::NONE)
+                        .inner_margin(egui::Margin::same(8.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_top(|ui| {
+                                ui.set_width(ui.available_width());
+                                let code_width = (ui.available_width() - 40.0).max(80.0);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(code_width, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(code_width);
+                                        egui::ScrollArea::horizontal()
+                                            .id_salt((title, index, "command"))
+                                            .auto_shrink([false, true])
+                                            .show(ui, |ui| {
+                                                ui.monospace(command);
+                                            });
+                                    },
+                                );
+                                ui.add_space(6.0);
+                                if icon_button(ui, crate::lucide::COPY, "Copy command", palette)
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(command.clone());
+                                    *copied = Some(Instant::now());
+                                }
+                            });
+                        });
+                    ui.add_space(6.0);
+                });
+            }
+        });
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProbeRequest {
+    pub host: String,
+    pub port: u16,
+    pub protocol: DesktopProtocol,
+    pub rdp_security: RdpSecurity,
+    pub ssh_host: Option<crate::config::SshRemoteHost>,
+    pub tunnel_via_ssh: bool,
+    pub gateway: Option<String>,
+    pub config_path: Option<std::path::PathBuf>,
+}
+
+pub(crate) fn run(request: &ProbeRequest, timeout: Duration) -> Result<String, String> {
+    let target = if request.tunnel_via_ssh {
+        request.ssh_host.as_ref().and_then(|host| {
+            super::setup::detect::scan(host, timeout.min(Duration::from_secs(5)))
+                .ok()
+                .and_then(|report| {
+                    tunnel_target(&report.service(request.protocol).listeners, request.port)
+                })
+        })
+    } else {
+        None
+    };
+    run_with_target(request, target, timeout)
+}
+
+fn run_with_target(
+    request: &ProbeRequest,
+    tunnel_target: Option<std::net::IpAddr>,
+    timeout: Duration,
+) -> Result<String, String> {
+    if request.tunnel_via_ssh
+        && request
+            .gateway
+            .as_deref()
+            .is_some_and(|gateway| !gateway.trim().is_empty())
+    {
+        return Err("RD Gateway and Tunnel via SSH cannot be used together.".into());
+    }
+
+    if request.tunnel_via_ssh {
+        let ssh_host = request
+            .ssh_host
+            .as_ref()
+            .ok_or_else(|| "SSH tunnel: host settings are unavailable.".to_owned())?;
+        let mut stream = super::tunnel::open(
+            ssh_host,
+            tunnel_target.unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+            request.port,
+            timeout,
+            request.config_path.as_deref(),
+        )
+        .map_err(|error| format!("SSH tunnel: {error}"))?;
+        return check_handshake(request, &mut *stream)
+            .map(|info| format!("{info} through the SSH tunnel. Authentication was not tested."));
+    }
+
+    if let Some(gateway) = request
+        .gateway
+        .as_deref()
+        .filter(|gateway| !gateway.trim().is_empty())
+    {
+        if request.protocol != DesktopProtocol::Rdp {
+            return Err("RD Gateway can only be used for RDP.".into());
+        }
+        let host = request
+            .ssh_host
+            .as_ref()
+            .ok_or_else(|| "RD Gateway: host settings are unavailable.".to_owned())?;
+        let profile = host
+            .rdp
+            .as_ref()
+            .ok_or_else(|| "RD Gateway: save the RDP profile before testing.".to_owned())?;
+        let configured_gateway = super::rdp::gateway_endpoint(&profile.gateway).map_err(|_| {
+            "RD Gateway: enter a valid gateway address in the RDP profile.".to_owned()
+        })?;
+        let requested_gateway = super::rdp::gateway_endpoint(gateway).map_err(|_| {
+            "RD Gateway: enter a valid gateway address in the RDP profile.".to_owned()
+        })?;
+        if configured_gateway != requested_gateway || profile.port != request.port {
+            return Err(
+                "RD Gateway: save the current RDP connection settings before testing.".into(),
+            );
+        }
+        let password = super::credentials::load(host, DesktopProtocol::Rdp)
+            .map_err(|error| format!("RD Gateway credentials: {error}"))?
+            .ok_or_else(|| "RD Gateway: save the RDP password before testing.".to_owned())?;
+        let username = if profile.same_username_as_ssh {
+            &host.user
+        } else {
+            &profile.username
+        };
+        let (mut stream, _) = super::rdp::open_gateway(
+            gateway,
+            &request.host,
+            request.port,
+            username,
+            &profile.domain,
+            &password,
+        )
+        .map_err(|error| format!("RD Gateway: {error}"))?;
+        return check_handshake(request, &mut *stream)
+            .map(|info| format!("{info} through RD Gateway. RDP authentication was not tested."));
+    }
+
+    let deadline = Instant::now() + timeout;
+    let addresses = (request.host.as_str(), request.port)
+        .to_socket_addrs()
+        .map_err(|_| "DNS: could not resolve the host. Check the address in General.".to_owned())?;
+    let mut connection = None;
+    let mut last_connect_error = None;
+    for address in addresses.take(16) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match TcpStream::connect_timeout(&address, remaining.min(Duration::from_secs(3))) {
+            Ok(socket) => {
+                connection = Some(socket);
+                break;
+            }
+            Err(error) => last_connect_error = Some(error.kind()),
+        }
+    }
+    let hint = match request.protocol {
+        DesktopProtocol::Rdp => "Check that Remote Desktop or xrdp is listening.",
+        DesktopProtocol::Vnc => "Check that your VNC server is listening on this port.",
+    };
+    let socket = connection.ok_or_else(|| {
+        let reason = match last_connect_error {
+            Some(std::io::ErrorKind::ConnectionRefused) => "connection refused",
+            Some(std::io::ErrorKind::TimedOut) => "connection timed out",
+            _ => "could not connect",
+        };
+        format!("TCP: {reason} on port {}. {hint}", request.port)
+    })?;
+    let mut stream = TimedSocket { socket, deadline };
+    check_handshake(request, &mut stream)
+        .map(|info| format!("{info}. Authentication was not tested."))
+}
+
+fn check_handshake<S: Read + Write + ?Sized>(
+    request: &ProbeRequest,
+    stream: &mut S,
+) -> Result<String, String> {
+    let hint = match request.protocol {
+        DesktopProtocol::Rdp => "Check that Remote Desktop or xrdp is listening.",
+        DesktopProtocol::Vnc => "Check that your VNC server is listening on this port.",
+    };
+    let info = match request.protocol {
+        DesktopProtocol::Rdp => rdp(stream, request.rdp_security),
+        DesktopProtocol::Vnc => vnc(stream),
+    }
+    .map_err(|error| format!("Handshake: {error}. {hint}"))?;
+    Ok(info)
+}
+
+struct TimedSocket {
+    socket: TcpStream,
+    deadline: Instant,
+}
+
+impl TimedSocket {
+    fn remaining(&self) -> io::Result<Duration> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            Err(io::Error::new(io::ErrorKind::TimedOut, "probe timed out"))
+        } else {
+            Ok(remaining)
+        }
+    }
+}
+
+impl Read for TimedSocket {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.socket.set_read_timeout(Some(self.remaining()?))?;
+        self.socket.read(buffer)
+    }
+}
+
+impl Write for TimedSocket {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.socket.set_write_timeout(Some(self.remaining()?))?;
+        self.socket.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.socket.flush()
+    }
+}
+
+fn invalid(reason: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason.to_owned())
+}
+
+fn rdp<S: Read + Write + ?Sized>(stream: &mut S, security: RdpSecurity) -> io::Result<String> {
+    let offered: u8 = match security {
+        RdpSecurity::Auto => 1 | 2 | 8,
+        RdpSecurity::Nla => 2 | 8,
+        RdpSecurity::Tls => 1,
+    };
+    let request = [
+        3, 0, 0, 19, 14, 0xe0, 0, 0, 0, 0, 0, 1, 0, 8, 0, offered, 0, 0, 0,
+    ];
+    stream.write_all(&request)?;
+    let mut header = [0; 4];
+    stream.read_exact(&mut header)?;
+    let size = u16::from_be_bytes([header[2], header[3]]);
+    if header[..2] != [3, 0] || !matches!(size, 11 | 19) {
+        return Err(invalid("expected an RDP packet header"));
+    }
+    let mut body = [0; 15];
+    let length = usize::from(size - 4);
+    stream.read_exact(&mut body[..length])?;
+    if usize::from(body[0]) + 1 != length || body[1] != 0xd0 || body[6] != 0 {
+        return Err(invalid("expected an X.224 connection confirmation"));
+    }
+    if size == 11 {
+        return Err(invalid(
+            "the server did not negotiate encrypted RDP security",
+        ));
+    }
+    if body[9..11] != [8, 0] {
+        return Err(invalid("invalid RDP negotiation length"));
+    }
+    let protocol = u32::from_le_bytes([body[11], body[12], body[13], body[14]]);
+    match (body[7], protocol, security) {
+        (2, 2 | 8, RdpSecurity::Auto | RdpSecurity::Nla) => Ok("RDP endpoint agreed to NLA".into()),
+        (2, 1, RdpSecurity::Auto | RdpSecurity::Tls) => Ok("RDP endpoint agreed to TLS".into()),
+        (3, 5, _) => Err(invalid("the server requires NLA")),
+        (3, _, _) => Err(invalid(&format!(
+            "the server rejected RDP negotiation (code {protocol})"
+        ))),
+        _ => Err(invalid(
+            "the server selected an unexpected RDP security mode",
+        )),
+    }
+}
+
+fn vnc<S: Read + Write + ?Sized>(stream: &mut S) -> io::Result<String> {
+    let mut banner = [0; 12];
+    stream.read_exact(&mut banner)?;
+    let version = match &banner {
+        b"RFB 003.003\n" => "3.3",
+        b"RFB 003.007\n" => "3.7",
+        b"RFB 003.008\n" => "3.8",
+        _ => {
+            return Err(invalid(
+                "expected a supported VNC version (3.3, 3.7, or 3.8)",
+            ))
+        }
+    };
+    stream.write_all(&banner)?;
+    let security = if version == "3.3" {
+        let mut kind = [0; 4];
+        stream.read_exact(&mut kind)?;
+        vec![u8::try_from(u32::from_be_bytes(kind))
+            .map_err(|_| invalid("unsupported VNC security type"))?]
+    } else {
+        let mut count = [0];
+        stream.read_exact(&mut count)?;
+        let mut types = vec![0; usize::from(count[0])];
+        stream.read_exact(&mut types)?;
+        types
+    };
+    let kind = if security.contains(&2) {
+        "VNC password authentication offered"
+    } else if security.contains(&1) {
+        "no authentication offered"
+    } else {
+        return Err(invalid(
+            "the server offered no supported VNC authentication method",
+        ));
+    };
+    Ok(format!("VNC {version} endpoint confirmed, {kind}"))
+}
+
+pub(crate) fn menu_status(
+    ctx: &egui::Context,
+    host: &crate::config::SshRemoteHost,
+    protocol: DesktopProtocol,
+    config_path: &std::path::Path,
+) -> (&'static str, Option<String>) {
+    let (port, rdp_security, tunnel_via_ssh, gateway) = match protocol {
+        DesktopProtocol::Rdp => match host.rdp.as_ref().filter(|profile| profile.enabled) {
+            Some(profile) => (
+                profile.port,
+                profile.security,
+                profile.tunnel_via_ssh,
+                (!profile.gateway.trim().is_empty()).then(|| profile.gateway.clone()),
+            ),
+            None => return ("○ Not configured", None),
+        },
+        DesktopProtocol::Vnc => match host.vnc.as_ref().filter(|profile| profile.enabled) {
+            Some(profile) => (
+                profile.port,
+                RdpSecurity::Auto,
+                profile.tunnel_via_ssh,
+                None,
+            ),
+            None => return ("○ Not configured", None),
+        },
+    };
+    let mut ssh_host = host.clone();
+    ssh_host.password.clear();
+    let request = ProbeRequest {
+        host: host.host.trim().trim_matches(['[', ']']).into(),
+        port,
+        protocol,
+        rdp_security,
+        ssh_host: Some(ssh_host),
+        tunnel_via_ssh,
+        gateway,
+        config_path: Some(config_path.to_owned()),
+    };
+    let last = ctx.data_mut(|data| {
+        data.get_temp::<(ProbeRequest, ProbeResult)>(probe_result_id(&host.id, protocol))
+    });
+    if let Some((_, result)) = last.filter(|(tested, _)| tested == &request) {
+        return match result {
+            Ok(info) => ("● Reachable", Some(info)),
+            Err(error) => ("◐ Unreachable", Some(error)),
+        };
+    }
+    ("○ Not tested", None)
+}
+
+fn probe_result_id(host_id: &str, protocol: DesktopProtocol) -> egui::Id {
+    egui::Id::new(("remote_desktop_probe_result", host_id, protocol as u8))
+}
+
+type ProbeResult = Result<String, String>;
+
+#[derive(Default)]
+pub(crate) struct ProbeControl {
+    pending: Option<(ProbeRequest, std::sync::mpsc::Receiver<ProbeResult>)>,
+    last: Option<(ProbeRequest, ProbeResult)>,
+}
+
+impl ProbeControl {
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        request: Option<ProbeRequest>,
+        unavailable: &str,
+        timeout: Duration,
+        palette: &crate::theme::ThemePalette,
+    ) {
+        if let Some((tested, receiver)) = &self.pending {
+            use std::sync::mpsc::TryRecvError;
+            let result = match receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Disconnected) => {
+                    Some(Err("The connection check stopped unexpectedly.".into()))
+                }
+                Err(TryRecvError::Empty) => None,
+            };
+            if let Some(result) = result {
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        probe_result_id(
+                            tested
+                                .ssh_host
+                                .as_ref()
+                                .map_or(tested.host.as_str(), |host| host.id.as_str()),
+                            tested.protocol,
+                        ),
+                        (tested.clone(), result.clone()),
+                    );
+                });
+                self.last = Some((tested.clone(), result));
+                self.pending = None;
+            }
+        }
+
+        let enabled = self.pending.is_none() && request.is_some();
+        let ctx = ui.ctx().clone();
+        let status = if self.pending.is_some() {
+            kit::TestStatus::Checking
+        } else if request.is_none() {
+            kit::TestStatus::Unavailable(unavailable)
+        } else if let Some((_, result)) = self
+            .last
+            .as_ref()
+            .filter(|(tested, _)| request.as_ref() == Some(tested))
+        {
+            match result {
+                Ok(info) => kit::TestStatus::Success(format!("Protocol reachable · {info}")),
+                Err(error) => kit::TestStatus::Failure {
+                    text: probe_error_summary(error).to_owned(),
+                    tooltip: error.clone(),
+                },
+            }
+        } else {
+            kit::TestStatus::None
+        };
+
+        ui.horizontal(|ui| {
+            kit::test_status(
+                ui,
+                palette,
+                egui::RichText::new(format!("{} Test Connection", crate::lucide::ZAP))
+                    .size(11.5)
+                    .color(kit::TEXT)
+                    .into(),
+                enabled,
+                status,
+                move || {
+                    if let Some(request) = request {
+                        let (sender, receiver) = std::sync::mpsc::channel();
+                        let target = request.clone();
+                        self.pending = Some((request, receiver));
+                        let ctx = ctx.clone();
+                        std::thread::spawn(move || {
+                            let _ = sender.send(run(&target, timeout));
+                            ctx.request_repaint();
+                        });
+                    }
+                },
+            );
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_actions_name_completed_steps_and_keep_cancellation_classifiable() {
+        let completed = vec!["Update package index".to_owned()];
+        let error =
+            with_partial_progress(Err("Install xrdp failed".into()), &completed, 4).unwrap_err();
+        assert!(error.starts_with("Partial completion (1/4"));
+        assert!(error.contains("Update package index"));
+        assert!(error.contains("Install xrdp failed"));
+
+        let cancelled = with_partial_progress(
+            Err("Cancelled after 1 completed step(s).".into()),
+            &completed,
+            4,
+        )
+        .unwrap_err();
+        assert!(cancelled.starts_with("Cancelled"));
+        assert!(cancelled.contains("Update package index"));
+    }
+
+    #[test]
+    fn connection_failures_get_safe_actionable_summaries() {
+        assert!(probe_error_summary("TCP: connection refused on port 3389")
+            .contains("No service accepted"));
+        assert!(
+            probe_error_summary("TCP: connection timed out on port 5901")
+                .contains("may be blocking")
+        );
+        assert!(probe_error_summary("Handshake: unsupported security type")
+            .contains("does not support"));
+        assert!(probe_error_summary("DNS: could not resolve host").contains("resolved"));
+        assert!(probe_error_summary("unclassified error").contains("Expand the details"));
+    }
+
+    fn detection_host() -> crate::config::SshRemoteHost {
+        crate::config::SshRemoteHost {
+            id: "host".into(),
+            name: "Host".into(),
+            host: "example.test".into(),
+            port: 22,
+            user: "user".into(),
+            key_path: String::new(),
+            password: String::new(),
+            credential_ref: None,
+            remote_cwd: String::new(),
+            use_agent: true,
+            strict_host_key: false,
+            rdp: Some(crate::remote_desktop::profile::RdpProfile::default()),
+            vnc: Some(crate::remote_desktop::profile::VncProfile::default()),
+        }
+    }
+
+    #[test]
+    fn detection_cache_key_tracks_probe_settings_without_exposing_password() {
+        let host = detection_host();
+        let original = detection_key(&host);
+        assert_eq!(original, detection_key(&host));
+
+        let mut changed = host.clone();
+        changed.rdp.as_mut().unwrap().port += 1;
+        assert_ne!(original, detection_key(&changed));
+
+        let mut changed = host.clone();
+        changed.vnc.as_mut().unwrap().tunnel_via_ssh = false;
+        assert_ne!(original, detection_key(&changed));
+
+        let mut changed = host;
+        changed.password = "private-test-password".into();
+        let key = detection_key(&changed);
+        assert_ne!(original, key);
+        assert!(!key.contains("private-test-password"));
+    }
+
+    #[test]
+    fn action_port_update_waits_for_the_post_action_scan_and_is_one_shot() {
+        use super::super::setup::model::{Listener, ServiceInventory, ServiceInventoryReport};
+
+        let host = detection_host();
+        let key = detection_key(&host);
+        let service = ServiceInventory {
+            listeners: vec![Listener {
+                address: "127.0.0.1".into(),
+                port: 3390,
+                process: Some("xrdp".into()),
+                pid: None,
+                owner: None,
+            }],
+            ..Default::default()
+        };
+        let report = ServiceInventoryReport {
+            rdp: service,
+            ..Default::default()
+        };
+        let started = Instant::now();
+        let mut detection = ServerDetection {
+            last: Some((key.clone(), Ok(report.clone()), started)),
+            action_port_update: Some((
+                host.id.clone(),
+                key.clone(),
+                DesktopProtocol::Rdp,
+                started + Duration::from_secs(1),
+            )),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            detection.take_action_port_update(&host, DesktopProtocol::Rdp),
+            None
+        );
+        detection.last = Some((key, Ok(report), started + Duration::from_secs(2)));
+        assert_eq!(
+            detection.take_action_port_update(&host, DesktopProtocol::Rdp),
+            Some(3390)
+        );
+        assert_eq!(
+            detection.take_action_port_update(&host, DesktopProtocol::Rdp),
+            None
+        );
+    }
+
+    #[test]
+    fn action_port_update_does_not_replace_legacy_or_manually_edited_ports() {
+        use super::super::setup::model::{Listener, ServiceInventory, ServiceInventoryReport};
+
+        for manual in [None, Some(true)] {
+            let mut host = detection_host();
+            host.rdp.as_mut().unwrap().port_manual = manual;
+            let key = detection_key(&host);
+            let started = Instant::now();
+            let report = ServiceInventoryReport {
+                rdp: ServiceInventory {
+                    listeners: vec![Listener {
+                        address: "127.0.0.1".into(),
+                        port: 3390,
+                        process: Some("xrdp".into()),
+                        pid: None,
+                        owner: None,
+                    }],
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut detection = ServerDetection {
+                last: Some((key.clone(), Ok(report), started + Duration::from_secs(2))),
+                action_port_update: Some((host.id.clone(), key, DesktopProtocol::Rdp, started)),
+                ..Default::default()
+            };
+            assert_eq!(
+                detection.take_action_port_update(&host, DesktopProtocol::Rdp),
+                None
+            );
+            assert!(detection.action_port_update.is_none());
+        }
+    }
+
+    #[test]
+    fn action_failures_get_specific_hints_without_treating_unknown_text_as_known() {
+        assert!(
+            action_error_hint("Could not get lock /var/lib/dpkg/lock-frontend")
+                .unwrap()
+                .contains("package manager is busy")
+        );
+        assert!(action_error_hint("Unable to locate package xrdp")
+            .unwrap()
+            .contains("unavailable"));
+        assert!(action_error_hint("user is not in the sudoers file").is_some());
+        assert!(action_error_hint("bind: Address already in use")
+            .unwrap()
+            .contains("port is already in use"));
+        assert!(action_error_hint("SELinux AVC: denied")
+            .unwrap()
+            .contains("do not disable SELinux"));
+        assert!(action_error_hint("Unable to start the session")
+            .unwrap()
+            .contains("desktop session"));
+        assert_eq!(action_error_hint("unexpected remote output"), None);
+    }
+
+    #[test]
+    fn scan_failures_distinguish_ssh_auth_dns_refusal_and_timeout() {
+        assert!(
+            scan_error_hint("SSH scan failed: Permission denied (publickey)")
+                .unwrap()
+                .contains("authentication failed")
+        );
+        assert!(scan_error_hint("Could not resolve hostname example")
+            .unwrap()
+            .contains("resolved"));
+        assert!(scan_error_hint("connect: Connection refused")
+            .unwrap()
+            .contains("refused"));
+        assert!(scan_error_hint("Connection timed out")
+            .unwrap()
+            .contains("may be blocking"));
+        assert_eq!(scan_error_hint("unclassified remote error"), None);
+    }
+
+    #[test]
+    fn port_suggestion_uses_detected_listener_without_overriding_matching_port() {
+        use crate::remote_desktop::setup::model::{Listener, ServiceInventory, VncDisplay};
+
+        let service = ServiceInventory {
+            listeners: vec![Listener {
+                address: "0.0.0.0".into(),
+                port: 5901,
+                process: Some("Xtigervnc".into()),
+                pid: Some(42),
+                owner: Some("ubuntu".into()),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            find_port_suggestion(&service, DesktopProtocol::Vnc, 5900),
+            Some(5901)
+        );
+        assert_eq!(
+            find_port_suggestion(&service, DesktopProtocol::Vnc, 5901),
+            None
+        );
+        assert_eq!(
+            find_port_suggestion(&Default::default(), DesktopProtocol::Vnc, 5900),
+            None
+        );
+
+        let process_only = ServiceInventory {
+            displays: vec![VncDisplay {
+                display: ":1".into(),
+                port: 5901,
+                user: Some("ubuntu".into()),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            detected_port(&process_only, DesktopProtocol::Vnc, 5900),
+            Some(5901)
+        );
+
+        let display_is_more_specific_than_an_unrelated_listener = ServiceInventory {
+            listeners: vec![Listener {
+                address: "0.0.0.0".into(),
+                port: 5900,
+                process: Some("other-service".into()),
+                pid: Some(12),
+                owner: None,
+            }],
+            displays: process_only.displays,
+            ..Default::default()
+        };
+        assert_eq!(
+            detected_port(
+                &display_is_more_specific_than_an_unrelated_listener,
+                DesktopProtocol::Vnc,
+                5900
+            ),
+            Some(5901)
+        );
+    }
+
+    #[test]
+    fn protocol_probe_state_is_scoped_to_host() {
+        assert_ne!(
+            probe_result_id("host-a", DesktopProtocol::Rdp),
+            probe_result_id("host-b", DesktopProtocol::Rdp)
+        );
+        assert_ne!(
+            probe_result_id("host-a", DesktopProtocol::Rdp),
+            probe_result_id("host-a", DesktopProtocol::Vnc)
+        );
+    }
+
+    #[test]
+    fn tunnel_target_uses_listener_bind_address_safely() {
+        use crate::remote_desktop::setup::model::Listener;
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+        let listener = |address: &str| Listener {
+            address: address.into(),
+            port: 5901,
+            process: None,
+            pid: None,
+            owner: None,
+        };
+        let loopback = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_eq!(tunnel_target(&[listener("0.0.0.0")], 5901), loopback);
+        assert_eq!(tunnel_target(&[listener("[::]")], 5901), loopback);
+        assert_eq!(tunnel_target(&[listener("127.0.0.1")], 5901), loopback);
+        assert_eq!(tunnel_target(&[listener("localhost")], 5901), loopback);
+        assert_eq!(
+            tunnel_target(&[listener("192.0.2.12")], 5901),
+            Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 12)))
+        );
+        assert_eq!(
+            tunnel_target(&[listener("2001:db8::12")], 5901),
+            Some(IpAddr::V6("2001:db8::12".parse::<Ipv6Addr>().unwrap()))
+        );
+        assert_eq!(tunnel_target(&[listener("unknown")], 5901), None);
+        assert_eq!(tunnel_target(&[listener("192.0.2.12")], 5900), None);
+    }
+
+    #[test]
+    fn requires_transport_settings_for_tunneled_probes() {
+        let request = ProbeRequest {
+            host: "127.0.0.1".into(),
+            port: 5900,
+            protocol: DesktopProtocol::Vnc,
+            rdp_security: RdpSecurity::Auto,
+            ssh_host: None,
+            tunnel_via_ssh: true,
+            gateway: None,
+            config_path: None,
+        };
+        assert!(run(&request, Duration::from_secs(1))
+            .unwrap_err()
+            .contains("host settings are unavailable"));
+    }
+
+    #[test]
+    fn rejects_gateway_route_for_vnc_before_connecting() {
+        let request = ProbeRequest {
+            host: "127.0.0.1".into(),
+            port: 5900,
+            protocol: DesktopProtocol::Vnc,
+            rdp_security: RdpSecurity::Auto,
+            ssh_host: None,
+            tunnel_via_ssh: false,
+            gateway: Some("gateway.example.test".into()),
+            config_path: None,
+        };
+        assert!(run(&request, Duration::from_secs(1))
+            .unwrap_err()
+            .contains("only be used for RDP"));
+    }
+
+    struct Peer {
+        response: io::Cursor<Vec<u8>>,
+        request: Vec<u8>,
+    }
+
+    impl Peer {
+        fn new(response: &[u8]) -> Self {
+            Self {
+                response: io::Cursor::new(response.to_vec()),
+                request: Vec::new(),
+            }
+        }
+    }
+
+    impl Read for Peer {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            self.response.read(bytes)
+        }
+    }
+
+    impl Write for Peer {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.request.write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn checks_vnc_banner_and_security_without_sending_credentials() {
+        let mut peer = Peer::new(b"RFB 003.008\n\x02\x01\x02");
+        assert!(vnc(&mut peer).unwrap().contains("password"));
+        assert_eq!(peer.request, b"RFB 003.008\n");
+        assert!(vnc(&mut Peer::new(b"RFB 003.008\n\x01\x13")).is_err());
+        assert!(vnc(&mut Peer::new(b"RFB 003.003\n\0\0\0\x02")).is_ok());
+    }
+
+    #[test]
+    fn rejects_rdp_security_downgrade_and_malformed_reply() {
+        let mut reply = [3, 0, 0, 19, 14, 0xd0, 0, 0, 0, 0, 0, 2, 0, 8, 0, 2, 0, 0, 0];
+        let mut auto = Peer::new(&reply);
+        assert!(rdp(&mut auto, RdpSecurity::Auto).is_ok());
+        assert_eq!(auto.request[15], 11);
+        assert!(rdp(&mut Peer::new(&reply), RdpSecurity::Nla).is_ok());
+        reply[15] = 8;
+        assert!(rdp(&mut Peer::new(&reply), RdpSecurity::Nla).is_ok());
+        assert!(rdp(&mut Peer::new(&reply), RdpSecurity::Auto).is_ok());
+        reply[15] = 1;
+        assert!(rdp(&mut Peer::new(&reply), RdpSecurity::Nla).is_err());
+        assert!(rdp(&mut Peer::new(&reply), RdpSecurity::Auto).is_ok());
+        assert!(rdp(&mut Peer::new(&reply), RdpSecurity::Tls).is_ok());
+        reply[3] = 255;
+        assert!(rdp(&mut Peer::new(&reply), RdpSecurity::Auto).is_err());
+    }
+
+    // --- Service Manager UI polish tests ---
+
+    #[test]
+    fn classic_vnc_password_enforces_six_to_eight_characters() {
+        use zeroize::Zeroizing;
+        assert!(!ServerDetection::valid_vnc_password(&Zeroizing::new(
+            "abc".to_owned()
+        )));
+        assert!(!ServerDetection::valid_vnc_password(&Zeroizing::new(
+            "".to_owned()
+        )));
+        assert!(ServerDetection::valid_vnc_password(&Zeroizing::new(
+            "abcdef".to_owned()
+        )));
+        assert!(ServerDetection::valid_vnc_password(&Zeroizing::new(
+            "12345678".to_owned()
+        )));
+        assert!(!ServerDetection::valid_vnc_password(&Zeroizing::new(
+            "123456789".to_owned()
+        )));
+    }
+
+    #[test]
+    fn report_owner_derives_from_display_user_then_ssh_user() {
+        use super::super::setup::model::{ServiceInventoryReport, VncDisplay};
+        let mut report = ServiceInventoryReport {
+            user: Some("sshuser".into()),
+            ..Default::default()
+        };
+        assert_eq!(ServerDetection::report_owner(&report), "sshuser");
+        report.vnc.displays.push(VncDisplay {
+            display: ":1".into(),
+            port: 5901,
+            user: Some("dispuser".into()),
+        });
+        assert_eq!(ServerDetection::report_owner(&report), "dispuser");
+        assert_eq!(ServerDetection::report_vnc_display(&report), Some(1));
+        assert_eq!(ServerDetection::report_pid(&report), None);
+        report
+            .vnc
+            .listeners
+            .push(super::super::setup::model::Listener {
+                address: "127.0.0.1".into(),
+                port: 5901,
+                process: Some("Xtigervnc".into()),
+                pid: Some(42),
+                owner: None,
+            });
+        assert_eq!(ServerDetection::report_pid(&report), Some(42));
+    }
+
+    #[test]
+    fn mix_tint_and_tier_fill_produce_deterministic_tonal_colors() {
+        let p = crate::theme::ThemeMode::NocturnalCommand.palette();
+        let base = p.bg_card;
+        let accent = p.accent;
+        let light = mix_tint(base, accent, 0.16);
+        let dark = mix_tint(base, accent, 0.0);
+        assert_ne!(light, dark);
+        assert_eq!(dark, base);
+        assert_eq!(tier_fill(&p, 1), p.bg_card);
+        assert_ne!(tier_fill(&p, 2), tier_fill(&p, 4));
+        let tint = tonal_fill(p.bg_card, p.accent, 16.0);
+        assert_eq!(tint, mix_tint(p.bg_card, p.accent, 0.16));
+    }
+
+    #[test]
+    fn all_themes_generate_borderless_service_manager_styling() {
+        use crate::theme::ThemeMode;
+        for theme in ThemeMode::all() {
+            let palette = theme.palette();
+            let visuals = palette.egui_visuals();
+            assert_eq!(visuals.window_stroke, egui::Stroke::NONE);
+            assert_eq!(visuals.widgets.noninteractive.bg_stroke, egui::Stroke::NONE);
+            assert_eq!(visuals.widgets.inactive.bg_stroke, egui::Stroke::NONE);
+            assert_eq!(visuals.widgets.hovered.bg_stroke, egui::Stroke::NONE);
+            assert_eq!(visuals.widgets.active.bg_stroke, egui::Stroke::NONE);
+        }
+    }
+
+    #[test]
+    fn vnc_display_pill_math_matches_port_offset() {
+        use super::super::setup::model::{ServiceInventory, ServiceInventoryReport, VncDisplay};
+        let mut report = ServiceInventoryReport {
+            vnc: ServiceInventory {
+                displays: vec![VncDisplay {
+                    display: ":1".into(),
+                    port: 5901,
+                    user: Some("ubuntu".into()),
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let pill = service_display_pill(&report).unwrap();
+        assert_eq!(pill, "Display :1 → :5901");
+        report.vnc.displays.push(VncDisplay {
+            display: ":3".into(),
+            port: 5903,
+            user: None,
+        });
+        assert_eq!(service_display_pill(&report).unwrap(), "Display :1 → :5901");
+    }
+
+    #[test]
+    fn rdp_listener_pill_has_a_single_port_prefix() {
+        use super::super::setup::model::{Listener, ServiceInventory, ServiceInventoryReport};
+        let report = ServiceInventoryReport {
+            rdp: ServiceInventory {
+                listeners: vec![Listener {
+                    address: "0.0.0.0".into(),
+                    port: 3389,
+                    process: None,
+                    pid: None,
+                    owner: None,
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(service_listener_pill(&report).as_deref(), Some("Port 3389"));
+    }
+
+    #[test]
+    fn footer_actions_follow_service_state_and_report_unknown() {
+        use super::super::setup::model::{ServiceInventory, ServiceInventoryReport, ServiceState};
+
+        fn report_for(state: ServiceState) -> ServiceInventoryReport {
+            let service = match state {
+                ServiceState::NotInstalled => ServiceInventory {
+                    installed: Some(false),
+                    ..Default::default()
+                },
+                ServiceState::InstalledStopped => ServiceInventory {
+                    installed: Some(true),
+                    unit_present: Some(true),
+                    ..Default::default()
+                },
+                ServiceState::RunningSystemd => ServiceInventory {
+                    installed: Some(true),
+                    unit_present: Some(true),
+                    unit_active: Some(true),
+                    ..Default::default()
+                },
+                ServiceState::RunningManual => ServiceInventory {
+                    installed: Some(true),
+                    manual_process: Some(true),
+                    ..Default::default()
+                },
+                ServiceState::Failed => ServiceInventory {
+                    installed: Some(true),
+                    unit_present: Some(true),
+                    unit_failed: Some(true),
+                    ..Default::default()
+                },
+                ServiceState::Unknown => ServiceInventory::default(),
+            };
+            ServiceInventoryReport {
+                rdp: service,
+                ..Default::default()
+            }
+        }
+
+        let labels = |state| {
+            footer_actions(Some(&report_for(state)), DesktopProtocol::Rdp, false)
+                .into_iter()
+                .map(|(label, _, enabled)| (label, enabled))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(ServiceState::RunningSystemd),
+            vec![("Restart", true), ("Stop", true)]
+        );
+        assert_eq!(
+            labels(ServiceState::InstalledStopped),
+            vec![("Start", true)]
+        );
+        assert_eq!(
+            labels(ServiceState::Failed),
+            vec![("Start", true), ("Restart", true)]
+        );
+        assert_eq!(labels(ServiceState::NotInstalled), vec![("Install", true)]);
+        assert_eq!(
+            labels(ServiceState::Unknown),
+            vec![("Restart", false), ("Start", false)]
+        );
+        assert_eq!(
+            footer_actions(
+                Some(&report_for(ServiceState::RunningSystemd)),
+                DesktopProtocol::Rdp,
+                true
+            )
+            .into_iter()
+            .map(|(label, _, enabled)| (label, enabled))
+            .collect::<Vec<_>>(),
+            vec![("Restart", false), ("Start", false)]
+        );
+    }
+
+    #[test]
+    fn display_helpers_use_friendly_copy_without_duplication() {
+        assert_eq!(
+            with_auth_notice_once("Handshake OK. Authentication was not tested."),
+            "Handshake OK. Authentication was not tested."
+        );
+        assert_eq!(
+            with_auth_notice_once("Handshake OK"),
+            "Handshake OK. Authentication was not tested."
+        );
+        let (label, tooltip) = friendly_firewall_hint("ufw: sudo: a password is required");
+        assert_eq!(label, "Firewall: unknown (needs sudo to check)");
+        assert_eq!(tooltip, Some("ufw: sudo: a password is required"));
+        let (label, tooltip) = friendly_firewall_hint("ufw: Status: active");
+        assert_eq!(label, "ufw: Status: active");
+        assert_eq!(tooltip, None);
+        assert_eq!(
+            format_history_timestamp("not a timestamp"),
+            "not a timestamp"
+        );
+        let formatted = format_history_timestamp("2026-11-27T16:25:00+00:00");
+        assert!(!formatted.contains('T'));
+        assert!(formatted.contains("2026"));
+    }
+}

@@ -182,10 +182,7 @@ pub enum AppAction {
     Uninstall(AppEntry),
     OpenLocation(AppEntry),
     ResolveDetails(AppEntry),
-    ClearData {
-        app: AppEntry,
-        mode: ClearDataMode,
-    },
+    ClearData { app: AppEntry, mode: ClearDataMode },
 }
 
 #[derive(Debug, Clone)]

@@ -32,7 +32,7 @@ pub(crate) struct ActionStep {
 pub(crate) struct ActionPlan {
     pub summary: &'static str,
     pub steps: Vec<ActionStep>,
-    pub warnings: Vec<&'static str>,
+    pub warnings: Vec<String>,
 }
 
 #[allow(dead_code)] // No remote action may run before its approval flow exists.
@@ -72,7 +72,7 @@ pub(crate) fn build_plan(
                 needs_root: true,
                 undo_note: "Remove the audio module manually if it is no longer needed.",
             }],
-            warnings: vec!["Sign out of the remote desktop and start a new xrdp login to load the module. Save open work first."],
+            warnings: vec!["Sign out of the remote desktop and start a new xrdp login to load the module. Save open work first.".into()],
         });
     }
     if protocol == DesktopProtocol::Vnc && intent == Intent::Update {
@@ -126,9 +126,7 @@ pub(crate) fn build_plan(
                     undo_note: "Package removal is not part of automatic undo.",
                 },
             ],
-            warnings: vec![
-                "After installation, set a VNC password with vncpasswd over SSH before starting TigerVNC.",
-            ],
+            warnings: vec!["After installation, set a VNC password with vncpasswd over SSH before starting TigerVNC.".into()],
         });
     }
     if protocol == DesktopProtocol::Vnc && intent == Intent::Uninstall {
@@ -155,7 +153,7 @@ pub(crate) fn build_plan(
                 needs_root: true,
                 undo_note: "Reinstall with apt-get install tigervnc-standalone-server.",
             }],
-            warnings: vec!["Removing the package does not delete user ~/.vnc configuration files."],
+            warnings: vec!["Removing the package does not delete user ~/.vnc configuration files.".into()],
         });
     }
     if protocol != DesktopProtocol::Rdp {
@@ -167,6 +165,53 @@ pub(crate) fn build_plan(
     ) && report.package_manager.as_deref() != Some("apt")
     {
         return Err("Automated xrdp package actions require a detected APT package manager.");
+    }
+    if intent == Intent::Uninstall {
+        if report.rdp.installed != Some(true)
+            || report.rdp.unit_present.is_none()
+            || report.rdp.unit_active.is_none()
+            || report.rdp.unit_enabled.is_none()
+            || report.rdp.manual_process != Some(false)
+            || (report.rdp.unit_active == Some(false) && !report.rdp.listeners.is_empty())
+        {
+            return Err("Could not confirm xrdp process and service state. Review active sessions before removing the package.");
+        }
+        let mut steps = Vec::new();
+        if report.rdp.unit_present == Some(true) {
+            steps.extend([
+                ActionStep {
+                    id: "stop",
+                    title: "Stop xrdp",
+                    command: "sudo systemctl stop xrdp.service xrdp-sesman.service",
+                    effect: "Stops xrdp and its session manager. Active sessions may disconnect.",
+                    needs_root: true,
+                    undo_note: "Start xrdp again if needed.",
+                },
+                ActionStep {
+                    id: "disable",
+                    title: "Disable xrdp at boot",
+                    command: "sudo systemctl disable xrdp.service xrdp-sesman.service",
+                    effect: "Disables both xrdp units before removing the package.",
+                    needs_root: true,
+                    undo_note: "Enable xrdp again if needed.",
+                },
+            ]);
+        } else if report.rdp.unit_active != Some(false) || report.rdp.unit_enabled != Some(false) {
+            return Err("The xrdp units are missing but their service state is not confirmed stopped and disabled.");
+        }
+        steps.push(ActionStep {
+            id: "uninstall",
+            title: "Uninstall xrdp",
+            command: "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 remove -y xrdp",
+            effect: "Removes only the xrdp package and preserves its configuration; waits up to 60 seconds for APT locks.",
+            needs_root: true,
+            undo_note: "Reinstall xrdp with apt-get if needed.",
+        });
+        return Ok(ActionPlan {
+            summary: "Uninstall xrdp",
+            steps,
+            warnings: uninstall_warnings(report),
+        });
     }
 
     let (summary, commands): (
@@ -307,11 +352,8 @@ pub(crate) fn build_plan(
             })
             .collect(),
         warnings: [
-            (report.uid == Some(0))
-                .then_some("SSH is connected as root; commands do not need sudo in that session."),
-            report.desktop_sessions.is_empty().then_some(
-                "No desktop session was detected; a successful RDP login may show a blank screen.",
-            ),
+            (report.uid == Some(0)).then(|| "SSH is connected as root; commands do not need sudo in that session.".to_owned()),
+            report.desktop_sessions.is_empty().then(|| "No desktop session was detected; a successful RDP login may show a blank screen.".to_owned()),
         ]
         .into_iter()
         .flatten()
@@ -384,6 +426,21 @@ fn restore_step(id: &'static str, title: &'static str, command: &'static str) ->
         needs_root: true,
         undo_note: "Restores the observed state from before the app action.",
     }
+}
+
+fn uninstall_warnings(report: &ServiceInventoryReport) -> Vec<String> {
+    let mut warnings = vec!["Uninstalling may disconnect remote sessions. Review the reported process IDs and owners before continuing.".into()];
+    for listener in &report.rdp.listeners {
+        warnings.push(format!(
+            "{} on {}:{} (PID: {}, owner: {}).",
+            listener.process.as_deref().unwrap_or("Unknown process"),
+            listener.address,
+            listener.port,
+            listener.pid.map_or_else(|| "unknown".into(), |pid| pid.to_string()),
+            listener.owner.as_deref().unwrap_or("unknown")
+        ));
+    }
+    warnings
 }
 
 #[cfg(test)]
@@ -490,6 +547,42 @@ mod tests {
             owner: Some("test".into()),
         });
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).is_err());
+    }
+
+    #[test]
+    fn xrdp_uninstall_requires_confirmed_state_and_stops_disables_before_removal() {
+        let mut report = verified_ubuntu();
+        report.rdp.unit_active = Some(true);
+        report.rdp.unit_enabled = Some(true);
+        report.rdp.manual_process = Some(false);
+        report.rdp.listeners.push(super::super::model::Listener {
+            address: "0.0.0.0".into(),
+            port: 3389,
+            process: Some("xrdp".into()),
+            pid: Some(123),
+            owner: Some("remote".into()),
+        });
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
+        assert_eq!(
+            plan.steps.iter().map(|step| step.id).collect::<Vec<_>>(),
+            ["stop", "disable", "uninstall"]
+        );
+        assert!(plan.steps[0]
+            .command
+            .contains("stop xrdp.service xrdp-sesman.service"));
+        assert!(plan.steps[1]
+            .command
+            .contains("disable xrdp.service xrdp-sesman.service"));
+        assert!(plan.steps[2].command.contains("remove -y xrdp"));
+        assert!(!plan.steps[2].command.contains("purge"));
+        assert!(!plan.steps[2].command.contains("autoremove"));
+        assert!(plan.warnings.iter().any(|warning| warning.contains("123") && warning.contains("remote")));
+
+        report.rdp.manual_process = None;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).is_err());
+        report.rdp.manual_process = Some(false);
+        report.rdp.unit_active = Some(false);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).is_err());
     }
 
     #[test]

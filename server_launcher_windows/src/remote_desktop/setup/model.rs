@@ -146,6 +146,9 @@ pub(crate) struct ServiceInventoryReport {
     pub sudo_available: Option<bool>,
     pub passwordless_sudo: Option<bool>,
     pub package_manager: Option<String>,
+    pub audio_stack: Option<String>,
+    pub xrdp_audio_installed: Option<bool>,
+    pub xrdp_audio_candidate: Option<String>,
     pub desktop_sessions: Vec<String>,
     pub firewall_hints: Vec<String>,
     pub available_memory_mb: Option<u64>,
@@ -351,6 +354,9 @@ fn set_field(
             "sudo_available" => report.sudo_available = Some(parse_bool(value)?),
             "passwordless_sudo" => report.passwordless_sudo = Some(parse_bool(value)?),
             "package_manager" => report.package_manager = nonempty(value),
+            "audio_stack" => report.audio_stack = nonempty(value),
+            "xrdp_audio_installed" => report.xrdp_audio_installed = Some(parse_bool(value)?),
+            "xrdp_audio_candidate" => report.xrdp_audio_candidate = nonempty(value),
             "desktop_session" => {
                 if !value.is_empty() {
                     report.desktop_sessions.push(value.to_owned());
@@ -501,6 +507,24 @@ mod tests {
             parse_inventory("SLD/1\tbegin\nSLD/2\tfield\thost\tos_id\tubuntu\nSLD/1\tend\n")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn parses_host_audio_stack_and_xrdp_module_state() {
+        let report = parse_inventory(
+            "SLD/1\tbegin\nSLD/1\tfield\thost\taudio_stack\tPulseAudio\nSLD/1\tfield\thost\txrdp_audio_installed\t0\nSLD/1\tfield\thost\txrdp_audio_candidate\tpulseaudio-module-xrdp\nSLD/1\tend\n",
+        )
+        .unwrap();
+        assert_eq!(report.audio_stack.as_deref(), Some("PulseAudio"));
+        assert_eq!(report.xrdp_audio_installed, Some(false));
+        assert_eq!(
+            report.xrdp_audio_candidate.as_deref(),
+            Some("pulseaudio-module-xrdp")
+        );
+        assert!(parse_inventory(
+            "SLD/1\tbegin\nSLD/1\tfield\thost\txrdp_audio_installed\tunknown\nSLD/1\tend\n"
+        )
+        .is_err());
     }
 
     #[test]

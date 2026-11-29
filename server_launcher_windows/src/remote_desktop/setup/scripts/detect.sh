@@ -169,6 +169,31 @@ if command -v pgrep >/dev/null 2>&1 && command -v ps >/dev/null 2>&1; then
     if [ "$vnc_found" -eq 1 ]; then field vnc manual_process 1; else field vnc manual_process 0; fi
 fi
 
+audio_package=
+if command -v pipewire >/dev/null 2>&1 && command -v pipewire-pulse >/dev/null 2>&1; then
+    field host audio_stack PipeWire
+    audio_package=pipewire-module-xrdp
+elif command -v pulseaudio >/dev/null 2>&1; then
+    field host audio_stack PulseAudio
+    audio_package=pulseaudio-module-xrdp
+elif command -v pipewire >/dev/null 2>&1; then
+    field host audio_stack PipeWire
+    audio_package=pipewire-module-xrdp
+fi
+if [ -n "$audio_package" ] && command -v dpkg-query >/dev/null 2>&1; then
+    audio_status=$(dpkg-query -W -f='${db:Status-Status}' "$audio_package" 2>/dev/null || true)
+    if [ "$audio_status" = installed ]; then
+        field host xrdp_audio_installed 1
+    else
+        field host xrdp_audio_installed 0
+        if command -v apt-cache >/dev/null 2>&1 &&
+            LC_ALL=C apt-cache policy "$audio_package" 2>/dev/null |
+            awk '$1 == "Candidate:" && $2 != "(none)" { found=1 } END { exit !found }'; then
+            field host xrdp_audio_candidate "$audio_package"
+        fi
+    fi
+fi
+
 for session_dir in /usr/share/xsessions /usr/share/wayland-sessions; do
     for session in "$session_dir"/*.desktop; do
         [ -f "$session" ] || continue

@@ -124,11 +124,12 @@ elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
         field rdp unit_present 0
     fi
 fi
+rdp_port=3389
 if [ -r /etc/xrdp/xrdp.ini ]; then
     configured_port=$(awk 'BEGIN { globals=0 } /^\[globals\]/ { globals=1; next } /^\[/ { globals=0 } globals && /^[[:space:]]*port[[:space:]]*=/ { sub(/^[^=]*=[[:space:]]*/, ""); if ($0 ~ /^[0-9]+$/) { print; exit } }' /etc/xrdp/xrdp.ini)
     case "$configured_port" in
         ''|*[!0-9]*) ;;
-        *) if [ "$configured_port" -gt 0 ] && [ "$configured_port" -le 65535 ]; then field rdp configured_port "$configured_port"; fi ;;
+        *) if [ "$configured_port" -gt 0 ] && [ "$configured_port" -le 65535 ]; then rdp_port=$configured_port; field rdp configured_port "$rdp_port"; fi ;;
     esac
 fi
 
@@ -179,6 +180,7 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     fi
 fi
 
+vnc_ports=:
 if command -v pgrep >/dev/null 2>&1 && command -v ps >/dev/null 2>&1; then
     vnc_found=0
     for binary in Xtigervnc Xvnc; do
@@ -194,6 +196,7 @@ if command -v pgrep >/dev/null 2>&1 && command -v ps >/dev/null 2>&1; then
             case "$candidate" in ''|*[!0-9]*) ;; *) display_port=$candidate ;; esac
             [ "$display_port" -gt 0 ] && [ "$display_port" -le 65535 ] || continue
             display ":$display_number" "$display_port" "$user"
+            vnc_ports=$vnc_ports$display_port:
             vnc_found=1
         done
     done
@@ -253,14 +256,14 @@ disk=$(df -Pm "${HOME:-/}" 2>/dev/null | awk 'NR == 2 { print $4; exit }')
 case "$disk" in ''|*[!0-9]*) ;; *) field host free_disk_mb "$disk" ;; esac
 
 if command -v ss >/dev/null 2>&1; then
-    ss -H -ltnp 2>/dev/null | awk '
+    ss -H -ltnp 2>/dev/null | awk -v rdp_port="$rdp_port" -v vnc_ports="$vnc_ports" '
         {
             endpoint = $4
             count = split(endpoint, parts, ":")
             port = parts[count] + 0
-            if (port != 3389 && (port < 5900 || port > 5910)) next
+            if (port != rdp_port && (port < 5900 || port > 5910) && !index(vnc_ports, ":" port ":")) next
             address = substr(endpoint, 1, length(endpoint) - length(parts[count]) - 1)
-            protocol = port == 3389 ? "rdp" : "vnc"
+            protocol = port == rdp_port ? "rdp" : "vnc"
             process = "-"; pid = "-"; owner = "-"
             for (i = 1; i <= NF; i++) if ($i ~ /users:\(\(/) {
                 process = $i
@@ -274,14 +277,14 @@ if command -v ss >/dev/null 2>&1; then
         }
     '
 elif command -v netstat >/dev/null 2>&1; then
-    netstat -ltnp 2>/dev/null | awk '
+    netstat -ltnp 2>/dev/null | awk -v rdp_port="$rdp_port" -v vnc_ports="$vnc_ports" '
         $1 ~ /^tcp/ && $6 == "LISTEN" {
             endpoint = $4
             count = split(endpoint, parts, ":")
             port = parts[count] + 0
-            if (port != 3389 && (port < 5900 || port > 5910)) next
+            if (port != rdp_port && (port < 5900 || port > 5910) && !index(vnc_ports, ":" port ":")) next
             address = substr(endpoint, 1, length(endpoint) - length(parts[count]) - 1)
-            protocol = port == 3389 ? "rdp" : "vnc"
+            protocol = port == rdp_port ? "rdp" : "vnc"
             process = "-"; pid = "-"; owner = "-"
             if ($7 != "-" && index($7, "/") > 0) {
                 split($7, owner_parts, "/")
@@ -294,7 +297,7 @@ elif command -v netstat >/dev/null 2>&1; then
         }
     '
 else
-    awk '
+    awk -v rdp_port="$rdp_port" -v vnc_ports="$vnc_ports" '
         function hexbyte(value, i, digit, number) {
             value = toupper(value); number = 0
             for (i = 1; i <= length(value); i++) {
@@ -307,14 +310,14 @@ else
         FNR > 1 && $4 == "0A" {
             split($2, endpoint, ":")
             port = hexbyte(endpoint[2])
-            if (port != 3389 && (port < 5900 || port > 5910)) next
+            if (port != rdp_port && (port < 5900 || port > 5910) && !index(vnc_ports, ":" port ":")) next
             if (FILENAME ~ /tcp6$/) {
                 address = endpoint[1] ~ /^0+$/ ? "::" : "unknown"
             } else {
                 hex = endpoint[1]
                 address = sprintf("%d.%d.%d.%d", hexbyte(substr(hex, 7, 2)), hexbyte(substr(hex, 5, 2)), hexbyte(substr(hex, 3, 2)), hexbyte(substr(hex, 1, 2)))
             }
-            protocol = port == 3389 ? "rdp" : "vnc"
+            protocol = port == rdp_port ? "rdp" : "vnc"
             printf "SLD/1\tlistener\t%s\t%s\t%d\t-\t-\t-\n", protocol, address, port
         }
     ' /proc/net/tcp /proc/net/tcp6 2>/dev/null

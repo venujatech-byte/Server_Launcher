@@ -2726,13 +2726,8 @@ ManualSteps,
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify package removal: {error}"))?;
                             let service = report.service(protocol);
-                            if service.installed != Some(false)
-                                || !service.listeners.is_empty()
-                                || !service.displays.is_empty()
-                                || service.manual_process == Some(true)
-                                || service.unit_active == Some(true)
-                            {
-                                return Err("Removal could not be verified. A matching package, service or listener remains, or installation status is unknown.".into());
+                            if let Some(reason) = removal_verification_failure(service) {
+                                return Err(format!("Removal could not be verified: {reason}"));
                             }
                         }
                         Ok(completed)
@@ -3218,6 +3213,42 @@ fn is_destructive_intent(intent: Intent) -> bool {
         intent,
         Intent::Stop | Intent::Uninstall
     )
+}
+
+fn removal_verification_failure(
+    service: &super::setup::model::ServiceInventory,
+) -> Option<String> {
+    let mut reasons = Vec::new();
+    match service.installed {
+        Some(false) => {}
+        Some(true) => reasons.push("the package is still reported installed".to_owned()),
+        None => reasons.push("package installation state is unknown".to_owned()),
+    }
+    for listener in &service.listeners {
+        reasons.push(format!(
+            "{} still listens on {}:{} (PID: {}, owner: {})",
+            listener.process.as_deref().unwrap_or("Unknown process"),
+            listener.address,
+            listener.port,
+            listener.pid.map_or_else(|| "unknown".into(), |pid| pid.to_string()),
+            listener.owner.as_deref().unwrap_or("unknown")
+        ));
+    }
+    for display in &service.displays {
+        reasons.push(format!(
+            "display {} remains on port {} (owner: {})",
+            display.display,
+            display.port,
+            display.user.as_deref().unwrap_or("unknown")
+        ));
+    }
+    if service.manual_process == Some(true) {
+        reasons.push("a matching manually started server process remains".into());
+    }
+    if service.unit_active == Some(true) {
+        reasons.push("the service is still active".into());
+    }
+    (!reasons.is_empty()).then(|| reasons.join("; "))
 }
 
 fn show_status_hero(
@@ -4810,5 +4841,29 @@ mod tests {
         let formatted = format_history_timestamp("2026-11-27T16:25:00+00:00");
         assert!(!formatted.contains('T'));
         assert!(formatted.contains("2026"));
+    }
+
+    #[test]
+    fn removal_verification_names_remaining_package_and_listener() {
+        let removed = super::setup::model::ServiceInventory {
+            installed: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(removal_verification_failure(&removed), None);
+
+        let remaining = super::setup::model::ServiceInventory {
+            installed: None,
+            listeners: vec![super::setup::model::Listener {
+                address: "0.0.0.0".into(),
+                port: 3389,
+                process: Some("xrdp".into()),
+                pid: Some(456),
+                owner: Some("alice".into()),
+            }],
+            ..Default::default()
+        };
+        let failure = removal_verification_failure(&remaining).unwrap();
+        assert!(failure.contains("installation state is unknown"));
+        assert!(failure.contains("xrdp still listens on 0.0.0.0:3389 (PID: 456, owner: alice)"));
     }
 }

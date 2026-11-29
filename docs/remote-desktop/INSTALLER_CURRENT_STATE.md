@@ -1,0 +1,44 @@
+# Installer current state
+
+Baseline: Rust client on `vnc/rdp` at `78861f3`. Static review. No package changes or desktop connections were run.
+
+## Code map and behavior
+
+- `remote_desktop/setup/detect.rs::scan` probes `uname -s`, then encoded PowerShell when Linux is absent. The selected inventory script emits framed records. Linux reports os-release ID/version, init, package manager, services, listeners, desktop session names and limited audio evidence. Windows reports OS build, edition and service/listener evidence. `model.rs::parse_inventory` decodes these into `ServiceInventoryReport`.
+- `setup/plan.rs::build_plan` selects APT/systemd plans, generic Linux package plans, OpenRC xrdp lifecycle or Windows service actions. `manual.rs::linux_packages` maps distro ID and manager to package names without checking releases. Generic install typically installs a package and leaves configuration/start to the user. APT audio is already partially implemented, using a host audio stack hint and matching package candidate.
+- `setup/exec.rs::run_approved_plan` dispatches approved steps, validates fixed tokens, quotes arguments and checks exit status. Sudo uses noninteractive checks and masked password input via `modals.rs::render_sudo_modal`, then passes sudo input on stdin. SSH transport is separate: `remote.rs::build_ssh_command` still uses SSHPASS for some hosts. New provisioning must avoid that path. `setup/history.rs` is action history, not package or file ownership tracking.
+- `remote_desktop/probe.rs` owns the existing Service Manager UI and worker event handling, action review, rescan, listener-derived port selection and tunnel checks. Profile fields live in `config.rs`; keep existing port and tunnel settings and update them only from verified results. Reuse theme tokens and modal patterns in `theme.rs` and `modals.rs`.
+- Existing planner, parser, executor and probe fixtures provide starting points. The existing `SERVICE_MANAGER.md` and audit document describe previous fixes and runtime limits.
+
+## Uninstall investigation
+
+Static only, confirmed historical cause: the TigerVNC plan generated an argument containing shell chaining. The fixed-command validator rejected it before SSH execution. See audit S1/S2. The current APT planner already uses targeted removal without chained purge or autoremove. Do not reapply that fix.
+
+Static only, confirmed current gates: active or ambiguous TigerVNC ownership requires stopping sessions and rescanning. xrdp requires known state, stops units before removal, and can fail when a hardcoded companion unit is missing. The executor stops on nonzero status and the UI rescans. The reported runtime xrdp failure remains a hypothesis until a disposable VM reproduces it. Capture the first failing step and distinguish service absence, privilege failure, lock wait and stale inventory. No disposable target was provided, so reproduction was not executed.
+
+## Gap matrix
+
+P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime support is asserted. Rows cover the chart releases; existing profiles generally do not enforce those release boundaries.
+
+| OS / chart releases | OS | XFCE | XRDP | RDP session | TigerVNC | VNC session/service | Audio | Uninstall | Scan |
+|---|---|---|---|---|---|---|---|---|---|
+| Ubuntu 22.04 / 24.04 / 26.04 | P | M | U | M | U | P | P | U | P |
+| Debian 12 / 13 | P | M | U | M | U | P | P | U | P |
+| AlmaLinux 8 / 9 | P | M | P | M | P | M | M | P | P |
+| Rocky Linux 8 / 9 | P | M | P | M | P | M | M | P | P |
+| Fedora supported releases | P | M | P | M | P | M | M | P | P |
+| CentOS Stream 9 | P | M | P | M | P | M | M | P | P |
+| Oracle Linux 8 / 9 | P | M | M | M | M | M | M | M | P |
+| openSUSE Leap / Tumbleweed | P | M | P | M | P | M | M | P | P |
+| Arch rolling | P | M | M | M | P | M | M | P | P |
+| Alpine stable | P | M | P | M | P | M | M | P | P |
+| Amazon Linux 2023 | P | M | M | M | M | M | M | M | P |
+| Kali rolling | P | M | M | M | M | M | P | M | P |
+| Gentoo rolling | P | M | M | M | M | M | M | M | P |
+| Windows Server 2019/2022/2025 / 11 Pro | P | — | P | — | P | — | — | M | P |
+
+OS marked P means identity evidence exists without exact release resolution. Scan marked P means host/protocol inventory without the full component table. Generic package operations do not provision desktop sessions. Windows P covers native RDP and recognized VNC service inventory/actions, without installer provisioning.
+
+## Reuse
+
+Keep inventory framing, the approval and sudo UI, worker events, listener selection and tunnel verification. Replace distro package switches with the registry after equivalent behavior is covered by fixtures. Extend the executor with typed operations instead of broadening the shell-string parser. Keep ownership and rollback state separate from action history. Generate the Manual view and action previews from the same plan data.

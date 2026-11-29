@@ -64,7 +64,7 @@ pub(crate) fn build_plan(
     {
         return Err("xrdp packages can start the server. Confirm a loopback-only xrdp configuration first or use the manual instructions.");
     }
-    let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))
+    let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian" | "kali"))
         && report.init_system == Some(InitSystem::Systemd);
     if intent == Intent::RemoveAudio {
         let package = match report.xrdp_audio_package.as_deref() {
@@ -134,6 +134,7 @@ pub(crate) fn build_plan(
             });
         }
         if !apt_systemd
+            || !matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))
             || super::registry::resolve(report) != super::registry::Release::Listed
             || protocol != DesktopProtocol::Rdp
             || report.rdp.installed != Some(true)
@@ -821,6 +822,21 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn kali_uses_reviewed_apt_packages_and_rdp_loopback_gate() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("kali".into());
+        report.os_version = None;
+        report.vnc.installed = Some(false);
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallAndStart).unwrap();
+        assert!(plan.steps[1].command.ends_with("tigervnc-standalone-server tigervnc-tools dbus-x11"));
+        report.rdp.configured_loopback = None;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).is_err());
+        report.rdp.configured_loopback = Some(true);
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).unwrap();
+        assert!(plan.steps[1].command.ends_with("xrdp xorgxrdp dbus-x11"));
     }
 
     #[test]

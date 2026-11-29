@@ -484,7 +484,7 @@ fn show_setup_inventory(
                 let xfce = report.desktop_sessions.iter().any(|name| name.eq_ignore_ascii_case("xfce"));
                 row(ui, "XFCE desktop", if xfce { "Session entry found" } else { "No XFCE session entry found" });
                 action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
-                row(ui, "RDP desktop session", file_status(report.rdp_session_file));
+                action_row(ui, "RDP desktop session", file_status(report.rdp_session_file), DesktopProtocol::Rdp, &[("Install", plan::Intent::ConfigureRdpSession)]);
                 action_row(ui, "TigerVNC server", service_status(&report.vnc), DesktopProtocol::Vnc, &package_actions);
                 row(ui, "VNC desktop session", file_status(report.vnc_session_file));
                 action_row(ui, "RDP audio", match report.xrdp_audio_installed {
@@ -3009,7 +3009,7 @@ HostDetails,
                 std::thread::spawn(move || {
                     let mut completed_steps = Vec::new();
                     let mut completed_step_titles = Vec::new();
-                    let preflight = if intent.changes_packages() {
+                    let preflight = if intent.changes_packages() || intent == Intent::ConfigureRdpSession {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
@@ -3054,6 +3054,12 @@ HostDetails,
                             if let Some(reason) = removal_verification_failure(service) {
                                 return Err(format!("Removal could not be verified: {reason}"));
                             }
+                        } else if intent == Intent::ConfigureRdpSession {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify the RDP startup file: {error}"))?;
+                            if report.rdp_session_file != Some(true) {
+                                return Err("The scan could not confirm the RDP startup file.".into());
+                            }
                         } else if intent == Intent::InstallAndStart {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify server installation: {error}"))?;
@@ -3066,7 +3072,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall)
+                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureRdpSession)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,

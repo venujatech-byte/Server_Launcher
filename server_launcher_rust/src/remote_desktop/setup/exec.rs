@@ -244,6 +244,10 @@ pub(crate) fn command_for_step(
     ssh_as_root: bool,
     has_sudo_password: bool,
 ) -> Result<String, String> {
+    if step.command == "setup-rdp-xsession" && !step.needs_root && !ssh_as_root {
+        let script = include_str!("scripts/rdp-xsession.sh");
+        return Ok(format!("sh -c {}", crate::remote::shell_quote(script)));
+    }
     if let Some(spec) = step.command.strip_prefix("windows-service ") {
         let (verb, name) = spec.split_once(' ').ok_or("Invalid Windows service action.")?;
         let name = if name == "TermService" {

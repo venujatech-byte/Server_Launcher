@@ -9,6 +9,7 @@ pub(crate) enum Intent {
     Restart,
     InstallAndStart,
     InstallAudio,
+    ConfigureRdpSession,
     Update,
     Uninstall,
     RestoreState,
@@ -56,6 +57,30 @@ pub(crate) fn build_plan(
     }
     let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))
         && report.init_system == Some(InitSystem::Systemd);
+    if intent == Intent::ConfigureRdpSession {
+        if !apt_systemd
+            || super::registry::resolve(report) != super::registry::Release::Listed
+            || protocol != DesktopProtocol::Rdp
+            || report.rdp.installed != Some(true)
+            || !matches!(report.uid, Some(uid) if uid != 0)
+            || report.rdp_session_file != Some(false)
+            || !report.desktop_sessions.iter().any(|name| name.eq_ignore_ascii_case("xfce"))
+        {
+            return Err("Requires a listed Ubuntu or Debian system with XFCE, xrdp, and a regular SSH user without a startup file.");
+        }
+        return Ok(ActionPlan {
+            summary: "Configure XFCE startup",
+            steps: vec![ActionStep {
+                id: "rdp-xsession",
+                title: "Create the SSH user's ~/.xsession",
+                command: Cow::Borrowed("setup-rdp-xsession"),
+                effect: "Creates an XFCE startup script for the SSH user if no X session file exists.",
+                needs_root: false,
+                undo_note: "Review ~/.xsession and remove it manually if it is still the generated file.",
+            }],
+            warnings: vec!["Experimental. Other X11 logins for this user may also use ~/.xsession.".into()],
+        });
+    }
     let rdp_lifecycle = protocol == DesktopProtocol::Rdp
         && matches!(intent, Intent::Start | Intent::Stop | Intent::Restart);
     if !apt_systemd
@@ -276,6 +301,7 @@ pub(crate) fn build_plan(
         ),
         Intent::RestoreState => return Err("Use the reviewed restore-state planner."),
         Intent::InstallAudio => return Err("Use the xrdp audio planner."),
+        Intent::ConfigureRdpSession => return Err("Use the session planner."),
     };
 
     if intent != Intent::InstallAndStart && report.rdp.installed != Some(true) {

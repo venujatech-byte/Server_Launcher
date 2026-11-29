@@ -257,7 +257,7 @@ done
 case "${HOME:-}" in
     /*)
         if [ -n "$uid" ] && [ "$uid" != 0 ] && [ -d "$HOME" ] && [ -x "$HOME" ]; then
-            if [ -f "$HOME/.xsession" ]; then field host rdp_session_file 1; else field host rdp_session_file 0; fi
+            if [ -f "$HOME/.xsession" ] || [ -f "$HOME/.Xsession" ]; then field host rdp_session_file 1; else field host rdp_session_file 0; fi
             if [ -f "$HOME/.config/tigervnc/xstartup" ] || [ -f "$HOME/.vnc/xstartup" ]; then
                 field host vnc_session_file 1
             else

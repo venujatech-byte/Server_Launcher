@@ -2601,7 +2601,7 @@ HostDetails,
                                 "OpenSSH Server (sshd)",
                                 report.windows_sshd_state.as_deref().unwrap_or("Unknown"),
                                 palette,
-                                Some("Status only. Set up OpenSSH Server from Windows Optional Features or an administrator console before connecting over SSH."),
+                                Some("Status only. Setup scanning requires OpenSSH Server (sshd) to be installed, running and reachable. See Manual for administrator PowerShell setup steps and the firewall caveat."),
                             );
                         }
                         host_detail_row(

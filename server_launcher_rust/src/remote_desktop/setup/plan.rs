@@ -318,7 +318,8 @@ pub(crate) fn build_plan(
         if report.vnc.installed != Some(true) {
             return Err("TigerVNC installation is not confirmed. Scan again or use the manual steps.");
         }
-        if report.vnc.manual_process != Some(false)
+        if !report.vnc.listener_scan_complete
+            || report.vnc.manual_process != Some(false)
             || !report.vnc.displays.is_empty()
             || !report.vnc.listeners.is_empty()
             || !(report.vnc.unit_present == Some(false)
@@ -646,7 +647,8 @@ fn linux_package_plan(
             return Err("Use Manual steps to remove Alpine TigerVNC and its OpenRC package after checking running sessions and the APK transaction.");
         }
         if protocol == DesktopProtocol::Vnc
-            && (!service.listeners.is_empty()
+            && (!service.listener_scan_complete
+                || !service.listeners.is_empty()
                 || !service.displays.is_empty()
                 || service.manual_process != Some(false)
                 || !(service.unit_present == Some(false)
@@ -973,6 +975,7 @@ mod tests {
         report.vnc.unit_active = Some(false);
         report.vnc.unit_enabled = Some(false);
         report.vnc.manual_process = Some(false);
+        report.vnc.listener_scan_complete = true;
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall)
             .unwrap_err()
             .contains("remove Alpine TigerVNC"));
@@ -1098,6 +1101,7 @@ mod tests {
         report.vnc.installed = Some(true);
         report.vnc.unit_present = Some(false);
         report.vnc.manual_process = Some(false);
+        report.vnc.listener_scan_complete = true;
         let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).unwrap();
         assert_eq!(plan.steps.len(), 1);
         let command = super::super::exec::command_for_step(&plan.steps[0], false, false).unwrap();
@@ -1195,6 +1199,7 @@ mod tests {
                 configured_loopback: Some(true),
                 unit_present: Some(false),
                 manual_process: Some(false),
+                listener_scan_complete: true,
                 ..Default::default()
             };
             report.rdp = stopped.clone();

@@ -185,30 +185,37 @@ if [ "$vnc_binary" -eq 1 ] || [ -n "$vnc_version" ]; then field vnc installed 1;
 field vnc version "$vnc_version"
 
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    vnc_units=$(systemctl list-units --all --type=service --no-legend 2>/dev/null | awk 'tolower($1) ~ /(vnc|tigervnc)/ { print $1 }')
-    if [ -n "$vnc_units" ]; then
-        field vnc unit_present 1
-        vnc_unit_found=0; vnc_unit_active=0; vnc_unit_failed=0; vnc_unit_enabled=0
-        for unit in $vnc_units; do
-            case "$unit" in *[!a-zA-Z0-9_.:@-]*) continue ;; esac
-            vnc_unit_found=1
-            systemctl is-active --quiet "$unit" && vnc_unit_active=1
-            systemctl is-failed --quiet "$unit" && vnc_unit_failed=1
-            systemctl is-enabled --quiet "$unit" && vnc_unit_enabled=1
-        done
-        if [ "$vnc_unit_found" -eq 1 ]; then
-            field vnc unit_active "$vnc_unit_active"
-            field vnc unit_failed "$vnc_unit_failed"
-            field vnc unit_enabled "$vnc_unit_enabled"
-            if [ "$vnc_unit_failed" -eq 1 ] && command -v journalctl >/dev/null 2>&1; then
-                for unit in $vnc_units; do
-                    case "$unit" in *[!a-zA-Z0-9_.:@-]*) continue ;; esac
-                    journalctl -u "$unit" -n 12 --no-pager 2>/dev/null | sed 's/^/# VNC log /'
-                done
+    if loaded_units=$(systemctl list-units --all --type=service --plain --no-legend --no-pager 2>/dev/null) &&
+       installed_units=$(systemctl list-unit-files --type=service --no-legend --no-pager 2>/dev/null); then
+        vnc_units=$(printf '%s\n' "$loaded_units" | awk 'tolower($1) ~ /vnc.*\.service$/ { print }')
+        vnc_files=$(printf '%s\n' "$installed_units" | awk 'tolower($1) ~ /vnc.*\.service$/ && $1 !~ /@\.service$/ { print }')
+        if [ -n "$vnc_units$vnc_files" ]; then
+            field vnc unit_present 1
+            if printf '%s\n' "$vnc_units" | awk 'NF && $3 != "inactive" && $3 != "failed" { found=1 } END { exit !found }'; then
+                field vnc unit_active 1
+            else
+                field vnc unit_active 0
             fi
+            if printf '%s\n' "$vnc_files" | awk 'NF && $2 !~ /^(disabled|static|masked|masked-runtime)$/ { found=1 } END { exit !found }'; then
+                field vnc unit_enabled 1
+            else
+                field vnc unit_enabled 0
+            fi
+            failed_units=$(printf '%s\n' "$vnc_units" | awk '$3 == "failed" { print $1 }')
+            if [ -n "$failed_units" ]; then
+                field vnc unit_failed 1
+                if command -v journalctl >/dev/null 2>&1; then
+                    for unit in $failed_units; do
+                        case "$unit" in *[!a-zA-Z0-9_.:@-]*) continue ;; esac
+                        journalctl -u "$unit" -n 12 --no-pager 2>/dev/null | sed 's/^/# VNC log /'
+                    done
+                fi
+            else
+                field vnc unit_failed 0
+            fi
+        else
+            field vnc unit_present 0
         fi
-    else
-        field vnc unit_present 0
     fi
 elif [ "$os_id" = alpine ] && [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
     if rc-service -e vncserver >/dev/null 2>&1; then
@@ -230,9 +237,11 @@ fi
 
 vnc_ports=:
 if command -v pgrep >/dev/null 2>&1 && [ -d /proc ]; then
-    vnc_found=0
+    vnc_found=0; vnc_process_scan=1
     for binary in Xtigervnc Xvnc; do
-        for pid in $(pgrep -x "$binary" 2>/dev/null || true); do
+        vnc_pids=$(pgrep -x "$binary" 2>/dev/null)
+        case "$?" in 0|1) ;; *) vnc_process_scan=0; continue ;; esac
+        for pid in $vnc_pids; do
             vnc_found=1
             args=$(tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null) || continue
             user=$(stat -c '%U' "/proc/$pid" 2>/dev/null || true)
@@ -248,7 +257,11 @@ if command -v pgrep >/dev/null 2>&1 && [ -d /proc ]; then
             vnc_ports=$vnc_ports$display_port:
         done
     done
-    if [ "$vnc_found" -eq 1 ]; then field vnc manual_process 1; else field vnc manual_process 0; fi
+    if [ "$vnc_found" -eq 1 ]; then
+        field vnc manual_process 1
+    elif [ "$vnc_process_scan" -eq 1 ]; then
+        field vnc manual_process 0
+    fi
 fi
 
 # Query the SSH user's local sound server only. The xrdp login may use a different session.

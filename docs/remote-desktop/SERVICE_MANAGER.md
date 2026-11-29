@@ -14,15 +14,22 @@ five-minute command deadline. Cancellation takes effect between steps.
 | Debian/Ubuntu with systemd and APT | xrdp install/start, start, stop, restart, update, and removal. TigerVNC package install, update and removal. | TigerVNC password and unrecognized user-unit setup. |
 | Fedora/RHEL family or openSUSE/SLES with a recognized RPM package manager | Install and update the selected server package. Remove a stopped package after the scan confirms no matching activity. Start, stop and restart installed xrdp with detected systemd units. | Repository setup and per-user VNC configuration. |
 | Arch with Pacman | Install or remove the TigerVNC package. Control an existing xrdp installation if the scan confirms its systemd units. | Review the AUR xrdp package and handle full system upgrades manually. |
-| Alpine with APK | Install and update xrdp or TigerVNC. Start, stop and restart a detected xrdp OpenRC service. | Package removal and per-user VNC setup. |
+| Alpine with APK/OpenRC | Install and update xrdp or TigerVNC. Remove xrdp after OpenRC state is confirmed; start, stop and restart a detected xrdp service. | TigerVNC removal and per-user VNC setup. |
 | Windows OpenSSH | Start, stop and restart supported installed services with an elevated SSH session. RDP must be enabled before starting it. | Enable RDP, configure access, install or update vendor packages, and set VNC passwords. Windows Home cannot host Microsoft RDP. |
 | Other or mismatched profiles | Inventory where the OS is recognized. | Follow the host's own service documentation. |
 
 Automated package removal refreshes the inventory before execution and verifies
-removal before reporting success. Debian package removal uses `dpkg --remove`
-with dependency checks and preserves configuration. It fails if the package
-database is locked. TigerVNC must be stopped before automated removal and its configuration
-is preserved. The exposure warning opens **Manual Steps**.
+removal before reporting success. Debian and Ubuntu use noninteractive
+`apt-get remove -y` with a 60-second dpkg lock wait. DNF, YUM, Zypper, Pacman,
+and APK use their own package-manager removal commands. xrdp is stopped and
+disabled first when systemd/OpenRC state is identified; an installed package
+whose service unit is already missing can still be removed when scan state is
+known safe. TigerVNC removal requires its process/session and service state to
+be stopped before removal. Purge and autoremove are not requested. When no
+reviewed automated install plan exists for a confirmed missing service, the
+footer offers **Install manually** and opens OS-specific instructions; VNC
+session actions stay disabled until installation is detected. The exposure
+warning opens **Manual Steps**.
 
 For Linux xrdp, Host Details displays the detected host sound stack. **Install
 audio** appears when the matching APT module is available. The new remote
@@ -58,9 +65,9 @@ Rust keeps `ssh_hosts` and all existing keys; new protocol fields must remain se
 
 ## Validation record
 
-- **Executed.** A designated Linux compile host synced commit `674a1ca` and passed `cargo check --locked --all-targets` for the primary Rust client.
+- **Executed.** The designated Linux compile host synced `8b31e51` and passed `cargo check --locked --all-targets` for the primary Rust client without warnings. This compiled all targets but did not execute test assertions.
 - **Executed.** Shell fixtures checked installed versus residual APT records, RPM missing-package errors, Pacman/APK version parsing, and xrdp audio package candidates. The encoded Windows inventory command was below the cmd.exe command limit.
-- **Static only.** Rust test targets compile. Fixtures cover malformed and truncated inventory, approved action command validation, partial completion, cancellation, and output redaction. Compile checking does not execute their assertions.
+- **Static only.** Rust test targets compile. Fixtures cover malformed and truncated inventory, approved action command validation, missing-service install routing, package removal plans, partial completion, cancellation, and output redaction. Compile checking does not execute their assertions.
 - **Not executed.** Live Windows PowerShell inventory, package transactions and service actions in disposable targets, RDP audible playback, and the UI theme/DPI matrix. The separate Windows client was also excluded from the Linux compile result. Its Windows cross-check stopped at a missing target standard library.
 
 ### Clean-image Linux inventory

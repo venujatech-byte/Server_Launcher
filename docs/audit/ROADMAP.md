@@ -11,13 +11,17 @@ Start with `git status --short --branch` and `git log -15 --oneline`. Work on
 advance. Take one item per commit. Use the smallest change that covers the real
 entry point and add a regression fixture when behavior changes.
 
-Latest product revision is `9043cfb`. Commits `9a8aacc` and `9043cfb` address
+Latest product revision is `8b31e51`. Commits `9a8aacc` and `9043cfb` address
 S3 by using package-manager removal commands with APT lock handling, allowing
 safe removal when xrdp units are missing, showing detected listener PID/owner
 details, and ordering systemd/OpenRC stop and disable before package removal.
+Commit `8b31e51` ensures confirmed missing services always expose either a
+reviewed automatic install or an enabled route to OS-specific manual install
+steps; VNC session controls wait until installation is detected.
 OpenRC runlevel output was inspected in a disposable Alpine container. The
 designated SSH PC passed `cargo check --locked --all-targets` at both product
-revisions without warnings; this compiles but does not execute test targets.
+revisions and at `8b31e51` without warnings; this compiles but does not execute
+test targets.
 The Windows CI workflow history includes `46251030472` passing Linux and both Windows crate
 targets at `ffcd7f2`; workflow `46252669234` passed all three at `a0f16d9`.
 Workflow `46252870698` for `8fe0037` passed Linux and both Windows crate checks. The

@@ -1902,7 +1902,7 @@ pub fn render_ssh_host_modal(
         .fixed_size(egui::vec2(modal_w, max_h))
         .frame(
             egui::Frame::none()
-                .fill(kit::WINDOW)
+                .fill(palette.bg_main)
                 .stroke(Stroke::NONE)
                 .rounding(Rounding::same(14.0))
                 .shadow(egui::epaint::Shadow {
@@ -1940,7 +1940,7 @@ pub fn render_ssh_host_modal(
 
                 // Pinned segmented tab row.
                 egui::Frame::none()
-                    .fill(kit::CARD)
+                    .fill(palette.bg_card)
                     .rounding(Rounding::same(12.0))
                     .stroke(Stroke::NONE)
                     .inner_margin(egui::Margin::symmetric(3.0, 3.0))
@@ -1958,14 +1958,14 @@ pub fn render_ssh_host_modal(
                             ] {
                                 let active = state.tab == tab;
                                 let label = if active {
-                                    RichText::new(label).size(12.0).strong().color(Color32::WHITE)
+                                    RichText::new(label).size(12.0).strong().color(palette.accent_text)
                                 } else {
-                                    RichText::new(label).size(12.0).color(kit::LABEL)
+                                    RichText::new(label).size(12.0).color(palette.text_secondary)
                                 };
                                 let response = ui.add(
                                     egui::Button::new(label)
                                     .fill(if active {
-                                        kit::ACCENT
+                                        palette.accent
                                     } else {
                                         Color32::TRANSPARENT
                                     })
@@ -1991,10 +1991,10 @@ pub fn render_ssh_host_modal(
                                     state.server_detection.indicator(&detection_host, protocol)
                                 }) {
                                     let color = match indicator {
-                                        "●" => kit::SUCCESS,
-                                        "◐" => kit::WARNING,
-                                        "!" => kit::DANGER,
-                                        _ => kit::MUTED,
+                                        "●" => palette.success,
+                                        "◐" => palette.warning,
+                                        "!" => palette.danger,
+                                        _ => palette.text_muted,
                                     };
                                     ui.painter().circle_filled(
                                         response.rect.right_top()
@@ -2003,7 +2003,7 @@ pub fn render_ssh_host_modal(
                                         color,
                                     );
                                 }
-                                kit::focus_ring(ui, &response, response.rect, 9.0);
+                                kit::focus_ring(ui, palette, &response, response.rect, 9.0);
                             }
                         });
                     });
@@ -2058,12 +2058,12 @@ pub fn render_ssh_host_modal(
 
                             match state.tab {
                                 RemotePcTab::General => {
-                                    kit::strip_card(ui, |ui| {
+                                    kit::strip_card(ui, palette, |ui| {
                                         ui.horizontal(|ui| {
                                             ui.label(
                                                 RichText::new("Auto-detect from ~/.ssh/config")
                                                     .size(11.0)
-                                                    .color(kit::TEXT),
+                                                    .color(palette.text_primary),
                                             );
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -2150,7 +2150,7 @@ pub fn render_ssh_host_modal(
                                             ui.label(
                                                 RichText::new("Default Remote Directory (optional)")
                                                     .size(11.5)
-                                                    .color(kit::LABEL),
+                                                    .color(palette.text_secondary),
                                             );
                                             kit::text_field(
                                                 ui,
@@ -2266,7 +2266,7 @@ pub fn render_ssh_host_modal(
                                                     )
                                                     .size(12.0)
                                                     .strong()
-                                                    .color(kit::LABEL),
+                                                    .color(palette.text_secondary),
                                                 );
                                                 ui.with_layout(
                                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -2442,6 +2442,7 @@ pub fn render_ssh_host_modal(
                                         let use_response = ui.button(format!("Use {port}"));
                                         kit::focus_ring(
                                             ui,
+                                            palette,
                                             &use_response,
                                             use_response.rect,
                                             10.0,
@@ -2455,7 +2456,7 @@ pub fn render_ssh_host_modal(
                                         }
                                     }
 
-                                    kit::strip_card(ui, |ui| {
+                                    kit::strip_card(ui, palette, |ui| {
                                         ui.horizontal(|ui| {
                                             state.server_detection.show_strip(
                                                 ui,
@@ -2472,9 +2473,9 @@ pub fn render_ssh_host_modal(
                                         if detection_host.host.trim().is_empty()
                                             || detection_host.user.trim().is_empty()
                                         {
-                                            kit::hint(ui, "Enter the SSH host and username to scan.");
+                                            kit::hint(ui, palette, "Enter the SSH host and username to scan.");
                                         }
-                                        for notice in &notices { kit::status_line(ui, notice); }
+                                        for notice in &notices { kit::status_line(ui, palette, notice); }
                                     });
 
                                     ui.add_space(12.0);
@@ -2653,6 +2654,7 @@ pub fn render_ssh_host_modal(
                                             );
                                             kit::focus_ring(
                                                 ui,
+                                                palette,
                                                 &display_response,
                                                 display_response.rect,
                                                 10.0,
@@ -2676,6 +2678,7 @@ pub fn render_ssh_host_modal(
                                         let use_response = ui.button(format!("Use {port}"));
                                         kit::focus_ring(
                                             ui,
+                                            palette,
                                             &use_response,
                                             use_response.rect,
                                             10.0,
@@ -2690,7 +2693,7 @@ pub fn render_ssh_host_modal(
                                         }
                                     }
 
-                                    kit::strip_card(ui, |ui| {
+                                    kit::strip_card(ui, palette, |ui| {
                                         ui.horizontal(|ui| {
                                             state.server_detection.show_strip(ui, &detection_host, protocol, timeout, palette);
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2701,9 +2704,9 @@ pub fn render_ssh_host_modal(
                                         if detection_host.host.trim().is_empty()
                                             || detection_host.user.trim().is_empty()
                                         {
-                                            kit::hint(ui, "Enter the SSH host and username to scan.");
+                                            kit::hint(ui, palette, "Enter the SSH host and username to scan.");
                                         }
-                                        for notice in &notices { kit::status_line(ui, notice); }
+                                        for notice in &notices { kit::status_line(ui, palette, notice); }
                                     });
 
                                     ui.add_space(12.0);
@@ -2891,7 +2894,7 @@ pub fn render_ssh_host_modal(
                                 ui.label(
                                     RichText::new("Saving credentials…")
                                         .size(12.0)
-                                        .color(kit::MUTED),
+                                        .color(palette.text_muted),
                                 );
                             }
                         ui.add_space(20.0);
@@ -2900,7 +2903,7 @@ pub fn render_ssh_host_modal(
                             });
                         });
                 ui.allocate_space(egui::vec2(column_width, content_height));
-                kit::paint_overlay_scrollbar(ui, &output);
+                kit::paint_overlay_scrollbar(ui, palette, &output);
                 ui.set_clip_rect(content_clip);
 
                 ui.add_space(2.0);
@@ -2908,7 +2911,7 @@ pub fn render_ssh_host_modal(
                 // Pinned footer: unchanged button styles, minus the SSH test controls.
                 ui.vertical(|ui| {
                     if let Some(error) = validation_error {
-                        ui.label(RichText::new(error).size(12.0).color(kit::DANGER));
+                        ui.label(RichText::new(error).size(12.0).color(palette.danger));
                     } else {
                         ui.allocate_space(egui::vec2(ui.available_width(), 14.0));
                     }
@@ -2921,7 +2924,7 @@ pub fn render_ssh_host_modal(
                             .fill(palette.danger_subtle);
                             let delete_response =
                                 ui.add_enabled(!saving && !parent_locked, del_btn);
-                            kit::focus_ring(ui, &delete_response, delete_response.rect, 10.0);
+                            kit::focus_ring(ui, palette, &delete_response, delete_response.rect, 10.0);
                             if delete_response.clicked() {
                                 action = ModalAction::DeleteSshHost(id_to_del);
                                 state.open = false;
@@ -2944,7 +2947,7 @@ pub fn render_ssh_host_modal(
                             !testing && !saving && !parent_locked && validation_error.is_none(),
                             save_btn,
                         );
-                        kit::focus_ring(ui, &save_response, save_response.rect, 8.0);
+                        kit::focus_ring(ui, palette, &save_response, save_response.rect, 8.0);
                         if save_response.clicked() {
                             let port = state.port_str.trim().parse::<u16>().unwrap_or(22);
                             let name = if state.name.trim().is_empty() {
@@ -3010,7 +3013,7 @@ pub fn render_ssh_host_modal(
                         .rounding(Rounding::same(8.0))
                         .min_size(egui::vec2(75.0, 28.0));
                         let cancel_response = ui.add_enabled(!parent_locked, cancel_btn);
-                        kit::focus_ring(ui, &cancel_response, cancel_response.rect, 8.0);
+                        kit::focus_ring(ui, palette, &cancel_response, cancel_response.rect, 8.0);
                         if cancel_response.clicked() {
                             state.open = false;
                             is_open = false;

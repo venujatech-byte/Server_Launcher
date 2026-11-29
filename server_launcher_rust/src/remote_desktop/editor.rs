@@ -175,6 +175,7 @@ pub(crate) fn rdp_connection(
         kit::text_field(ui, &mut profile.gateway, "Optional", false, palette);
         kit::hint(
             ui,
+            palette,
             "Uses the RDP username and password for gateway sign-in. Gateway TLS certificates must be system-trusted.",
         );
 
@@ -206,6 +207,7 @@ pub(crate) fn rdp_connection(
             ui.add_space(10.0);
             kit::status_line(
                 ui,
+                palette,
                 "RD Gateway and SSH tunneling cannot be combined. Disable the saved SSH tunnel to connect.",
             );
             if kit::compact_button(ui, "Disable SSH tunnel", palette).clicked() {
@@ -215,6 +217,7 @@ pub(crate) fn rdp_connection(
             ui.add_space(10.0);
             kit::status_line(
                 ui,
+                palette,
                 "RD Gateway provides the network tunnel; SSH tunneling is not needed.",
             );
         }
@@ -251,8 +254,8 @@ pub(crate) fn rdp_credentials(
                         "ubuntu",
                         false,
                         palette,
-                        kit::DISABLED,
-                        kit::DISABLED_TEXT,
+                        palette.bg_subtle,
+                        palette.text_muted,
                     )
                 })
             },
@@ -340,6 +343,7 @@ pub(crate) fn rdp_display(
         profile.color_profile = value;
         kit::hint(
             ui,
+            palette,
             "RemoteFX is advertised to the server; the server still chooses the negotiated codec.",
         );
 
@@ -481,7 +485,7 @@ pub(crate) fn rdp_input(
         );
 
         ui.add_space(12.0);
-        kit::section(ui, "Input options", |ui| {
+        kit::section(ui, palette, "Input options", |ui| {
             ui.add_space(4.0);
             kit::two_fields(
                 ui,
@@ -526,9 +530,9 @@ pub(crate) fn rdp_devices(
 ) {
     let mut profile = draft.clone().unwrap_or_default();
     ui.add_enabled_ui(profile.enabled, |ui| {
-        kit::section(ui, "Drive redirection", |ui| {
+        kit::section(ui, palette, "Drive redirection", |ui| {
             ui.add_space(4.0);
-            kit::status_line(ui, "Shared folders are visible to the remote PC for this session.");
+            kit::status_line(ui, palette, "Shared folders are visible to the remote PC for this session.");
             if kit::compact_button(ui, "Add folder…", palette).clicked() {
                 if let Some(path) = rfd::FileDialog::new().pick_folder() {
                     if confirm_drive_access(&path, false) {
@@ -540,7 +544,7 @@ pub(crate) fn rdp_devices(
                 }
             }
             if profile.drives.is_empty() {
-                kit::status_line(ui, "No folders configured.");
+                kit::status_line(ui, palette, "No folders configured.");
             }
             let mut remove = None;
             for (index, drive) in profile.drives.iter_mut().enumerate() {
@@ -573,7 +577,7 @@ pub(crate) fn rdp_devices(
         });
 
         ui.add_space(10.0);
-        kit::section(ui, "Experience", |ui| {
+        kit::section(ui, palette, "Experience", |ui| {
             ui.add_space(4.0);
             kit::two_fields(
                 ui,
@@ -625,7 +629,7 @@ pub(crate) fn vnc_connection(
                     profile.port_manual = Some(true);
                 }
                 if profile.port_auto {
-                    kit::hint(ui, "Port assigned from the detected VNC display.");
+                    kit::hint(ui, palette, "Port assigned from the detected VNC display.");
                 }
             },
             |ui| {
@@ -633,6 +637,7 @@ pub(crate) fn vnc_connection(
                 kit::text_field(ui, &mut profile.username, "Optional", false, palette);
                 kit::hint(
                     ui,
+                    palette,
                     &format!(
                         "{} Username/password auth requires VeNCrypt Plain through an SSH tunnel; direct plaintext auth is blocked.",
                         crate::lucide::SHIELD
@@ -653,6 +658,7 @@ pub(crate) fn vnc_connection(
             ui.add_space(6.0);
             kit::status_line(
                 ui,
+                palette,
                 "Classic VNC is unencrypted. Use an SSH tunnel on untrusted networks.",
             );
         }
@@ -676,14 +682,14 @@ pub(crate) fn vnc_credentials(
         password.show(ui, &mut profile.credential_ref, palette);
         ui.add_space(12.0);
         if profile.username.trim().is_empty() {
-            kit::status_line(ui, "Classic VNC passwords are limited to eight bytes.");
+            kit::status_line(ui, palette, "Classic VNC passwords are limited to eight bytes.");
         } else if !profile.tunnel_via_ssh {
             ui.label(
                 egui::RichText::new(
                     "Enable Tunnel via SSH before using username/password authentication.",
                 )
                 .size(12.0)
-                .color(kit::DANGER),
+                .color(palette.danger),
             );
         }
     }
@@ -818,6 +824,7 @@ pub(crate) fn vnc_advanced(ui: &mut Ui, draft: &mut Option<VncProfile>, palette:
     ui.add_enabled_ui(profile.enabled, |ui| {
         kit::hint(
             ui,
+            palette,
             "Encoding priority (first supported encoding is preferred)",
         );
         for index in 0..profile.encodings.len() {
@@ -830,9 +837,9 @@ pub(crate) fn vnc_advanced(ui: &mut Ui, draft: &mut Option<VncProfile>, palette:
             };
             let enabled = index > 0 && ui.is_enabled();
             let row_fill = if ui.is_enabled() {
-                kit::WINDOW
+                palette.bg_main
             } else {
-                kit::WINDOW.linear_multiply(0.5)
+                palette.bg_subtle
             };
             let move_up = ui
                 .push_id(index, |ui| {
@@ -852,7 +859,7 @@ pub(crate) fn vnc_advanced(ui: &mut Ui, draft: &mut Option<VncProfile>, palette:
                                     |ui| {
                                         ui.add_enabled(
                                             index > 0,
-                                            kit::compact_button_widget_enabled("Move up", enabled),
+                                            kit::compact_button_widget_enabled(palette, "Move up", enabled),
                                         )
                                         .clicked()
                                     },
@@ -885,16 +892,19 @@ pub(crate) fn vnc_advanced(ui: &mut Ui, draft: &mut Option<VncProfile>, palette:
         #[cfg(not(target_os = "linux"))]
         kit::status_line(
             ui,
+            palette,
             "TCP user timeout is available for direct Linux connections only.",
         );
         #[cfg(target_os = "linux")]
         kit::hint(
             ui,
+            palette,
             "0 uses the operating system default; this is not an idle timeout.",
         );
         #[cfg(target_os = "linux")]
         kit::status_line(
             ui,
+            palette,
             "TCP user timeout only applies to direct connections, not SSH tunnels.",
         );
     });
@@ -904,14 +914,15 @@ pub(crate) fn vnc_advanced(ui: &mut Ui, draft: &mut Option<VncProfile>, palette:
 }
 
 pub(crate) fn vnc_notes(ui: &mut Ui, palette: &ThemePalette) {
-    let _ = palette;
     kit::status_line(
         ui,
+        palette,
         "Classic VNC clipboard supports Latin-1 text only. Click the remote desktop before pasting.",
     );
     ui.add_space(6.0);
     kit::status_line(
         ui,
+        palette,
         "Server bell messages are ignored. Dynamic resolution depends on server support.",
     );
 }
@@ -945,12 +956,12 @@ impl PasswordDraft {
         };
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Password").size(12.0).color(kit::LABEL));
+                ui.label(RichText::new("Password").size(12.0).color(palette.text_secondary));
                 if has_reference {
                     ui.label(
                         egui::RichText::new(crate::lucide::CHECK)
                             .size(12.0)
-                            .color(kit::SUCCESS),
+                            .color(palette.success),
                     );
                     let status_width = (ui.available_width() - 240.0).max(40.0);
                     ui.allocate_ui_with_layout(
@@ -962,7 +973,7 @@ impl PasswordDraft {
                                 egui::Label::new(
                                     egui::RichText::new("Saved in system credential store")
                                         .size(11.0)
-                                        .color(kit::TEXT),
+                                        .color(palette.text_primary),
                                 )
                                 .wrap(),
                             );

@@ -9,49 +9,31 @@ use egui::{
     Vec2, WidgetText,
 };
 
-pub(crate) const WINDOW: Color32 = Color32::from_rgb(0x16, 0x19, 0x22);
-pub(crate) const CARD: Color32 = Color32::from_rgb(0x12, 0x15, 0x1d);
-pub(crate) const CONTROL: Color32 = Color32::from_rgb(0x25, 0x28, 0x33);
-pub(crate) const INPUT: Color32 = Color32::from_rgb(0x0a, 0x0c, 0x11);
-pub(crate) const DISABLED: Color32 = Color32::from_rgb(0x2f, 0x32, 0x3d);
-pub(crate) const DISABLED_TEXT: Color32 = Color32::from_rgb(0x7d, 0x83, 0x94);
-pub(crate) const TEXT: Color32 = Color32::from_rgb(0xeb, 0xee, 0xf5);
-pub(crate) const LABEL: Color32 = Color32::from_rgb(0xcd, 0xd1, 0xd9);
-pub(crate) const MUTED: Color32 = Color32::from_rgb(0x9a, 0xa0, 0xb0);
-pub(crate) const PLACEHOLDER: Color32 = Color32::from_rgb(0x6f, 0x75, 0x86);
-pub(crate) const ACCENT: Color32 = Color32::from_rgb(0x35, 0x84, 0xe4);
-pub(crate) const SWITCH_OFF: Color32 = Color32::from_rgb(0x3a, 0x3e, 0x4c);
-pub(crate) const SWITCH_KNOB_OFF: Color32 = Color32::from_rgb(0x9a, 0xa0, 0xb0);
-pub(crate) const THUMB_HOVER: Color32 = Color32::from_rgb(0x4f, 0x54, 0x63);
-pub(crate) const SUCCESS: Color32 = Color32::from_rgb(0x4f, 0xd1, 0xa1);
-pub(crate) const WARNING: Color32 = Color32::from_rgb(0xf2, 0xb4, 0x5b);
-pub(crate) const DANGER: Color32 = Color32::from_rgb(0xf5, 0x8a, 0x95);
-pub(crate) const DANGER_BG: Color32 = Color32::from_rgb(0x2a, 0x1d, 0x27);
-
 const CARD_RADIUS: f32 = 12.0;
 const CONTROL_RADIUS: f32 = 9.0;
 const FIELD_HEIGHT: f32 = 33.0;
 
-fn accent(palette: &ThemePalette) -> Color32 {
-    let _ = palette;
-    ACCENT
-}
-
-pub(crate) fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
+pub(crate) fn focus_ring(
+    ui: &Ui,
+    palette: &ThemePalette,
+    response: &Response,
+    rect: Rect,
+    radius: f32,
+) {
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect.expand(2.0),
             Rounding::same(radius + 2.0),
-            Stroke::new(2.0_f32, ACCENT),
+            Stroke::new(2.0_f32, palette.accent),
         );
         response.scroll_to_me(None);
     }
 }
 
 /// Card surface: 14px radius, 16px inner padding, fill only.
-pub(crate) fn card_frame() -> Frame {
+pub(crate) fn card_frame(palette: &ThemePalette) -> Frame {
     Frame::none()
-        .fill(CARD)
+        .fill(palette.bg_card)
         .rounding(Rounding::same(CARD_RADIUS))
         .stroke(Stroke::NONE)
         .inner_margin(egui::Margin::same(16.0))
@@ -72,9 +54,9 @@ fn card_header(
             chip_rect,
             Rounding::same(7.0),
             Color32::from_rgba_unmultiplied(
-                accent(palette).r(),
-                accent(palette).g(),
-                accent(palette).b(),
+                palette.accent.r(),
+                palette.accent.g(),
+                palette.accent.b(),
                 38,
             ),
         );
@@ -83,14 +65,19 @@ fn card_header(
                 ui.label(
                     RichText::new(icon)
                         .size(12.0)
-                        .color(accent(palette))
+                        .color(palette.accent)
                         .strong(),
                 );
             });
         });
 
         ui.add_space(8.0);
-        ui.label(RichText::new(title).size(title_size).strong().color(TEXT));
+        ui.label(
+            RichText::new(title)
+                .size(title_size)
+                .strong()
+                .color(palette.text_primary),
+        );
 
         if let Some(is_open) = chevron {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -101,7 +88,7 @@ fn card_header(
                         crate::lucide::CHEVRON_RIGHT
                     })
                     .size(12.0)
-                    .color(MUTED),
+                    .color(palette.text_muted),
                 );
             });
         }
@@ -117,7 +104,7 @@ pub(crate) fn card<R>(
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> R {
     let width = ui.available_width();
-    card_frame()
+    card_frame(palette)
         .show(ui, |ui| {
             ui.set_width(width - 32.0);
             card_header(ui, icon, title, 12.0, None, palette);
@@ -128,10 +115,14 @@ pub(crate) fn card<R>(
 }
 
 /// Compact borderless strip used for service actions and auto-detection.
-pub(crate) fn strip_card<R>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> R) -> R {
+pub(crate) fn strip_card<R>(
+    ui: &mut Ui,
+    palette: &ThemePalette,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
     let width = ui.available_width();
     Frame::none()
-        .fill(CARD)
+        .fill(palette.bg_card)
         .rounding(Rounding::same(CARD_RADIUS))
         .stroke(Stroke::NONE)
         .inner_margin(egui::Margin::symmetric(12.0, 12.0))
@@ -153,7 +144,7 @@ pub(crate) fn collapsible_card<R>(
 ) -> Option<R> {
     let mut result = None;
     let width = ui.available_width();
-    card_frame().show(ui, |ui| {
+    card_frame(palette).show(ui, |ui| {
         ui.set_width(width - 32.0);
         let width = ui.available_width();
         let (header_rect, header_response) =
@@ -169,7 +160,7 @@ pub(crate) fn collapsible_card<R>(
             *open = !*open;
             ui.ctx().request_repaint();
         }
-        focus_ring(ui, &header_response, header_rect, 8.0);
+        focus_ring(ui, palette, &header_response, header_rect, 8.0);
         if *open {
             ui.add_space(12.0);
             result = Some(contents(ui));
@@ -183,28 +174,27 @@ pub(crate) fn field_label(ui: &mut Ui, label: &str, required: bool, palette: &Th
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(label).size(11.0).color(LABEL));
+            ui.label(
+                RichText::new(label)
+                    .size(11.0)
+                    .color(palette.text_secondary),
+            );
             if required {
-                ui.label(
-                    RichText::new("*")
-                        .size(11.0)
-                        .strong()
-                        .color(accent(palette)),
-                );
+                ui.label(RichText::new("*").size(11.0).strong().color(palette.accent));
             }
         });
     });
 }
 
 /// Muted hint using the default Small size, 6px below its field.
-pub(crate) fn hint(ui: &mut Ui, text: &str) {
+pub(crate) fn hint(ui: &mut Ui, palette: &ThemePalette, text: &str) {
     ui.add_space(5.0);
-    ui.label(RichText::new(text).size(11.0).color(MUTED));
+    ui.label(RichText::new(text).size(11.0).color(palette.text_muted));
 }
 
 /// Muted one-line status used in service strips and port suggestions.
-pub(crate) fn status_line(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(12.0).color(MUTED));
+pub(crate) fn status_line(ui: &mut Ui, palette: &ThemePalette, text: &str) {
+    ui.label(RichText::new(text).size(12.0).color(palette.text_muted));
 }
 
 /// 33px single-line input with 12px horizontal padding.
@@ -221,8 +211,8 @@ pub(crate) fn text_field(
         placeholder,
         password,
         palette,
-        INPUT.linear_multiply(0.5),
-        PLACEHOLDER,
+        palette.bg_subtle,
+        palette.text_muted,
     )
 }
 
@@ -235,11 +225,18 @@ pub(crate) fn text_field_with_disabled_style(
     disabled_fill: Color32,
     disabled_text: Color32,
 ) -> Response {
-    let _ = palette;
     let enabled = ui.is_enabled();
-    let fill = if enabled { INPUT } else { disabled_fill };
-    let value_color = if enabled { TEXT } else { disabled_text };
-    let hint_color = PLACEHOLDER;
+    let fill = if enabled {
+        palette.bg_input
+    } else {
+        disabled_fill
+    };
+    let value_color = if enabled {
+        palette.text_primary
+    } else {
+        disabled_text
+    };
+    let hint_color = palette.text_muted;
     let width = ui.available_width().max(80.0);
     let frame = Frame::none()
         .fill(fill)
@@ -261,7 +258,7 @@ pub(crate) fn text_field_with_disabled_style(
             ui.add(edit)
         })
         .inner;
-    focus_ring(ui, &response, response.rect, CONTROL_RADIUS);
+    focus_ring(ui, palette, &response, response.rect, CONTROL_RADIUS);
     response
 }
 
@@ -304,11 +301,15 @@ where
         .scope(|ui| {
             let enabled = ui.is_enabled();
             let fill = if enabled {
-                CONTROL
+                palette.bg_button
             } else {
-                CONTROL.linear_multiply(0.5)
+                palette.bg_subtle
             };
-            let text_color = if enabled { TEXT } else { PLACEHOLDER };
+            let text_color = if enabled {
+                palette.text_primary
+            } else {
+                palette.text_muted
+            };
             apply_control_visuals(ui, fill, text_color);
             ui.spacing_mut().interact_size.y = FIELD_HEIGHT;
             let output = egui::ComboBox::from_id_salt(label)
@@ -322,7 +323,7 @@ where
             output.response
         })
         .inner;
-    focus_ring(ui, &response, response.rect, CONTROL_RADIUS);
+    focus_ring(ui, palette, &response, response.rect, CONTROL_RADIUS);
     if let Some(text) = field_hint {
         hint(ui, text);
     }
@@ -346,11 +347,15 @@ where
     field_label(ui, label, required, palette);
     let enabled = ui.is_enabled();
     let fill = if enabled {
-        INPUT
+        palette.bg_input
     } else {
-        INPUT.linear_multiply(0.5)
+        palette.bg_subtle
     };
-    let text_color = if enabled { TEXT } else { PLACEHOLDER };
+    let text_color = if enabled {
+        palette.text_primary
+    } else {
+        palette.text_muted
+    };
     let response = ui
         .scope(|ui| {
             apply_control_visuals(ui, fill, text_color);
@@ -383,7 +388,7 @@ where
                 let next = ((*value).to_f64() + f64::from(delta)).round();
                 *value = T::from_f64(next.clamp(range.start().to_f64(), range.end().to_f64()));
             }
-            focus_ring(ui, &response, rect, CONTROL_RADIUS);
+            focus_ring(ui, palette, &response, rect, CONTROL_RADIUS);
             response
         })
         .inner;
@@ -404,18 +409,19 @@ pub(crate) fn switch(
     let track = Vec2::new(32.0, 18.0);
     let enabled = ui.is_enabled();
     let (track_fill, knob_fill) = if !enabled {
-        (
-            if *on { ACCENT } else { SWITCH_OFF }.linear_multiply(0.5),
-            Color32::WHITE.linear_multiply(0.5),
-        )
+        (palette.bg_subtle, palette.text_muted)
     } else if *on {
-        (accent(palette), Color32::WHITE)
+        (palette.accent, palette.accent_text)
     } else {
-        (SWITCH_OFF, SWITCH_KNOB_OFF)
+        (palette.bg_button_hover, palette.text_secondary)
     };
     let knob_radius = 7.0;
-    let label_color = if enabled { LABEL } else { PLACEHOLDER };
-    let hint_color = if enabled { MUTED } else { PLACEHOLDER };
+    let label_color = if enabled {
+        palette.text_secondary
+    } else {
+        palette.text_muted
+    };
+    let hint_color = palette.text_muted;
     let row_width = ui.available_width();
     let response = ui
         .allocate_ui_with_layout(
@@ -448,11 +454,9 @@ pub(crate) fn switch(
                     knob_radius,
                     knob_fill,
                 );
-                focus_ring(ui, &switch_response, rect, 10.0);
+                focus_ring(ui, palette, &switch_response, rect, 10.0);
                 ui.add_space(8.0);
-                ui.add(egui::Label::new(
-                    RichText::new(label).size(12.0).color(label_color),
-                ).wrap());
+                ui.add(egui::Label::new(RichText::new(label).size(12.0).color(label_color)).wrap());
                 switch_response
             },
         )
@@ -469,6 +473,7 @@ pub(crate) fn switch(
 /// Static section heading with a padded body.
 pub(crate) fn section<R>(
     ui: &mut Ui,
+    palette: &ThemePalette,
     label: &str,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> R {
@@ -476,9 +481,9 @@ pub(crate) fn section<R>(
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 35.0), Sense::hover());
     let enabled = ui.is_enabled();
     let fill = if enabled {
-        WINDOW
+        palette.bg_main
     } else {
-        WINDOW.linear_multiply(0.5)
+        palette.bg_subtle
     };
     ui.painter()
         .rect_filled(rect, Rounding::same(CONTROL_RADIUS), fill);
@@ -487,9 +492,9 @@ pub(crate) fn section<R>(
         |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(label).size(11.5).strong().color(if enabled {
-                    TEXT
+                    palette.text_primary
                 } else {
-                    PLACEHOLDER
+                    palette.text_muted
                 }));
             });
         },
@@ -553,6 +558,7 @@ pub(crate) fn two_fields<A, B>(
 
 fn button(
     ui: &mut Ui,
+    palette: &ThemePalette,
     text: impl Into<WidgetText>,
     fill: Color32,
     text_color: Color32,
@@ -560,15 +566,12 @@ fn button(
     let enabled = ui.is_enabled();
     ui.add_enabled(
         enabled,
-        egui::Button::new(
-            text.into()
-                .color(if enabled { text_color } else { PLACEHOLDER }),
-        )
-        .fill(if enabled {
-            fill
+        egui::Button::new(text.into().color(if enabled {
+            text_color
         } else {
-            fill.linear_multiply(0.5)
-        })
+            palette.text_muted
+        }))
+        .fill(if enabled { fill } else { palette.bg_subtle })
         .stroke(Stroke::NONE)
         .rounding(Rounding::same(CONTROL_RADIUS))
         .min_size(Vec2::new(72.0, 29.0)),
@@ -580,8 +583,7 @@ pub(crate) fn secondary_button(
     text: impl Into<WidgetText>,
     palette: &ThemePalette,
 ) -> Response {
-    let _ = palette;
-    button(ui, text, CONTROL, TEXT)
+    button(ui, palette, text, palette.bg_button, palette.text_primary)
 }
 
 pub(crate) fn destructive_button(
@@ -589,32 +591,39 @@ pub(crate) fn destructive_button(
     text: impl Into<WidgetText>,
     palette: &ThemePalette,
 ) -> Response {
-    let _ = palette;
-    button(ui, text, DANGER_BG, DANGER)
+    button(ui, palette, text, palette.danger_subtle, palette.danger)
 }
 
 pub(crate) fn compact_button_widget_enabled(
+    palette: &ThemePalette,
     text: impl Into<WidgetText>,
     enabled: bool,
 ) -> egui::Button<'static> {
-    egui::Button::new(text.into().color(if enabled { TEXT } else { PLACEHOLDER }))
-        .fill(if enabled {
-            CONTROL
-        } else {
-            CONTROL.linear_multiply(0.5)
-        })
-        .stroke(Stroke::NONE)
-        .rounding(Rounding::same(CONTROL_RADIUS))
-        .min_size(Vec2::new(88.0, 29.0))
+    egui::Button::new(text.into().color(if enabled {
+        palette.text_primary
+    } else {
+        palette.text_muted
+    }))
+    .fill(if enabled {
+        palette.bg_button
+    } else {
+        palette.bg_subtle
+    })
+    .stroke(Stroke::NONE)
+    .rounding(Rounding::same(CONTROL_RADIUS))
+    .min_size(Vec2::new(88.0, 29.0))
 }
 
 pub(crate) fn compact_button(
     ui: &mut Ui,
     text: impl Into<WidgetText>,
-    _palette: &ThemePalette,
+    palette: &ThemePalette,
 ) -> Response {
     let enabled = ui.is_enabled();
-    ui.add_enabled(enabled, compact_button_widget_enabled(text, enabled))
+    ui.add_enabled(
+        enabled,
+        compact_button_widget_enabled(palette, text, enabled),
+    )
 }
 
 /// Status of a connection test. `None` leaves the status slot empty.
@@ -640,27 +649,50 @@ pub(crate) fn test_status(
     ui.horizontal_wrapped(|ui| {
         let response = ui.add_enabled(
             enabled,
-            egui::Button::new(button_text.color(if enabled { TEXT } else { PLACEHOLDER }))
-                .fill(if enabled {
-                    CONTROL
-                } else {
-                    CONTROL.linear_multiply(0.5)
-                })
-                .stroke(Stroke::NONE)
-                .rounding(Rounding::same(CONTROL_RADIUS))
-                .min_size(Vec2::new(140.0, 29.0)),
+            egui::Button::new(button_text.color(if enabled {
+                palette.text_primary
+            } else {
+                palette.text_muted
+            }))
+            .fill(if enabled {
+                palette.bg_button
+            } else {
+                palette.bg_subtle
+            })
+            .stroke(Stroke::NONE)
+            .rounding(Rounding::same(CONTROL_RADIUS))
+            .min_size(Vec2::new(140.0, 29.0)),
         );
         if response.clicked() {
             on_test();
         }
-        focus_ring(ui, &response, response.rect, CONTROL_RADIUS);
+        focus_ring(ui, palette, &response, response.rect, CONTROL_RADIUS);
         let (dot_color, text, text_color, tooltip) = match status {
             TestStatus::None => return,
-            TestStatus::Checking => (WARNING, "Testing…".to_owned(), MUTED, None),
-            TestStatus::Untested => (SUCCESS, "Ready to register".to_owned(), MUTED, None),
-            TestStatus::Unavailable(reason) => (WARNING, reason.to_owned(), WARNING, None),
-            TestStatus::Success(message) => (SUCCESS, message.clone(), SUCCESS, Some(message)),
-            TestStatus::Failure { text, tooltip } => (DANGER, text, DANGER, Some(tooltip)),
+            TestStatus::Checking => (
+                palette.warning,
+                "Testing…".to_owned(),
+                palette.text_muted,
+                None,
+            ),
+            TestStatus::Untested => (
+                palette.success,
+                "Ready to register".to_owned(),
+                palette.text_muted,
+                None,
+            ),
+            TestStatus::Unavailable(reason) => {
+                (palette.warning, reason.to_owned(), palette.warning, None)
+            }
+            TestStatus::Success(message) => (
+                palette.success,
+                message.clone(),
+                palette.success,
+                Some(message),
+            ),
+            TestStatus::Failure { text, tooltip } => {
+                (palette.danger, text, palette.danger, Some(tooltip))
+            }
         };
         ui.label(RichText::new("●").size(9.0).color(dot_color));
         let response =
@@ -669,12 +701,12 @@ pub(crate) fn test_status(
             response.on_hover_text(tip);
         }
     });
-    let _ = palette;
 }
 
 /// Paint a 6px fading overlay scrollbar for a hidden egui scroll area.
 pub(crate) fn paint_overlay_scrollbar(
     ui: &Ui,
+    palette: &ThemePalette,
     output: &egui::containers::scroll_area::ScrollAreaOutput<()>,
 ) {
     let viewport = output.inner_rect;
@@ -693,7 +725,12 @@ pub(crate) fn paint_overlay_scrollbar(
             egui::pos2(viewport.left(), viewport.bottom() - step as f32 - 1.0),
             egui::pos2(viewport.right(), viewport.bottom() - step as f32),
         );
-        let fade = Color32::from_rgba_unmultiplied(WINDOW.r(), WINDOW.g(), WINDOW.b(), alpha);
+        let fade = Color32::from_rgba_unmultiplied(
+            palette.bg_main.r(),
+            palette.bg_main.g(),
+            palette.bg_main.b(),
+            alpha,
+        );
         ui.painter().rect_filled(top, 0.0, fade);
         ui.painter().rect_filled(bottom, 0.0, fade);
     }
@@ -724,9 +761,9 @@ pub(crate) fn paint_overlay_scrollbar(
         .ctx()
         .animate_bool_responsive(output.id, pointer_over_track);
     let color = if pointer_over_track {
-        THUMB_HOVER
+        palette.text_secondary
     } else {
-        SWITCH_OFF
+        palette.bg_button_hover
     };
     let alpha = 0.15 + 0.85 * fade;
     ui.painter().rect_filled(

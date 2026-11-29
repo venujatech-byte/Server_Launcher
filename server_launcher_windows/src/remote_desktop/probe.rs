@@ -892,7 +892,7 @@ impl ServerDetection {
                 egui::RichText::new(name)
                     .size(12.0)
                     .strong()
-                    .color(kit::TEXT),
+                    .color(palette.text_primary),
             ),
         );
         ui.add_space(8.0);
@@ -914,6 +914,7 @@ impl ServerDetection {
                 let scan_response = ui.add_enabled(
                     scan_enabled,
                     kit::compact_button_widget_enabled(
+                        palette,
                         if has_current_result {
                             "Scan again"
                         } else {
@@ -922,7 +923,7 @@ impl ServerDetection {
                         scan_enabled,
                     ),
                 );
-                kit::focus_ring(ui, &scan_response, scan_response.rect, 10.0);
+                kit::focus_ring(ui, palette, &scan_response, scan_response.rect, 10.0);
                 if scan_response.clicked() {
                     self.scan_window_open = true;
                     self.show_manual_instructions = false;
@@ -3106,32 +3107,33 @@ fn show_service_inventory(
 
 fn status_line(
     readiness: super::setup::model::Readiness,
-    protocol: DesktopProtocol,
+    palette: &crate::theme::ThemePalette,
 ) -> (&'static str, Color32) {
     use super::setup::model::Readiness::*;
     match readiness {
-        Ready => ("Running and ready", Color32::from_rgb(0, 210, 160)),
-        InstalledStopped => ("Installed, not running", p_warn()),
-        Failed => ("Service failed", p_danger()),
-        RunningSystemd => ("Running · handshake not tested", p_warn()),
-        RunningManual => ("Running process · handshake not tested", p_warn()),
-        RunningNotReachable => ("Running, not reachable", p_warn()),
-        NotReachable => ("Connection check failed", p_warn()),
-        HandshakeSucceededUnconfirmed => ("Handshake succeeded", p_warn()),
-        NotInstalled => ("Not installed", p_muted()),
-        LimitedDetection => ("Limited detection", p_muted()),
-        Unknown => ("Status unknown", p_muted()),
+        Ready => ("Running and ready", palette.success),
+        InstalledStopped => ("Installed, not running", palette.warning),
+        Failed => ("Service failed", palette.danger),
+        RunningSystemd => ("Running · handshake not tested", palette.warning),
+        RunningManual => ("Running process · handshake not tested", palette.warning),
+        RunningNotReachable => ("Running, not reachable", palette.warning),
+        NotReachable => ("Connection check failed", palette.warning),
+        HandshakeSucceededUnconfirmed => ("Handshake succeeded", palette.warning),
+        NotInstalled => ("Not installed", palette.text_muted),
+        LimitedDetection => ("Limited detection", palette.text_muted),
+        Unknown => ("Status unknown", palette.text_muted),
     }
 }
 
-fn p_warn() -> Color32 {
-    Color32::from_rgb(245, 158, 11)
-}
-fn p_danger() -> Color32 {
-    Color32::from_rgb(235, 87, 87)
-}
-fn p_muted() -> Color32 {
-    Color32::from_rgb(123, 131, 148)
+#[test]
+fn readiness_status_colors_follow_every_theme() {
+    use super::setup::model::Readiness;
+    for theme in crate::theme::ThemeMode::all() {
+        let palette = theme.palette();
+        assert_eq!(status_line(Readiness::Ready, &palette).1, palette.success);
+        assert_eq!(status_line(Readiness::Failed, &palette).1, palette.danger);
+        assert_eq!(status_line(Readiness::Unknown, &palette).1, palette.text_muted);
+    }
 }
 
 fn is_destructive_intent(intent: Intent) -> bool {
@@ -3149,7 +3151,7 @@ fn show_status_hero(
 ) {
     use super::setup::model::Readiness;
     let readiness = report.readiness(protocol);
-    let (headline, dot_color) = status_line(readiness, protocol);
+    let (headline, dot_color) = status_line(readiness, p);
     let host = report.user.as_deref().unwrap_or("the host");
 
     let subtitle = match readiness {
@@ -4090,7 +4092,7 @@ impl ProbeControl {
                 palette,
                 egui::RichText::new(format!("{} Test Connection", crate::lucide::ZAP))
                     .size(11.5)
-                    .color(kit::TEXT)
+                    .color(palette.text_primary)
                     .into(),
                 enabled,
                 status,

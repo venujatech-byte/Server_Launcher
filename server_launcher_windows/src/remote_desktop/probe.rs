@@ -4181,16 +4181,17 @@ impl ProbeControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remote_desktop::setup::model::{InitSystem, ServiceInventory, ServiceInventoryReport};
 
     #[test]
     fn confirmed_missing_services_route_to_manual_install_when_no_plan_exists() {
-        let report = super::setup::model::ServiceInventoryReport {
+        let report = ServiceInventoryReport {
             os_id: Some("windows".into()),
-            rdp: super::setup::model::ServiceInventory {
+            rdp: ServiceInventory {
                 installed: Some(false),
                 ..Default::default()
             },
-            vnc: super::setup::model::ServiceInventory {
+            vnc: ServiceInventory {
                 installed: Some(false),
                 ..Default::default()
             },
@@ -4199,15 +4200,15 @@ mod tests {
         assert!(needs_manual_install(Some(&report), DesktopProtocol::Rdp));
         assert!(needs_manual_install(Some(&report), DesktopProtocol::Vnc));
 
-        let automatic = super::setup::model::ServiceInventoryReport {
+        let automatic = ServiceInventoryReport {
             os_id: Some("ubuntu".into()),
-            init_system: Some(super::setup::model::InitSystem::Systemd),
+            init_system: Some(InitSystem::Systemd),
             package_manager: Some("apt".into()),
-            rdp: super::setup::model::ServiceInventory {
+            rdp: ServiceInventory {
                 installed: Some(false),
                 ..Default::default()
             },
-            vnc: super::setup::model::ServiceInventory {
+            vnc: ServiceInventory {
                 installed: Some(false),
                 ..Default::default()
             },
@@ -4216,7 +4217,7 @@ mod tests {
         assert!(!needs_manual_install(Some(&automatic), DesktopProtocol::Rdp));
         assert!(!needs_manual_install(Some(&automatic), DesktopProtocol::Vnc));
 
-        let unknown = super::setup::model::ServiceInventoryReport::default();
+        let unknown = ServiceInventoryReport::default();
         assert!(!needs_manual_install(Some(&unknown), DesktopProtocol::Rdp));
         assert!(!needs_manual_install(None, DesktopProtocol::Vnc));
     }

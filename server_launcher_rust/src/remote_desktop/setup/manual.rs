@@ -147,8 +147,14 @@ pub(crate) fn instructions(
         && report.init_system == Some(InitSystem::OpenRc)
         && resolve(report) == Release::Listed
     {
-        instructions.verify.insert(0, "grep -F '/etc/X11/xinit/xinitrc' /etc/xrdp/startwm.sh".into());
-        instructions.verify.insert(1, "grep -E '\\$HOME/\\.(xsession|xinitrc)|~/\\.(xsession|xinitrc)' /etc/X11/xinit/xinitrc".into());
+        instructions
+            .verify
+            .insert(0, "grep -F '/etc/X11/xinit/xinitrc' /etc/xrdp/startwm.sh".into());
+        instructions.verify.insert(
+            1,
+            "grep -E '\\$HOME/\\.(xsession|xinitrc)|~/\\.(xsession|xinitrc)' /etc/X11/xinit/xinitrc"
+                .into(),
+        );
         instructions.note.push_str(" On listed Alpine releases, Setup can configure the regular SSH user's XFCE startup only when the installed xrdp startwm.sh invokes /etc/X11/xinit/xinitrc and that script explicitly hands off to ~/.xsession or ~/.xinitrc. It chooses only the confirmed file, refuses existing session files (including symlinks), and creates it exclusively with mode 700. If either handoff is absent or differs, use the manual path and do not overwrite another session configuration. Verify the session by signing in through the SSH tunnel; service startup remains a separate OpenRC action. This setup is experimental and has not been verified on a disposable Alpine VM.");
     }
     if protocol == DesktopProtocol::Rdp && report.xrdp_ssl_cert_member == Some(false) {
@@ -483,7 +489,10 @@ mod tests {
         report.os_version = Some("3.24.4".into());
         let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
         assert!(guide.note.contains("chooses only the confirmed file"));
-        assert!(guide.verify.iter().any(|command| command.contains("xinitrc")));
+        assert!(guide
+            .verify
+            .iter()
+            .any(|command| command.contains("xinitrc")));
 
         report.os_version = Some("3.23.8".into());
         let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();

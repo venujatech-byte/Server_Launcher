@@ -1188,11 +1188,13 @@ mod tests {
             report.rdp_session_file = Some(false);
             report.desktop_sessions.clear();
 
-            let desktop = build_plan(&report, DesktopProtocol::Rdp, Intent::InstallDesktop).unwrap();
+            let desktop =
+                build_plan(&report, DesktopProtocol::Rdp, Intent::InstallDesktop).unwrap();
             assert!(desktop.steps[0].command.ends_with("install -y xfce4 dbus-x11"));
 
             report.desktop_sessions.push("xfce".into());
-            let session = build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).unwrap();
+            let session =
+                build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).unwrap();
             assert_eq!(session.steps[0].command, "setup-rdp-xsession debian");
             report.rdp_session_file = Some(true);
             assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());
@@ -1201,7 +1203,9 @@ mod tests {
         let mut unlisted = verified_ubuntu();
         unlisted.os_id = Some("debian".into());
         unlisted.os_version = Some("11".into());
-        assert!(build_plan(&unlisted, DesktopProtocol::Rdp, Intent::InstallDesktop).is_err());
+        assert!(
+            build_plan(&unlisted, DesktopProtocol::Rdp, Intent::InstallDesktop).is_err()
+        );
     }
 
     #[test]
@@ -1283,9 +1287,11 @@ mod tests {
         let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).unwrap();
         assert_eq!(plan.steps[0].command, "setup-rdp-xsession alpine");
         assert!(plan.warnings[0].contains("Experimental"));
-        assert!(super::super::exec::command_for_step(&plan.steps[0], false, false)
-            .unwrap()
-            .contains("setup-rdp-xsession alpine"));
+        assert!(
+            super::super::exec::command_for_step(&plan.steps[0], false, false)
+                .unwrap()
+                .contains("setup-rdp-xsession alpine")
+        );
 
         report.rdp_session_file = Some(true);
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());

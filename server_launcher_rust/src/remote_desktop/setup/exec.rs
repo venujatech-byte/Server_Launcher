@@ -260,7 +260,7 @@ pub(crate) fn command_for_step(
         if let Some(mode) = step
             .command
             .strip_prefix("setup-rdp-xsession ")
-            .filter(|mode| matches!(*mode, "debian" | "fedora"))
+            .filter(|mode| matches!(*mode, "debian" | "el"))
         {
             let script = include_str!("scripts/rdp-xsession.sh");
             return Ok(format!(
@@ -401,17 +401,17 @@ mod tests {
     }
 
     #[test]
-    fn fedora_rdp_session_passes_only_the_reviewed_template_name() {
+    fn rpm_rdp_session_passes_only_the_reviewed_template_name() {
         let step = super::super::plan::ActionStep {
             id: "rdp-xsession",
             title: "Create ~/.Xclients",
-            command: "setup-rdp-xsession fedora".into(),
+            command: "setup-rdp-xsession el".into(),
             effect: "Creates the session file after checking the installed handoff.",
             needs_root: false,
             undo_note: "Remove only if unchanged.",
         };
         let command = command_for_step(&step, false, false).unwrap();
-        assert!(command.ends_with(" setup-rdp-xsession fedora"));
+        assert!(command.ends_with(" setup-rdp-xsession el"));
         assert!(command.contains(".Xclients"));
     }
 

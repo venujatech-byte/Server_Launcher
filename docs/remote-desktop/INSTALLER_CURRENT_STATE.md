@@ -24,11 +24,11 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 |---|---|---|---|---|---|---|---|---|---|
 | Ubuntu 22.04 / 24.04 / 26.04 | P | P | U | P | U | P (experimental startup file) | P | U | P |
 | Debian 12 / 13 | P | M | U | M | U | P | P | U | P |
-| AlmaLinux 8 / 9 | P | P (experimental XFCE discovery) | P | M | P | M | M | P | P |
-| Rocky Linux 8 / 9 | P | P (experimental XFCE discovery) | P | M | P | M | M | P | P |
+| AlmaLinux 8 / 9 | P | P (experimental XFCE discovery) | P | P (experimental `.Xclients`, runtime handoff checked) | P | M | M | P | P |
+| Rocky Linux 8 / 9 | P | P (experimental XFCE discovery) | P | P (experimental `.Xclients`, runtime handoff checked) | P | M | M | P | P |
 | Fedora supported releases | P | P (experimental DNF5 discovery) | P | P (experimental `.Xclients`, requires installed handoff check) | P | P (experimental user config) | M | P | P |
-| CentOS Stream 9 | P | P (experimental XFCE discovery) | P | M | P | M | M | P | P |
-| Oracle Linux 8 / 9 | P | P (experimental XFCE discovery) | P (developer EPEL) | M | P (AppStream) | M | M | P | P |
+| CentOS Stream 9 | P | P (experimental XFCE discovery) | P | P (experimental `.Xclients`, runtime handoff checked) | P | M | M | P | P |
+| Oracle Linux 8 / 9 | P | P (experimental XFCE discovery) | P (developer EPEL) | P (experimental `.Xclients`, runtime handoff checked) | P (AppStream) | M | M | P | P |
 | openSUSE Leap / Tumbleweed | P | P (experimental on Leap 16.0 and Tumbleweed) | P | M | P | M | M | P | P |
 | Arch rolling | P | P (experimental XFCE group) | M | M | P | M | M | P | P |
 | Alpine stable | P | M | P | M | P | M | M | P | P |
@@ -46,4 +46,4 @@ Keep inventory framing, the approval and sudo UI, worker events, listener select
 ## Progress since baseline
 
 - Windows RDP now has reviewed Enable and Disable actions for listed non-Home releases. Both require an elevated SSH session and reject a Group Policy managed connection setting. Enable additionally requires RDP disabled and NLA already enabled, starts TermService, then verifies RDP enabled, service running and NLA enabled. The action does not change firewall rules. OpenSSH remains status-only and must already be installed, running and reachable. Remote `cargo check --locked --all-targets` passed for the implementation. Windows VM execution and network reachability verification remain untested.
-- Fedora 44/45 now has an experimental regular-user XRDP session setup path. Inventory recognizes `.Xclients` and symlinks as existing session state. The action only creates `.Xclients` if no supported startup file exists and the installed xrdp/Xsession files confirm that handoff. Runtime Fedora login is not verified.
+- Listed Fedora 44/45, AlmaLinux/Rocky/Oracle 8/9 and CentOS Stream 9 now share an experimental regular-user XRDP session setup path. Inventory recognizes `.Xclients` and symlinks as existing session state. The action only creates `.Xclients` if no supported startup file exists and the installed xrdp/Xsession files confirm that handoff. Runtime desktop login remains unverified.

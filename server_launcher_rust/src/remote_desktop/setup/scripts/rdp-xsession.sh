@@ -13,7 +13,7 @@ case "$mode" in
             { echo 'Review how the installed xrdp startup script uses Xsession.' >&2; exit 1; }
         target="$HOME/.xsession"
         ;;
-    fedora)
+    el)
         grep -Fq '/etc/X11/xinit/Xsession' /etc/xrdp/startwm.sh &&
             grep -Fq '$HOME/.Xclients' /etc/X11/xinit/Xsession ||
             { echo 'Installed xrdp/Xsession does not confirm ~/.Xclients handoff.' >&2; exit 1; }

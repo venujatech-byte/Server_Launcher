@@ -122,15 +122,13 @@ pub(crate) fn instructions(
     {
         instructions.note.push_str(" For XFCE, confirm that the installed xrdp startup script invokes Xsession and allows user startup files. As the regular desktop user, review any existing ~/.xsession or ~/.Xsession before editing it. The XFCE startup script should run exec xfce4-session. Then verify by signing in through the SSH tunnel.");
     }
-    if resolve(report) == Release::Listed
-        && protocol == DesktopProtocol::Rdp
-        && report.os_id.as_deref() == Some("fedora")
-        && report.package_manager.as_deref() == Some("dnf")
+    if protocol == DesktopProtocol::Rdp
+        && rpm_rdp_packages(report).is_some()
         && report.init_system == Some(InitSystem::Systemd)
     {
         instructions.verify.insert(0, "grep -F '/etc/X11/xinit/Xsession' /etc/xrdp/startwm.sh && grep -F '$HOME/.Xclients' /etc/X11/xinit/Xsession".into());
         instructions.verify.insert(1, "test -x \"$HOME/.Xclients\"".into());
-        instructions.note.push_str(" Fedora's xrdp startwm uses /etc/X11/xinit/Xsession when present. That session handler supports an executable ~/.Xclients file. Before creating it, verify the installed startwm and Xsession with the command above, and confirm ~/.xsession, ~/.Xsession and ~/.Xclients do not already exist. Create ~/.Xclients as the regular desktop user with a shebang and `exec xfce4-session`, mode 700. This file can also affect other X11 logins for the user. Then sign in through the SSH tunnel and verify XFCE starts.");
+        instructions.note.push_str(" Fedora and RHEL-family xrdp startwm scripts can use /etc/X11/xinit/Xsession. Where the installed Xsession contains the ~/.Xclients handoff, create an executable ~/.Xclients for XFCE only after confirming ~/.xsession, ~/.Xsession and ~/.Xclients do not already exist. Create it as the regular desktop user with a shebang and `exec xfce4-session`, mode 700. This file can also affect other X11 logins for the user. Then sign in through the SSH tunnel and verify XFCE starts. Setup checks the installed handoff before offering this action.");
     }
     if protocol == DesktopProtocol::Rdp && report.xrdp_ssl_cert_member == Some(false) {
         instructions.note.push_str(" The packaged XRDP key path resolves to the distribution's default ssl-cert key, but the xrdp account is outside the ssl-cert group. If xrdp.ini uses this key and local policy permits granting access to ssl-cert keys, run sudo adduser xrdp ssl-cert. Restart XRDP after saving session work, then verify TLS through the SSH tunnel.");
@@ -433,17 +431,29 @@ mod tests {
     }
 
     #[test]
-    fn fedora_rdp_manual_explains_the_xclients_handoff() {
-        let mut report = profile("fedora", "dnf", InitSystem::Systemd);
-        report.os_version = Some("45".into());
-        let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
-        assert!(guide.note.contains("~/.Xclients"));
-        assert!(guide.note.contains("exec xfce4-session"));
-        assert!(guide.verify.iter().any(|command| command.contains("$HOME/.Xclients")));
+    fn rpm_rdp_manual_explains_the_xclients_handoff_only_for_listed_releases() {
+        for (id, version, manager) in [
+            ("fedora", "45", "dnf"),
+            ("almalinux", "9.6", "dnf"),
+            ("rocky", "8.10", "yum"),
+            ("centos", "9", "dnf"),
+            ("ol", "8.10", "dnf"),
+        ] {
+            let mut report = profile(id, manager, InitSystem::Systemd);
+            report.os_version = Some(version.into());
+            if id == "centos" {
+                report.os_pretty_name = Some("CentOS Stream 9".into());
+            }
+            let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
+            assert!(guide.note.contains("~/.Xclients"), "{id} {version}");
+            assert!(guide.note.contains("exec xfce4-session"));
+            assert!(guide.verify.iter().any(|command| command.contains("$HOME/.Xclients")));
+        }
 
-        report.os_version = Some("46".into());
-        let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
-        assert!(!guide.note.contains("Fedora's xrdp startwm"));
+        let mut unsupported = profile("rocky", "dnf", InitSystem::Systemd);
+        unsupported.os_version = Some("10".into());
+        let guide = instructions(&unsupported, DesktopProtocol::Rdp, 3389).unwrap();
+        assert!(!guide.note.contains("Where the installed Xsession"));
     }
 
     #[test]

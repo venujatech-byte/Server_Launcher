@@ -76,7 +76,16 @@ pub(super) fn resolve(report: &ServiceInventoryReport) -> Release {
         let Some(version) = report.os_version.as_deref() else {
             continue;
         };
-        let listed = target.releases.iter().any(|release| release == version);
+        let listed = target.releases.iter().any(|release| {
+            release == version
+                || matches!(target.family, Family::Alpine)
+                    && version
+                        .strip_prefix(release.as_str())
+                        .and_then(|suffix| suffix.strip_prefix('.'))
+                        .is_some_and(|patch| {
+                            !patch.is_empty() && patch.bytes().all(|byte| byte.is_ascii_digit())
+                        })
+        });
         let listed_major = matches!(target.family, Family::Rhel)
             && version
                 .split('.')
@@ -103,6 +112,25 @@ mod tests {
             os_pretty_name: Some(name.into()),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn matches_pinned_releases_and_alpine_patch_versions() {
+        for (id, listed, unlisted) in [
+            ("fedora", "45", "46"),
+            ("opensuse-leap", "16.1", "16.2"),
+            ("alpine", "3.24.4", "3.24.4_rc1"),
+            ("windows", "26300", "26100"),
+        ] {
+            assert_eq!(
+                release(id, listed, "Windows (Professional)"),
+                Release::Listed
+            );
+            assert_eq!(
+                release(id, unlisted, "Windows (Professional)"),
+                Release::Unsupported
+            );
+        }
     }
 
     #[test]

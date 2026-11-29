@@ -5,17 +5,17 @@
     {"id":"debian","family":"debian","releases":["12","13"]},
     {"id":"almalinux","family":"rhel","majors":["8","9"]},
     {"id":"rocky","family":"rhel","majors":["8","9"]},
-    {"id":"fedora","family":"fedora"},
+    {"id":"fedora","family":"fedora","releases":["44","45"]},
     {"id":"centos","family":"rhel","releases":["9"],"name_contains":"CentOS Stream"},
     {"id":"ol","family":"rhel","majors":["8","9"]},
-    {"id":"opensuse-leap","family":"suse"},
+    {"id":"opensuse-leap","family":"suse","releases":["16.0","16.1"]},
     {"id":"opensuse-tumbleweed","family":"suse","rolling":true},
     {"id":"arch","family":"arch","rolling":true},
-    {"id":"alpine","family":"alpine"},
+    {"id":"alpine","family":"alpine","releases":["3.24"]},
     {"id":"amzn","family":"fedora","releases":["2023"]},
     {"id":"kali","family":"debian","rolling":true},
     {"id":"gentoo","family":"gentoo","rolling":true},
     {"id":"windows","family":"windows","releases":["17763","20348","26100"],"name_contains":"Windows Server"},
-    {"id":"windows","family":"windows","name_contains":"(Professional)"}
+    {"id":"windows","family":"windows","releases":["26200","26300","28000"],"name_contains":"(Professional)"}
   ]
 }

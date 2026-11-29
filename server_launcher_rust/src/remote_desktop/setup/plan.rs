@@ -36,6 +36,9 @@ pub(crate) fn build_plan(
     protocol: DesktopProtocol,
     intent: Intent,
 ) -> Result<ActionPlan, &'static str> {
+    if super::manual::unsupported_enterprise_linux(report) {
+        return Err("Unsupported version. See the manual guidance for GNOME Remote Desktop.");
+    }
     if report.os_id.as_deref() == Some("windows") {
         return windows_service_plan(report, protocol, intent);
     }

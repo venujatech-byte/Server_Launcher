@@ -12,8 +12,23 @@ pub(crate) struct ManualInstructions {
 pub(super) fn linux_packages(
     report: &ServiceInventoryReport,
 ) -> Option<(Option<&'static str>, &'static str, &'static str)> {
+    if unsupported_enterprise_linux(report) {
+        return None;
+    }
     let manager = report.package_manager.as_deref()?;
     linux_package_profile(report.os_id.as_deref()?, manager)
+}
+
+pub(super) fn unsupported_enterprise_linux(report: &ServiceInventoryReport) -> bool {
+    matches!(
+        report.os_id.as_deref(),
+        Some("rhel" | "rocky" | "almalinux" | "centos" | "ol")
+    ) && report
+        .os_version
+        .as_deref()
+        .and_then(|version| version.split('.').next())
+        .and_then(|major| major.parse::<u32>().ok())
+        .is_some_and(|major| major >= 10)
 }
 
 fn linux_package_profile(
@@ -43,6 +58,14 @@ pub(crate) fn instructions(
         return None;
     }
     let os_id = report.os_id.as_deref();
+    if unsupported_enterprise_linux(report) {
+        return Some(ManualInstructions {
+            install: vec![],
+            start: vec![],
+            verify: vec![],
+            note: "Unsupported version for the xrdp and TigerVNC installer. Consult your distribution's GNOME Remote Desktop (RDP) documentation.".into(),
+        });
+    }
     if os_id == Some("windows") {
         return Some(match protocol {
             DesktopProtocol::Rdp => ManualInstructions {
@@ -180,6 +203,24 @@ fn unsupported_linux_instructions(report: &ServiceInventoryReport) -> ManualInst
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enterprise_linux_10_and_newer_are_manual_only() {
+        use crate::remote_desktop::setup::plan::{build_plan, Intent};
+
+        for id in ["rhel", "rocky", "almalinux", "centos", "ol"] {
+            for version in ["10", "10.1", "11"] {
+                let mut report = profile(id, "dnf", InitSystem::Systemd);
+                report.os_version = Some(version.into());
+                for protocol in [DesktopProtocol::Rdp, DesktopProtocol::Vnc] {
+                    assert!(build_plan(&report, protocol, Intent::InstallAndStart).is_err());
+                    let manual = instructions(&report, protocol, 3389).unwrap();
+                    assert!(manual.install.is_empty());
+                    assert!(manual.note.contains("GNOME Remote Desktop"));
+                }
+            }
+        }
+    }
 
     fn profile(os: &str, manager: &str, init: InitSystem) -> ServiceInventoryReport {
         ServiceInventoryReport {

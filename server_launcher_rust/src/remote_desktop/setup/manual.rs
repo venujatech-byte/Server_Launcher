@@ -140,7 +140,9 @@ fn legacy_instructions(
     if manager == "apt" {
         install.push("sudo apt-get update".into());
     }
-    if let Some(package) = match protocol {
+    if let Some(packages) = super::registry::apt_server_packages(report, protocol) {
+        install.push(format!("sudo apt-get --no-remove install {}", packages.join(" ")));
+    } else if let Some(package) = match protocol {
         DesktopProtocol::Rdp => rdp_package,
         DesktopProtocol::Vnc => Some(vnc_package),
     } {

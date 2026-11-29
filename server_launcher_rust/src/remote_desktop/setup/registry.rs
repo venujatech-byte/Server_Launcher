@@ -8,6 +8,14 @@ use std::sync::OnceLock;
 struct Registry {
     schema_version: u32,
     targets: Vec<Target>,
+    apt: AptServers,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AptServers {
+    rdp: Vec<String>,
+    vnc: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -31,6 +39,8 @@ struct Target {
     name: String,
     manual_note: String,
     xfce_package: Option<String>,
+    #[serde(default)]
+    apt_servers: bool,
     #[serde(default)]
     releases: Vec<String>,
     #[serde(default)]
@@ -84,18 +94,58 @@ pub(super) fn apt_xfce_package(report: &ServiceInventoryReport) -> Option<&'stat
         .as_deref()
 }
 
+pub(super) fn apt_server_packages(
+    report: &ServiceInventoryReport,
+    protocol: super::super::credentials::DesktopProtocol,
+) -> Option<&'static [String]> {
+    use super::super::credentials::DesktopProtocol;
+    if report.package_manager.as_deref() != Some("apt") || resolve(report) != Release::Listed {
+        return None;
+    }
+    let registry = registry()?;
+    let id = report.os_id.as_deref()?;
+    registry
+        .targets
+        .iter()
+        .find(|target| target.id == id && target.apt_servers)?;
+    Some(match protocol {
+        DesktopProtocol::Rdp => &registry.apt.rdp,
+        DesktopProtocol::Vnc => &registry.apt.vnc,
+    })
+}
+
 fn parse_registry(input: &str) -> Option<Registry> {
     let registry: Registry = serde_json::from_str(input).ok()?;
     if registry.schema_version != 1 || registry.targets.is_empty() {
         return None;
     }
+    for (packages, server) in [
+        (&registry.apt.rdp, "xrdp"),
+        (&registry.apt.vnc, "tigervnc-standalone-server"),
+    ] {
+        if packages.first().map(String::as_str) != Some(server)
+            || packages.iter().any(|package| {
+                !package
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_lowercase)
+                    || !package.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b)
+                    })
+            })
+        {
+            return None;
+        }
+    }
     let mut ids = HashSet::new();
     let mut windows_builds = HashSet::new();
     for target in &registry.targets {
-        if target.xfce_package.as_deref().is_some_and(|package| {
-            !matches!(target.family, Family::Debian)
-                || !matches!(package, "xfce4" | "kali-desktop-xfce")
-        }) || target.name.trim().is_empty()
+        if (target.apt_servers && !matches!(target.family, Family::Debian))
+            || target.xfce_package.as_deref().is_some_and(|package| {
+                !matches!(target.family, Family::Debian)
+                    || !matches!(package, "xfce4" | "kali-desktop-xfce")
+            })
+            || target.name.trim().is_empty()
             || target.manual_note.trim().is_empty()
             || target.id.is_empty()
             || !(target
@@ -203,7 +253,7 @@ mod tests {
             r#"{"id":"windows","family":"windows","name":"Fixture","manual_note":"Fixture","releases":["26100"]}"#,
         ] {
             assert!(
-                parse_registry(&format!(r#"{{"schema_version":1,"targets":[{targets}]}}"#))
+                parse_registry(&format!(r#"{{"schema_version":1,"apt":{{"rdp":["xrdp"],"vnc":["tigervnc-standalone-server"]}},"targets":[{targets}]}}"#))
                     .is_none()
             );
         }

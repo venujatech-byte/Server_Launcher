@@ -229,6 +229,13 @@ pub(crate) fn build_plan(
             warnings: vec![],
         });
     }
+    let apt_install = if intent == Intent::InstallAndStart {
+        let packages = super::registry::apt_server_packages(report, protocol)
+            .ok_or("No APT server recipe matches this release.")?;
+        format!("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y {}", packages.join(" "))
+    } else {
+        String::new()
+    };
     if protocol == DesktopProtocol::Vnc && intent == Intent::InstallAndStart {
         if report.package_manager.as_deref() != Some("apt") {
             return Err("Automated TigerVNC installation requires a detected APT package manager.");
@@ -247,7 +254,7 @@ pub(crate) fn build_plan(
                 ActionStep {
                     id: "install",
                     title: "Install TigerVNC",
-                    command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y tigervnc-standalone-server tigervnc-tools dbus-x11"),
+                    command: Cow::Owned(apt_install),
                     effect: "Installs tigervnc-standalone-server without prompts; does not set a VNC password or start a session.",
                     needs_root: true,
                     undo_note: "Package removal is not part of automatic undo.",
@@ -298,7 +305,7 @@ pub(crate) fn build_plan(
 
     let (summary, commands): (
         &'static str,
-        &[(&'static str, &'static str, &'static str, &'static str)],
+        &[(&'static str, &'static str, &str, &'static str)],
     ) = match intent {
         Intent::Start => (
             "Start xrdp",
@@ -357,7 +364,7 @@ pub(crate) fn build_plan(
                 (
                     "install",
                     "Install xrdp",
-                    "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y xrdp xorgxrdp dbus-x11",
+                    apt_install.as_str(),
                     "Installs xrdp, its Xorg backend and D-Bus support without prompts; waits up to 60 seconds for APT locks. Automatic undo does not remove packages.",
                 ),
                 (
@@ -447,7 +454,7 @@ pub(crate) fn build_plan(
             .map(|(id, title, command, effect)| ActionStep {
                 id,
                 title,
-                command: Cow::Borrowed(command),
+                command: Cow::Owned((*command).to_owned()),
                 effect,
                 needs_root: true,
                 undo_note: match *id {

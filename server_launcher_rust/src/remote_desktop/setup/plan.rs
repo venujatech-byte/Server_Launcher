@@ -12,6 +12,7 @@ pub(crate) enum Intent {
     RemoveAudio,
     DisableWindowsRdp,
     InstallDesktop,
+    EnableBuilderRepository,
     ConfigureSession,
     Update,
     Uninstall,
@@ -85,6 +86,32 @@ pub(crate) fn build_plan(
                 undo_note: "Reinstall the module from the same repository if needed.",
             }],
             warnings: vec!["This package may have been installed outside Server Launcher. Confirm that you want to remove it. New RDP sessions may have no audio.".into()],
+        });
+    }
+    if intent == Intent::EnableBuilderRepository {
+        if report.os_id.as_deref() != Some("almalinux")
+            || report.package_manager.as_deref() != Some("dnf")
+            || super::registry::resolve(report) != super::registry::Release::Listed
+        {
+            return Err("Use the distribution's manual repository instructions.");
+        }
+        let major = report.os_version.as_deref().and_then(|version| version.split('.').next());
+        let repo = match (major, report.disabled_builder_repo.as_deref()) {
+            (Some("8"), Some("powertools")) => "powertools",
+            (Some("9"), Some("crb")) => "crb",
+            _ => return Err("The scan did not confirm that the expected builder repository is configured and disabled."),
+        };
+        return Ok(ActionPlan {
+            summary: "Enable AlmaLinux builder repository",
+            steps: vec![ActionStep {
+                id: "enable-builder-repo",
+                title: "Enable the detected builder repository",
+                command: format!("sudo dnf config-manager --set-enabled {repo}").into(),
+                effect: "Enables the distribution repository for future DNF transactions.",
+                needs_root: true,
+                undo_note: "Review dependent packages before disabling the repository again.",
+            }],
+            warnings: vec!["Experimental. The DNF config-manager plugin must already be installed.".into()],
         });
     }
     if intent == Intent::InstallDesktop {
@@ -467,6 +494,7 @@ pub(crate) fn build_plan(
         Intent::RestoreState => return Err("Use the reviewed restore-state planner."),
         Intent::InstallAudio | Intent::RemoveAudio => return Err("Use the xrdp audio planner."),
         Intent::ConfigureSession => return Err("Use the session planner."),
+        Intent::EnableBuilderRepository => return Err("Use the repository planner."),
         Intent::InstallDesktop => return Err("Use the desktop planner."),
         Intent::DisableWindowsRdp => return Err("Use the Windows RDP planner."),
     };
@@ -996,6 +1024,21 @@ mod tests {
         for group in [None, Some("other-desktop"), Some("xfce-desktop; id")] {
             report.dnf_xfce_group = group.map(str::to_owned);
             assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).is_err());
+        }
+    }
+
+    #[test]
+    fn almalinux_repository_plan_requires_the_release_specific_disabled_repo() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("almalinux".into());
+        report.package_manager = Some("dnf".into());
+        for (version, repo) in [("8.10", "powertools"), ("9.6", "crb")] {
+            report.os_version = Some(version.into());
+            report.disabled_builder_repo = Some(repo.into());
+            let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::EnableBuilderRepository).unwrap();
+            assert_eq!(plan.steps[0].command, format!("sudo dnf config-manager --set-enabled {repo}"));
+            report.disabled_builder_repo = Some("epel".into());
+            assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::EnableBuilderRepository).is_err());
         }
     }
 

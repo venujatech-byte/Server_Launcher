@@ -489,11 +489,11 @@ fn show_setup_inventory(
                     ("Install", plan::Intent::InstallAndStart),
                     ("Uninstall", plan::Intent::Uninstall),
                 ];
-                row(ui, "Extra repositories", match report.enabled_extra_repositories.as_deref() {
+                action_row(ui, "Extra repositories", match report.enabled_extra_repositories.as_deref() {
                     Some("") => "No recognized extras enabled",
                     Some(repositories) => repositories,
                     None => "Unknown",
-                });
+                }, DesktopProtocol::Rdp, &[("Enable builder repo", plan::Intent::EnableBuilderRepository)]);
                 let xfce = report.has_xfce_session();
                 action_row(ui, "XFCE desktop", if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallDesktop)]);
                 action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
@@ -3061,7 +3061,7 @@ HostDetails,
                 std::thread::spawn(move || {
                     let mut completed_steps = Vec::new();
                     let mut completed_step_titles = Vec::new();
-                    let preflight = if intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::DisableWindowsRdp) {
+                    let preflight = if intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
@@ -3105,6 +3105,15 @@ HostDetails,
                             let service = report.service(protocol);
                             if let Some(reason) = removal_verification_failure(service) {
                                 return Err(format!("Removal could not be verified: {reason}"));
+                            }
+                        } else if intent == Intent::EnableBuilderRepository {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify repository enablement: {error}"))?;
+                            let expected = plan.steps.first().and_then(|step| step.command.split_whitespace().last());
+                            if !expected.is_some_and(|repo| report.enabled_extra_repositories.as_deref()
+                                .is_some_and(|repos| repos.split(", ").any(|id| id == repo)))
+                            {
+                                return Err("The scan did not confirm that the selected repository is enabled.".into());
                             }
                         } else if intent == Intent::DisableWindowsRdp {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
@@ -3175,7 +3184,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp)
+                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,

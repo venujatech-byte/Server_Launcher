@@ -96,6 +96,11 @@ case "$os_id:$package_manager" in
             ')
             field host enabled_extra_repositories "$extras"
         fi
+        if [ "$os_id:$package_manager" = almalinux:dnf ] &&
+           disabled_repositories=$(dnf --cacheonly repolist --disabled 2>/dev/null); then
+            builder=$(printf '%s\n' "$disabled_repositories" | awk '$1 == "crb" || $1 == "powertools" { print $1 }')
+            case "$builder" in crb|powertools) field host disabled_builder_repo "$builder" ;; esac
+        fi
         if groups=$("$package_manager" --cacheonly group list --ids --hidden 2>/dev/null); then
             group=$(printf '%s\n' "$groups" | awk '
                 $NF == "(xfce-desktop)" || $1 == "xfce-desktop" { print "xfce-desktop"; exit }

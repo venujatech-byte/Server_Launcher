@@ -222,6 +222,12 @@ fn upload(
             .and_then(|name| name.to_str())
             .filter(|name| model::valid_name(name))
             .ok_or("Unsupported local file name.")?;
+        let metadata = std::fs::metadata(path).map_err(|error| {
+            format!("Could not access copied file {}: {error}", name.escape_debug())
+        })?;
+        if !metadata.is_file() && !metadata.is_dir() {
+            return Err(format!("Copied item {} is not a file or folder.", name.escape_debug()));
+        }
         if !names.insert(name) {
             return Err(format!("Duplicate upload name: {name}"));
         }
@@ -236,10 +242,9 @@ fn upload(
 
         let mut command = build_scp_command(host);
         command
-            .current_dir(path.parent().ok_or("Invalid upload path.")?)
             .arg("-r")
             .arg("--")
-            .arg(Path::new(".").join(name))
+            .arg(path)
             .arg(remote_operand(host, directory));
         let destination = model::join(directory, name);
         let progress = Progress {
@@ -388,10 +393,12 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     #[test]
-    fn upload_paths_are_resolved_before_scp_changes_directory() {
+    fn upload_paths_are_made_absolute_before_scp() {
         let working_directory = Path::new("/tmp/clipboard-upload");
+        let relative = absolute_upload_path(PathBuf::from("./server_launcher"), working_directory);
+        assert!(relative.is_absolute());
         assert_eq!(
-            absolute_upload_path(PathBuf::from("./server_launcher"), working_directory),
+            relative,
             working_directory.join("./server_launcher")
         );
         let absolute_path = PathBuf::from("/home/user/server_launcher");

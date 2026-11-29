@@ -170,6 +170,8 @@ pub(crate) struct ServiceInventoryReport {
     pub fedora_xfce_group: Option<String>,
     pub rdp_session_file: Option<bool>,
     pub vnc_session_file: Option<bool>,
+    pub vnc_xstartup_xdg: bool,
+    pub vnc_xstartup_legacy: bool,
     pub audio_stack: Option<String>,
     pub xrdp_audio_installed: Option<bool>,
     pub xrdp_audio_package: Option<String>,
@@ -374,6 +376,8 @@ fn set_field(
             "passwordless_sudo" => report.passwordless_sudo = Some(parse_bool(value)?),
             "package_manager" => report.package_manager = nonempty(value),
             "rdp_session_file" => report.rdp_session_file = Some(parse_bool(value)?),
+            "vnc_xstartup_xdg" => report.vnc_xstartup_xdg = parse_bool(value)?,
+            "vnc_xstartup_legacy" => report.vnc_xstartup_legacy = parse_bool(value)?,
             "vnc_session_file" => report.vnc_session_file = Some(parse_bool(value)?),
             "audio_stack" => report.audio_stack = nonempty(value),
             "xrdp_audio_removed" => {
@@ -641,11 +645,14 @@ mod tests {
         let report = parse_inventory(concat!(
             "SLD/1\tbegin\n",
             "SLD/1\tfield\thost\trdp_session_file\t1\n",
-            "SLD/1\tfield\thost\tvnc_session_file\t0\n",
+            "SLD/1\tfield\thost\tvnc_session_file\t1\n",
+            "SLD/1\tfield\thost\tvnc_xstartup_xdg\t1\n",
             "SLD/1\tend\n",
         )).unwrap();
         assert_eq!(report.rdp_session_file, Some(true));
-        assert_eq!(report.vnc_session_file, Some(false));
+        assert_eq!(report.vnc_session_file, Some(true));
+        assert!(report.vnc_xstartup_xdg);
+        assert!(!report.vnc_xstartup_legacy);
     }
 
     #[test]

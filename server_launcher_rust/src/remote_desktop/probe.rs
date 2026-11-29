@@ -3127,7 +3127,11 @@ HostDetails,
                                 .map_err(|error| format!("Could not verify the desktop startup file: {error}"))?;
                             let present = match protocol {
                                 DesktopProtocol::Rdp => report.rdp_session_file,
-                                DesktopProtocol::Vnc => report.vnc_session_file,
+                                DesktopProtocol::Vnc => Some(plan.steps.iter().any(|step| match step.command.as_ref() {
+                                    "setup-vnc-xstartup xdg" => report.vnc_xstartup_xdg,
+                                    "setup-vnc-xstartup legacy" => report.vnc_xstartup_legacy,
+                                    _ => false,
+                                })),
                             };
                             if present != Some(true) {
                                 return Err("The scan could not confirm the desktop startup file.".into());

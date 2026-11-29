@@ -176,8 +176,8 @@ pub(crate) fn build_plan(
     if intent == Intent::ConfigureSession {
         if protocol == DesktopProtocol::Vnc {
             let (command, title) = match (report.os_id.as_deref(), report.os_version.as_deref()) {
-                (Some("debian"), Some("12")) => ("setup-vnc-xstartup legacy", "Create ~/.vnc/xstartup"),
-                (Some("debian"), Some("13")) => ("setup-vnc-xstartup xdg", "Create ~/.config/tigervnc/xstartup"),
+                (Some("debian"), Some("12")) | (Some("ubuntu"), Some("22.04" | "24.04")) => ("setup-vnc-xstartup legacy", "Create ~/.vnc/xstartup"),
+                (Some("debian"), Some("13")) | (Some("ubuntu"), Some("26.04")) => ("setup-vnc-xstartup xdg", "Create ~/.config/tigervnc/xstartup"),
                 (Some("kali"), _) if report.vnc.version.as_deref() == Some("1.16.2+dfsg-1") => {
                     ("setup-vnc-xstartup xdg", "Create ~/.config/tigervnc/xstartup")
                 }
@@ -1070,14 +1070,20 @@ mod tests {
     }
 
     #[test]
-    fn debian_vnc_startup_plan_uses_release_specific_paths() {
+    fn apt_vnc_startup_plan_uses_release_specific_paths() {
         let mut report = verified_ubuntu();
-        report.os_id = Some("debian".into());
         report.uid = Some(1000);
         report.vnc.installed = Some(true);
         report.vnc_session_file = Some(false);
         report.desktop_sessions.push("xfce".into());
-        for (version, mode) in [("12", "legacy"), ("13", "xdg")] {
+        for (id, version, mode) in [
+            ("debian", "12", "legacy"),
+            ("debian", "13", "xdg"),
+            ("ubuntu", "22.04", "legacy"),
+            ("ubuntu", "24.04", "legacy"),
+            ("ubuntu", "26.04", "xdg"),
+        ] {
+            report.os_id = Some(id.into());
             report.os_version = Some(version.into());
             let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).unwrap();
             assert!(plan.steps[0].command.ends_with(mode));

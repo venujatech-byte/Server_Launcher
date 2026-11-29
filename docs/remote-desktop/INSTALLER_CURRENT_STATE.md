@@ -22,7 +22,7 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 
 | OS / chart releases | OS | XFCE | XRDP | RDP session | TigerVNC | VNC session/service | Audio | Uninstall | Scan |
 |---|---|---|---|---|---|---|---|---|---|
-| Ubuntu 22.04 / 24.04 / 26.04 | P | M | U | M | U | P | P | U | P |
+| Ubuntu 22.04 / 24.04 / 26.04 | P | P | U | P | U | P (experimental startup file) | P | U | P |
 | Debian 12 / 13 | P | M | U | M | U | P | P | U | P |
 | AlmaLinux 8 / 9 | P | M | P | M | P | M | M | P | P |
 | Rocky Linux 8 / 9 | P | M | P | M | P | M | M | P | P |

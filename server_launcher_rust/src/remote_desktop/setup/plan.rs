@@ -113,6 +113,31 @@ pub(crate) fn build_plan(
                 warnings: vec!["Experimental. Run a full Arch system update separately if the host is out of date. This action does not configure or start a desktop session.".into()],
             });
         }
+        if report.package_manager.as_deref() == Some("zypper") {
+            let command = "sudo zypper --non-interactive install --no-force-resolution --type pattern";
+            return Ok(ActionPlan {
+                summary: "Install openSUSE XFCE desktop",
+                steps: vec![
+                    ActionStep {
+                        id: "desktop-preview",
+                        title: "Check the XFCE pattern transaction",
+                        command: format!("{command} --dry-run {package}").into(),
+                        effect: "Checks dependency resolution using the configured repositories.",
+                        needs_root: true,
+                        undo_note: "The dry run does not install packages.",
+                    },
+                    ActionStep {
+                        id: "install",
+                        title: "Install the XFCE pattern",
+                        command: format!("{command} {package}").into(),
+                        effect: "Installs the XFCE pattern using the configured repositories.",
+                        needs_root: true,
+                        undo_note: "Review the zypper transaction history before removing desktop packages.",
+                    },
+                ],
+                warnings: vec!["Experimental. This installs desktop packages. Remote session setup is a separate action.".into()],
+            });
+        }
         return Ok(ActionPlan {
             summary: "Install XFCE desktop",
             steps: vec![ActionStep {
@@ -879,6 +904,20 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn leap_desktop_plan_checks_the_reviewed_release_and_pattern() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("opensuse-leap".into());
+        report.os_version = Some("16.0".into());
+        report.package_manager = Some("zypper".into());
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).unwrap();
+        assert!(plan.steps[0].command.ends_with("--type pattern --dry-run xfce"));
+        assert!(plan.steps[1].command.ends_with("--type pattern xfce"));
+        assert!(plan.steps.iter().all(|step| super::super::exec::command_for_step(step, false, false).is_ok()));
+        report.os_version = Some("16.1".into());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).is_err());
     }
 
     #[test]

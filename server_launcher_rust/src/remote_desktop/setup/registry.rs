@@ -92,10 +92,11 @@ pub(super) fn xfce_package(report: &ServiceInventoryReport) -> Option<&'static s
         .iter()
         .find(|target| {
             target.id == id
-                && matches!(
-                    (&target.family, manager),
-                    (Family::Debian, "apt") | (Family::Alpine, "apk") | (Family::Arch, "pacman")
-                )
+                && match (&target.family, manager) {
+                    (Family::Debian, "apt") | (Family::Alpine, "apk") | (Family::Arch, "pacman") => true,
+                    (Family::Suse, "zypper") => id == "opensuse-leap" && report.os_version.as_deref() == Some("16.0"),
+                    _ => false,
+                }
         })?
         .xfce_package
         .as_deref()
@@ -151,7 +152,7 @@ fn parse_registry(input: &str) -> Option<Registry> {
             || target.xfce_package.as_deref().is_some_and(|package| {
                 !matches!(
                     (&target.family, package),
-                    (Family::Debian, "xfce4" | "kali-desktop-xfce") | (Family::Alpine | Family::Arch, "xfce4")
+                    (Family::Debian, "xfce4" | "kali-desktop-xfce") | (Family::Alpine | Family::Arch, "xfce4") | (Family::Suse, "xfce")
                 )
             })
             || target.name.trim().is_empty()

@@ -88,11 +88,18 @@ fn run_approved_plan_with(
             } else {
                 stderr.trim()
             };
-            let detail = redact_secret(detail, password.as_deref().map(String::as_str));
+            let detail = output_tail(
+                &redact_secret(detail, password.as_deref().map(String::as_str)),
+                8 * 1024,
+            );
+            let exit = result
+                .status
+                .code()
+                .map_or_else(|| result.status.to_string(), |code| format!("exit {code}"));
             return Err(if detail.is_empty() {
-                format!("{} failed (exit {:?}).", step.title, result.status.code())
+                format!("{} failed ({exit}).", step.title)
             } else {
-                format!("{} failed: {detail}", step.title)
+                format!("{} failed ({exit}): {detail}", step.title)
             });
         }
         completed += 1;

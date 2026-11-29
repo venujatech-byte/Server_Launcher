@@ -2402,7 +2402,7 @@ ManualSteps,
                     ui.label(egui::RichText::new("Manual steps").size(14.0).strong().color(palette.text_primary));
                     ui.add_space(8.0);
                     let Some(instructions) = super::setup::manual::instructions(
-                        report.os_id.as_deref(),
+                        report,
                         protocol,
                         configured_port,
                     ) else {

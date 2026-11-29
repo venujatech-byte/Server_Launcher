@@ -67,6 +67,8 @@ elif command -v pacman >/dev/null 2>&1; then
     field host package_manager pacman
 elif command -v zypper >/dev/null 2>&1; then
     field host package_manager zypper
+elif command -v apk >/dev/null 2>&1; then
+    field host package_manager apk
 else
     field host package_manager unknown
 fi

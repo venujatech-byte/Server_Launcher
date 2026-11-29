@@ -91,24 +91,38 @@ installed_deb_version() {
         awk '$1 == "installed" { print $2; exit }'
 }
 
-installed_version() {
-    if command -v dpkg-query >/dev/null 2>&1; then
-        installed_deb_version "$1"
-    elif command -v rpm >/dev/null 2>&1; then
-        if version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$1" 2>/dev/null); then
-            printf '%s' "$version"
-        fi
-    elif command -v pacman >/dev/null 2>&1; then
-        pacman -Q "$1" 2>/dev/null | awk 'NR == 1 { print $2 }'
-    elif command -v apk >/dev/null 2>&1; then
-        if apk info -e "$1" >/dev/null 2>&1; then
-            apk list --installed "$1" 2>/dev/null | awk -v prefix="$1-" 'index($1, prefix) == 1 { print substr($1, length(prefix) + 1); exit }'
-        fi
-    fi
+# Query the full installed set so a missing package and a failed query have different outcomes.
+server_packages() {
+    case "$package_manager" in
+        apt) dpkg-query -W -f='${Package} ${db:Status-Status} ${Version}\n' ;;
+        dnf|yum|zypper) rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}\n' ;;
+        pacman) pacman -Q ;;
+        apk) apk list --installed ;;
+        *) return 1 ;;
+    esac
 }
 
-rdp_version=$(installed_version xrdp)
-if command -v xrdp >/dev/null 2>&1 || [ -n "$rdp_version" ]; then field rdp installed 1; else field rdp installed 0; fi
+# Emit a completion marker only after the native package query succeeds.
+package_rows=$(
+    { server_packages 2>/dev/null && printf '%s\n' 'SLD-PACKAGES-OK'; } |
+    awk -v manager="$package_manager" '
+        $0 == "SLD-PACKAGES-OK" { print; next }
+        manager == "apt" && $2 != "installed" { next }
+        manager == "apk" && match($1, /-[0-9]/) { $2=substr($1, RSTART+1); $1=substr($1, 1, RSTART-1) }
+        $1 ~ /^(xrdp|tigervnc|tigervnc-standalone-server|tigervnc-server|tigervnc-x11-server|xorg-x11-Xvnc)$/ {
+            version = manager == "apt" ? $3 : $2
+            if (version != "") print $1, version
+        }
+    '
+)
+package_scan_complete=0
+case "$package_rows" in *SLD-PACKAGES-OK) package_scan_complete=1 ;; esac
+rdp_version=$(printf '%s\n' "$package_rows" | awk '$1 == "xrdp" { print $2; exit }')
+if command -v xrdp >/dev/null 2>&1 || [ -n "$rdp_version" ]; then
+    field rdp installed 1
+elif [ "$package_scan_complete" -eq 1 ]; then
+    field rdp installed 0
+fi
 field rdp version "$rdp_version"
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     rdp_unit_present=1
@@ -169,19 +183,12 @@ vnc_binary=0
 for binary in Xtigervnc tigervncserver vncserver Xvnc; do
     if command -v "$binary" >/dev/null 2>&1; then vnc_binary=1; break; fi
 done
-vnc_version=
-if command -v dpkg-query >/dev/null 2>&1; then
-    set -- tigervnc-standalone-server tigervnc-server
-elif command -v rpm >/dev/null 2>&1; then
-    set -- tigervnc-server xorg-x11-Xvnc
-else
-    set -- tigervnc
+vnc_version=$(printf '%s\n' "$package_rows" | awk '$1 ~ /^(tigervnc|tigervnc-standalone-server|tigervnc-server|tigervnc-x11-server|xorg-x11-Xvnc)$/ { print $2; exit }')
+if [ "$vnc_binary" -eq 1 ] || [ -n "$vnc_version" ]; then
+    field vnc installed 1
+elif [ "$package_scan_complete" -eq 1 ]; then
+    field vnc installed 0
 fi
-for package do
-    vnc_version=$(installed_version "$package")
-    [ -z "$vnc_version" ] || break
-done
-if [ "$vnc_binary" -eq 1 ] || [ -n "$vnc_version" ]; then field vnc installed 1; else field vnc installed 0; fi
 field vnc version "$vnc_version"
 
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then

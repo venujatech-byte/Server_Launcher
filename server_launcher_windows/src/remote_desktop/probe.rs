@@ -2332,6 +2332,7 @@ ManualSteps,
                             "Init system",
                             match report.init_system {
                                 Some(InitSystem::Systemd) => "systemd",
+                                Some(InitSystem::OpenRc) => "OpenRC",
                                 Some(InitSystem::Other) => "non-systemd init",
                                 Some(InitSystem::Unknown) | None => "init system unknown",
                             },

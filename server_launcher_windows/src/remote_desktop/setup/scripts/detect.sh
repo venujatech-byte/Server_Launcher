@@ -36,6 +36,8 @@ field host os_version "$(os_field VERSION_ID)"
 field host os_pretty_name "$(os_field PRETTY_NAME)"
 if [ -d /run/systemd/system ]; then
     field host init systemd
+elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
+    field host init openrc
 elif [ -x /sbin/init ] || [ -x /usr/sbin/init ]; then
     field host init other
 else
@@ -77,6 +79,8 @@ if command -v dpkg-query >/dev/null 2>&1; then
     rdp_version=$(dpkg-query -W -f='${Version}' xrdp 2>/dev/null || true)
 elif command -v rpm >/dev/null 2>&1; then
     rdp_version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' xrdp 2>/dev/null || true)
+elif command -v apk >/dev/null 2>&1; then
+    rdp_version=$(apk list --installed xrdp 2>/dev/null | awk -v prefix='xrdp-' 'index($1, prefix) == 1 { print substr($1, length(prefix) + 1); exit }')
 else
     rdp_version=
 fi
@@ -97,6 +101,23 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     else
         field rdp unit_failed 0
     fi
+elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
+    if rc-service -e xrdp >/dev/null 2>&1; then
+        field rdp unit_present 1
+        if rc-service xrdp status >/dev/null 2>&1; then field rdp unit_active 1; else field rdp unit_active 0; fi
+        if command -v rc-update >/dev/null 2>&1 &&
+            rc-update show 2>/dev/null | awk '$1 == "xrdp" { found=1 } END { exit !found }'; then
+            field rdp unit_enabled 1
+        else
+            field rdp unit_enabled 0
+        fi
+        field rdp unit_failed 0
+    else
+        field rdp unit_present 0
+        field rdp unit_active 0
+        field rdp unit_enabled 0
+        field rdp unit_failed 0
+    fi
 fi
 if [ -r /etc/xrdp/xrdp.ini ]; then
     configured_port=$(awk 'BEGIN { globals=0 } /^\[globals\]/ { globals=1; next } /^\[/ { globals=0 } globals && /^[[:space:]]*port[[:space:]]*=/ { sub(/^[^=]*=[[:space:]]*/, ""); if ($0 ~ /^[0-9]+$/) { print; exit } }' /etc/xrdp/xrdp.ini)
@@ -114,6 +135,8 @@ if command -v dpkg-query >/dev/null 2>&1; then
     vnc_version=$(dpkg-query -W -f='${Version}' tigervnc-standalone-server 2>/dev/null || dpkg-query -W -f='${Version}' tigervnc-server 2>/dev/null || true)
 elif command -v rpm >/dev/null 2>&1; then
     vnc_version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' tigervnc-server 2>/dev/null || true)
+elif command -v apk >/dev/null 2>&1; then
+    vnc_version=$(apk list --installed tigervnc 2>/dev/null | awk -v prefix='tigervnc-' 'index($1, prefix) == 1 { print substr($1, length(prefix) + 1); exit }')
 else
     vnc_version=
 fi

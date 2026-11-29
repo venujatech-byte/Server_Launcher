@@ -7,6 +7,7 @@ const MAX_FIELD_BYTES: usize = 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InitSystem {
     Systemd,
+    OpenRc,
     Other,
     Unknown,
 }
@@ -342,6 +343,7 @@ fn set_field(
             "init" => {
                 report.init_system = Some(match value {
                     "systemd" => InitSystem::Systemd,
+                    "openrc" => InitSystem::OpenRc,
                     "other" => InitSystem::Other,
                     "unknown" => InitSystem::Unknown,
                     _ => {
@@ -525,6 +527,16 @@ mod tests {
             "SLD/1\tbegin\nSLD/1\tfield\thost\txrdp_audio_installed\tunknown\nSLD/1\tend\n"
         )
         .is_err());
+    }
+
+    #[test]
+    fn parses_openrc_host_state() {
+        let report = parse_inventory(
+            "SLD/1\tbegin\nSLD/1\tfield\thost\tos_id\talpine\nSLD/1\tfield\thost\tinit\topenrc\nSLD/1\tend\n",
+        )
+        .unwrap();
+        assert_eq!(report.os_id.as_deref(), Some("alpine"));
+        assert_eq!(report.init_system, Some(InitSystem::OpenRc));
     }
 
     #[test]

@@ -440,6 +440,7 @@ fn show_setup_inventory(
     card_frame(palette, 2, 12.0)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let mut open_manual = false;
             ui.strong(report.os_pretty_name.as_deref().or(report.os_id.as_deref()).unwrap_or("Unknown operating system"));
             ui.weak(match registry::resolve(report) {
                 registry::Release::Listed => "Listed release · provisioning unverified",
@@ -532,6 +533,9 @@ fn show_setup_inventory(
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(10.0);
                     ui.weak("Manual only · vendor installer");
+                    if ui.button("Manual install").clicked() {
+                        open_manual = true;
+                    }
                 });
                 detail(ui, report.vnc.version.as_deref(), report.vnc.windows_service.as_deref().unwrap_or("Unknown"));
                 row(ui, "RDP audio", "Native redirection");
@@ -591,8 +595,11 @@ fn show_setup_inventory(
                 if ui.add_enabled(!busy, egui::Button::new("Scan again").stroke(Stroke::NONE)).clicked() {
                     *request_scan = true;
                 }
-                ui.add(egui::Button::new("Manual steps").stroke(Stroke::NONE)).clicked()
-            }).inner
+                if ui.add(egui::Button::new("Manual steps").stroke(Stroke::NONE)).clicked() {
+                    open_manual = true;
+                }
+            });
+            open_manual
         })
         .inner
 }

@@ -129,8 +129,17 @@ elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
     if rc-service -e xrdp >/dev/null 2>&1; then
         field rdp unit_present 1
         if rc-service xrdp status >/dev/null 2>&1; then field rdp unit_active 1; else field rdp unit_active 0; fi
+        if command -v rc-update >/dev/null 2>&1; then
+            if rc-update show 2>/dev/null | awk '$1 == "xrdp" { found=1 } END { exit !found }'; then
+                field rdp unit_enabled 1
+            else
+                field rdp unit_enabled 0
+            fi
+        fi
     else
         field rdp unit_present 0
+        field rdp unit_active 0
+        field rdp unit_enabled 0
     fi
 fi
 rdp_port=3389

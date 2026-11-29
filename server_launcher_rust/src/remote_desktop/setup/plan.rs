@@ -435,7 +435,18 @@ fn linux_package_plan(
             return Err("Could not confirm xrdp process and service state. Review active sessions before removing the package.");
         }
         if protocol == DesktopProtocol::Rdp
+            && report.init_system == Some(InitSystem::OpenRc)
+            && (service.unit_present.is_none()
+                || service.unit_active.is_none()
+                || service.unit_enabled.is_none()
+                || service.manual_process == Some(true)
+                || (service.unit_active == Some(false) && !service.listeners.is_empty()))
+        {
+            return Err("Could not confirm the OpenRC xrdp process and service state. Review active sessions before removing the package.");
+        }
+        if protocol == DesktopProtocol::Rdp
             && report.init_system != Some(InitSystem::Systemd)
+            && report.init_system != Some(InitSystem::OpenRc)
             && (!service.listeners.is_empty()
                 || service.manual_process == Some(true)
                 || !(service.unit_present == Some(false)
@@ -493,6 +504,32 @@ fn linux_package_plan(
                 undo_note: "Enable xrdp again if needed.",
             },
         ]);
+    }
+    if intent == Intent::Uninstall
+        && protocol == DesktopProtocol::Rdp
+        && report.init_system == Some(InitSystem::OpenRc)
+        && service.unit_present == Some(true)
+    {
+        if service.unit_active == Some(true) {
+            steps.push(ActionStep {
+                id: "stop",
+                title: "Stop xrdp",
+                command: Cow::Borrowed("sudo rc-service xrdp stop"),
+                effect: "Stops xrdp and may disconnect active sessions.",
+                needs_root: true,
+                undo_note: "Start xrdp again if needed.",
+            });
+        }
+        if service.unit_enabled == Some(true) {
+            steps.push(ActionStep {
+                id: "disable",
+                title: "Disable xrdp at boot",
+                command: Cow::Borrowed("sudo rc-update del xrdp"),
+                effect: "Removes xrdp from OpenRC runlevels before removing the package.",
+                needs_root: true,
+                undo_note: "Add xrdp to its prior OpenRC runlevel if needed.",
+            });
+        }
     }
     steps.push(ActionStep {
         id,
@@ -842,8 +879,19 @@ mod tests {
         report.init_system = Some(InitSystem::OpenRc);
         let service = build_plan(&report, DesktopProtocol::Rdp, Intent::Restart).unwrap();
         assert_eq!(service.steps[0].command, "sudo rc-service xrdp restart");
+        report.rdp.unit_active = Some(true);
+        report.rdp.unit_enabled = Some(true);
+        let remove = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
+        assert_eq!(remove.steps.iter().map(|step| step.id).collect::<Vec<_>>(), ["stop", "disable", "uninstall"]);
+        assert_eq!(remove.steps[0].command, "sudo rc-service xrdp stop");
+        assert_eq!(remove.steps[1].command, "sudo rc-update del xrdp");
+        assert_eq!(remove.steps[2].command, "sudo apk del xrdp");
         report.rdp.unit_present = Some(false);
+        report.rdp.unit_active = Some(false);
+        report.rdp.unit_enabled = Some(false);
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Restart).is_err());
+        let remove = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
+        assert_eq!(remove.steps.iter().map(|step| step.id).collect::<Vec<_>>(), ["uninstall"]);
     }
 
     #[test]

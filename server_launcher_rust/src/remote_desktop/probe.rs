@@ -2351,6 +2351,15 @@ ManualSteps,
                             _ => os_name.to_owned(),
                         };
                         host_detail_row(ui, "OS", &os_value, palette, None);
+                        if report.os_id.as_deref() == Some("windows") {
+                            host_detail_row(
+                                ui,
+                                "OpenSSH Server (sshd)",
+                                report.windows_sshd_state.as_deref().unwrap_or("Unknown"),
+                                palette,
+                                Some("Status only. Set up OpenSSH Server from Windows Optional Features or an administrator console before connecting over SSH."),
+                            );
+                        }
                         host_detail_row(
                             ui,
                             "Init system",

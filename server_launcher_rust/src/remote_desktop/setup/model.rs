@@ -143,6 +143,7 @@ pub(crate) struct ServiceInventoryReport {
     pub os_like: Option<String>,
     pub os_version: Option<String>,
     pub windows_admin: Option<bool>,
+    pub windows_sshd_state: Option<String>,
     pub os_pretty_name: Option<String>,
     pub init_system: Option<InitSystem>,
     pub user: Option<String>,
@@ -329,6 +330,7 @@ fn set_field(
             "os_like" => report.os_like = nonempty(value),
             "os_version" => report.os_version = nonempty(value),
             "windows_admin" => report.windows_admin = Some(parse_bool(value)?),
+            "windows_sshd_state" => report.windows_sshd_state = nonempty(value),
             "os_pretty_name" => report.os_pretty_name = nonempty(value),
             "init" => {
                 report.init_system = Some(match value {

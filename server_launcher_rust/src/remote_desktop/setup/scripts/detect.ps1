@@ -8,7 +8,9 @@ function Flag($scope, $key, $value) { Field $scope $key ([int][bool]$value) }
 $current = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
 $rdp = Get-Service TermService -ErrorAction SilentlyContinue
-$vnc = @(Get-Service | Where-Object Name -Match '^(tvnserver|uvnc_service|vncserver|winvnc|TigerVNC|vncserverui)(?:$|[-_])')
+$services = @(Get-Service)
+$sshd = $services | Where-Object Name -EQ 'sshd'
+$vnc = @($services | Where-Object Name -Match '^(tvnserver|uvnc_service|vncserver|winvnc|TigerVNC|vncserverui)(?:$|[-_])')
 $port = (Get-ItemProperty "$ts\WinStations\RDP-Tcp" -ErrorAction SilentlyContinue).PortNumber
 if (-not $port) { $port = 3389 }
 $policy = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction SilentlyContinue
@@ -19,6 +21,11 @@ $home = $current.EditionID -match '^(Core|Starter)'
 Field host os_id windows
 Field host os_pretty_name "$($current.ProductName) ($($current.EditionID))"
 Field host os_version $current.CurrentBuildNumber
+if ($sshd) {
+    Field host windows_sshd_state $sshd.Status
+} else {
+    Field host windows_sshd_state 'Not registered'
+}
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 Flag host windows_admin ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 if ($vnc.Count -eq 1) { Field vnc windows_service $vnc[0].Name }

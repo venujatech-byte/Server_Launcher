@@ -37,3 +37,5 @@ Implement one family and commit at a time from Appendix A. Verify each command o
 - Baseline source and prior audit reviewed. Static only.
 - Historical TigerVNC command validator rejection documented in the audit. Current installer VM reproduction not executed.
 - Every Appendix A release remains unverified in this installer project. No disposable VM was supplied. Recipe documentation and execution evidence are separate.
+- EL10 and newer legacy plans now fail closed. Regression fixtures compile; live OS checks remain unexecuted.
+- DNF removal previously inherited automatic cleanup of now-unused dependencies. The plan disables this explicitly. DNF4 documents the option in its [command reference](https://dnf.readthedocs.io/en/stable/command_ref.html) and DNF5 documents the same setting in its [migration notes](https://dnf5.readthedocs.io/en/stable/changes_from_dnf4.7.html). Reverse dependency removal remains possible and needs full transaction preview before the new guided uninstall is enabled. Static only.

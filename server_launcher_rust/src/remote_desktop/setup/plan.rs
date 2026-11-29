@@ -467,8 +467,8 @@ fn linux_package_plan(
         (Some("yum"), Intent::Update) => "sudo yum -y update",
         (Some("zypper"), Intent::InstallAndStart) => "sudo zypper --non-interactive install",
         (Some("zypper"), Intent::Update) => "sudo zypper --non-interactive update",
-        (Some("dnf"), Intent::Uninstall) => "sudo dnf -y remove",
-        (Some("yum"), Intent::Uninstall) => "sudo yum -y remove",
+        (Some("dnf"), Intent::Uninstall) => "sudo dnf --setopt=clean_requirements_on_remove=False -y remove",
+        (Some("yum"), Intent::Uninstall) => "sudo yum --setopt=clean_requirements_on_remove=False -y remove",
         (Some("zypper"), Intent::Uninstall) => "sudo zypper --non-interactive remove",
         (Some("pacman"), Intent::InstallAndStart) => "sudo pacman -S --needed --noconfirm",
         (Some("pacman"), Intent::Uninstall) => "sudo pacman -R --noconfirm",
@@ -811,9 +811,9 @@ mod tests {
         use Intent::{InstallAndStart, Uninstall, Update};
 
         for (distro, manager, protocol, install, update, remove) in [
-            ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp", Some("sudo dnf -y upgrade xrdp"), Some("sudo dnf -y remove xrdp")),
-            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo dnf -y remove tigervnc-server")),
-            ("rhel", "yum", Rdp, "sudo yum -y install xrdp", Some("sudo yum -y update xrdp"), Some("sudo yum -y remove xrdp")),
+            ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp", Some("sudo dnf -y upgrade xrdp"), Some("sudo dnf --setopt=clean_requirements_on_remove=False -y remove xrdp")),
+            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo dnf --setopt=clean_requirements_on_remove=False -y remove tigervnc-server")),
+            ("rhel", "yum", Rdp, "sudo yum -y install xrdp", Some("sudo yum -y update xrdp"), Some("sudo yum --setopt=clean_requirements_on_remove=False -y remove xrdp")),
             ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install xorg-x11-Xvnc", Some("sudo zypper --non-interactive update xorg-x11-Xvnc"), Some("sudo zypper --non-interactive remove xorg-x11-Xvnc")),
             ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc", None, Some("sudo pacman -R --noconfirm tigervnc")),
             ("alpine", "apk", Rdp, "sudo apk add xrdp", Some("sudo apk add --upgrade xrdp"), Some("sudo apk del xrdp")),
@@ -874,7 +874,7 @@ mod tests {
         report.rdp.listeners.clear();
         let remove = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
         assert_eq!(remove.steps.iter().map(|step| step.id).collect::<Vec<_>>(), ["stop", "disable", "uninstall"]);
-        assert_eq!(remove.steps[2].command, "sudo dnf -y remove xrdp");
+        assert_eq!(remove.steps[2].command, "sudo dnf --setopt=clean_requirements_on_remove=False -y remove xrdp");
         assert!(super::super::exec::command_for_step(&remove.steps[0], false, false).is_ok());
 
         report.os_id = Some("alpine".into());

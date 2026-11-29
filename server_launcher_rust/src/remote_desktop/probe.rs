@@ -882,6 +882,8 @@ struct PendingAction {
     focus_requested: bool,
     review_copied: Option<Instant>,
     distro: Option<String>,
+    os_id: Option<String>,
+    os_version: Option<String>,
     prior_unit_active: Option<bool>,
     prior_unit_enabled: Option<bool>,
 }
@@ -1538,6 +1540,8 @@ ManualSteps,
                             .os_pretty_name
                             .clone()
                             .or_else(|| report.os_id.clone()),
+                        os_id: report.os_id.clone(),
+                        os_version: report.os_version.clone(),
                         prior_unit_active: report.service(protocol).unit_active,
                         prior_unit_enabled: report.service(protocol).unit_enabled,
                     });
@@ -1578,6 +1582,8 @@ ManualSteps,
                                     .os_pretty_name
                                     .clone()
                                     .or_else(|| report.os_id.clone()),
+                                os_id: report.os_id.clone(),
+                                os_version: report.os_version.clone(),
                                 prior_unit_active: service.unit_active,
                                 prior_unit_enabled: service.unit_enabled,
                             });
@@ -2522,6 +2528,9 @@ ManualSteps,
                 ui.add_space(10.0);
 
                 ui.label(egui::RichText::new(action.plan.summary).size(15.0).strong());
+                if let (Some(id), Some(version)) = (&action.os_id, &action.os_version) {
+                    ui.weak(format!("Detected release: {id} {version}"));
+                }
                 ui.label(
                     egui::RichText::new("Review the commands below. Nothing runs until you click Run.")
                         .small()
@@ -2750,6 +2759,8 @@ ManualSteps,
                 let protocol = action.protocol;
                 let intent = action.intent;
                 let distro = action.distro.clone();
+                let os_id = action.os_id.clone();
+                let os_version = action.os_version.clone();
                 let prior_unit_active = action.prior_unit_active;
                 let prior_unit_enabled = action.prior_unit_enabled;
                 let password = if action.needs_password {
@@ -2772,6 +2783,9 @@ ManualSteps,
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
+                                if report.os_id != os_id || report.os_version != os_version {
+                                    return Err("The host OS release changed. Scan again and review a new plan.".into());
+                                }
                                 let current_plan = super::setup::plan::build_plan(&report, protocol, intent);
                                 match current_plan {
                                     Ok(current) if current == plan => Ok(()),

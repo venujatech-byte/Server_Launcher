@@ -2,7 +2,6 @@ use super::model::{InitSystem, ServiceInventoryReport};
 use super::super::credentials::DesktopProtocol;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // The approval UI and executor are the next implementation stage.
 pub(crate) enum Intent {
     Start,
     Stop,
@@ -16,7 +15,6 @@ pub(crate) enum Intent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Plans are not shown until the approval dialog is wired.
 pub(crate) struct ActionStep {
     pub id: &'static str,
     pub title: &'static str,
@@ -27,14 +25,12 @@ pub(crate) struct ActionStep {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Plans are not shown until the approval dialog is wired.
 pub(crate) struct ActionPlan {
     pub summary: &'static str,
     pub steps: Vec<ActionStep>,
     pub warnings: Vec<&'static str>,
 }
 
-#[allow(dead_code)] // No remote action may run before its approval flow exists.
 pub(crate) fn build_plan(
     report: &ServiceInventoryReport,
     protocol: DesktopProtocol,

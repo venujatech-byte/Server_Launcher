@@ -3106,7 +3106,6 @@ fn show_service_inventory(
 
 fn status_line(
     readiness: super::setup::model::Readiness,
-    protocol: DesktopProtocol,
 ) -> (&'static str, Color32) {
     use super::setup::model::Readiness::*;
     match readiness {
@@ -3149,7 +3148,7 @@ fn show_status_hero(
 ) {
     use super::setup::model::Readiness;
     let readiness = report.readiness(protocol);
-    let (headline, dot_color) = status_line(readiness, protocol);
+    let (headline, dot_color) = status_line(readiness);
     let host = report.user.as_deref().unwrap_or("the host");
 
     let subtitle = match readiness {

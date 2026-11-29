@@ -12,6 +12,7 @@ pub(crate) enum Intent {
     RemoveAudio,
     DisableWindowsRdp,
     InstallDesktop,
+    GrantXrdpKeyAccess,
     EnableBuilderRepository,
     InstallEpelRelease,
     ConfigureSession,
@@ -96,6 +97,27 @@ pub(crate) fn build_plan(
                 undo_note: "Reinstall the module from the same repository if needed.",
             }],
             warnings: vec!["This package may have been installed outside Server Launcher. Confirm that you want to remove it. New RDP sessions may have no audio.".into()],
+        });
+    }
+    if intent == Intent::GrantXrdpKeyAccess {
+        if protocol != DesktopProtocol::Rdp
+            || super::registry::apt_server_packages(report, DesktopProtocol::Rdp).is_none()
+            || report.rdp.installed != Some(true)
+            || report.xrdp_ssl_cert_member != Some(false)
+        {
+            return Err("Requires a listed APT target with the packaged XRDP key and missing ssl-cert membership.");
+        }
+        return Ok(ActionPlan {
+            summary: "Grant XRDP access to ssl-cert keys",
+            steps: vec![ActionStep {
+                id: "grant-xrdp-key-access",
+                title: "Add xrdp to ssl-cert",
+                command: Cow::Borrowed("sudo adduser xrdp ssl-cert"),
+                effect: "Grants the XRDP service account access to keys readable by the ssl-cert group.",
+                needs_root: true,
+                undo_note: "Use sudo deluser xrdp ssl-cert to revoke membership. Restart the service to apply the change.",
+            }],
+            warnings: vec!["Experimental. This grants access to all keys readable by ssl-cert. Restart XRDP separately after saving session work.".into()],
         });
     }
     if intent == Intent::InstallEpelRelease {
@@ -552,6 +574,7 @@ pub(crate) fn build_plan(
         Intent::InstallAudio | Intent::RemoveAudio => return Err("Use the xrdp audio planner."),
         Intent::ConfigureSession => return Err("Use the session planner."),
         Intent::EnableBuilderRepository | Intent::InstallEpelRelease => return Err("Use the repository planner."),
+        Intent::GrantXrdpKeyAccess => return Err("Use the XRDP key access planner."),
         Intent::InstallDesktop => return Err("Use the desktop planner."),
         Intent::DisableWindowsRdp => return Err("Use the Windows RDP planner."),
     };
@@ -1067,6 +1090,17 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn xrdp_key_access_requires_the_known_default_key_and_missing_membership() {
+        let mut report = verified_ubuntu();
+        let build = |report| build_plan(report, DesktopProtocol::Rdp, Intent::GrantXrdpKeyAccess);
+        assert!(build(&report).is_err());
+        report.xrdp_ssl_cert_member = Some(false);
+        assert_eq!(build(&report).unwrap().steps[0].command, "sudo adduser xrdp ssl-cert");
+        report.xrdp_ssl_cert_member = Some(true);
+        assert!(build(&report).is_err());
     }
 
     #[test]

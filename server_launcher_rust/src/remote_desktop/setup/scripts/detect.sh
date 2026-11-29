@@ -251,14 +251,25 @@ elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
         field rdp unit_enabled 0
     fi
 fi
-# Inspect the packaged key path and service group without reading key material.
-if [ "$package_manager" = apt ] &&
-   [ "$(readlink -f /etc/xrdp/key.pem 2>/dev/null)" = /etc/ssl/private/ssl-cert-snakeoil.key ] &&
-   groups=$(id -nG xrdp 2>/dev/null); then
-    if printf '%s\n' "$groups" | awk '{ for (i=1; i<=NF; i++) if ($i == "ssl-cert") found=1 } END { exit !found }'; then
-        field host xrdp_ssl_cert_member 1
-    else
-        field host xrdp_ssl_cert_member 0
+# Match the packaged symlink without traversing the private key directory.
+if [ "$package_manager" = apt ] && [ -r /etc/xrdp/xrdp.ini ]; then
+    key_link=$(readlink /etc/xrdp/key.pem 2>/dev/null || true)
+    if { [ "$key_link" = /etc/ssl/private/ssl-cert-snakeoil.key ] ||
+         [ "$key_link" = ../ssl/private/ssl-cert-snakeoil.key ]; } &&
+       awk '
+           { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+           tolower($0) == "[globals]" { globals=1; sections++; next }
+           /^\[/ { globals=0 }
+           globals && tolower($0) ~ /^key_file[[:space:]]*=/ {
+               sub(/^[^=]*=[[:space:]]*/, ""); key=$0; keys++
+           }
+           END { exit !(sections == 1 && keys <= 1 && (key == "" || key == "/etc/xrdp/key.pem")) }
+       ' /etc/xrdp/xrdp.ini && groups=$(id -nG xrdp 2>/dev/null); then
+        if printf '%s\n' "$groups" | awk '{ for (i=1; i<=NF; i++) if ($i == "ssl-cert") found=1 } END { exit !found }'; then
+            field host xrdp_ssl_cert_member 1
+        else
+            field host xrdp_ssl_cert_member 0
+        fi
     fi
 fi
 rdp_port=3389

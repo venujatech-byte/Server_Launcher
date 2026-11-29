@@ -497,6 +497,10 @@ fn show_setup_inventory(
                 let xfce = report.has_xfce_session();
                 action_row(ui, "XFCE desktop", if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallDesktop)]);
                 action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
+                if let Some(member) = report.xrdp_ssl_cert_member {
+                    action_row(ui, "XRDP default TLS key", if member { "ssl-cert member" } else { "ssl-cert membership missing" },
+                        DesktopProtocol::Rdp, &[("Grant key access", plan::Intent::GrantXrdpKeyAccess)]);
+                }
                 action_row(ui, "RDP desktop session", file_status(report.rdp_session_file), DesktopProtocol::Rdp, &[("Install", plan::Intent::ConfigureSession)]);
                 action_row(ui, "TigerVNC server", service_status(&report.vnc), DesktopProtocol::Vnc, &package_actions);
                 action_row(ui, "VNC desktop session", file_status(report.vnc_session_file), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession)]);
@@ -3074,7 +3078,7 @@ HostDetails,
                             || plan.steps.iter().any(|step| step.id == "restore-start"));
                     let restore_exposure = intent == Intent::RestoreState
                         && plan.steps.iter().any(|step| matches!(step.id, "restore-start" | "restore-enable"));
-                    let preflight = if verify_xrdp_start || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository) {
+                    let preflight = if verify_xrdp_start || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
@@ -3130,6 +3134,12 @@ HostDetails,
                             let service = report.service(protocol);
                             if let Some(reason) = removal_verification_failure(service) {
                                 return Err(format!("Removal could not be verified: {reason}"));
+                            }
+                        } else if intent == Intent::GrantXrdpKeyAccess {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify XRDP key access: {error}"))?;
+                            if report.xrdp_ssl_cert_member != Some(true) {
+                                return Err("The scan did not confirm XRDP membership in ssl-cert for the packaged key.".into());
                             }
                         } else if intent == Intent::InstallEpelRelease {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
@@ -3239,7 +3249,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!verify_xrdp_start && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease)
+                                || (!verify_xrdp_start && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,

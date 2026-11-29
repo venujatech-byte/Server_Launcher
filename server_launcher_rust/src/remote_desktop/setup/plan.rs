@@ -324,19 +324,26 @@ pub(crate) fn build_plan(
         }
         let rpm_systemd = super::manual::rpm_rdp_packages(report).is_some()
             && report.init_system == Some(InitSystem::Systemd);
+        let suse_systemd = matches!(report.os_id.as_deref(), Some("opensuse-leap" | "opensuse-tumbleweed"))
+            && report.package_manager.as_deref() == Some("zypper")
+            && report.init_system == Some(InitSystem::Systemd)
+            && super::registry::resolve(report) == super::registry::Release::Listed;
         if (!(apt_systemd
             && super::registry::apt_server_packages(report, DesktopProtocol::Rdp).is_some())
-            && !rpm_systemd)
+            && !rpm_systemd
+            && !suse_systemd)
             || protocol != DesktopProtocol::Rdp
             || report.rdp.installed != Some(true)
             || !matches!(report.uid, Some(uid) if uid != 0)
             || report.rdp_session_file != Some(false)
             || !report.has_xfce_session()
         {
-            return Err("Requires a supported APT/RPM target with XFCE, xrdp, and a regular SSH user without an existing startup file.");
+            return Err("Requires a supported APT, RPM or openSUSE target with XFCE, xrdp, and a regular SSH user without an existing startup file.");
         }
         let (command, title) = if rpm_systemd {
             ("setup-rdp-xsession el", "Create the SSH user's ~/.Xclients")
+        } else if suse_systemd {
+            ("setup-rdp-xsession suse", "Create the SSH user's ~/.xsession")
         } else {
             ("setup-rdp-xsession debian", "Create the SSH user's ~/.xsession")
         };
@@ -352,6 +359,8 @@ pub(crate) fn build_plan(
             }],
             warnings: vec![if rpm_systemd {
                 "Experimental. The installed Xsession may also use ~/.Xclients for other X11 logins. Review the installed handoff before consent.".into()
+            } else if suse_systemd {
+                "Experimental. openSUSE's Xsession may also use ~/.xsession for other X11 logins. The action verifies the installed handler before creating it.".into()
             } else {
                 "Experimental. Other X11 logins for this user may also use ~/.xsession.".into()
             }],
@@ -1190,6 +1199,35 @@ mod tests {
         unsupported.os_id = Some("rocky".into());
         unsupported.os_version = Some("10".into());
         unsupported.package_manager = Some("dnf".into());
+        unsupported.uid = Some(1000);
+        unsupported.rdp_session_file = Some(false);
+        unsupported.desktop_sessions.push("xfce".into());
+        assert!(build_plan(&unsupported, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());
+    }
+
+    #[test]
+    fn suse_rdp_session_uses_the_checked_xsession_path_only_for_listed_releases() {
+        for (id, version) in [("opensuse-leap", "16.1"), ("opensuse-tumbleweed", "2026") ] {
+            let mut report = verified_ubuntu();
+            report.os_id = Some(id.into());
+            report.os_version = Some(version.into());
+            report.package_manager = Some("zypper".into());
+            report.uid = Some(1000);
+            report.rdp_session_file = Some(false);
+            report.desktop_sessions.push("xfce".into());
+
+            let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).unwrap();
+            assert_eq!(plan.steps[0].command, "setup-rdp-xsession suse", "{id} {version}");
+            assert!(plan.steps[0].title.contains(".xsession"));
+
+            report.rdp_session_file = Some(true);
+            assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());
+        }
+
+        let mut unsupported = verified_ubuntu();
+        unsupported.os_id = Some("opensuse-leap".into());
+        unsupported.os_version = Some("15.6".into());
+        unsupported.package_manager = Some("zypper".into());
         unsupported.uid = Some(1000);
         unsupported.rdp_session_file = Some(false);
         unsupported.desktop_sessions.push("xfce".into());

@@ -130,6 +130,17 @@ pub(crate) fn instructions(
         instructions.verify.insert(1, "test -x \"$HOME/.Xclients\"".into());
         instructions.note.push_str(" Fedora and RHEL-family xrdp startwm scripts can use /etc/X11/xinit/Xsession. Where the installed Xsession contains the ~/.Xclients handoff, create an executable ~/.Xclients for XFCE only after confirming ~/.xsession, ~/.Xsession and ~/.Xclients do not already exist. Create it as the regular desktop user with a shebang and `exec xfce4-session`, mode 700. This file can also affect other X11 logins for the user. Then sign in through the SSH tunnel and verify XFCE starts. Setup checks the installed handoff before offering this action.");
     }
+    if protocol == DesktopProtocol::Rdp
+        && matches!(report.os_id.as_deref(), Some("opensuse-leap" | "opensuse-tumbleweed"))
+        && report.package_manager.as_deref() == Some("zypper")
+        && report.init_system == Some(InitSystem::Systemd)
+        && resolve(report) == Release::Listed
+    {
+        instructions.verify.insert(0, "grep -E '/etc/X11/xdm/Xsession|/usr/etc/X11/xdm/Xsession' /etc/xrdp/startwm.sh".into());
+        instructions.verify.insert(1, "grep -F '$HOME/.xsession' /etc/X11/xdm/Xsession 2>/dev/null || grep -F '$HOME/.xsession' /usr/etc/X11/xdm/Xsession 2>/dev/null".into());
+        instructions.verify.insert(2, "test -x \"$HOME/.xsession\"".into());
+        instructions.note.push_str(" On listed openSUSE releases, the upstream xrdp startwm script can source either /etc/X11/xdm/Xsession or /usr/etc/X11/xdm/Xsession. Verify the installed handler contains the user's ~/.xsession handoff before creating an executable ~/.xsession with `exec xfce4-session`, mode 700. Review and preserve any existing ~/.xsession, ~/.Xsession or ~/.Xclients first. This can affect other X11 logins for the user. Setup refuses to create the file unless the installed scripts confirm the handoff.");
+    }
     if protocol == DesktopProtocol::Rdp && report.xrdp_ssl_cert_member == Some(false) {
         instructions.note.push_str(" The packaged XRDP key path resolves to the distribution's default ssl-cert key, but the xrdp account is outside the ssl-cert group. If xrdp.ini uses this key and local policy permits granting access to ssl-cert keys, run sudo adduser xrdp ssl-cert. Restart XRDP after saving session work, then verify TLS through the SSH tunnel.");
         instructions.verify.push("id -nG xrdp".into());
@@ -454,6 +465,18 @@ mod tests {
         unsupported.os_version = Some("10".into());
         let guide = instructions(&unsupported, DesktopProtocol::Rdp, 3389).unwrap();
         assert!(!guide.note.contains("Where the installed Xsession"));
+    }
+
+    #[test]
+    fn suse_rdp_manual_explains_the_checked_xsession_handoff() {
+        for (id, version) in [("opensuse-leap", "16.1"), ("opensuse-tumbleweed", "2026")] {
+            let mut report = profile(id, "zypper", InitSystem::Systemd);
+            report.os_version = Some(version.into());
+            let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
+            assert!(guide.note.contains("~/.xsession"));
+            assert!(guide.note.contains("installed scripts confirm"));
+            assert!(guide.verify.iter().any(|command| command.contains("/usr/etc/X11/xdm/Xsession")));
+        }
     }
 
     #[test]

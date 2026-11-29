@@ -29,7 +29,7 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 | Fedora supported releases | P | P (experimental DNF5 discovery) | P | P (experimental `.Xclients`, requires installed handoff check) | P | P (experimental user config) | M | P | P |
 | CentOS Stream 9 | P | P (experimental XFCE discovery) | P | P (experimental `.Xclients`, runtime handoff checked) | P | M | M | P | P |
 | Oracle Linux 8 / 9 | P | P (experimental XFCE discovery) | P (developer EPEL) | P (experimental `.Xclients`, runtime handoff checked) | P (AppStream) | M | M | P | P |
-| openSUSE Leap / Tumbleweed | P | P (experimental on Leap 16.0 and Tumbleweed) | P | M | P | M | M | P | P |
+| openSUSE Leap / Tumbleweed | P | P (experimental on Leap 16.0 and Tumbleweed) | P | P (experimental `.xsession`, runtime handoff checked) | P | M | M | P | P |
 | Arch rolling | P | P (experimental XFCE group) | M | M | P | M | M | P | P |
 | Alpine stable | P | M | P | M | P | M | M | P | P |
 | Amazon Linux 2023 | P | M (manual GNOME) | M | M | P (experimental) | P (manual) | M | P | P |
@@ -47,3 +47,4 @@ Keep inventory framing, the approval and sudo UI, worker events, listener select
 
 - Windows RDP now has reviewed Enable and Disable actions for listed non-Home releases. Both require an elevated SSH session and reject a Group Policy managed connection setting. Enable additionally requires RDP disabled and NLA already enabled, starts TermService, then verifies RDP enabled, service running and NLA enabled. The action does not change firewall rules. OpenSSH remains status-only and must already be installed, running and reachable. Remote `cargo check --locked --all-targets` passed for the implementation. Windows VM execution and network reachability verification remain untested.
 - Listed Fedora 44/45, AlmaLinux/Rocky/Oracle 8/9 and CentOS Stream 9 now share an experimental regular-user XRDP session setup path. Inventory recognizes `.Xclients` and symlinks as existing session state. The action only creates `.Xclients` if no supported startup file exists and the installed xrdp/Xsession files confirm that handoff. Runtime desktop login remains unverified.
+- Listed openSUSE Leap 16.0/16.1 and Tumbleweed now have an experimental regular-user XRDP session action. It checks that xrdp's installed startup script sources an installed SUSE Xsession which contains the `~/.xsession` handoff before creating anything. Runtime desktop login remains unverified.

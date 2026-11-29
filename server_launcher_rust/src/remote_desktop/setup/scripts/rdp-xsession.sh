@@ -19,6 +19,20 @@ case "$mode" in
             { echo 'Installed xrdp/Xsession does not confirm ~/.Xclients handoff.' >&2; exit 1; }
         target="$HOME/.Xclients"
         ;;
+    suse)
+        awk '$0 !~ /^[[:space:]]*#/ && index($0, ". /etc/X11/xdm/Xsession") { found=1 } END { exit !found }' /etc/xrdp/startwm.sh ||
+            awk '$0 !~ /^[[:space:]]*#/ && index($0, ". /usr/etc/X11/xdm/Xsession") { found=1 } END { exit !found }' /etc/xrdp/startwm.sh ||
+            { echo 'Installed xrdp startup script does not confirm the openSUSE Xsession path.' >&2; exit 1; }
+        handler=
+        for candidate in /etc/X11/xdm/Xsession /usr/etc/X11/xdm/Xsession; do
+            if [ -r "$candidate" ] && awk '$0 !~ /^[[:space:]]*#/ && index($0, "$HOME/.xsession") { found=1 } END { exit !found }' "$candidate"; then
+                handler=$candidate
+                break
+            fi
+        done
+        [ -n "$handler" ] || { echo 'Installed Xsession does not confirm ~/.xsession handoff.' >&2; exit 1; }
+        target="$HOME/.xsession"
+        ;;
     *) echo 'Unsupported XRDP session template.' >&2; exit 1 ;;
 esac
 for existing in "$HOME/.xsession" "$HOME/.Xsession" "$HOME/.Xclients"; do

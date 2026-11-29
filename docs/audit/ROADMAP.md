@@ -55,6 +55,13 @@ disclose which assertions actually ran.
 
 ## Scope and shipping gates
 
+User direction is to keep the file-transfer prompts, retain and diagnose RDP
+audio, identify Windows during the first SSH scan, and support manual guidance
+for every detected Linux distribution. Exact distro profiles may automate
+actions only after they are reviewed and validated; unknown profiles stay
+manual-only. For classic VNC/RFB, report the detected host sound server but do
+not offer a PulseAudio install action without a supported VNC audio transport.
+
 Implement all findings in [AUDIT.md](AUDIT.md). Preserve the existing egui entry points, SSH transport, credential store and optional-profile compatibility. File transfers require an explicit click. Service Manager selects scan, automation and manual instructions using the detected OS. Target Debian, Ubuntu, Fedora, Rocky/Alma, openSUSE, Arch and Alpine first, followed by additional Linux families using the same capability table. Unknown variants get a precise explanation and safe manual next steps. Windows gets read-only inventory and reviewed automation for supported editions and explicitly validated, installed VNC products. Never advertise blanket support from the OS name alone.
 
 No new background file transfer, custom audio transport, third-party installer downloads, firewall changes, distro upgrades, or service mutations on real systems for testing. The designated SSH PC is for compiler checks. Commit and push product changes from the workstation, then fetch and pull with fast-forward only in the remote checkout before running `cargo check --locked --all-targets`. Keep the SSH address out of repository material. The workspace compilation invariant allows Cargo check only. Request an explicit override before running builds or Cargo test. Run shell/fixture checks independently when practical. A compile-checked test is not an executed test.

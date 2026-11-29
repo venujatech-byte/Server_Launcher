@@ -293,33 +293,43 @@ Severity is ranked by user impact. Effort S is under an hour, M under a day and 
 - **Static only.** File clipboard has per-file/chunk/count bounds in `rdp_clipboard.rs:9–11,144–275,432–496`. Direct VNC is cleartext, with a viewer warning for public or unknown addresses and tunneled-only VeNCrypt Plain. Drives and capture have distinct opt-ins or actions. Filesystem races, microphone privacy, redaction and recording cleanup remain open runtime checks.
 - **Not executed.** Sharing `servers.json` with Python warrants a compatibility fixture. The inspected Python rewrites serialize their own top-level structures. Preservation of nested Rust SSH profile keys across all Python entry points was not established.
 
-## Strategic decisions
+## User decisions and checklist
 
-1. **RDP file clipboard.** Default remove the promise and retain existing SSH drag-and-drop upload. Full file-list integration is L per platform and should start with an explicitly approved Windows or Linux scope.
-2. **RDP audio.** Default hide playback until diagnosed. Wired client playback exists. Actual client versus server responsibility remains unknown.
-3. **Windows hosts.** Default detect-only with manual instructions. Enabling services and installing VNC would need separate product approval and Windows VM coverage.
-4. **Linux automation.** Default no officially verified distro yet at this revision. Retain Debian/Ubuntu systemd as the candidate set pending VM passes, with Fedora, Rocky/Alma, SUSE, Arch and Alpine manual-only for automation.
-5. **Dead code.** Default delete D1 and the dead action in U1. Keep other candidates unless the associated feature decision retires them.
-6. **Uninstall.** Default targeted removal with prior process and session confirmation. Keep purge and autoremove unchecked and explicit if offered.
+The following directions supersede the defaults from the original audit stop.
 
-## Decision checklist
+1. **RDP file clipboard:** keep the top-center download/upload prompts and
+   implement the file transfer path. The prompts are implemented; OS clipboard
+   and protocol interop validation remains.
+2. **RDP audio:** retain Local playback and continue diagnosis. Install the
+   matching xrdp session module where a reviewed package is available. For
+   classic VNC/RFB, show the detected host sound stack and state that this
+   client has no audio channel; do not install an unused sound daemon.
+3. **Windows hosts:** identify Windows during the initial SSH scan and provide
+   Windows-specific manual steps and reviewed service automation. Do not enable
+   RDP or install a VNC product unless its action is separately validated.
+4. **Linux:** identify every OS from `/etc/os-release`. Use exact, verified
+   profiles for automation and `ID_LIKE` for conservative manual hints.
+   Unsupported IDs still get detected and receive manual-only instructions;
+   they must not be presented as automatically supported.
+5. **Dead code:** delete dead helpers and controls. D1 and U1 code have been
+   removed; recheck the remaining inventory before closeout.
+6. **Uninstall:** targeted package removal only, with process/session safety,
+   explicit errors and verification. Purge and autoremove stay opt-in.
 
-| ID | Title | Sev | Type | Recommended action | Effort | My decision |
-|---|---|---|---|---|---|---|
-| S1 | TigerVNC uninstall rejection | High | Bug | Fix now | M | |
-| S2 | Implicit purge/autoremove | High | Security | Fix now | M | |
-| U1 | Dead exposure action | High | Dead code | Fix now | S | |
-| O1 | Windows detection missing | High | Missing | Fix later | L | |
-| C2 | RDP audio | High | Bug | Fix later | L or S–M to hide | |
-| C1 | RDP file clipboard | Medium | Missing | Delete | S–M or L per platform | |
-| O2 | Partial Linux detection | Medium | Bug | Fix now | L | |
-| S3 | xrdp uninstall verification and timeout | Medium | Bug | Fix now | L | |
-| U2 | Hardcoded widget palette | Medium | UX | Fix later | M | |
-| D1 | Unused helper and suppressions | Low | Dead code | Delete | S | |
-| T1 | Stale support documentation | Low | Docs | Fix later | S | |
-| T2 | Validation and formatting gaps | Low | Test | Fix now | M | |
-
-Reply with IDs such as `Fix: S1, S2, U1 · Delete: D1, C1 · Defer: C2 · Skip: T2` and your answers to the strategic decisions.
+| ID | Title | Sev | Type | User direction | Current implementation status |
+|---|---|---|---|---|---|
+| S1 | TigerVNC uninstall rejection | High | Bug | Fix | Targeted removal plan; disposable VM verification pending. |
+| S2 | Implicit purge/autoremove | High | Security | Delete implicit cleanup | No implicit purge/autoremove; VM verification pending. |
+| U1 | Dead exposure action | High | Dead code | Remove and show manual guidance | Removed in code. |
+| O1 | Windows detection missing | High | Missing | Detect OS first; Windows instructions and reviewed actions | Implemented in code; Windows VM matrix pending. |
+| C2 | RDP audio | High | Bug | Keep option and diagnose; VNC must describe actual capability | Status and APT module action present; audible runtime checks pending. |
+| C1 | RDP file clipboard | Medium | Missing | Implement prompts and transfers | Prompts and OS file-list path present; interop tests pending. |
+| O2 | Partial Linux detection | Medium | Bug | Detect all IDs; automate reviewed profiles, manual fallback elsewhere | OS-first selection and fallback implemented; coverage expansion and VM validation pending. |
+| S3 | xrdp uninstall verification and timeout | Medium | Bug | Fix and verify | Code mitigation present; destructive VM matrix pending. |
+| U2 | Hardcoded widget palette | Medium | UX | Fix | Theme colors changed; visual matrix pending. |
+| D1 | Unused helper and suppressions | Low | Dead code | Delete | Removed in code; full dead-code inventory remains. |
+| T1 | Stale support documentation | Low | Docs | Fix | Updated; reconcile after runtime validation. |
+| T2 | Validation and formatting gaps | Low | Test | Fix | Fixtures and CI added; Cargo tests/Clippy/formatting baseline remain unexecuted. |
 
 ## Branch commit inventory
 

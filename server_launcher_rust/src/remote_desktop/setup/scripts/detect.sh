@@ -263,6 +263,14 @@ elif command -v dpkg-query >/dev/null 2>&1; then
         audio_package=$installed_audio
     done
 fi
+if command -v dpkg-query >/dev/null 2>&1; then
+    for module_package in pipewire-module-xrdp pulseaudio-module-xrdp; do
+        module_state=$(dpkg-query -W -f='${db:Status-Status}' "$module_package" 2>/dev/null)
+        case "$module_state" in
+            config-files|not-installed) field host xrdp_audio_removed "$module_package" ;;
+        esac
+    done
+fi
 if [ -n "$audio_package" ] && command -v dpkg-query >/dev/null 2>&1; then
     if [ -n "$(installed_deb_version "$audio_package")" ]; then
         field host xrdp_audio_installed 1

@@ -9,6 +9,7 @@ pub(crate) enum Intent {
     Restart,
     InstallAndStart,
     InstallAudio,
+    RemoveAudio,
     InstallDesktop,
     ConfigureSession,
     Update,
@@ -20,7 +21,7 @@ impl Intent {
     pub(crate) fn changes_packages(self) -> bool {
         matches!(
             self,
-            Self::InstallAndStart | Self::InstallAudio | Self::InstallDesktop | Self::Update | Self::Uninstall
+            Self::InstallAndStart | Self::InstallAudio | Self::RemoveAudio | Self::InstallDesktop | Self::Update | Self::Uninstall
         )
     }
 }
@@ -57,13 +58,34 @@ pub(crate) fn build_plan(
         return Err("The installer could not match this OS release. See the manual instructions.");
     }
     if protocol == DesktopProtocol::Rdp
-        && matches!(intent, Intent::InstallAndStart | Intent::Update | Intent::InstallAudio)
+        && matches!(intent, Intent::InstallAndStart | Intent::Update | Intent::InstallAudio | Intent::RemoveAudio)
         && report.rdp.configured_loopback != Some(true)
     {
         return Err("xrdp packages can start the server. Confirm a loopback-only xrdp configuration first or use the manual instructions.");
     }
     let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))
         && report.init_system == Some(InitSystem::Systemd);
+    if intent == Intent::RemoveAudio {
+        let package = match report.xrdp_audio_package.as_deref() {
+            Some(package @ ("pipewire-module-xrdp" | "pulseaudio-module-xrdp"))
+                if protocol == DesktopProtocol::Rdp
+                    && report.package_manager.as_deref() == Some("apt")
+                    && report.xrdp_audio_installed == Some(true) => package,
+            _ => return Err("Scan again to identify the installed APT audio package."),
+        };
+        return Ok(ActionPlan {
+            summary: "Uninstall xrdp audio",
+            steps: vec![ActionStep {
+                id: "uninstall",
+                title: "Remove the selected xrdp audio package",
+                command: format!("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y {package}").into(),
+                effect: "Removes the selected audio package if APT confirms it is the only change.",
+                needs_root: true,
+                undo_note: "Reinstall the module from the same repository if needed.",
+            }],
+            warnings: vec!["This package may have been installed outside Server Launcher. Confirm that you want to remove it. New RDP sessions may have no audio.".into()],
+        });
+    }
     if intent == Intent::InstallDesktop {
         let package = super::registry::apt_xfce_package(report)
             .ok_or("Use the manual XFCE instructions for this distribution.")?;
@@ -352,7 +374,7 @@ pub(crate) fn build_plan(
             ],
         ),
         Intent::RestoreState => return Err("Use the reviewed restore-state planner."),
-        Intent::InstallAudio => return Err("Use the xrdp audio planner."),
+        Intent::InstallAudio | Intent::RemoveAudio => return Err("Use the xrdp audio planner."),
         Intent::ConfigureSession => return Err("Use the session planner."),
         Intent::InstallDesktop => return Err("Use the desktop planner."),
     };

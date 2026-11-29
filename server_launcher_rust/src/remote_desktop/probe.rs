@@ -492,7 +492,7 @@ fn show_setup_inventory(
                     Some(true) => "Package installed · module or startup files unconfirmed",
                     Some(false) => "Module not installed",
                     None => "Unknown",
-                }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio)]);
+                }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio), ("Uninstall", plan::Intent::RemoveAudio)]);
             }
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
@@ -3056,6 +3056,14 @@ HostDetails,
                             if let Some(reason) = removal_verification_failure(service) {
                                 return Err(format!("Removal could not be verified: {reason}"));
                             }
+                        } else if intent == Intent::RemoveAudio {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify xrdp audio removal: {error}"))?;
+                            let expected = plan.steps.iter().find(|step| step.id == "uninstall")
+                                .and_then(|step| step.command.split_whitespace().last());
+                            if !expected.is_some_and(|package| report.xrdp_audio_removed.iter().any(|removed| removed == package)) {
+                                return Err("The scan could not confirm removal of the selected audio package.".into());
+                            }
                         } else if intent == Intent::InstallAudio {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify xrdp audio installation: {error}"))?;
@@ -3100,7 +3108,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio)
+                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,
@@ -3583,7 +3591,7 @@ fn readiness_status_colors_follow_every_theme() {
 fn is_destructive_intent(intent: Intent) -> bool {
     matches!(
         intent,
-        Intent::Stop | Intent::Uninstall
+        Intent::Stop | Intent::Uninstall | Intent::RemoveAudio
     )
 }
 

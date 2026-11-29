@@ -9,6 +9,7 @@ pub(crate) enum Intent {
     Restart,
     InstallAndStart,
     InstallAudio,
+    InstallDesktop,
     ConfigureSession,
     Update,
     Uninstall,
@@ -19,7 +20,7 @@ impl Intent {
     pub(crate) fn changes_packages(self) -> bool {
         matches!(
             self,
-            Self::InstallAndStart | Self::InstallAudio | Self::Update | Self::Uninstall
+            Self::InstallAndStart | Self::InstallAudio | Self::InstallDesktop | Self::Update | Self::Uninstall
         )
     }
 }
@@ -57,6 +58,25 @@ pub(crate) fn build_plan(
     }
     let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))
         && report.init_system == Some(InitSystem::Systemd);
+    if intent == Intent::InstallDesktop {
+        let package = super::registry::apt_xfce_package(report)
+            .ok_or("Use the manual XFCE instructions for this distribution.")?;
+        if report.has_xfce_session() {
+            return Err("An XFCE desktop session is already available.");
+        }
+        return Ok(ActionPlan {
+            summary: "Install XFCE desktop",
+            steps: vec![ActionStep {
+                id: "install",
+                title: "Install XFCE and D-Bus support",
+                command: format!("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y {package} dbus-x11").into(),
+                effect: "Installs XFCE from configured APT repositories. Aborts if APT requires package removal.",
+                needs_root: true,
+                undo_note: "Review the package manager transaction history before removing desktop packages.",
+            }],
+            warnings: vec!["Experimental. A desktop install can require significant disk space. It does not start or configure a remote session.".into()],
+        });
+    }
     if intent == Intent::ConfigureSession {
         if protocol == DesktopProtocol::Vnc {
             let (command, title) = match (report.os_id.as_deref(), report.os_version.as_deref()) {
@@ -67,7 +87,7 @@ pub(crate) fn build_plan(
             if !apt_systemd || report.vnc.installed != Some(true)
                 || !matches!(report.uid, Some(uid) if uid != 0)
                 || report.vnc_session_file != Some(false)
-                || !report.desktop_sessions.iter().any(|name| name.eq_ignore_ascii_case("xfce"))
+                || !report.has_xfce_session()
             {
                 return Err("Requires XFCE and TigerVNC for a regular SSH user without a detected startup file.");
             }
@@ -90,7 +110,7 @@ pub(crate) fn build_plan(
             || report.rdp.installed != Some(true)
             || !matches!(report.uid, Some(uid) if uid != 0)
             || report.rdp_session_file != Some(false)
-            || !report.desktop_sessions.iter().any(|name| name.eq_ignore_ascii_case("xfce"))
+            || !report.has_xfce_session()
         {
             return Err("Requires a listed Ubuntu or Debian system with XFCE, xrdp, and a regular SSH user without a startup file.");
         }
@@ -328,6 +348,7 @@ pub(crate) fn build_plan(
         Intent::RestoreState => return Err("Use the reviewed restore-state planner."),
         Intent::InstallAudio => return Err("Use the xrdp audio planner."),
         Intent::ConfigureSession => return Err("Use the session planner."),
+        Intent::InstallDesktop => return Err("Use the desktop planner."),
     };
 
     if intent != Intent::InstallAndStart && report.rdp.installed != Some(true) {
@@ -739,6 +760,18 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn desktop_install_preserves_existing_xfce_and_disallows_package_removal() {
+        let mut report = verified_ubuntu();
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::InstallDesktop).unwrap();
+        assert!(plan.steps[0].command.ends_with("--no-remove install -y xfce4 dbus-x11"));
+        report.os_id = Some("kali".into());
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).unwrap();
+        assert!(plan.steps[0].command.ends_with("kali-desktop-xfce dbus-x11"));
+        report.desktop_sessions.push("xfce".into());
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallDesktop).is_err());
     }
 
     #[test]

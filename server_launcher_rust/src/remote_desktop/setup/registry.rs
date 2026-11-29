@@ -30,6 +30,7 @@ struct Target {
     family: Family,
     name: String,
     manual_note: String,
+    xfce_package: Option<String>,
     #[serde(default)]
     releases: Vec<String>,
     #[serde(default)]
@@ -70,6 +71,19 @@ pub(in crate::remote_desktop) fn references(
         })
 }
 
+pub(super) fn apt_xfce_package(report: &ServiceInventoryReport) -> Option<&'static str> {
+    if report.package_manager.as_deref() != Some("apt") || resolve(report) != Release::Listed {
+        return None;
+    }
+    let id = report.os_id.as_deref()?;
+    registry()?
+        .targets
+        .iter()
+        .find(|target| target.id == id && matches!(target.family, Family::Debian))?
+        .xfce_package
+        .as_deref()
+}
+
 fn parse_registry(input: &str) -> Option<Registry> {
     let registry: Registry = serde_json::from_str(input).ok()?;
     if registry.schema_version != 1 || registry.targets.is_empty() {
@@ -78,7 +92,10 @@ fn parse_registry(input: &str) -> Option<Registry> {
     let mut ids = HashSet::new();
     let mut windows_builds = HashSet::new();
     for target in &registry.targets {
-        if target.name.trim().is_empty()
+        if target.xfce_package.as_deref().is_some_and(|package| {
+            !matches!(target.family, Family::Debian)
+                || !matches!(package, "xfce4" | "kali-desktop-xfce")
+        }) || target.name.trim().is_empty()
             || target.manual_note.trim().is_empty()
             || target.id.is_empty()
             || !(target

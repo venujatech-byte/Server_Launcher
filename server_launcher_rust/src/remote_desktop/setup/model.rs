@@ -212,6 +212,12 @@ impl ServiceInventoryReport {
 /// Parse the bounded SLD/1 TSV protocol emitted by the read-only SSH inventory script.
 /// Records are `SLD/1<TAB>field<TAB>scope<TAB>key<TAB>percent-encoded-value`; listener
 /// records are `SLD/1<TAB>listener<TAB>scope<TAB>address<TAB>port<TAB>process<TAB>pid<TAB>owner`.
+impl ServiceInventoryReport {
+    pub(crate) fn has_xfce_session(&self) -> bool {
+        self.desktop_sessions.iter().any(|name| name.eq_ignore_ascii_case("xfce"))
+    }
+}
+
 pub(crate) fn parse_inventory(input: &str) -> Result<ServiceInventoryReport, String> {
     if input.len() > MAX_REPORT_BYTES {
         return Err("The remote service inventory exceeded the 1 MiB limit.".into());

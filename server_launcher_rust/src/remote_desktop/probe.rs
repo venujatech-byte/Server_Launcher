@@ -481,8 +481,8 @@ fn show_setup_inventory(
                     ("Uninstall", plan::Intent::Uninstall),
                 ];
                 row(ui, "Extra repositories", "Unknown");
-                let xfce = report.desktop_sessions.iter().any(|name| name.eq_ignore_ascii_case("xfce"));
-                row(ui, "XFCE desktop", if xfce { "Session entry found" } else { "No XFCE session entry found" });
+                let xfce = report.has_xfce_session();
+                action_row(ui, "XFCE desktop", if xfce { "Session entry found" } else { "No XFCE session entry found" }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallDesktop)]);
                 action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
                 action_row(ui, "RDP desktop session", file_status(report.rdp_session_file), DesktopProtocol::Rdp, &[("Install", plan::Intent::ConfigureSession)]);
                 action_row(ui, "TigerVNC server", service_status(&report.vnc), DesktopProtocol::Vnc, &package_actions);
@@ -3054,6 +3054,12 @@ HostDetails,
                             if let Some(reason) = removal_verification_failure(service) {
                                 return Err(format!("Removal could not be verified: {reason}"));
                             }
+                        } else if intent == Intent::InstallDesktop {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify XFCE installation: {error}"))?;
+                            if !report.has_xfce_session() {
+                                return Err("APT finished, but the scan did not find the XFCE session entry.".into());
+                            }
                         } else if intent == Intent::ConfigureSession {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify the desktop startup file: {error}"))?;
@@ -3076,7 +3082,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession)
+                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,

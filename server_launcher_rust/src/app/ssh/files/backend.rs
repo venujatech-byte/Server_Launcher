@@ -19,6 +19,7 @@ pub(super) enum Job {
     Extract(String, String, bool),
     Transfer(transfers::Transfer),
     DesktopUpload(Vec<std::path::PathBuf>),
+    DesktopClipboardDownload(Vec<String>, std::path::PathBuf),
 }
 
 #[derive(Debug)]
@@ -76,6 +77,26 @@ pub(super) fn start(host: &SshRemoteHost, job: Job, ctx: egui::Context) -> Worke
                 transfers::run(
                     &host,
                     transfers::Transfer::Dropped(directory.to_owned(), paths),
+                    &tx,
+                    &ctx,
+                    &worker_cancel,
+                )
+                .map(|message| Outcome::Changed {
+                    message,
+                    moved: false,
+                })
+            })(),
+            Job::DesktopClipboardDownload(paths, directory) => (|| {
+                let mut host = host;
+                if let Some(reference) = &host.credential_ref {
+                    host.password = crate::ssh_credentials::load(
+                        reference,
+                        &crate::ssh_credentials::binding(&host),
+                    )?;
+                }
+                transfers::run(
+                    &host,
+                    transfers::Transfer::ClipboardDownload(paths, directory),
                     &tx,
                     &ctx,
                     &worker_cancel,
@@ -356,6 +377,7 @@ done"#,
         | Job::RunPython(_)
         | Job::RunShell(_, _)
         | Job::Transfer(_)
-        | Job::DesktopUpload(_) => unreachable!(),
+        | Job::DesktopUpload(_)
+        | Job::DesktopClipboardDownload(_, _) => unreachable!(),
     })
 }

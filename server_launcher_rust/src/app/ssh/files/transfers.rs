@@ -30,6 +30,7 @@ pub(super) enum Transfer {
     UploadFolder(String),
     Dropped(String, Vec<PathBuf>),
     Download(Vec<String>, bool),
+    ClipboardDownload(Vec<String>, PathBuf),
 }
 
 pub(super) fn run(
@@ -93,56 +94,74 @@ pub(super) fn run(
                 (directory, destinations?)
             };
             let (directory, destinations) = chosen;
-            for destination in &destinations {
-                if destination.parent() != Some(directory.as_path()) {
-                    return Err(
-                        "A remote item name is incompatible with the local filesystem.".into(),
-                    );
-                }
-                check_local_destination(destination)?;
+            download(host, &paths, &directory, destinations, tx, ctx, cancel)
+        }
+        Transfer::ClipboardDownload(paths, directory) => {
+            if paths.is_empty() {
+                return Err("The remote clipboard did not contain downloadable files.".into());
             }
-            for (index, (source, destination)) in paths.iter().zip(destinations).enumerate() {
-                let name = source.rsplit('/').next().unwrap_or(source);
-
-                check_local_destination(&destination)?;
-                // OpenSSH's SFTP transport glob-matches remote download paths.
-                let mut literal = String::new();
-                for ch in source.chars() {
-                    if matches!(ch, '\\' | '*' | '?' | '[' | ']') {
-                        literal.push('\\');
-                    }
-                    literal.push(ch);
+            let mut names = std::collections::BTreeSet::new();
+            let destinations = paths.iter().map(|source| {
+                let name = source.rsplit('/').next()
+                    .filter(|name| model::valid_name(name))
+                    .ok_or("Invalid remote file name.")?;
+                if !names.insert(name) {
+                    return Err("Remote clipboard files contain duplicate names.");
                 }
-                let target = destination
-                    .file_name()
-                    .ok_or("Invalid download destination.")?;
-                let mut command = build_scp_command(host);
-                command
-                    .current_dir(&directory)
-                    .arg("-r")
-                    .arg("--")
-                    .arg(remote_operand(host, &literal))
-                    .arg(Path::new(".").join(target));
-                let progress = Progress {
-                    direction: "Downloading",
-                    name: name.escape_debug().to_string(),
-                    next: paths
-                        .get(index + 1)
-                        .and_then(|path| path.rsplit('/').next())
-                        .map(|name| name.escape_debug().to_string()),
-                    completed: index,
-                    count: paths.len(),
-                    bytes: 0,
-                    total_bytes: remote_bytes(host, source, cancel),
-                    speed: None,
-                };
-                transfer_with_progress(command, cancel, tx, ctx, progress, |_| {
-                    local_bytes(&destination)
-                })?;
-            }
-            Ok(format!("Downloaded {} item(s).", paths.len()))
+                Ok::<_, &str>(directory.join(name))
+            }).collect::<Result<Vec<_>, _>>()?;
+            download(host, &paths, &directory, destinations, tx, ctx, cancel)
         }
     }
+}
+
+fn download(
+    host: &SshRemoteHost,
+    paths: &[String],
+    directory: &Path,
+    destinations: Vec<PathBuf>,
+    tx: &Sender<Event>,
+    ctx: &egui::Context,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    for destination in &destinations {
+        if destination.parent() != Some(directory) {
+            return Err("A remote item name is incompatible with the local filesystem.".into());
+        }
+        check_local_destination(destination)?;
+    }
+    for (index, (source, destination)) in paths.iter().zip(destinations).enumerate() {
+        let name = source.rsplit('/').next().unwrap_or(source);
+        check_local_destination(&destination)?;
+        // OpenSSH's SFTP transport glob-matches remote download paths.
+        let mut literal = String::new();
+        for ch in source.chars() {
+            if matches!(ch, '\\' | '*' | '?' | '[' | ']') {
+                literal.push('\\');
+            }
+            literal.push(ch);
+        }
+        let target = destination.file_name().ok_or("Invalid download destination.")?;
+        let mut command = build_scp_command(host);
+        command.current_dir(directory)
+            .arg("-r")
+            .arg("--")
+            .arg(remote_operand(host, &literal))
+            .arg(Path::new(".").join(target));
+        let progress = Progress {
+            direction: "Downloading",
+            name: name.escape_debug().to_string(),
+            next: paths.get(index + 1).and_then(|path| path.rsplit('/').next())
+                .map(|name| name.escape_debug().to_string()),
+            completed: index,
+            count: paths.len(),
+            bytes: 0,
+            total_bytes: remote_bytes(host, source, cancel),
+            speed: None,
+        };
+        transfer_with_progress(command, cancel, tx, ctx, progress, |_| local_bytes(&destination))?;
+    }
+    Ok(format!("Downloaded {} item(s).", paths.len()))
 }
 
 fn check_local_destination(path: &Path) -> Result<(), String> {
@@ -193,6 +212,9 @@ fn upload(
     if paths.is_empty() {
         return Ok("Upload cancelled.".into());
     }
+    let current_dir = std::env::current_dir()
+        .map_err(|error| format!("Could not resolve the local upload folder: {error}"))?;
+    let paths = paths.into_iter().map(|path| absolute_upload_path(path, &current_dir)).collect::<Vec<_>>();
     let mut names = std::collections::BTreeSet::new();
     for path in &paths {
         let name = path
@@ -238,6 +260,10 @@ fn upload(
         })?;
     }
     Ok(format!("Uploaded {} item(s).", paths.len()))
+}
+
+fn absolute_upload_path(path: PathBuf, current_dir: &Path) -> PathBuf {
+    if path.is_absolute() { path } else { current_dir.join(path) }
 }
 
 fn remote_operand(host: &SshRemoteHost, path: &str) -> String {
@@ -354,4 +380,21 @@ fn transfer(command: std::process::Command, cancel: &AtomicBool) -> Result<(), S
     } else {
         error.into_owned()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::absolute_upload_path;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn upload_paths_are_resolved_before_scp_changes_directory() {
+        let working_directory = Path::new("/tmp/clipboard-upload");
+        assert_eq!(
+            absolute_upload_path(PathBuf::from("./server_launcher"), working_directory),
+            working_directory.join("./server_launcher")
+        );
+        let absolute_path = PathBuf::from("/home/user/server_launcher");
+        assert_eq!(absolute_upload_path(absolute_path.clone(), working_directory), absolute_path);
+    }
 }

@@ -159,7 +159,7 @@ impl LauncherApp {
     }
 }
 
-pub(crate) struct DesktopUpload {
+pub(crate) struct DesktopTransfer {
     worker: Worker,
     pub(crate) progress: String,
     pub(crate) fraction: Option<f32>,
@@ -167,11 +167,26 @@ pub(crate) struct DesktopUpload {
     pub(crate) next: Option<String>,
 }
 
-impl DesktopUpload {
-    pub(crate) fn start(host: &crate::config::SshRemoteHost, paths: Vec<std::path::PathBuf>, ctx: Context) -> Self {
+impl DesktopTransfer {
+    pub(crate) fn upload(host: &crate::config::SshRemoteHost, paths: Vec<std::path::PathBuf>, ctx: Context) -> Self {
         Self {
             worker: backend::start(host, Job::DesktopUpload(paths), ctx),
-            progress: "Preparing upload…".into(),
+            progress: "Preparing transfer…".into(),
+            fraction: None,
+            speed: None,
+            next: None,
+        }
+    }
+
+    pub(crate) fn clipboard_download(
+        host: &crate::config::SshRemoteHost,
+        paths: Vec<String>,
+        directory: std::path::PathBuf,
+        ctx: Context,
+    ) -> Self {
+        Self {
+            worker: backend::start(host, Job::DesktopClipboardDownload(paths, directory), ctx),
+            progress: "Preparing download…".into(),
             fraction: None,
             speed: None,
             next: None,
@@ -185,7 +200,8 @@ impl DesktopUpload {
             match events.try_recv() {
                 Ok(Event::Progress(progress)) => {
                     self.progress = format!(
-                        "Uploading {} · item {} of {} · {} / {}",
+                        "{} {} · item {} of {} · {} / {}",
+                        progress.direction,
                         progress.name,
                         progress.completed + 1,
                         progress.count,
@@ -204,10 +220,10 @@ impl DesktopUpload {
                 }
                 Ok(Event::Finished(result)) => return Some(result.and_then(|outcome| match outcome {
                     Outcome::Changed { message, .. } => Ok(message),
-                    _ => Err("Unexpected upload result.".into()),
+                    _ => Err("Unexpected transfer result.".into()),
                 })),
                 Err(TryRecvError::Empty) => return None,
-                Err(TryRecvError::Disconnected) => return Some(Err("Upload worker stopped.".into())),
+                Err(TryRecvError::Disconnected) => return Some(Err("Transfer worker stopped.".into())),
             }
         }
     }
@@ -217,7 +233,7 @@ impl DesktopUpload {
     }
 }
 
-impl Drop for DesktopUpload {
+impl Drop for DesktopTransfer {
     fn drop(&mut self) {
         self.cancel();
     }

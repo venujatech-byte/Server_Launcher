@@ -707,6 +707,7 @@ fn run(
                     remote_file_request,
                     request_format,
                     clipboard.remote_file_offer(),
+                    clipboard.remote_download_progress(),
                     clipboard.take_remote_download_result(),
                 )
             });
@@ -718,6 +719,7 @@ fn run(
             remote_file_request,
             request_format,
             remote_file_offer,
+            download_progress,
             download_result,
         )) = clipboard_messages
         {
@@ -793,6 +795,7 @@ fn run(
                 state.remote_clipboard_offer = remote_file_offer;
                 ctx.request_repaint();
             }
+            state.clipboard_file_download_progress = download_progress;
             if download_result.is_some() {
                 state.clipboard_file_download = download_result;
                 ctx.request_repaint();

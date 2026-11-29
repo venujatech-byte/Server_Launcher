@@ -256,13 +256,18 @@ pub(crate) fn command_for_step(
     ssh_as_root: bool,
     has_sudo_password: bool,
 ) -> Result<String, String> {
-    if let Some(mode) = step.command.strip_prefix("setup-rdp-xsession ")
-        && matches!(mode, "debian" | "fedora")
-        && !step.needs_root
-        && !ssh_as_root
-    {
-        let script = include_str!("scripts/rdp-xsession.sh");
-        return Ok(format!("sh -c {} setup-rdp-xsession {mode}", crate::remote::shell_quote(script)));
+    if !step.needs_root && !ssh_as_root {
+        if let Some(mode) = step
+            .command
+            .strip_prefix("setup-rdp-xsession ")
+            .filter(|mode| matches!(*mode, "debian" | "fedora"))
+        {
+            let script = include_str!("scripts/rdp-xsession.sh");
+            return Ok(format!(
+                "sh -c {} setup-rdp-xsession {mode}",
+                crate::remote::shell_quote(script)
+            ));
+        }
     }
     if !step.needs_root && !ssh_as_root {
         let mode = match step.command.as_ref() {

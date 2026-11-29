@@ -24,6 +24,10 @@ also completed as UID 65534 with `sudo_available=0`. An OS-release fixture
 selected APT for a Linux
 Mint-like identity and returned `unknown` for a Gentoo-like identity even when
 apt-get was present. These runs did not exercise SSH or the Rust parser.
+In a separate disposable openSUSE scan fixture, Zypper installed xrdp
+`0.9.26-bp160.2.1` and xorg-x11-Xvnc `1.15.0-160000.4.1`; the inventory
+reported both packages installed. No services were started because the
+container did not run an init system.
 Earlier fixtures also covered Alpine package/listener discovery, a non-root
 OpenSSH command and a Debian dependency-safe removal check. Live service actions
 and GUI/session checks remain separate.

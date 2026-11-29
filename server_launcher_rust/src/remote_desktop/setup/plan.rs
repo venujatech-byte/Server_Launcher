@@ -9,8 +9,6 @@ pub(crate) enum Intent {
     InstallAndStart,
     Update,
     Uninstall,
-    EnableAtBoot,
-    RestrictToLocalhost,
     RestoreState,
 }
 
@@ -155,15 +153,6 @@ pub(crate) fn build_plan(
                 "Restarts xrdp now; active remote desktop sessions may disconnect.",
             )],
         ),
-        Intent::EnableAtBoot => (
-            "Enable xrdp at boot",
-            &[(
-                "enable",
-                "Enable xrdp at boot",
-                "sudo systemctl enable xrdp.service",
-                "Enables xrdp for future boots; does not start it now.",
-            )],
-        ),
         Intent::Update => (
             "Update xrdp",
             &[
@@ -227,9 +216,6 @@ pub(crate) fn build_plan(
                 ),
             ],
         ),
-        Intent::RestrictToLocalhost => {
-            return Err("xrdp listen-address configuration is not verified; use the manual instructions.")
-        }
         Intent::RestoreState => return Err("Use the reviewed restore-state planner."),
     };
 
@@ -389,11 +375,6 @@ mod tests {
                 "Restart xrdp",
                 "sudo systemctl restart xrdp.service",
             ),
-            (
-                Intent::EnableAtBoot,
-                "Enable xrdp at boot",
-                "sudo systemctl enable xrdp.service",
-            ),
         ] {
             let plan = build_plan(&verified_ubuntu(), DesktopProtocol::Rdp, intent).unwrap();
             assert_eq!(plan.summary, summary);
@@ -417,12 +398,7 @@ mod tests {
         report.rdp.unit_present = Some(false);
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Start).is_err());
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Start).is_err());
-        assert!(build_plan(
-            &verified_ubuntu(),
-            DesktopProtocol::Rdp,
-            Intent::RestrictToLocalhost
-        )
-        .is_err());
+
     }
 
     #[test]

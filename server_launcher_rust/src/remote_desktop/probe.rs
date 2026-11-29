@@ -3158,6 +3158,12 @@ HostDetails,
                                 return Err("The install command completed, but the scan could not confirm the server is installed.".into());
                             }
                             if protocol == DesktopProtocol::Rdp
+                                && report.os_id.as_deref() == Some("fedora")
+                                && !report.fedora_rdp_companions
+                            {
+                                return Err("The scan could not confirm the Fedora Xorg backend and XRDP SELinux policy packages.".into());
+                            }
+                            if protocol == DesktopProtocol::Rdp
                                 && plan.steps.iter().any(|step| step.id == "start")
                                 && !report.rdp.has_configured_loopback_listener()
                             {

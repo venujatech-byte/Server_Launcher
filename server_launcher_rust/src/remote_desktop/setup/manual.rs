@@ -1,6 +1,8 @@
 use super::super::credentials::DesktopProtocol;
 use super::model::{InitSystem, ServiceInventoryReport};
 
+pub(super) const FEDORA_RDP_PACKAGES: &str = "xrdp xorgxrdp xrdp-selinux";
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ManualInstructions {
     pub install: Vec<String>,
@@ -167,7 +169,11 @@ fn legacy_instructions(
     if manager == "apt" {
         install.push("sudo apt-get update".into());
     }
-    if let Some(packages) = super::registry::apt_server_packages(report, protocol) {
+    if os_id == Some("fedora") && manager == "dnf" && protocol == DesktopProtocol::Rdp
+        && super::registry::resolve(report) == super::registry::Release::Listed
+    {
+        install.push(format!("{install_prefix} {FEDORA_RDP_PACKAGES}"));
+    } else if let Some(packages) = super::registry::apt_server_packages(report, protocol) {
         install.push(format!("sudo apt-get --no-remove install {}", packages.join(" ")));
     } else if let Some(package) = match protocol {
         DesktopProtocol::Rdp => rdp_package,

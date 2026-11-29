@@ -137,7 +137,7 @@ package_rows=$(
         manager == "apt" && $2 != "installed" { next }
         manager == "apk" && match($1, /-[0-9]/) { $2=substr($1, RSTART+1); $1=substr($1, 1, RSTART-1) }
         $1 == "tigervnc" && manager != "pacman" && manager != "apk" { next }
-        $1 ~ /^(xrdp|tigervnc|tigervnc-standalone-server|tigervnc-server|tigervnc-x11-server|xorg-x11-Xvnc)$/ {
+        $1 ~ /^(xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-server|tigervnc-x11-server|xorg-x11-Xvnc)$/ {
             version = manager == "apt" ? $3 : $2
             if (version != "") print $1, version
         }
@@ -152,6 +152,10 @@ elif [ "$package_scan_complete" -eq 1 ]; then
     field rdp installed 0
 fi
 field rdp version "$rdp_version"
+if [ "$os_id" = fedora ] && [ "$package_scan_complete" -eq 1 ] &&
+   printf '%s\n' "$package_rows" | awk '$1 == "xorgxrdp" { backend=1 } $1 == "xrdp-selinux" { policy=1 } END { exit !(backend && policy) }'; then
+    field host fedora_rdp_companions 1
+fi
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     rdp_unit_present=1
     for unit in xrdp.service xrdp-sesman.service; do

@@ -809,10 +809,18 @@ fn linux_package_plan(
             });
         }
     }
+    let packages = if protocol == DesktopProtocol::Rdp
+        && intent == Intent::InstallAndStart
+        && report.os_id.as_deref() == Some("fedora")
+    {
+        super::manual::FEDORA_RDP_PACKAGES
+    } else {
+        package
+    };
     steps.push(ActionStep {
         id,
         title,
-        command: Cow::Owned(format!("{command} {package}")),
+        command: Cow::Owned(format!("{command} {packages}")),
         effect,
         needs_root: true,
         undo_note: "Package changes are not reversed by service-state undo.",
@@ -1280,7 +1288,7 @@ mod tests {
         use Intent::{InstallAndStart, Uninstall, Update};
 
         for (distro, manager, protocol, install, update, remove) in [
-            ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp", Some("sudo dnf -y upgrade xrdp"), Some("sudo rpm -e xrdp")),
+            ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp xorgxrdp xrdp-selinux", Some("sudo dnf -y upgrade xrdp"), Some("sudo rpm -e xrdp")),
             ("fedora", "dnf", Vnc, "sudo dnf -y install tigervnc-x11-server", Some("sudo dnf -y upgrade tigervnc-x11-server"), Some("sudo rpm -e tigervnc-x11-server")),
             ("amzn", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
             ("ol", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),

@@ -60,3 +60,31 @@ Rust keeps `ssh_hosts` and all existing keys; new protocol fields must remain se
 - **Executed.** Shell fixtures checked installed versus residual APT records, RPM missing-package errors, Pacman/APK version parsing, and xrdp audio package candidates. The encoded Windows inventory command was below the cmd.exe command limit.
 - **Static only.** Rust test targets compile. Fixtures cover malformed and truncated inventory, approved action command validation, partial completion, cancellation, and output redaction. Compile checking does not execute their assertions.
 - **Not executed.** Live Windows PowerShell inventory, package transactions and service actions in disposable targets, RDP audible playback, and the UI theme/DPI matrix. The separate Windows client was also excluded from the Linux compile result. Its Windows cross-check stopped at a missing target standard library.
+
+### Clean-image Linux inventory
+
+**Executed** at product revision `674a1ca`. Passed the checked-in inventory
+script directly to `sh -s` in disposable Podman images. The script exited
+successfully and emitted complete `SLD/1` records with the expected OS ID,
+package manager and no installed RDP or VNC server.
+
+| Image | OS ID | Package manager |
+|---|---|---|
+| Ubuntu 24.04 | ubuntu | apt |
+| Debian 13 | debian | apt |
+| Fedora 44 | fedora | dnf |
+| Rocky Linux 9.9 | rocky | dnf |
+| openSUSE Leap 16.0 | opensuse-leap | zypper |
+| Arch rolling image | arch | pacman |
+| Alpine 3.23.8 | alpine | apk |
+
+These runs exercised the shell inventory and record framing. The SSH transport,
+Rust parser, live init behavior, package actions, and desktop sessions require
+separate validation.
+
+**Executed** on a separate Alpine container with both packages installed and
+no desktop sessions started. Inventory reported xrdp installed at
+`0.10.6-r0`, TigerVNC installed at `1.15.0-r2`, and no manual VNC process.
+Alpine's xrdp package post-install emitted an `openssl: not found` warning
+in the minimal image. This fixture establishes package recognition. It
+does not establish that an xrdp login would succeed.

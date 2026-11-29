@@ -31,8 +31,10 @@ os_field() {
     sed -n "s/^$1=//p" /etc/os-release 2>/dev/null | sed -n '1p' | sed 's/^"//; s/"$//'
 }
 
-field host os_id "$(os_field ID)"
-field host os_like "$(os_field ID_LIKE)"
+os_id=$(os_field ID)
+os_like=$(os_field ID_LIKE)
+field host os_id "$os_id"
+field host os_like "$os_like"
 field host os_version "$(os_field VERSION_ID)"
 field host os_pretty_name "$(os_field PRETTY_NAME)"
 if [ -d /run/systemd/system ]; then
@@ -60,21 +62,28 @@ else
     field host sudo_available 0
     field host passwordless_sudo 0
 fi
-if command -v apt-get >/dev/null 2>&1; then
-    field host package_manager apt
-elif command -v dnf >/dev/null 2>&1; then
-    field host package_manager dnf
-elif command -v yum >/dev/null 2>&1; then
-    field host package_manager yum
-elif command -v pacman >/dev/null 2>&1; then
-    field host package_manager pacman
-elif command -v zypper >/dev/null 2>&1; then
-    field host package_manager zypper
-elif command -v apk >/dev/null 2>&1; then
-    field host package_manager apk
-else
-    field host package_manager unknown
-fi
+package_manager=unknown
+os_family=" $os_id $os_like "
+case "$os_family" in
+    *" ubuntu "*|*" debian "*)
+        if command -v apt-get >/dev/null 2>&1; then package_manager=apt; fi
+        ;;
+    *" fedora "*|*" rhel "*|*" centos "*)
+        if command -v dnf >/dev/null 2>&1; then package_manager=dnf
+        elif command -v yum >/dev/null 2>&1; then package_manager=yum
+        fi
+        ;;
+    *" opensuse "*|*" opensuse-leap "*|*" opensuse-tumbleweed "*|*" suse "*|*" sles "*)
+        if command -v zypper >/dev/null 2>&1; then package_manager=zypper; fi
+        ;;
+    *" arch "*)
+        if command -v pacman >/dev/null 2>&1; then package_manager=pacman; fi
+        ;;
+    *" alpine "*)
+        if command -v apk >/dev/null 2>&1; then package_manager=apk; fi
+        ;;
+esac
+field host package_manager "$package_manager"
 
 # dpkg retains configuration records after a non-purge removal.
 installed_deb_version() {

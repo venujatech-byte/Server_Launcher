@@ -482,6 +482,12 @@ fn show_setup_inventory(
             let mut action_row = |ui: &mut egui::Ui, label, status, protocol, actions: &[(&str, plan::Intent)]| {
                 row(ui, label, status);
                 ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.weak(match registry::resolve(report) {
+                        registry::Release::Listed => "Experimental · not VM verified",
+                        registry::Release::Unsupported => "Unsupported · manual only",
+                        registry::Release::Unknown => "Support unknown · manual only",
+                    });
                     for &(label, intent) in actions {
                         let error = plan::build_plan(report, protocol, intent).err();
                         let button = ui.add_enabled(
@@ -518,6 +524,10 @@ fn show_setup_inventory(
                     None => "Unknown",
                 });
                 row(ui, "VNC server", service_status(&report.vnc));
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.weak("Manual only · vendor installer");
+                });
                 detail(ui, report.vnc.version.as_deref(), report.vnc.windows_service.as_deref().unwrap_or("Unknown"));
                 row(ui, "RDP audio", "Native redirection");
             } else {

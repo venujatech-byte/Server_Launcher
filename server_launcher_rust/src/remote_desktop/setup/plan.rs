@@ -809,11 +809,8 @@ fn linux_package_plan(
             });
         }
     }
-    let packages = if protocol == DesktopProtocol::Rdp
-        && intent == Intent::InstallAndStart
-        && report.os_id.as_deref() == Some("fedora")
-    {
-        super::manual::FEDORA_RDP_PACKAGES
+    let packages = if protocol == DesktopProtocol::Rdp && intent == Intent::InstallAndStart {
+        super::manual::rpm_rdp_packages(report).unwrap_or(package)
     } else {
         package
     };
@@ -1293,7 +1290,7 @@ mod tests {
             ("amzn", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
             ("ol", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
             ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
-            ("rocky", "yum", Rdp, "sudo yum -y install xrdp", Some("sudo yum -y update xrdp"), Some("sudo rpm -e xrdp")),
+            ("rocky", "yum", Rdp, "sudo yum -y install xrdp xorgxrdp xrdp-selinux", Some("sudo yum -y update xrdp"), Some("sudo rpm -e xrdp")),
             ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install xorg-x11-Xvnc", Some("sudo zypper --non-interactive update xorg-x11-Xvnc"), Some("sudo rpm -e xorg-x11-Xvnc")),
             ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc", None, Some("sudo pacman -R --noconfirm tigervnc")),
             ("alpine", "apk", Rdp, "sudo apk add xrdp", Some("sudo apk add --upgrade xrdp"), Some("sudo apk del xrdp")),

@@ -1,7 +1,15 @@
 use super::super::credentials::DesktopProtocol;
 use super::model::{InitSystem, ServiceInventoryReport};
 
-pub(super) const FEDORA_RDP_PACKAGES: &str = "xrdp xorgxrdp xrdp-selinux";
+pub(crate) fn rpm_rdp_packages(report: &ServiceInventoryReport) -> Option<&'static str> {
+    let supported_manager = matches!(
+        (report.os_id.as_deref(), report.package_manager.as_deref()),
+        (Some("fedora"), Some("dnf"))
+            | (Some("almalinux" | "rocky" | "centos"), Some("dnf" | "yum"))
+    );
+    (supported_manager && super::registry::resolve(report) == super::registry::Release::Listed)
+        .then_some("xrdp xorgxrdp xrdp-selinux")
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ManualInstructions {
@@ -169,10 +177,8 @@ fn legacy_instructions(
     if manager == "apt" {
         install.push("sudo apt-get update".into());
     }
-    if os_id == Some("fedora") && manager == "dnf" && protocol == DesktopProtocol::Rdp
-        && super::registry::resolve(report) == super::registry::Release::Listed
-    {
-        install.push(format!("{install_prefix} {FEDORA_RDP_PACKAGES}"));
+    if let Some(packages) = (protocol == DesktopProtocol::Rdp).then(|| rpm_rdp_packages(report)).flatten() {
+        install.push(format!("{install_prefix} {packages}"));
     } else if let Some(packages) = super::registry::apt_server_packages(report, protocol) {
         install.push(format!("sudo apt-get --no-remove install {}", packages.join(" ")));
     } else if let Some(package) = match protocol {

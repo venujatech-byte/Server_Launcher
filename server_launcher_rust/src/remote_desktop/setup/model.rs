@@ -177,7 +177,7 @@ pub(crate) struct ServiceInventoryReport {
     pub enabled_extra_repositories: Option<String>,
     pub desktop_sessions: Vec<String>,
     pub dnf_xfce_group: Option<String>,
-    pub fedora_rdp_companions: bool,
+    pub rpm_rdp_companions: bool,
     pub rdp_session_file: Option<bool>,
     pub vnc_session_file: Option<bool>,
     pub vnc_display_one_mapping: Option<VncDisplayMapping>,
@@ -413,7 +413,7 @@ fn set_field(
             "xrdp_audio_installed" => report.xrdp_audio_installed = Some(parse_bool(value)?),
             "xrdp_audio_candidate" => report.xrdp_audio_candidate = nonempty(value),
             "dnf_xfce_group" => report.dnf_xfce_group = nonempty(value),
-            "fedora_rdp_companions" => report.fedora_rdp_companions = parse_bool(value)?,
+            "rpm_rdp_companions" => report.rpm_rdp_companions = parse_bool(value)?,
             "desktop_session" => {
                 if !value.is_empty() {
                     report.desktop_sessions.push(value.to_owned());

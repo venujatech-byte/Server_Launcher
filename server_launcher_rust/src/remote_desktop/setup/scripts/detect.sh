@@ -152,9 +152,9 @@ elif [ "$package_scan_complete" -eq 1 ]; then
     field rdp installed 0
 fi
 field rdp version "$rdp_version"
-if [ "$os_id" = fedora ] && [ "$package_scan_complete" -eq 1 ] &&
+if [ "$package_scan_complete" -eq 1 ] &&
    printf '%s\n' "$package_rows" | awk '$1 == "xorgxrdp" { backend=1 } $1 == "xrdp-selinux" { policy=1 } END { exit !(backend && policy) }'; then
-    field host fedora_rdp_companions 1
+    field host rpm_rdp_companions 1
 fi
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     rdp_unit_present=1

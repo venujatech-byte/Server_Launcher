@@ -97,7 +97,7 @@ pub(crate) fn build_plan(
         let major = report.os_version.as_deref().and_then(|version| version.split('.').next());
         let (repo, flag) = match (report.os_id.as_deref(), major, report.disabled_builder_repo.as_deref()) {
             (Some("almalinux" | "rocky"), Some("8"), Some("powertools")) => ("powertools", "--set-enabled"),
-            (Some("almalinux" | "rocky"), Some("9"), Some("crb")) => ("crb", "--set-enabled"),
+            (Some("almalinux" | "rocky" | "centos"), Some("9"), Some("crb")) => ("crb", "--set-enabled"),
             (Some("ol"), Some("8"), Some("ol8_codeready_builder")) => ("ol8_codeready_builder", "--enable"),
             (Some("ol"), Some("9"), Some("ol9_codeready_builder")) => ("ol9_codeready_builder", "--enable"),
             _ => return Err("The scan did not confirm that the expected builder repository is configured and disabled."),
@@ -1037,14 +1037,21 @@ mod tests {
             ("almalinux", "9.6", "crb", "--set-enabled"),
             ("rocky", "8.10", "powertools", "--set-enabled"),
             ("rocky", "9.6", "crb", "--set-enabled"),
+            ("centos", "9", "crb", "--set-enabled"),
             ("ol", "8.10", "ol8_codeready_builder", "--enable"),
             ("ol", "9.6", "ol9_codeready_builder", "--enable"),
         ] {
             report.os_id = Some(id.into());
+            report.os_pretty_name = (id == "centos").then(|| "CentOS Stream 9".into());
             report.os_version = Some(version.into());
             report.disabled_builder_repo = Some(repo.into());
             let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::EnableBuilderRepository).unwrap();
             assert_eq!(plan.steps[0].command, format!("sudo dnf config-manager {flag} {repo}"));
+            if id == "centos" {
+                report.os_pretty_name = Some("CentOS Linux 9".into());
+                assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::EnableBuilderRepository).is_err());
+                report.os_pretty_name = Some("CentOS Stream 9".into());
+            }
             report.disabled_builder_repo = Some("epel".into());
             assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::EnableBuilderRepository).is_err());
         }

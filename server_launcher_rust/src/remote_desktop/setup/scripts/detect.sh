@@ -100,7 +100,7 @@ case "$os_id:$package_manager" in
         version=$(os_field VERSION_ID)
         case "$os_id:${version%%.*}:$package_manager" in
             almalinux:8:dnf|rocky:8:dnf) builder=powertools ;;
-            almalinux:9:dnf|rocky:9:dnf) builder=crb ;;
+            almalinux:9:dnf|rocky:9:dnf|centos:9:dnf) builder=crb ;;
             ol:8:dnf) builder=ol8_codeready_builder ;;
             ol:9:dnf) builder=ol9_codeready_builder ;;
         esac

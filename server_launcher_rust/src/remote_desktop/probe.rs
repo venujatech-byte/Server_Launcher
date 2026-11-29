@@ -2529,7 +2529,7 @@ ManualSteps,
                 );
                 ui.add_space(8.0);
 
-                let commands: Vec<String> = action
+                let commands: Vec<Result<String, String>> = action
                     .plan
                     .steps
                     .iter()
@@ -2539,7 +2539,6 @@ ManualSteps,
                             action.host.user == "root",
                             action.needs_password,
                         )
-                        .unwrap_or_else(|_| "Unsupported plan command".into())
                     })
                     .collect();
                 egui::ScrollArea::vertical()
@@ -2581,13 +2580,18 @@ ManualSteps,
                                         .color(palette.text_muted),
                                 );
                                 ui.add_space(6.0);
-                                modal_code_block(
-                                    ui,
-                                    &commands[idx],
-                                    id.with(("command", idx)),
-                                    palette,
-                                    &mut review_copied,
-                                );
+                                match &commands[idx] {
+                                    Ok(command) => modal_code_block(
+                                        ui,
+                                        command,
+                                        id.with(("command", idx)),
+                                        palette,
+                                        &mut review_copied,
+                                    ),
+                                    Err(error) => {
+                                        ui.colored_label(palette.danger, error.as_str());
+                                    }
+                                }
                             });
                             if idx + 1 < action.plan.steps.len() {
                                 ui.add_space(8.0);
@@ -2694,6 +2698,7 @@ ManualSteps,
                             }
                             ui.add_space(8.0);
                             let can_run = action.sudo_available
+                                && commands.iter().all(Result::is_ok)
                                 && (!action.needs_password || !self.action_password.is_empty());
                             let run_fill = if destructive { palette.danger } else { palette.accent };
                             let run_text = if destructive { Color32::WHITE } else { palette.accent_text };

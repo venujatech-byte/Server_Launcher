@@ -603,6 +603,9 @@ fn linux_package_plan(
         return Ok(alpine_install_plan("Install Alpine TigerVNC", "tigervnc tigervnc-openrc"));
     }
     if intent == Intent::Uninstall {
+        if protocol == DesktopProtocol::Vnc && report.package_manager.as_deref() == Some("apk") {
+            return Err("Use Manual steps to remove Alpine TigerVNC and its OpenRC package after checking running sessions and the APK transaction.");
+        }
         if protocol == DesktopProtocol::Vnc
             && (!service.listeners.is_empty()
                 || !service.displays.is_empty()
@@ -877,6 +880,23 @@ mod tests {
         assert!(plan.steps.iter().all(|step| super::super::exec::command_for_step(step, false, false).is_ok()));
         report.os_version = Some("3.23".into());
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).is_err());
+    }
+
+    #[test]
+    fn alpine_vnc_removal_requires_manual_transaction_review() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("alpine".into());
+        report.os_version = Some("3.24.4".into());
+        report.package_manager = Some("apk".into());
+        report.init_system = Some(InitSystem::OpenRc);
+        report.vnc.installed = Some(true);
+        report.vnc.unit_present = Some(true);
+        report.vnc.unit_active = Some(false);
+        report.vnc.unit_enabled = Some(false);
+        report.vnc.manual_process = Some(false);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall)
+            .unwrap_err()
+            .contains("remove Alpine TigerVNC"));
     }
 
     #[test]

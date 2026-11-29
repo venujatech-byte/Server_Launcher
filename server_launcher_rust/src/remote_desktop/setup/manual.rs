@@ -64,6 +64,10 @@ pub(crate) fn instructions(
     };
     instructions.note.push(' ');
     instructions.note.push_str(status);
+    if protocol == DesktopProtocol::Vnc && report.os_id.as_deref() == Some("alpine") {
+        instructions.verify.insert(0, "rc-service vncserver status".into());
+        instructions.note.push_str(" The tigervnc-openrc package provides /etc/init.d/vncserver and /etc/conf.d/vncserver. Review its settings and verify loopback binding before starting the service. Before removal, save session work and stop and disable each configured instance. Review sudo apk --simulate del tigervnc tigervnc-openrc and proceed with sudo apk del tigervnc tigervnc-openrc only if all listed removals are intended.");
+    }
     if resolve(report) == Release::Listed
         && protocol == DesktopProtocol::Rdp
         && matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))

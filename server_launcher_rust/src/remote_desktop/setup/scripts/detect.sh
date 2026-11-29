@@ -210,6 +210,22 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     else
         field vnc unit_present 0
     fi
+elif [ "$os_id" = alpine ] && [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
+    if rc-service -e vncserver >/dev/null 2>&1; then
+        field vnc unit_present 1
+        rc-service vncserver status >/dev/null 2>&1
+        case "$?" in
+            0) field vnc unit_active 1 ;;
+            3) field vnc unit_active 0 ;;
+        esac
+        if runlevels=$(rc-update show 2>/dev/null); then
+            if printf '%s\n' "$runlevels" | awk '$1 == "vncserver" && NF > 2 { found=1 } END { exit !found }'; then
+                field vnc unit_enabled 1
+            else
+                field vnc unit_enabled 0
+            fi
+        fi
+    fi
 fi
 
 vnc_ports=:

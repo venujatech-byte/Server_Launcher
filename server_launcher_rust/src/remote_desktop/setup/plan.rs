@@ -7,6 +7,7 @@ pub(crate) enum Intent {
     Stop,
     Restart,
     InstallAndStart,
+    InstallAudio,
     Update,
     Uninstall,
     RestoreState,
@@ -39,6 +40,34 @@ pub(crate) fn build_plan(
     }
     if report.init_system != Some(InitSystem::Systemd) {
         return Err("Automated service actions require a detected systemd host.");
+    }
+    if intent == Intent::InstallAudio {
+        if protocol != DesktopProtocol::Rdp
+            || report.rdp.installed != Some(true)
+            || report.package_manager.as_deref() != Some("apt")
+            || report.xrdp_audio_installed != Some(false)
+        {
+            return Err("Audio installation requires a detected xrdp server and a matching APT audio module.");
+        }
+        let command = match (report.audio_stack.as_deref(), report.xrdp_audio_candidate.as_deref()) {
+            (Some("PipeWire"), Some("pipewire-module-xrdp")) =>
+                "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y pipewire-module-xrdp",
+            (Some("PulseAudio"), Some("pulseaudio-module-xrdp")) =>
+                "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y pulseaudio-module-xrdp",
+            _ => return Err("No supported audio module is available from the host's configured APT repositories."),
+        };
+        return Ok(ActionPlan {
+            summary: "Install xrdp audio",
+            steps: vec![ActionStep {
+                id: "install",
+                title: "Install the xrdp session audio module",
+                command,
+                effect: "Installs the matching sound module. It loads in a new xrdp desktop login.",
+                needs_root: true,
+                undo_note: "Remove the audio module manually if it is no longer needed.",
+            }],
+            warnings: vec!["Sign out of the remote desktop and start a new xrdp login to load the module. Save open work first."],
+        });
     }
     if protocol == DesktopProtocol::Vnc && intent == Intent::Update {
         if report.package_manager.as_deref() != Some("apt") {
@@ -234,6 +263,7 @@ pub(crate) fn build_plan(
             ],
         ),
         Intent::RestoreState => return Err("Use the reviewed restore-state planner."),
+        Intent::InstallAudio => return Err("Use the xrdp audio planner."),
     };
 
     if intent != Intent::InstallAndStart && report.rdp.installed != Some(true) {
@@ -341,6 +371,21 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn audio_install_requires_a_matching_repository_candidate() {
+        let mut report = verified_ubuntu();
+        report.audio_stack = Some("PipeWire".into());
+        report.xrdp_audio_installed = Some(false);
+        report.xrdp_audio_candidate = Some("pulseaudio-module-xrdp".into());
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAudio).is_err());
+        report.xrdp_audio_candidate = Some("pipewire-module-xrdp".into());
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAudio).unwrap();
+        assert!(plan.steps[0].command.ends_with("install -y pipewire-module-xrdp"));
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallAudio).is_err());
+        report.xrdp_audio_installed = Some(true);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAudio).is_err());
     }
 
     #[test]

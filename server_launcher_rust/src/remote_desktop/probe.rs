@@ -467,7 +467,7 @@ fn show_service_footer(
     ui.add_space(4.0);
     let installed = report.is_some_and(|report| report.service(protocol).installed == Some(true));
     let actions = footer_actions(report, protocol, checking);
-    let maintenance: Vec<(&'static str, Intent, Color32, f32)> = if installed {
+    let mut maintenance: Vec<(&'static str, Intent, Color32, f32)> = if installed {
         vec![
             ("Update", Intent::Update, palette.accent, 16.0),
             ("Uninstall", Intent::Uninstall, palette.danger, 14.0),
@@ -475,6 +475,12 @@ fn show_service_footer(
     } else {
         Vec::new()
     };
+
+    if report.is_some_and(|report| {
+        super::setup::plan::build_plan(report, protocol, Intent::InstallAudio).is_ok()
+    }) {
+        maintenance.insert(0, ("Install audio", Intent::InstallAudio, palette.accent, 16.0));
+    }
 
     ui.horizontal_wrapped(|ui| {
         ui.set_width(ui.available_width());
@@ -2267,6 +2273,18 @@ ManualSteps,
                         if let Some(package_manager) = &report.package_manager {
                             host_detail_row(ui, "Packages", package_manager, palette, None);
                         }
+                        if let Some(stack) = &report.audio_stack {
+                            host_detail_row(ui, "Host sound server", stack, palette, None);
+                        }
+                        let audio_status = match (protocol, report.xrdp_audio_installed) {
+                            (DesktopProtocol::Vnc, _) => "This VNC viewer uses RFB without an audio channel.",
+                            (DesktopProtocol::Rdp, _) if report.os_id.as_deref() == Some("windows") => "Windows Remote Desktop manages audio through Windows settings and policy.",
+                            (_, Some(true)) => "Module installed. Sign out and start a new xrdp login to load it.",
+                            (_, Some(false)) if report.xrdp_audio_candidate.is_some() => "Matching module available. Review Install audio.",
+                            (_, Some(false)) => "No matching module is available from the configured APT repositories.",
+                            _ => "xrdp audio module availability is unknown.",
+                        };
+                        host_detail_row(ui, "Session audio", audio_status, palette, None);
                         match report.sudo_available {
                             Some(false) => {
                                 host_detail_row(ui, "sudo", "unavailable", palette, None);

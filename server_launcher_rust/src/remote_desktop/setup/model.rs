@@ -148,6 +148,9 @@ pub(crate) struct ServiceInventoryReport {
     pub passwordless_sudo: Option<bool>,
     pub package_manager: Option<String>,
     pub desktop_sessions: Vec<String>,
+    pub audio_stack: Option<String>,
+    pub xrdp_audio_installed: Option<bool>,
+    pub xrdp_audio_candidate: Option<String>,
     pub firewall_hints: Vec<String>,
     pub available_memory_mb: Option<u64>,
     pub free_disk_mb: Option<u64>,
@@ -334,6 +337,9 @@ fn set_field(
             "sudo_available" => report.sudo_available = Some(parse_bool(value)?),
             "passwordless_sudo" => report.passwordless_sudo = Some(parse_bool(value)?),
             "package_manager" => report.package_manager = nonempty(value),
+            "audio_stack" => report.audio_stack = nonempty(value),
+            "xrdp_audio_installed" => report.xrdp_audio_installed = Some(parse_bool(value)?),
+            "xrdp_audio_candidate" => report.xrdp_audio_candidate = nonempty(value),
             "desktop_session" => {
                 if !value.is_empty() {
                     report.desktop_sessions.push(value.to_owned());

@@ -28,7 +28,7 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 | Rocky Linux 8 / 9 | P | P (experimental XFCE discovery) | P | M | P | M | M | P | P |
 | Fedora supported releases | P | P (experimental DNF5 discovery) | P | M | P | M | M | P | P |
 | CentOS Stream 9 | P | P (experimental XFCE discovery) | P | M | P | M | M | P | P |
-| Oracle Linux 8 / 9 | P | P (experimental XFCE discovery) | M | M | M | M | M | M | P |
+| Oracle Linux 8 / 9 | P | P (experimental XFCE discovery) | M | M | P (AppStream) | M | M | P | P |
 | openSUSE Leap / Tumbleweed | P | P (experimental on Leap 16.0) | P | M | P | M | M | P | P |
 | Arch rolling | P | P (experimental XFCE group) | M | M | P | M | M | P | P |
 | Alpine stable | P | M | P | M | P | M | M | P | P |

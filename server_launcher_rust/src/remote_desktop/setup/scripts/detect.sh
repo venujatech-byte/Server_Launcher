@@ -139,6 +139,7 @@ package_rows=$(
         $0 == "SLD-PACKAGES-OK" { print; next }
         manager == "apt" && $2 != "installed" { next }
         manager == "apk" && match($1, /-[0-9]/) { $2=substr($1, RSTART+1); $1=substr($1, 1, RSTART-1) }
+        $1 == "tigervnc" && manager != "pacman" && manager != "apk" { next }
         $1 ~ /^(xrdp|tigervnc|tigervnc-standalone-server|tigervnc-server|tigervnc-x11-server|xorg-x11-Xvnc)$/ {
             version = manager == "apt" ? $3 : $2
             if (version != "") print $1, version

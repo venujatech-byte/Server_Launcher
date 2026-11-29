@@ -11,27 +11,29 @@ Start with `git status --short --branch` and `git log -15 --oneline`. Work on
 advance. Take one item per commit. Use the smallest change that covers the real
 entry point and add a regression fixture when behavior changes.
 
-Latest checked product revision is `ffcd7f2`; `61900b7` only adds this handoff.
+Latest checked product revision is `ffcd7f2`; `61900b7` and `eead4bb` only add
+audit evidence and handoff updates.
 The designated SSH PC fast-forwarded to `61900b7` and passed
 `cargo check --locked --all-targets` for `server_launcher_rust` without
 warnings. In a follow-up, the shell inventory script ran as root in Ubuntu
 24.04, Debian 13, Fedora 44, Rocky 9.9, Arch and Alpine 3.23 containers. Each
 reported the expected OS ID and package manager. Minimal images exercised the
 missing-`ss` path without failing. The openSUSE Docker Hub pull was denied, so
-that result remains untested here. This did not exercise SSH or the Rust
-parser. Earlier fixtures also covered Alpine package/listener discovery, a
+that result remains untested here. Debian 13, Ubuntu 24.04 and Alpine 3.23
+also completed as UID 65534 with `sudo_available=0`. These runs did not
+exercise SSH or the Rust parser. Workflow `46251030472` completed successfully for Linux and both
+Windows crate targets at `ffcd7f2`. Earlier fixtures also covered Alpine package/listener discovery, a
 non-root OpenSSH command and a Debian dependency-safe removal check. Live
 service actions and GUI/session checks remain separate.
 
 | Order | Remaining work | Start here | Evidence required to close |
 |---|---|---|---|
-| 1 | Windows compile | `.github/workflows/remote-desktop-check.yml`; inspect the active run with `gh run view 46251030472 --json status,conclusion,jobs`. Linux and `server_launcher_rust` Windows jobs passed for `ffcd7f2`. The separate `server_launcher_windows` Windows job remained in progress in runs `46250946579` and `46251030472` at the latest check. | The `server_launcher_windows` Windows target passes for the product revision. If those runs are stale, inspect their logs and rerun against the current product SHA. The Linux-host cross-check lacked the Windows target standard library. |
-| 2 | Linux service actions and removal | `setup/{plan,exec,detect}.rs`, `setup/scripts/detect.sh`, `probe.rs`. Distro package plans and xrdp init controls exist. TigerVNC still needs verified per-user lifecycle behavior beyond existing paths. Inspect password setup, current process ownership, stop/disable ordering, and post-remove inventory. | Use disposable systemd/OpenRC VMs for supported actions. Capture actual command output, fresh service state, unrelated packages, denied privileges, failure and cancellation. Use containers only for scan/command fixtures. |
-| 3 | Windows service actions | `setup/scripts/detect.ps1`, `setup/{plan,exec,manual}.rs`, `probe.rs`. Existing reviewed controls cover installed services. RDP enablement and vendor package actions still need validated support where available. | Test real OpenSSH with cmd.exe and PowerShell on a disposable Windows VM. Cover edition, startup state, policy, elevation, exact vendor services, and no unexpected firewall changes. |
-| 4 | Clipboard transfers | `viewer.rs`, `clipboard_sync.rs`, `rdp_clipboard.rs`, `rdp.rs`, `vnc.rs`. Both editions have top-center prompts. `ecfdeff` binds download approval to the displayed remote clipboard revision. | Test contents, cancellation, stale same-count offers, reconnect, clipboard directions, and view-only against Windows RDP and xrdp. Verify X11, native Wayland, and Windows clipboard file-list support. |
-| 5 | Audio | `rdp.rs::SharedPlayback`, `setup/scripts/detect.sh`, `setup/plan.rs`, `probe.rs`. Audio installation uses detected APT candidates. The viewer reports negotiation and receipt. | Verify Windows RDP as a control and actual audible xrdp output with PulseAudio/PipeWire. Distinguish backend output failure from a missing server stream. Keep classic VNC audio claims limited to capabilities actually implemented. |
-| 6 | UI and performance | `ui_kit.rs`, `modals.rs`, `probe.rs`, `viewer.rs`. Shared controls use active theme colors. | Capture the theme/DPI/modal states from the audit, check keyboard and scroll behavior, and record comparable idle CPU/RSS and a 30-minute dual-session sample. Use a build or binary for the exact revision under test only if authorized by the workspace rules. |
-| 7 | Closeout | [Service Manager notes](../remote-desktop/SERVICE_MANAGER.md), [Testing](../remote-desktop/TESTING.md), and the audit findings. | Mark each finding with exact executed/static/unexecuted evidence. Reconcile support claims and record unresolved actions before changing goal status. |
+| 1 | Linux service actions and removal | `setup/{plan,exec,detect}.rs`, `setup/scripts/detect.sh`, `probe.rs`. Distro package plans and xrdp init controls exist. TigerVNC still needs verified per-user lifecycle behavior beyond existing paths. Inspect password setup, current process ownership, stop/disable ordering, and post-remove inventory. | Use disposable systemd/OpenRC VMs for supported actions. Capture actual command output, fresh service state, unrelated packages, denied privileges, failure and cancellation. Use containers only for scan/command fixtures. |
+| 2 | Windows service actions | `setup/scripts/detect.ps1`, `setup/{plan,exec,manual}.rs`, `probe.rs`. Existing reviewed controls cover installed services. RDP enablement and vendor package actions still need validated support where available. | Test real OpenSSH with cmd.exe and PowerShell on a disposable Windows VM. Cover edition, startup state, policy, elevation, exact vendor services, and no unexpected firewall changes. |
+| 3 | Clipboard transfers | `viewer.rs`, `clipboard_sync.rs`, `rdp_clipboard.rs`, `rdp.rs`, `vnc.rs`. Both editions have top-center prompts. `ecfdeff` binds download approval to the displayed remote clipboard revision. | Test contents, cancellation, stale same-count offers, reconnect, clipboard directions, and view-only against Windows RDP and xrdp. Verify X11, native Wayland, and Windows clipboard file-list support. |
+| 4 | Audio | `rdp.rs::SharedPlayback`, `setup/scripts/detect.sh`, `setup/plan.rs`, `probe.rs`. Audio installation uses detected APT candidates. The viewer reports negotiation and receipt. | Verify Windows RDP as a control and actual audible xrdp output with PulseAudio/PipeWire. Distinguish backend output failure from a missing server stream. Keep classic VNC audio claims limited to capabilities actually implemented. |
+| 5 | UI and performance | `ui_kit.rs`, `modals.rs`, `probe.rs`, `viewer.rs`. Shared controls use active theme colors. | Capture the theme/DPI/modal states from the audit, check keyboard and scroll behavior, and record comparable idle CPU/RSS and a 30-minute dual-session sample. Use a build or binary for the exact revision under test only if authorized by the workspace rules. |
+| 6 | Closeout | [Service Manager notes](../remote-desktop/SERVICE_MANAGER.md), [Testing](../remote-desktop/TESTING.md), and the audit findings. | Mark each finding with exact executed/static/unexecuted evidence. Reconcile support claims and record unresolved actions before changing goal status. |
 
 For product edits, run `git diff --check`, commit, and push only this branch.
 On the designated SSH PC use `~/coding/Server_Launcher`, check for tracked

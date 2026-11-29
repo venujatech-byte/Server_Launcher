@@ -301,7 +301,7 @@ pub(crate) fn parse_inventory(input: &str) -> Result<ServiceInventoryReport, Str
                     return Err("The remote service inventory contains an oversized value.".into());
                 }
                 let repeated = (scope == "host"
-                    && matches!(key, "desktop_session" | "firewall_hint"))
+                    && matches!(key, "desktop_session" | "firewall_hint" | "xrdp_audio_removed"))
                     || (scope == "vnc" && key == "display");
                 let unique_key = format!("{scope}.{key}");
                 if !repeated && !seen.insert(unique_key.clone()) {

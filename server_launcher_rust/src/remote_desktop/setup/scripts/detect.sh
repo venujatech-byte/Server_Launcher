@@ -115,12 +115,6 @@ if [ "$os_id" = fedora ] && [ "$package_manager" = dnf ] && command -v dnf5 >/de
     fi
 fi
 
-# dpkg retains configuration records after a non-purge removal.
-installed_deb_version() {
-    dpkg-query -W -f='${db:Status-Status} ${Version}\n' "$1" 2>/dev/null |
-        awk '$1 == "installed" { print $2; exit }'
-}
-
 # Query the full installed set so a missing package and a failed query have different outcomes.
 server_packages() {
     case "$package_manager" in
@@ -137,6 +131,9 @@ package_rows=$(
     { server_packages 2>/dev/null && printf '%s\n' 'SLD-PACKAGES-OK'; } |
     awk -v manager="$package_manager" '
         $0 == "SLD-PACKAGES-OK" { print; next }
+        manager == "apt" && $1 ~ /^(pipewire-module-xrdp|pulseaudio-module-xrdp)$/ {
+            print "audio-state", $1, $2; next
+        }
         manager == "apt" && $2 != "installed" { next }
         manager == "apk" && match($1, /-[0-9]/) { $2=substr($1, RSTART+1); $1=substr($1, 1, RSTART-1) }
         $1 == "tigervnc" && manager != "pacman" && manager != "apk" { next }
@@ -303,8 +300,7 @@ if command -v pgrep >/dev/null 2>&1 && [ -d /proc ]; then
 fi
 
 # Query the SSH user's local sound server only. The xrdp login may use a different session.
-audio_package=
-audio_active=0
+preferred_audio_package=
 case "$uid" in
     ''|0|*[!0-9]*) ;;
     *)
@@ -314,33 +310,34 @@ case "$uid" in
             pulse_server=$(LC_ALL=C timeout 2 pactl --server="unix:$pulse_socket" info 2>/dev/null |
                 awk '/^Server Name: / { sub(/^Server Name: /, ""); print; exit }')
             case "$pulse_server" in
-                'PulseAudio (on PipeWire '*) field host audio_stack PipeWire; audio_package=pipewire-module-xrdp ;;
-                pulseaudio|PulseAudio) field host audio_stack PulseAudio; audio_package=pulseaudio-module-xrdp ;;
+                'PulseAudio (on PipeWire '*) field host audio_stack PipeWire; preferred_audio_package=pipewire-module-xrdp ;;
+                pulseaudio|PulseAudio) field host audio_stack PulseAudio; preferred_audio_package=pulseaudio-module-xrdp ;;
             esac
         fi
         ;;
 esac
-if [ -n "$audio_package" ]; then
-    audio_active=1
-elif command -v dpkg-query >/dev/null 2>&1; then
-    # Keep reporting an existing package even if no audio session is running.
-    for installed_audio in pipewire-module-xrdp pulseaudio-module-xrdp; do
-        [ -n "$(installed_deb_version "$installed_audio")" ] || continue
-        if [ -n "$audio_package" ]; then audio_package=; break; fi
-        audio_package=$installed_audio
-    done
-fi
-if command -v dpkg-query >/dev/null 2>&1; then
+if [ "$package_manager" = apt ] && [ "$package_scan_complete" -eq 1 ]; then
+    audio_package=
+    audio_packages_found=0
+    audio_state_unknown=0
     for module_package in pipewire-module-xrdp pulseaudio-module-xrdp; do
-        module_state=$(dpkg-query -W -f='${db:Status-Status}' "$module_package" 2>/dev/null)
+        module_state=$(printf '%s\n' "$package_rows" | awk -v package="$module_package" '$1 == "audio-state" && $2 == package { print $3; exit }')
         case "$module_state" in
-            config-files|not-installed) field host xrdp_audio_removed "$module_package" ;;
+            ''|config-files|not-installed) field host xrdp_audio_removed "$module_package" ;;
+            installed)
+                audio_packages_found=$((audio_packages_found + 1))
+                if [ -z "$audio_package" ] || [ "$module_package" = "$preferred_audio_package" ]; then
+                    audio_package=$module_package
+                fi
+                ;;
+            *) audio_state_unknown=1 ;;
         esac
     done
-fi
-if [ -n "$audio_package" ] && command -v dpkg-query >/dev/null 2>&1; then
-    if [ -n "$(installed_deb_version "$audio_package")" ]; then
+    if [ "$audio_packages_found" -gt 0 ]; then
         field host xrdp_audio_installed 1
+    fi
+    if [ "$audio_packages_found" -eq 1 ] ||
+       { [ "$audio_packages_found" -gt 1 ] && [ "$audio_package" = "$preferred_audio_package" ]; }; then
         field host xrdp_audio_package "$audio_package"
         case "$audio_package" in
             pipewire-module-xrdp) module=libpipewire-module-xrdp.so; launcher=pipewire-xrdp.desktop ;;
@@ -354,12 +351,12 @@ if [ -n "$audio_package" ] && command -v dpkg-query >/dev/null 2>&1; then
         else
             field host xrdp_audio_files_present 0
         fi
-    else
+    elif [ "$audio_packages_found" -eq 0 ] && [ "$audio_state_unknown" -eq 0 ]; then
         field host xrdp_audio_installed 0
-        if [ "$audio_active" -eq 1 ] && command -v apt-cache >/dev/null 2>&1 &&
-            LC_ALL=C apt-cache policy "$audio_package" 2>/dev/null |
+        if [ -n "$preferred_audio_package" ] && command -v apt-cache >/dev/null 2>&1 &&
+            LC_ALL=C apt-cache policy "$preferred_audio_package" 2>/dev/null |
             awk '$1 == "Candidate:" && $2 != "(none)" { found=1 } END { exit !found }'; then
-            field host xrdp_audio_candidate "$audio_package"
+            field host xrdp_audio_candidate "$preferred_audio_package"
         fi
     fi
 fi

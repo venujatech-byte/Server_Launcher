@@ -446,6 +446,31 @@ fn show_setup_inventory(
                 registry::Release::Unsupported => "Unsupported or unlisted release",
                 registry::Release::Unknown => "Release could not be identified",
             });
+            let init = match report.init_system {
+                Some(super::setup::model::InitSystem::Systemd) => "systemd",
+                Some(super::setup::model::InitSystem::OpenRc) => "OpenRC",
+                Some(super::setup::model::InitSystem::Other) => "other init",
+                Some(super::setup::model::InitSystem::Unknown) | None => "init unknown",
+            };
+            let privilege = if windows {
+                match report.windows_admin {
+                    Some(true) => "administrator",
+                    Some(false) => "not administrator",
+                    None => "admin unknown",
+                }
+            } else {
+                match report.passwordless_sudo {
+                    Some(true) => "passwordless sudo",
+                    Some(false) => "sudo password required",
+                    None => "sudo unknown",
+                }
+            };
+            ui.weak(format!(
+                "{} · {} · {init} · user {} · {privilege}",
+                report.package_manager.as_deref().unwrap_or("package manager unknown"),
+                report.os_version.as_deref().unwrap_or("version unknown"),
+                report.user.as_deref().unwrap_or("unknown")
+            ));
             ui.add_space(8.0);
             let row = |ui: &mut egui::Ui, label, status| host_detail_row(ui, label, status, palette, None);
             let detail = |ui: &mut egui::Ui, version: Option<&str>, service: &str| {

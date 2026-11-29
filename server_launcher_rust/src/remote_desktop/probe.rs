@@ -472,11 +472,11 @@ fn show_setup_inventory(
             };
             if windows {
                 row(ui, "OpenSSH Server", report.windows_sshd_state.as_deref().unwrap_or("Unknown"));
-                row(ui, "Remote Desktop", match (report.windows_home_edition, report.rdp.connection_enabled) {
+                action_row(ui, "Remote Desktop", match (report.windows_home_edition, report.rdp.connection_enabled) {
                     (Some(true), _) => "This Windows edition cannot host RDP",
                     (_, Some(false)) => "Connections disabled",
                     _ => service_status(&report.rdp),
-                });
+                }, DesktopProtocol::Rdp, &[("Disable", plan::Intent::DisableWindowsRdp)]);
                 row(ui, "Network Level Authentication", match report.windows_rdp_nla {
                     Some(true) => "Enabled",
                     Some(false) => "Disabled",
@@ -3020,7 +3020,7 @@ HostDetails,
                 std::thread::spawn(move || {
                     let mut completed_steps = Vec::new();
                     let mut completed_step_titles = Vec::new();
-                    let preflight = if intent.changes_packages() || intent == Intent::ConfigureSession {
+                    let preflight = if intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::DisableWindowsRdp) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
@@ -3064,6 +3064,12 @@ HostDetails,
                             let service = report.service(protocol);
                             if let Some(reason) = removal_verification_failure(service) {
                                 return Err(format!("Removal could not be verified: {reason}"));
+                            }
+                        } else if intent == Intent::DisableWindowsRdp {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify Windows RDP disable: {error}"))?;
+                            if report.rdp.connection_enabled != Some(false) || report.rdp.unit_active != Some(false) {
+                                return Err("The scan did not confirm disabled RDP connections and a stopped Windows service.".into());
                             }
                         } else if intent == Intent::RemoveAudio {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
@@ -3117,7 +3123,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio)
+                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,
@@ -3600,7 +3606,7 @@ fn readiness_status_colors_follow_every_theme() {
 fn is_destructive_intent(intent: Intent) -> bool {
     matches!(
         intent,
-        Intent::Stop | Intent::Uninstall | Intent::RemoveAudio
+        Intent::Stop | Intent::Uninstall | Intent::RemoveAudio | Intent::DisableWindowsRdp
     )
 }
 

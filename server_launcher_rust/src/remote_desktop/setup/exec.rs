@@ -259,6 +259,9 @@ pub(crate) fn command_for_step(
             return Ok(format!("sh -c {} setup-vnc-xstartup {mode}", crate::remote::shell_quote(script)));
         }
     }
+    if step.command == "setup-windows-rdp-disable" && !step.needs_root {
+        return Ok(super::detect::powershell(include_str!("scripts/disable-windows-rdp.ps1")));
+    }
     if let Some(spec) = step.command.strip_prefix("windows-service ") {
         let (verb, name) = spec.split_once(' ').ok_or("Invalid Windows service action.")?;
         let name = if name == "TermService" {

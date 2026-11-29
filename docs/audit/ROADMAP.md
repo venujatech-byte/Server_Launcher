@@ -36,7 +36,8 @@ dummy stopped service as present, inactive and enabled. The dummy service was
 not started; package/action behavior remains unverified. The designated SSH PC
 passed `cargo check --locked --all-targets` for both Rust client crates after
 fetching `3de2ba2` without warnings; this compiles but does not execute test
-targets or establish Windows-target runtime behavior. Additional distro
+targets. Workflow `46268774685` at `3de2ba2` also passed Linux and Windows-target
+checks for both client crates. This is compile evidence only. Additional distro
 profiles and Windows-client automated service actions remain unverified.
 The Windows CI workflow history includes `46251030472` passing Linux and both Windows crate
 targets at `ffcd7f2`; workflow `46252669234` passed all three at `a0f16d9`.

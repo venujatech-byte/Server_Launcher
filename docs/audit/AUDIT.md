@@ -24,7 +24,7 @@
 | Check or matrix | Evidence status | Result or constraint |
 |---|---|---|
 | Debug and release builds, Clippy, cargo test | Not executed | Workspace compilation rule limits execution to cargo check. All-targets checking compiled test targets. |
-| Remote `cargo check --locked --all-targets` | Executed | Fetched `vnc/rdp` through `3de2ba2`; both `server_launcher_rust` and `server_launcher_windows` passed all-targets checks on the Linux compile PC without warnings. This compiles test targets but does not execute them or replace a Windows-target check. The remote worktree contained unrelated untracked `.venv/` and `ui_debug.py`, which were left untouched. |
+| Remote `cargo check --locked --all-targets` | Executed | Fetched `vnc/rdp` through `3de2ba2`; both `server_launcher_rust` and `server_launcher_windows` passed all-targets checks on the Linux compile PC without warnings. This compiles test targets but does not execute them. The remote worktree contained unrelated untracked `.venv/` and `ui_debug.py`, which were left untouched. |
 | Old and new JSON | Static only | `profile.rs:238–303` contains legacy security, missing fields, port provenance, legacy host and credential serialization fixtures. No round-trip was executed. |
 | Ubuntu, Debian, Fedora, Rocky, openSUSE, Arch and Alpine inventory script (empty containers) | Executed, shell only | Ran `podman run --rm -i IMAGE sh -s < server_launcher_rust/src/remote_desktop/setup/scripts/detect.sh`. All seven emitted the expected `os_id` and package manager; minimal images reported missing `ss` without failing. Ubuntu/Debian/Fedora/Rocky/openSUSE reported `init=unknown`; Arch/Alpine reported `init=other` because these containers do not run their host init. This did not exercise SSH transport or the Rust parser. |
 | OS-first package-manager selection | Executed, shell fixtures | At `a0f16d9`, the inventory script returned the expected managers for Ubuntu, Debian, Fedora, Rocky, Arch and Alpine. An OS-release fixture with `ID=linuxmint`, `ID_LIKE="ubuntu debian"` selected APT; an unsupported Gentoo-like identity returned `unknown` even though apt-get was present. |
@@ -37,7 +37,7 @@
 | xrdp, TigerVNC and mock sessions | Not executed | No test binary or authorized live fixture available. No real server inventory or mutation was requested or run. |
 | UI and client matrix | Not executed | No instrumented GUI session. All eight themes, two light themes, Nocturnal Command and another dark theme, narrow dimensions, 150% and 200% scale, Esc, modal stacking, scroll and focus traversal remain open. Linux X11, native Wayland, and Windows interop remain open. macOS shipping status and runtime were unverified. |
 | Dead dependency scanners, binary size and packaging output | Not executed | No extra tools installed for the audit. No equivalent builds or packaging output inspected. |
-| CI compile checks | Executed | Workflow `46265997567` at `284dc50` completed successfully, passing Linux, the `server_launcher_rust` Windows target, and the separate Windows client crate. Earlier successful runs include `46251030472`, `46252669234` and `46252870698`. |
+| CI compile checks | Executed | Workflow `46268774685` at `3de2ba2` passed Linux plus Windows-target checks for both `server_launcher_rust` and `server_launcher_windows`. Earlier successful runs include `46265997567`, `46251030472`, `46252669234` and `46252870698`. CI checks compile targets; they do not execute unit tests or runtime matrices. |
 
 ## Feature Truth Table
 

@@ -11,7 +11,7 @@ Start with `git status --short --branch` and `git log -15 --oneline`. Work on
 advance. Take one item per commit. Use the smallest change that covers the real
 entry point and add a regression fixture when behavior changes.
 
-Latest product revision is `a96dbe3`. Commits `9a8aacc` and `9043cfb` address
+Latest product revision is `3de2ba2`. Commits `9a8aacc` and `9043cfb` address
 S3 by using package-manager removal commands with APT lock handling, allowing
 safe removal when xrdp units are missing, showing detected listener PID/owner
 details, and ordering systemd/OpenRC stop and disable before package removal.
@@ -22,6 +22,10 @@ Commit `a96dbe3` adds OS-aware package hints for recognized Linux families,
 `ID_LIKE` derivatives and Windows in that client's Manual Steps view, and
 detects APK on Alpine. Automated service actions and init detection still need
 parity and target validation.
+Commit `3de2ba2` adds PulseAudio/PipeWire host detection and matching APT xrdp
+audio-module actions in the Windows client. Both client UIs report that classic
+VNC/RFB has no audio channel and show the detected host sound server without
+offering a useless VNC audio install.
 Commits `8b31e51` and `284dc50` ensure confirmed missing services expose either
 a reviewed automatic install or an enabled route to OS-specific manual install
 steps; unscanned/unknown states do not show install controls, and VNC session
@@ -31,7 +35,7 @@ OpenRC container: it reported a missing xrdp service as absent and a registered
 dummy stopped service as present, inactive and enabled. The dummy service was
 not started; package/action behavior remains unverified. The designated SSH PC
 passed `cargo check --locked --all-targets` for both Rust client crates after
-fetching `a96dbe3` without warnings; this compiles but does not execute test
+fetching `3de2ba2` without warnings; this compiles but does not execute test
 targets or establish Windows-target runtime behavior. Additional distro
 profiles and Windows-client automated service actions remain unverified.
 The Windows CI workflow history includes `46251030472` passing Linux and both Windows crate

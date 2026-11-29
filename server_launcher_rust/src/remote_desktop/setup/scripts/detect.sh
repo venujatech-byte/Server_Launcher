@@ -46,7 +46,8 @@ elif [ -x /sbin/init ] || [ -x /usr/sbin/init ]; then
 else
     field host init unknown
 fi
-field host user "$(id -un 2>/dev/null || printf '%s' unknown)"
+ssh_user=$(id -un 2>/dev/null || true)
+field host user "${ssh_user:-unknown}"
 uid=$(id -u 2>/dev/null || true)
 case "$uid" in ''|*[!0-9]*) ;; *) field host uid "$uid" ;; esac
 passwordless_sudo=0
@@ -372,6 +373,25 @@ case "${HOME:-}" in
         fi
         ;;
 esac
+
+# Report the standard display mapping without returning remote account names.
+if [ -n "$ssh_user" ] && [ -f /etc/tigervnc/vncserver.users ] && [ -r /etc/tigervnc/vncserver.users ]; then
+    if mapping=$(awk -v ssh_user="$ssh_user" '
+        /^[[:space:]]*:1[[:space:]]*=/ {
+            sub(/^[^=]*=[[:space:]]*/, "")
+            sub(/[[:space:]]*$/, "")
+            owner=$0; count++
+        }
+        END {
+            if (count == 0) print "unassigned"
+            else if (count != 1 || owner !~ /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/) print "ambiguous"
+            else if (owner == ssh_user) print "ssh-user"
+            else print "other-user"
+        }
+    ' /etc/tigervnc/vncserver.users); then
+        field host vnc_display_one_mapping "$mapping"
+    fi
+fi
 
 if command -v ufw >/dev/null 2>&1; then
     if [ "$passwordless_sudo" -eq 1 ]; then

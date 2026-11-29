@@ -150,6 +150,14 @@ impl ServiceInventory {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VncDisplayMapping {
+    Unassigned,
+    SshUser,
+    OtherUser,
+    Ambiguous,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ServiceInventoryReport {
     pub os_id: Option<String>,
@@ -170,6 +178,7 @@ pub(crate) struct ServiceInventoryReport {
     pub fedora_xfce_group: Option<String>,
     pub rdp_session_file: Option<bool>,
     pub vnc_session_file: Option<bool>,
+    pub vnc_display_one_mapping: Option<VncDisplayMapping>,
     pub vnc_xstartup_xdg: bool,
     pub vnc_xstartup_legacy: bool,
     pub audio_stack: Option<String>,
@@ -378,6 +387,15 @@ fn set_field(
             "rdp_session_file" => report.rdp_session_file = Some(parse_bool(value)?),
             "vnc_xstartup_xdg" => report.vnc_xstartup_xdg = parse_bool(value)?,
             "vnc_xstartup_legacy" => report.vnc_xstartup_legacy = parse_bool(value)?,
+            "vnc_display_one_mapping" => {
+                report.vnc_display_one_mapping = Some(match value {
+                    "unassigned" => VncDisplayMapping::Unassigned,
+                    "ssh-user" => VncDisplayMapping::SshUser,
+                    "other-user" => VncDisplayMapping::OtherUser,
+                    "ambiguous" => VncDisplayMapping::Ambiguous,
+                    _ => return Err("The inventory has an invalid VNC display mapping state.".into()),
+                });
+            }
             "vnc_session_file" => report.vnc_session_file = Some(parse_bool(value)?),
             "audio_stack" => report.audio_stack = nonempty(value),
             "xrdp_audio_removed" => {
@@ -647,11 +665,13 @@ mod tests {
             "SLD/1\tfield\thost\trdp_session_file\t1\n",
             "SLD/1\tfield\thost\tvnc_session_file\t1\n",
             "SLD/1\tfield\thost\tvnc_xstartup_xdg\t1\n",
+            "SLD/1\tfield\thost\tvnc_display_one_mapping\tother-user\n",
             "SLD/1\tend\n",
         )).unwrap();
         assert_eq!(report.rdp_session_file, Some(true));
         assert_eq!(report.vnc_session_file, Some(true));
         assert!(report.vnc_xstartup_xdg);
+        assert_eq!(report.vnc_display_one_mapping, Some(VncDisplayMapping::OtherUser));
         assert!(!report.vnc_xstartup_legacy);
     }
 

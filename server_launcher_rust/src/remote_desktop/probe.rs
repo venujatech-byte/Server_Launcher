@@ -496,6 +496,16 @@ fn show_setup_inventory(
                 action_row(ui, "RDP desktop session", file_status(report.rdp_session_file), DesktopProtocol::Rdp, &[("Install", plan::Intent::ConfigureSession)]);
                 action_row(ui, "TigerVNC server", service_status(&report.vnc), DesktopProtocol::Vnc, &package_actions);
                 action_row(ui, "VNC desktop session", file_status(report.vnc_session_file), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession)]);
+                if report.vnc.installed == Some(true) {
+                    use super::setup::model::VncDisplayMapping;
+                    row(ui, "VNC service display :1", match report.vnc_display_one_mapping {
+                        Some(VncDisplayMapping::Unassigned) => "Unassigned",
+                        Some(VncDisplayMapping::SshUser) => "Assigned to SSH user",
+                        Some(VncDisplayMapping::OtherUser) => "Assigned to another user",
+                        Some(VncDisplayMapping::Ambiguous) => "Mapping needs review",
+                        None => "Mapping unavailable",
+                    });
+                }
                 action_row(ui, "RDP audio", match report.xrdp_audio_installed {
                     Some(true) if report.xrdp_audio_files_present == Some(true) => "Module installed · playback unverified",
                     Some(true) => "Package installed · module or startup files unconfirmed",

@@ -1,12 +1,15 @@
 use super::plan::ActionPlan;
 use crate::config::SshRemoteHost;
 use std::time::Duration;
+
+mod output;
 use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::{Zeroize, Zeroizing};
 
 pub(crate) enum ActionEvent {
     StepStarted { index: usize, total: usize, title: &'static str },
     StepFinished { index: usize, total: usize, title: &'static str, output: String },
+    Output(String),
     HistoryWarning(String),
     Finished {
         result: Result<usize, String>,
@@ -36,15 +39,19 @@ pub(crate) fn run_approved_plan(
     } else {
         None
     };
+    let report = std::cell::RefCell::new(report);
+    let sudo_secret = password.clone();
     run_approved_plan_with(
         host.user == "root",
         plan,
         password,
         cancel,
-        report,
+        |event| report.borrow_mut()(event),
         |remote_command, timeout, input| {
             let command = crate::remote::build_ssh_command(&host, remote_command);
-            crate::remote::ssh_probe_output_with_stdin(command, timeout, input)
+            output::run(command, timeout, input, sudo_secret.as_deref().map(String::as_str), |line| {
+                report.borrow_mut()(ActionEvent::Output(line));
+            })
         },
     )
 }
@@ -134,7 +141,7 @@ fn validate_sudo_password(
     let mut input = Zeroizing::new(password.as_bytes().to_vec());
     input.push(b'\n');
     let command = crate::remote::build_ssh_command(host, "sudo -k -S -p '' -- true");
-    let result = crate::remote::ssh_probe_output_with_stdin(command, Duration::from_secs(20), &input)
+    let result = output::run(command, Duration::from_secs(20), &input, Some(password), |_| {})
         .map_err(|error| format!("Could not validate sudo access: {error}"));
     input.zeroize();
     let result = result?;

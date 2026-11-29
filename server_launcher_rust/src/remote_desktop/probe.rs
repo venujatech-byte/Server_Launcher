@@ -1219,6 +1219,9 @@ impl ServerDetection {
                         append_setup_output(&mut self.action_logs, &output);
                     }
                 }
+                super::setup::exec::ActionEvent::Output(output) => {
+                    append_setup_output(&mut self.action_logs, &output);
+                }
                 super::setup::exec::ActionEvent::HistoryWarning(warning) => {
                     if let Some(action) = &self.action_review {
                         self.action_history_warning =

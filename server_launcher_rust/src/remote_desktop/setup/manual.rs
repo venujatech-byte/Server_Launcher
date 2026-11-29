@@ -94,7 +94,9 @@ pub(crate) fn instructions(
                     install,
                     start: (!start.is_empty()).then(|| start.into()).into_iter().collect(),
                     verify: (!status.is_empty()).then(|| status.into()).into_iter().chain([listener]).collect(),
-                    note: if os_id == Some("arch") {
+                    note: if inferred_from_os_like {
+                        "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. Configure a desktop backend before starting xrdp."
+                    } else if os_id == Some("arch") {
                         "Review the Arch User Repository xrdp package before installing it. Configure a desktop backend before starting xrdp."
                     } else {
                         "Confirm xrdp is available in the repositories configured for this release. RHEL-family systems may require an administrator-approved EPEL repository. Configure a desktop backend before starting xrdp."
@@ -143,7 +145,11 @@ pub(crate) fn instructions(
                     "vncserver -list".into(),
                     format!("ss -ltn | grep ':{port}'"),
                 ],
-                note: "Run as the intended desktop user, not root. Classic VNC passwords use at most eight bytes. The SSH tunnel is recommended; this server is bound to localhost. A desktop startup script may be needed for a usable session.",
+                note: if inferred_from_os_like {
+                    "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. Run as the intended desktop user, not root, and bind the server to loopback."
+                } else {
+                    "Run as the intended desktop user, not root. Classic VNC passwords use at most eight bytes. The SSH tunnel is recommended; this server is bound to localhost. A desktop startup script may be needed for a usable session."
+                },
             }
         }
     })
@@ -202,6 +208,12 @@ mod tests {
         let manual = instructions(&mint, DesktopProtocol::Rdp, 3389).unwrap();
         assert!(manual.install.iter().any(|command| command.contains("xrdp")));
         assert!(manual.note.contains("ID_LIKE"));
+        let vnc = instructions(&mint, DesktopProtocol::Vnc, 5901).unwrap();
+        assert!(vnc
+            .install
+            .iter()
+            .any(|command| command.contains("tigervnc-standalone-server")));
+        assert!(vnc.note.contains("ID_LIKE"));
         assert!(super::super::plan::build_plan(
             &mint,
             DesktopProtocol::Rdp,

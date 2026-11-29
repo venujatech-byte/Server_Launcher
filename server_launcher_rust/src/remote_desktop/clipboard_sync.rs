@@ -244,6 +244,19 @@ fn bounded_file_list(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
         files.clear();
     }
     files.retain(|path| path.is_absolute());
+    #[cfg(target_os = "linux")]
+    for path in &mut files {
+        use std::os::unix::ffi::OsStrExt;
+
+        // Some URI lists leave a CR from the line ending in the decoded path.
+        if let Some(bytes) = path.as_os_str().as_bytes().strip_suffix(b"\r") {
+            let corrected = std::path::Path::new(std::ffi::OsStr::from_bytes(bytes));
+            if matches!(path.try_exists(), Ok(false)) && corrected.exists()
+            {
+                *path = corrected.to_owned();
+            }
+        }
+    }
     files
 }
 

@@ -266,7 +266,7 @@ impl DesktopDirectoryPicker {
         self.files.poll(host, ctx);
 
         let current = self.files.directory().map(str::to_owned);
-        let entries = self
+        let mut entries = self
             .files
             .listing
             .as_ref()
@@ -278,6 +278,7 @@ impl DesktopDirectoryPicker {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        entries.sort_by_cached_key(|(name, kind)| (*kind != Kind::Folder, name.to_lowercase()));
         let folders = entries
             .iter()
             .filter(|(_, kind)| *kind == Kind::Folder)
@@ -294,9 +295,11 @@ impl DesktopDirectoryPicker {
             .collapsible(false)
             .resizable(true)
             .default_size(egui::vec2(480.0, 360.0))
+            .frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(14.0)))
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.horizontal_wrapped(|ui| {
                     let path = current.as_deref().unwrap_or("Loading remote folders…");
                     let can_go_up = current
                         .as_deref()
@@ -317,7 +320,7 @@ impl DesktopDirectoryPicker {
                     }
                     ui.label(egui::RichText::new(path).monospace());
                 });
-                ui.separator();
+                ui.add_space(6.0);
                 if self.files.worker.is_some() {
                     ui.spinner();
                     ui.label("Reading SSH folders…");
@@ -330,7 +333,7 @@ impl DesktopDirectoryPicker {
                     ui.colored_label(color, message);
                 } else if let Some(path) = current.as_deref() {
                     egui::ScrollArea::vertical()
-                        .max_height(235.0)
+                        .max_height((ui.available_height() - 48.0).max(100.0))
                         .show(ui, |ui| {
                         for (name, kind) in &entries {
                             if *kind == Kind::Folder {
@@ -353,7 +356,7 @@ impl DesktopDirectoryPicker {
                         ui.label("This folder is empty.");
                     }
                 }
-                ui.separator();
+                ui.add_space(8.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Cancel").clicked()
                         || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))

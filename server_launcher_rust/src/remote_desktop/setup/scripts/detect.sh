@@ -86,6 +86,19 @@ case "$os_family" in
 esac
 field host package_manager "$package_manager"
 
+case "$os_id:$package_manager" in
+    almalinux:dnf|rocky:dnf|centos:dnf|ol:dnf|rhel:dnf|almalinux:yum|rocky:yum|centos:yum|ol:yum|rhel:yum)
+        if repositories=$("$package_manager" --cacheonly repolist --enabled 2>/dev/null); then
+            extras=$(printf '%s\n' "$repositories" | awk '
+                $1 ~ /^(epel|epel-next|crb|powertools|ol[89]_developer_EPEL|ol[89]_codeready_builder)$/ && !seen[$1]++ {
+                    printf "%s%s", sep, $1; sep=", "
+                }
+            ')
+            field host enabled_extra_repositories "$extras"
+        fi
+        ;;
+esac
+
 if [ "$os_id" = fedora ] && [ "$package_manager" = dnf ] && command -v dnf5 >/dev/null 2>&1; then
     if groups=$(dnf5 --cacheonly environment list xfce-desktop-environment 2>/dev/null) &&
        printf '%s\n' "$groups" | awk '$1 == "xfce-desktop-environment" { found=1 } END { exit !found }'; then

@@ -489,7 +489,11 @@ fn show_setup_inventory(
                     ("Install", plan::Intent::InstallAndStart),
                     ("Uninstall", plan::Intent::Uninstall),
                 ];
-                row(ui, "Extra repositories", "Unknown");
+                row(ui, "Extra repositories", match report.enabled_extra_repositories.as_deref() {
+                    Some("") => "No recognized extras enabled",
+                    Some(repositories) => repositories,
+                    None => "Unknown",
+                });
                 let xfce = report.has_xfce_session();
                 action_row(ui, "XFCE desktop", if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallDesktop)]);
                 action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);

@@ -2809,6 +2809,28 @@ HostDetails,
                     .max_height(300.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
+                        if let Some((_, Ok(report), _)) =
+                            self.last.as_ref().filter(|(tested, _, _)| tested == key)
+                        {
+                            let port = report.service(action.protocol).configured_port.unwrap_or(
+                                if action.protocol == DesktopProtocol::Rdp { 3389 } else { 5901 },
+                            );
+                            if let Some(instructions) = super::setup::manual::instructions(report, action.protocol, port) {
+                                ui.collapsing("Manual guidance", |ui| {
+                                    ui.label(&instructions.note);
+                                    if action.intent == Intent::InstallAndStart {
+                                        show_manual_commands(ui, "Install manually", &instructions.install, &mut review_copied, palette);
+                                    }
+                                    show_manual_commands(ui, "Verify", &instructions.verify, &mut review_copied, palette);
+                                });
+                            }
+                        }
+                        if commands.iter().all(Result::is_ok) && ui.button("Copy all commands").clicked() {
+                            let text = commands.iter().filter_map(|command| command.as_deref().ok())
+                                .collect::<Vec<_>>().join("\n");
+                            ctx.copy_text(text);
+                        }
+                        ui.add_space(6.0);
                         for (idx, step) in action.plan.steps.iter().enumerate() {
                             card_frame(palette, 2, 10.0).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
@@ -2843,6 +2865,11 @@ HostDetails,
                                         .color(palette.text_muted),
                                 );
                                 ui.add_space(6.0);
+                                if let Some(script) = super::setup::exec::reviewed_powershell(step) {
+                                    ui.collapsing("PowerShell script", |ui| {
+                                        modal_code_block(ui, script, id.with(("powershell", idx)), palette, &mut review_copied);
+                                    });
+                                }
                                 match &commands[idx] {
                                     Ok(command) => modal_code_block(
                                         ui,

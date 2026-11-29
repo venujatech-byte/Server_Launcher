@@ -239,6 +239,11 @@ fn redact_secret(output: &str, secret: Option<&str>) -> String {
     }
 }
 
+pub(crate) fn reviewed_powershell(step: &super::plan::ActionStep) -> Option<&'static str> {
+    (step.command == "setup-windows-rdp-disable" && !step.needs_root)
+        .then_some(include_str!("scripts/disable-windows-rdp.ps1"))
+}
+
 pub(crate) fn command_for_step(
     step: &super::plan::ActionStep,
     ssh_as_root: bool,
@@ -259,8 +264,8 @@ pub(crate) fn command_for_step(
             return Ok(format!("sh -c {} setup-vnc-xstartup {mode}", crate::remote::shell_quote(script)));
         }
     }
-    if step.command == "setup-windows-rdp-disable" && !step.needs_root {
-        return Ok(super::detect::powershell(include_str!("scripts/disable-windows-rdp.ps1")));
+    if let Some(script) = reviewed_powershell(step) {
+        return Ok(super::detect::powershell(script));
     }
     if let Some(spec) = step.command.strip_prefix("windows-service ") {
         let (verb, name) = spec.split_once(' ').ok_or("Invalid Windows service action.")?;

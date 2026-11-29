@@ -56,6 +56,12 @@ pub(crate) fn build_plan(
     if intent.changes_packages() && super::registry::resolve(report) != super::registry::Release::Listed {
         return Err("The installer could not match this OS release. See the manual instructions.");
     }
+    if protocol == DesktopProtocol::Rdp
+        && matches!(intent, Intent::InstallAndStart | Intent::Update | Intent::InstallAudio)
+        && report.rdp.configured_loopback != Some(true)
+    {
+        return Err("xrdp packages can start the server. Confirm a loopback-only xrdp configuration first or use the manual instructions.");
+    }
     let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))
         && report.init_system == Some(InitSystem::Systemd);
     if intent == Intent::InstallDesktop {
@@ -753,6 +759,7 @@ mod tests {
             package_manager: Some("apt".into()),
             rdp: super::super::model::ServiceInventory {
                 installed: Some(true),
+                configured_loopback: Some(true),
                 unit_present: Some(true),
                 unit_active: Some(false),
                 unit_enabled: Some(false),
@@ -961,6 +968,7 @@ mod tests {
             };
             let stopped = super::super::model::ServiceInventory {
                 installed: Some(false),
+                configured_loopback: Some(true),
                 unit_present: Some(false),
                 manual_process: Some(false),
                 ..Default::default()

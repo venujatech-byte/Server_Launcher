@@ -144,11 +144,25 @@ elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
 fi
 rdp_port=3389
 if [ -r /etc/xrdp/xrdp.ini ]; then
-    configured_port=$(awk 'BEGIN { globals=0 } /^\[globals\]/ { globals=1; next } /^\[/ { globals=0 } globals && /^[[:space:]]*port[[:space:]]*=/ { sub(/^[^=]*=[[:space:]]*/, ""); if ($0 ~ /^[0-9]+$/) { print; exit } }' /etc/xrdp/xrdp.ini)
+    binding=$(awk '
+        { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+        tolower($0) == "[globals]" { globals=1; sections++; next }
+        /^\[/ { globals=0 }
+        globals && tolower($0) ~ /^port[[:space:]]*=/ {
+            sub(/^[^=]*=[[:space:]]*/, ""); value=$0; count++
+        }
+        END { if (sections == 1 && count == 1) print value }
+    ' /etc/xrdp/xrdp.ini)
+    case "$binding" in
+        tcp://127.0.0.1:*) configured_port=${binding#tcp://127.0.0.1:}; loopback=1 ;;
+        *) configured_port=$binding; loopback=0 ;;
+    esac
+    confirmed_loopback=0
     case "$configured_port" in
         ''|*[!0-9]*) ;;
-        *) if [ "$configured_port" -gt 0 ] && [ "$configured_port" -le 65535 ]; then rdp_port=$configured_port; field rdp configured_port "$rdp_port"; fi ;;
+        *) if [ "$configured_port" -gt 0 ] && [ "$configured_port" -le 65535 ]; then rdp_port=$configured_port; field rdp configured_port "$rdp_port"; if [ "$loopback" = 1 ]; then confirmed_loopback=1; fi; fi ;;
     esac
+    field rdp configured_loopback "$confirmed_loopback"
 fi
 
 vnc_binary=0

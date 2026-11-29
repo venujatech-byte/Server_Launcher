@@ -72,6 +72,7 @@ pub(crate) struct ServiceInventory {
     pub unit_enabled: Option<bool>,
     pub unit_failed: Option<bool>,
     pub configured_port: Option<u16>,
+    pub configured_loopback: Option<bool>,
     pub manual_process: Option<bool>,
     pub listeners: Vec<Listener>,
     pub displays: Vec<VncDisplay>,
@@ -386,6 +387,7 @@ fn set_field(
         "windows_service" => service.windows_service = nonempty(value),
         "unit_enabled" => service.unit_enabled = Some(parse_bool(value)?),
         "unit_failed" => service.unit_failed = Some(parse_bool(value)?),
+        "configured_loopback" => service.configured_loopback = Some(parse_bool(value)?),
         "configured_port" => {
             let port = parse_number(value, "configured port")?;
             if port == 0 {

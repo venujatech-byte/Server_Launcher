@@ -70,6 +70,11 @@ pub(crate) fn instructions(
     {
         instructions.note.push_str(" For XFCE, confirm that the installed xrdp startup script invokes Xsession and allows user startup files. As the regular desktop user, review any existing ~/.xsession or ~/.Xsession before editing it. The XFCE startup script should run exec xfce4-session. Then verify by signing in through the SSH tunnel.");
     }
+    if protocol == DesktopProtocol::Rdp && linux_packages(report).is_some()
+        && report.rdp.configured_loopback != Some(true)
+    {
+        instructions.note.push_str(" Before installing or updating xrdp, use your distribution's service-start controls so the package cannot start an unconfigured listener. Review the installed xrdp.ini examples and configure a single IPv4 loopback listener (for example port=tcp://127.0.0.1:3389 in [Globals] where supported). Review service overrides, confirm the actual listener, and connect through the SSH tunnel.");
+    }
     Some(instructions)
 }
 

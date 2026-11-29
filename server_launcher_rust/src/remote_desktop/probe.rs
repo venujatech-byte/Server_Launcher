@@ -4845,15 +4845,15 @@ mod tests {
 
     #[test]
     fn removal_verification_names_remaining_package_and_listener() {
-        let removed = super::setup::model::ServiceInventory {
+        let removed = crate::remote_desktop::setup::model::ServiceInventory {
             installed: Some(false),
             ..Default::default()
         };
         assert_eq!(removal_verification_failure(&removed), None);
 
-        let remaining = super::setup::model::ServiceInventory {
+        let remaining = crate::remote_desktop::setup::model::ServiceInventory {
             installed: None,
-            listeners: vec![super::setup::model::Listener {
+            listeners: vec![crate::remote_desktop::setup::model::Listener {
                 address: "0.0.0.0".into(),
                 port: 3389,
                 process: Some("xrdp".into()),

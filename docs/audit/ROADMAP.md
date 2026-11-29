@@ -1,5 +1,44 @@
 # Remote Desktop audit remediation
 
+## Luna handoff — resume here
+
+**Goal:** complete every remediation approved in [AUDIT.md](AUDIT.md). The
+implementation checklist below tracks the remaining work. Sections 1–6
+retain the detailed requirements and test cases.
+
+Start with `git status --short --branch` and `git log -15 --oneline`. Work on
+`vnc/rdp`. Recheck the listed source before editing because branch state can
+advance. Take one item per commit. Use the smallest change that covers the real
+entry point and add a regression fixture when behavior changes.
+
+Latest checked product revision at handoff is `ffcd7f2`. The designated SSH PC
+pulled that revision and passed `cargo check --locked --all-targets` for
+`server_launcher_rust` without warnings. Inventory ran in seven ordinary
+Linux containers. Alpine also covered installed packages, a running TigerVNC
+listener on a custom port, and a non-root OpenSSH command fixture. A Debian
+fixture verified that direct removal refuses reverse-dependent packages.
+These fixtures exercised the inventory script and package command. Live GUI
+actions and Rust scan execution remain separate checks.
+
+| Order | Remaining work | Start here | Evidence required to close |
+|---|---|---|---|
+| 1 | Windows compile | `.github/workflows/remote-desktop-check.yml`; run `gh run view 46250946579 --json status,conclusion,jobs`, then find the matching workflow run for the newest product SHA. The first run's Linux job passed and both Windows jobs were still in progress at handoff. | Both Windows client jobs pass for the relevant product revision. Inspect any failure before rerunning. The Linux-host cross-check lacked the Windows target standard library. |
+| 2 | Linux service actions and removal | `setup/{plan,exec,detect}.rs`, `setup/scripts/detect.sh`, `probe.rs`. Distro package plans and xrdp init controls exist. TigerVNC still needs verified per-user lifecycle behavior beyond existing paths. Inspect password setup, current process ownership, stop/disable ordering, and post-remove inventory. | Use disposable systemd/OpenRC VMs for supported actions. Capture actual command output, fresh service state, unrelated packages, denied privileges, failure and cancellation. Use containers only for scan/command fixtures. |
+| 3 | Windows service actions | `setup/scripts/detect.ps1`, `setup/{plan,exec,manual}.rs`, `probe.rs`. Existing reviewed controls cover installed services. RDP enablement and vendor package actions still need validated support where available. | Test real OpenSSH with cmd.exe and PowerShell on a disposable Windows VM. Cover edition, startup state, policy, elevation, exact vendor services, and no unexpected firewall changes. |
+| 4 | Clipboard transfers | `viewer.rs`, `clipboard_sync.rs`, `rdp_clipboard.rs`, `rdp.rs`, `vnc.rs`. Both editions have top-center prompts. `ecfdeff` binds download approval to the displayed remote clipboard revision. | Test contents, cancellation, stale same-count offers, reconnect, clipboard directions, and view-only against Windows RDP and xrdp. Verify X11, native Wayland, and Windows clipboard file-list support. |
+| 5 | Audio | `rdp.rs::SharedPlayback`, `setup/scripts/detect.sh`, `setup/plan.rs`, `probe.rs`. Audio installation uses detected APT candidates. The viewer reports negotiation and receipt. | Verify Windows RDP as a control and actual audible xrdp output with PulseAudio/PipeWire. Distinguish backend output failure from a missing server stream. Keep classic VNC audio claims limited to capabilities actually implemented. |
+| 6 | UI and performance | `ui_kit.rs`, `modals.rs`, `probe.rs`, `viewer.rs`. Shared controls use active theme colors. | Capture the theme/DPI/modal states from the audit, check keyboard and scroll behavior, and record comparable idle CPU/RSS and a 30-minute dual-session sample. Use a build or binary for the exact revision under test only if authorized by the workspace rules. |
+| 7 | Closeout | [Service Manager notes](../remote-desktop/SERVICE_MANAGER.md), [Testing](../remote-desktop/TESTING.md), and the audit findings. | Mark each finding with exact executed/static/unexecuted evidence. Reconcile support claims and record unresolved actions before changing goal status. |
+
+For product edits, run `git diff --check`, commit, and push only this branch.
+On the designated SSH PC use `~/coding/Server_Launcher`, check for tracked
+changes, fetch and fast-forward, then run
+`cargo check --locked --all-targets --manifest-path server_launcher_rust/Cargo.toml`.
+Keep the SSH address out of committed files. Use the Windows workflow for a
+native target compile check. The Cargo-check-only invariant remains in force.
+Never run service mutation tests on a real host. Use a disposable guest and
+disclose which assertions actually ran.
+
 ## Scope and shipping gates
 
 Implement all findings in [AUDIT.md](AUDIT.md). Preserve the existing egui entry points, SSH transport, credential store and optional-profile compatibility. File transfers require an explicit click. Service Manager selects scan, automation and manual instructions using the detected OS. Target Debian, Ubuntu, Fedora, Rocky/Alma, openSUSE, Arch and Alpine first, followed by additional Linux families using the same capability table. Unknown variants get a precise explanation and safe manual next steps. Windows gets read-only inventory and reviewed automation for supported editions and explicitly validated, installed VNC products. Never advertise blanket support from the OS name alone.

@@ -1,5 +1,6 @@
 use std::{
     hash::{Hash, Hasher},
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -15,6 +16,7 @@ pub(crate) struct ClipboardSync {
     stopped: Arc<AtomicBool>,
     remote: Arc<Mutex<Option<PendingClipboard>>>,
     pending_local: Arc<Mutex<Option<PendingClipboard>>>,
+    pending_files: Arc<Mutex<Option<Vec<PathBuf>>>>,
     notice: Arc<Mutex<Option<&'static str>>>,
 }
 
@@ -42,6 +44,8 @@ impl ClipboardSync {
         let remote = Arc::new(Mutex::new(None::<PendingClipboard>));
         let pending_local = Arc::new(Mutex::new(None::<PendingClipboard>));
         let notice = Arc::new(Mutex::new(None));
+        let pending_files = Arc::new(Mutex::new(None));
+        let worker_files = pending_files.clone();
         let (worker_focus, worker_stopped) = (focused.clone(), stopped.clone());
         let (worker_remote, worker_pending_local, worker_notice) =
             (remote.clone(), pending_local.clone(), notice.clone());
@@ -49,6 +53,7 @@ impl ClipboardSync {
         thread::spawn(move || {
             let mut clipboard = None;
             let mut last_text = None;
+            let mut last_files = Vec::new();
             let mut last_image = None;
             let mut init_notice_sent = false;
             let mut remote_write_failed = false;
@@ -136,6 +141,20 @@ impl ClipboardSync {
                         }
                     }
                     if read_local {
+                        let files = clipboard.get().file_list().unwrap_or_default();
+                        let files = bounded_file_list(files);
+                        if files != last_files {
+                            last_files.clone_from(&files);
+                            if !files.is_empty() {
+                                worker_pending_local.lock().unwrap().take();
+                            }
+                            *worker_files.lock().unwrap() = Some(files);
+                            ctx.request_repaint();
+                        }
+                        if !last_files.is_empty() {
+                            thread::sleep(Duration::from_millis(200));
+                            continue;
+                        }
                         let local_text = clipboard.get_text();
                         let local_image = if should_read_image(local_text.as_deref().ok()) {
                             clipboard.get_image().ok()
@@ -184,6 +203,7 @@ impl ClipboardSync {
             stopped,
             remote,
             pending_local,
+            pending_files,
             notice,
         }
     }
@@ -200,6 +220,10 @@ impl ClipboardSync {
         queue_latest(&self.remote, PendingClipboard::Image(image));
     }
 
+    pub(crate) fn take_pending_files(&self) -> Option<Vec<PathBuf>> {
+        self.pending_files.lock().unwrap().take()
+    }
+
     pub(crate) fn take_pending(&self) -> Option<PendingClipboard> {
         self.pending_local.lock().unwrap().take()
     }
@@ -207,6 +231,14 @@ impl ClipboardSync {
     pub(crate) fn take_notice(&self) -> Option<&'static str> {
         take_notice(&self.notice)
     }
+}
+
+fn bounded_file_list(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
+    if files.len() > 256 {
+        files.clear();
+    }
+    files.retain(|path| path.is_absolute());
+    files
 }
 
 fn image_fingerprint(width: usize, height: usize, bytes: &[u8]) -> u64 {
@@ -239,6 +271,14 @@ fn should_read_image(text: Option<&str>) -> bool {
 mod tests {
     use super::{queue_latest, report_notice, should_forward, take_notice, PendingClipboard};
     use std::sync::Mutex;
+
+    #[test]
+    fn clipboard_upload_accepts_only_bounded_absolute_paths() {
+        let absolute = std::env::current_dir().unwrap().join("file.txt");
+        let relative = std::path::PathBuf::from("relative.txt");
+        assert_eq!(super::bounded_file_list(vec![relative, absolute.clone()]), [absolute.clone()]);
+        assert!(super::bounded_file_list(vec![absolute; 257]).is_empty());
+    }
 
     #[test]
     fn forwards_changes_once_and_respects_transfer_limit() {

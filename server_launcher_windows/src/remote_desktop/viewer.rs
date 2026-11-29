@@ -271,6 +271,7 @@ pub(crate) fn run(
                 protocol,
                 confirm_unencrypted_vnc,
                 clipboard_notice: None,
+                clipboard_upload_offer: Vec::new(),
                 connection_error_notice: None,
                 last_connection_error: None,
                 copy_screenshot: copy_screenshots_to_clipboard,
@@ -401,6 +402,7 @@ struct Viewer {
     protocol: DesktopProtocol,
     confirm_unencrypted_vnc: bool,
     clipboard_notice: Option<(Instant, String)>,
+    clipboard_upload_offer: Vec<std::path::PathBuf>,
     connection_error_notice: Option<(Instant, String)>,
     last_connection_error: Option<String>,
     copy_screenshot: bool,
@@ -1039,7 +1041,15 @@ impl eframe::App for Viewer {
                 paint_full_frame(&connection.lock().unwrap().framebuffer, &mut updates);
             }
         }
+        if !connected || self.view_only {
+            self.clipboard_upload_offer.clear();
+        }
         if let Some(clipboard) = &self.clipboard_sync {
+            if let Some(paths) = clipboard.take_pending_files() {
+                if connected && self.send_clipboard && !self.view_only {
+                    self.clipboard_upload_offer = paths;
+                }
+            }
             clipboard.set_focused(connected && ctx.input(|input| input.focused));
             if let Some(notice) = clipboard.take_notice() {
                 self.clipboard_notice = Some((Instant::now(), notice.into()));
@@ -1490,38 +1500,6 @@ impl eframe::App for Viewer {
                     self.fullscreen = !fullscreen;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
                 }
-                if remote_clipboard_file_count > 0 {
-                    let response = ui.add_enabled(
-                        connected
-                            && !self.view_only
-                            && self.receive_clipboard
-                            && self.session_host.is_some(),
-                        egui::Button::new(
-                            toolbar_icon_text(&format!("{} {remote_clipboard_file_count}", crate::lucide::DOWNLOAD)),
-                        )
-                        .min_size(egui::vec2(30.0, 28.0)),
-                    );
-                    if response
-                        .on_hover_text(if self.protocol == DesktopProtocol::Vnc {
-                            "Download remote clipboard files over SSH."
-                        } else {
-                            "Save files currently offered by the remote clipboard."
-                        })
-                        .clicked()
-                    {
-                        if let Some(directory) = rfd::FileDialog::new()
-                            .set_title("Choose a folder for remote clipboard files")
-                            .pick_folder()
-                        {
-                            if let Some(connection) = &self.connection {
-                                connection
-                                    .lock()
-                                    .unwrap()
-                                    .send_input(Input::DownloadClipboardFiles(directory));
-                            }
-                        }
-                    }
-                }
                 if self.protocol == DesktopProtocol::Rdp {
                     let response = ui.add_enabled(
                         connected && !self.view_only && self.send_clipboard,
@@ -1791,7 +1769,41 @@ impl eframe::App for Viewer {
                 self.clipboard_notice = None;
             }
         }
-        let dropped = ctx.input(|input| {
+        if connected
+            && !self.view_only
+            && self.receive_clipboard
+            && self.session_host.is_some()
+            && remote_clipboard_file_count > 0
+        {
+            let label = if remote_clipboard_file_count == 1 {
+                "Download copied file".to_owned()
+            } else {
+                format!("Download {remote_clipboard_file_count} copied files")
+            };
+            let mut download = false;
+            egui::Area::new(egui::Id::new("remote_clipboard_download"))
+                .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 56.0))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        download = ui.button(label).clicked();
+                    });
+                });
+            if download {
+                if let Some(directory) = rfd::FileDialog::new()
+                    .set_title("Choose a folder for remote clipboard files")
+                    .pick_folder()
+                {
+                    if let Some(connection) = &self.connection {
+                        connection
+                            .lock()
+                            .unwrap()
+                            .send_input(Input::DownloadClipboardFiles(directory));
+                    }
+                }
+            }
+        }
+        let mut dropped = ctx.input(|input| {
             input
                 .raw
                 .dropped_files
@@ -1806,6 +1818,37 @@ impl eframe::App for Viewer {
         {
             self.upload = None;
             self.upload_result = Some(result);
+        }
+        if connected && !self.view_only && self.send_clipboard && ctx.input(|input| input.focused) {
+            if let Some(host) = self.session_host.as_ref().filter(|_| !self.clipboard_upload_offer.is_empty()) {
+                let count = self.clipboard_upload_offer.len();
+                let label = if count == 1 {
+                    "Upload copied file".to_owned()
+                } else {
+                    format!("Upload {count} copied files")
+                };
+                let mut upload = false;
+                let mut dismiss = false;
+                let offset = if self.receive_clipboard && remote_clipboard_file_count > 0 { 100.0 } else { 56.0 };
+                egui::Area::new(egui::Id::new("local_clipboard_upload"))
+                    .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, offset))
+                    .order(egui::Order::Foreground)
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                upload = ui.add_enabled(self.upload.is_none() && dropped.is_empty(), egui::Button::new(label))
+                                    .on_hover_text(format!("Upload over SSH to {}", host.name))
+                                    .clicked();
+                                dismiss = ui.button("Dismiss").clicked();
+                            });
+                        });
+                    });
+                if upload {
+                    dropped.append(&mut self.clipboard_upload_offer);
+                } else if dismiss {
+                    self.clipboard_upload_offer.clear();
+                }
+            }
         }
         if connected && !self.view_only && !dropped.is_empty() {
             if self.upload.is_some() {

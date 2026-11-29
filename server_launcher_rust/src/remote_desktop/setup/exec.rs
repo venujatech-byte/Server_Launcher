@@ -241,8 +241,14 @@ fn redact_secret(output: &str, secret: Option<&str>) -> String {
 }
 
 pub(crate) fn reviewed_powershell(step: &super::plan::ActionStep) -> Option<&'static str> {
-    (step.command == "setup-windows-rdp-disable" && !step.needs_root)
-        .then_some(include_str!("scripts/disable-windows-rdp.ps1"))
+    if step.needs_root {
+        return None;
+    }
+    match step.command.as_ref() {
+        "setup-windows-rdp-disable" => Some(include_str!("scripts/disable-windows-rdp.ps1")),
+        "setup-windows-rdp-enable" => Some(include_str!("scripts/enable-windows-rdp.ps1")),
+        _ => None,
+    }
 }
 
 pub(crate) fn command_for_step(

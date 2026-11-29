@@ -10,6 +10,7 @@ pub(crate) enum Intent {
     InstallAndStart,
     InstallAudio,
     RemoveAudio,
+    EnableWindowsRdp,
     DisableWindowsRdp,
     InstallDesktop,
     GrantXrdpKeyAccess,
@@ -576,7 +577,7 @@ pub(crate) fn build_plan(
         Intent::EnableBuilderRepository | Intent::InstallEpelRelease => return Err("Use the repository planner."),
         Intent::GrantXrdpKeyAccess => return Err("Use the XRDP key access planner."),
         Intent::InstallDesktop => return Err("Use the desktop planner."),
-        Intent::DisableWindowsRdp => return Err("Use the Windows RDP planner."),
+        Intent::EnableWindowsRdp | Intent::DisableWindowsRdp => return Err("Use the Windows RDP planner."),
     };
 
     if intent != Intent::InstallAndStart && report.rdp.installed != Some(true) {
@@ -682,6 +683,30 @@ fn windows_service_plan(
     protocol: DesktopProtocol,
     intent: Intent,
 ) -> Result<ActionPlan, &'static str> {
+    if intent == Intent::EnableWindowsRdp {
+        if protocol != DesktopProtocol::Rdp
+            || super::registry::resolve(report) != super::registry::Release::Listed
+            || report.windows_home_edition != Some(false)
+            || report.windows_admin != Some(true)
+            || report.rdp.connection_enabled != Some(false)
+            || report.windows_rdp_nla != Some(true)
+            || report.rdp.unit_present != Some(true)
+        {
+            return Err("Requires disabled RDP, NLA enabled, a listed non-Home Windows edition, and an elevated SSH account.");
+        }
+        return Ok(ActionPlan {
+            summary: "Enable Windows Remote Desktop",
+            steps: vec![ActionStep {
+                id: "enable-windows-rdp",
+                title: "Enable Remote Desktop and start TermService",
+                command: Cow::Borrowed("setup-windows-rdp-enable"),
+                effect: "Sets fDenyTSConnections to 0 and starts TermService automatically. NLA and firewall settings are not changed.",
+                needs_root: false,
+                undo_note: "Use the reviewed Disable action to turn off Remote Desktop.",
+            }],
+            warnings: vec!["Experimental. Confirm that network access is restricted to the SSH tunnel. This action does not change firewall rules or disable Network Level Authentication.".into()],
+        });
+    }
     if intent == Intent::DisableWindowsRdp {
         if protocol != DesktopProtocol::Rdp
             || super::registry::resolve(report) != super::registry::Release::Listed
@@ -1382,6 +1407,33 @@ mod tests {
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Start).is_err());
         report.vnc.windows_service = Some("tvnserver".into());
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Stop).is_ok());
+    }
+
+    #[test]
+    fn windows_rdp_enable_requires_nla_elevation_and_supported_edition() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("windows".into());
+        report.os_version = Some("26200".into());
+        report.windows_home_edition = Some(false);
+        report.windows_admin = Some(true);
+        report.rdp.installed = Some(true);
+        report.rdp.unit_present = Some(true);
+        report.rdp.connection_enabled = Some(false);
+        report.windows_rdp_nla = Some(true);
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::EnableWindowsRdp).unwrap();
+        assert_eq!(plan.steps[0].command, "setup-windows-rdp-enable");
+        let script = super::super::exec::reviewed_powershell(&plan.steps[0]).unwrap();
+        assert!(script.contains("UserAuthentication"));
+        assert!(!script.contains("NetFirewall"));
+
+        report.windows_rdp_nla = Some(false);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::EnableWindowsRdp).is_err());
+        report.windows_rdp_nla = Some(true);
+        report.windows_admin = Some(false);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::EnableWindowsRdp).is_err());
+        report.windows_admin = Some(true);
+        report.windows_home_edition = Some(true);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::EnableWindowsRdp).is_err());
     }
 
     #[test]

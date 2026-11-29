@@ -476,7 +476,10 @@ fn show_setup_inventory(
                     (Some(true), _) => "This Windows edition cannot host RDP",
                     (_, Some(false)) => "Connections disabled",
                     _ => service_status(&report.rdp),
-                }, DesktopProtocol::Rdp, &[("Disable", plan::Intent::DisableWindowsRdp)]);
+                }, DesktopProtocol::Rdp, &[
+                    ("Enable", plan::Intent::EnableWindowsRdp),
+                    ("Disable", plan::Intent::DisableWindowsRdp),
+                ]);
                 row(ui, "Network Level Authentication", match report.windows_rdp_nla {
                     Some(true) => "Enabled",
                     Some(false) => "Disabled",
@@ -3078,7 +3081,7 @@ HostDetails,
                             || plan.steps.iter().any(|step| step.id == "restore-start"));
                     let restore_exposure = intent == Intent::RestoreState
                         && plan.steps.iter().any(|step| matches!(step.id, "restore-start" | "restore-enable"));
-                    let preflight = if verify_xrdp_start || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
+                    let preflight = if verify_xrdp_start || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
@@ -3095,6 +3098,18 @@ HostDetails,
                                         return Ok(());
                                     }
                                     return Err("XRDP service state or loopback configuration changed. Scan again and review the restore.".into());
+                                }
+                                if intent == Intent::EnableWindowsRdp {
+                                    if report.os_id.as_deref() == Some("windows")
+                                        && report.windows_home_edition == Some(false)
+                                        && report.windows_admin == Some(true)
+                                        && report.rdp.connection_enabled == Some(false)
+                                        && report.windows_rdp_nla == Some(true)
+                                        && report.rdp.unit_present == Some(true)
+                                    {
+                                        return Ok(());
+                                    }
+                                    return Err("Windows RDP enable prerequisites changed. Scan again and review the action.".into());
                                 }
                                 let current_plan = super::setup::plan::build_plan(&report, protocol, intent);
                                 match current_plan {
@@ -3163,6 +3178,15 @@ HostDetails,
                                 .is_some_and(|repos| repos.split(", ").any(|id| id == repo)))
                             {
                                 return Err("The scan did not confirm that the selected repository is enabled.".into());
+                            }
+                        } else if intent == Intent::EnableWindowsRdp {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify Windows RDP enable: {error}"))?;
+                            if report.rdp.connection_enabled != Some(true)
+                                || report.rdp.unit_active != Some(true)
+                                || report.windows_rdp_nla != Some(true)
+                            {
+                                return Err("The scan did not confirm enabled RDP, a running TermService, and NLA.".into());
                             }
                         } else if intent == Intent::DisableWindowsRdp {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
@@ -3249,7 +3273,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!verify_xrdp_start && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
+                                || (!verify_xrdp_start && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,

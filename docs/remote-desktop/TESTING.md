@@ -134,6 +134,19 @@ The checked app revision was `8ec3a0d`.
    while input keys are held. Confirm all remote keys/buttons are released on
    focus loss and close.
 
+### Clipboard interoperability attempt (2026-11-29)
+
+**Not executed** against Windows RDP or xrdp: no disposable endpoints are
+configured. The local system has no xrdp, FreeRDP, or Windows RDP server binary,
+and no listener on TCP 3389/3390. No real host was contacted. **Static only:**
+the app wires `FileGroupDescriptorW` and `FileContents` requests in both
+directions; local file-list access uses the existing `arboard` dependency.
+Fixtures cover stale/replaced offers, safe names, bounded range reads, locked
+file-list snapshots, incomplete-download cleanup, and bounded local paths.
+They compile under the required `cargo check --all-targets` gate, but their
+assertions have not been executed. Use clipboard cases 7–8 above for the
+required Windows RDP and xrdp interoperability run.
+
 The renderer accepts legacy bitmap updates and EGFX updates. AVC decoding is
 available only when a supported Cisco OpenH264 library is configured. Without
 one, verify the client advertises AVC disabled and the server negotiates its

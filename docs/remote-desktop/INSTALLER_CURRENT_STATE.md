@@ -31,7 +31,7 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 | Oracle Linux 8 / 9 | P | P (experimental XFCE discovery) | P (developer EPEL) | P (experimental `.Xclients`, runtime handoff checked) | P (AppStream) | M | M | P | P |
 | openSUSE Leap / Tumbleweed | P | P (experimental on Leap 16.0 and Tumbleweed) | P | P (experimental `.xsession`, runtime handoff checked) | P | M | M | P | P |
 | Arch rolling | P | P (experimental XFCE group) | M | M | P | M | M | P | P |
-| Alpine stable | P | M | P | M | P | M | M | P | P |
+| Alpine stable | P | M | P | P (experimental handoff-checked session file) | P | M | M | P | P |
 | Amazon Linux 2023 | P | M (manual GNOME) | M | M | P (experimental) | P (manual) | M | P | P |
 | Kali rolling | P | P | P | P (experimental Xsession) | P | P (startup file only) | P | P | P |
 | Gentoo rolling | P | M | M | M | M | M | M | M | P |

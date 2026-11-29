@@ -141,6 +141,16 @@ pub(crate) fn instructions(
         instructions.verify.insert(2, "test -x \"$HOME/.xsession\"".into());
         instructions.note.push_str(" On listed openSUSE releases, the upstream xrdp startwm script can source either /etc/X11/xdm/Xsession or /usr/etc/X11/xdm/Xsession. Verify the installed handler contains the user's ~/.xsession handoff before creating an executable ~/.xsession with `exec xfce4-session`, mode 700. Review and preserve any existing ~/.xsession, ~/.Xsession or ~/.Xclients first. This can affect other X11 logins for the user. Setup refuses to create the file unless the installed scripts confirm the handoff.");
     }
+    if protocol == DesktopProtocol::Rdp
+        && report.os_id.as_deref() == Some("alpine")
+        && report.package_manager.as_deref() == Some("apk")
+        && report.init_system == Some(InitSystem::OpenRc)
+        && resolve(report) == Release::Listed
+    {
+        instructions.verify.insert(0, "grep -F '/etc/X11/xinit/xinitrc' /etc/xrdp/startwm.sh".into());
+        instructions.verify.insert(1, "grep -E '\\$HOME/\\.(xsession|xinitrc)|~/\\.(xsession|xinitrc)' /etc/X11/xinit/xinitrc".into());
+        instructions.note.push_str(" On listed Alpine releases, Setup can configure the regular SSH user's XFCE startup only when the installed xrdp startwm.sh invokes /etc/X11/xinit/xinitrc and that script explicitly hands off to ~/.xsession or ~/.xinitrc. It chooses only the confirmed file, refuses existing session files (including symlinks), and creates it exclusively with mode 700. If either handoff is absent or differs, use the manual path and do not overwrite another session configuration. Verify the session by signing in through the SSH tunnel; service startup remains a separate OpenRC action. This setup is experimental and has not been verified on a disposable Alpine VM.");
+    }
     if protocol == DesktopProtocol::Rdp && report.xrdp_ssl_cert_member == Some(false) {
         instructions.note.push_str(" The packaged XRDP key path resolves to the distribution's default ssl-cert key, but the xrdp account is outside the ssl-cert group. If xrdp.ini uses this key and local policy permits granting access to ssl-cert keys, run sudo adduser xrdp ssl-cert. Restart XRDP after saving session work, then verify TLS through the SSH tunnel.");
         instructions.verify.push("id -nG xrdp".into());
@@ -465,6 +475,19 @@ mod tests {
         unsupported.os_version = Some("10".into());
         let guide = instructions(&unsupported, DesktopProtocol::Rdp, 3389).unwrap();
         assert!(!guide.note.contains("Where the installed Xsession"));
+    }
+
+    #[test]
+    fn alpine_rdp_manual_explains_guarded_session_handoff_only_for_listed_releases() {
+        let mut report = profile("alpine", "apk", InitSystem::OpenRc);
+        report.os_version = Some("3.24.4".into());
+        let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
+        assert!(guide.note.contains("chooses only the confirmed file"));
+        assert!(guide.verify.iter().any(|command| command.contains("xinitrc")));
+
+        report.os_version = Some("3.23.8".into());
+        let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
+        assert!(!guide.note.contains("chooses only the confirmed file"));
     }
 
     #[test]

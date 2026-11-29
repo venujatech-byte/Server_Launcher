@@ -260,7 +260,7 @@ pub(crate) fn command_for_step(
         if let Some(mode) = step
             .command
             .strip_prefix("setup-rdp-xsession ")
-            .filter(|mode| matches!(*mode, "debian" | "el" | "suse"))
+            .filter(|mode| matches!(*mode, "debian" | "el" | "suse" | "alpine"))
         {
             let script = include_str!("scripts/rdp-xsession.sh");
             return Ok(format!(
@@ -402,7 +402,11 @@ mod tests {
 
     #[test]
     fn linux_rdp_session_dispatch_accepts_only_reviewed_templates() {
-        for (mode, marker) in [("el", ".Xclients"), ("suse", ".xsession")] {
+        for (mode, marker) in [
+            ("el", ".Xclients"),
+            ("suse", ".xsession"),
+            ("alpine", ".xinitrc"),
+        ] {
             let step = super::super::plan::ActionStep {
                 id: "rdp-xsession",
                 title: "Create the user session file",

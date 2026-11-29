@@ -328,22 +328,29 @@ pub(crate) fn build_plan(
             && report.package_manager.as_deref() == Some("zypper")
             && report.init_system == Some(InitSystem::Systemd)
             && super::registry::resolve(report) == super::registry::Release::Listed;
+        let alpine_openrc = report.os_id.as_deref() == Some("alpine")
+            && report.package_manager.as_deref() == Some("apk")
+            && report.init_system == Some(InitSystem::OpenRc)
+            && super::registry::resolve(report) == super::registry::Release::Listed;
         if (!(apt_systemd
             && super::registry::apt_server_packages(report, DesktopProtocol::Rdp).is_some())
             && !rpm_systemd
-            && !suse_systemd)
+            && !suse_systemd
+            && !alpine_openrc)
             || protocol != DesktopProtocol::Rdp
             || report.rdp.installed != Some(true)
             || !matches!(report.uid, Some(uid) if uid != 0)
             || report.rdp_session_file != Some(false)
             || !report.has_xfce_session()
         {
-            return Err("Requires a supported APT, RPM or openSUSE target with XFCE, xrdp, and a regular SSH user without an existing startup file.");
+            return Err("Requires a supported APT, RPM, openSUSE or Alpine target with XFCE, xrdp, and a regular SSH user without an existing startup file.");
         }
         let (command, title) = if rpm_systemd {
             ("setup-rdp-xsession el", "Create the SSH user's ~/.Xclients")
         } else if suse_systemd {
             ("setup-rdp-xsession suse", "Create the SSH user's ~/.xsession")
+        } else if alpine_openrc {
+            ("setup-rdp-xsession alpine", "Configure the SSH user's XFCE session")
         } else {
             ("setup-rdp-xsession debian", "Create the SSH user's ~/.xsession")
         };
@@ -357,7 +364,9 @@ pub(crate) fn build_plan(
                 needs_root: false,
                 undo_note: "Review the generated startup file and remove it manually only if it is unchanged.",
             }],
-            warnings: vec![if rpm_systemd {
+            warnings: vec![if alpine_openrc {
+                "Experimental. The installed xrdp and xinit scripts must explicitly confirm the per-user session handoff; otherwise this action stops and manual setup is required.".into()
+            } else if rpm_systemd {
                 "Experimental. The installed Xsession may also use ~/.Xclients for other X11 logins. Review the installed handoff before consent.".into()
             } else if suse_systemd {
                 "Experimental. openSUSE's Xsession may also use ~/.xsession for other X11 logins. The action verifies the installed handler before creating it.".into()
@@ -1232,6 +1241,37 @@ mod tests {
         unsupported.rdp_session_file = Some(false);
         unsupported.desktop_sessions.push("xfce".into());
         assert!(build_plan(&unsupported, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());
+    }
+
+    #[test]
+    fn alpine_rdp_session_is_listed_openrc_only_and_requires_an_empty_regular_user_home() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("alpine".into());
+        report.os_version = Some("3.24.4".into());
+        report.package_manager = Some("apk".into());
+        report.init_system = Some(InitSystem::OpenRc);
+        report.uid = Some(1000);
+        report.rdp_session_file = Some(false);
+        report.desktop_sessions.push("xfce".into());
+
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).unwrap();
+        assert_eq!(plan.steps[0].command, "setup-rdp-xsession alpine");
+        assert!(plan.warnings[0].contains("Experimental"));
+        assert!(super::super::exec::command_for_step(&plan.steps[0], false, false)
+            .unwrap()
+            .contains("setup-rdp-xsession alpine"));
+
+        report.rdp_session_file = Some(true);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());
+        report.rdp_session_file = Some(false);
+        report.uid = Some(0);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());
+        report.uid = Some(1000);
+        report.os_version = Some("3.23.8".into());
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());
+        report.os_version = Some("3.24.4".into());
+        report.init_system = Some(InitSystem::Systemd);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());
     }
 
     #[test]

@@ -461,6 +461,7 @@ case "${HOME:-}" in
         if [ -n "$uid" ] && [ "$uid" != 0 ] && [ -d "$HOME" ] && [ -x "$HOME" ]; then
             if [ -e "$HOME/.xsession" ] || [ -L "$HOME/.xsession" ] ||
                [ -e "$HOME/.Xsession" ] || [ -L "$HOME/.Xsession" ] ||
+               [ -e "$HOME/.xinitrc" ] || [ -L "$HOME/.xinitrc" ] ||
                [ -e "$HOME/.Xclients" ] || [ -L "$HOME/.Xclients" ]; then
                 field host rdp_session_file 1
             else

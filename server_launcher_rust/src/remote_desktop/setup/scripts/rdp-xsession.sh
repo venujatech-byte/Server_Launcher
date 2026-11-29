@@ -33,9 +33,21 @@ case "$mode" in
         [ -n "$handler" ] || { echo 'Installed Xsession does not confirm ~/.xsession handoff.' >&2; exit 1; }
         target="$HOME/.xsession"
         ;;
+    alpine)
+        awk '$0 !~ /^[[:space:]]*#/ && index($0, "/etc/X11/xinit/xinitrc") { found=1 } END { exit !found }' /etc/xrdp/startwm.sh ||
+            { echo 'Installed xrdp startup script does not confirm the Alpine xinitrc path.' >&2; exit 1; }
+        if awk '$0 !~ /^[[:space:]]*#/ && (index($0, "$HOME/.xsession") || index($0, "~/.xsession")) { found=1 } END { exit !found }' /etc/X11/xinit/xinitrc; then
+            target="$HOME/.xsession"
+        elif awk '$0 !~ /^[[:space:]]*#/ && (index($0, "$HOME/.xinitrc") || index($0, "~/.xinitrc")) { found=1 } END { exit !found }' /etc/X11/xinit/xinitrc; then
+            target="$HOME/.xinitrc"
+        else
+            echo 'Installed Alpine xinitrc does not confirm a supported per-user session file.' >&2
+            exit 1
+        fi
+        ;;
     *) echo 'Unsupported XRDP session template.' >&2; exit 1 ;;
 esac
-for existing in "$HOME/.xsession" "$HOME/.Xsession" "$HOME/.Xclients"; do
+for existing in "$HOME/.xsession" "$HOME/.Xsession" "$HOME/.Xclients" "$HOME/.xinitrc"; do
     if [ -e "$existing" ] || [ -L "$existing" ]; then
         echo 'An existing X session file needs manual review.' >&2
         exit 1

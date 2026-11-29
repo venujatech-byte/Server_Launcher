@@ -2763,15 +2763,15 @@ ManualSteps,
                 std::thread::spawn(move || {
                     let mut completed_steps = Vec::new();
                     let mut completed_step_titles = Vec::new();
-                    let preflight = if intent == Intent::Uninstall {
+                    let preflight = if matches!(intent, Intent::InstallAndStart | Intent::Uninstall) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
-                            .map_err(|error| format!("Could not confirm removal is still safe: {error}"))
+                            .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
                                 let current_plan = super::setup::plan::build_plan(&report, protocol, intent);
                                 match current_plan {
                                     Ok(current) if current == plan => Ok(()),
-                                    Ok(_) => Err("The removal plan changed. Review it again after the scan.".into()),
-                                    Err(reason) => Err(format!("Removal conditions changed: {reason}")),
+                                    Ok(_) => Err("The service plan changed. Review it again after the scan.".into()),
+                                    Err(reason) => Err(format!("Service action conditions changed: {reason}")),
                                 }
                             })
                     } else {
@@ -2805,12 +2805,20 @@ ManualSteps,
                             if let Some(reason) = removal_verification_failure(service) {
                                 return Err(format!("Removal could not be verified: {reason}"));
                             }
+                        } else if intent == Intent::InstallAndStart {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify server installation: {error}"))?;
+                            if report.service(protocol).installed != Some(true) {
+                                return Err("The install command completed, but the scan could not confirm the server is installed.".into());
+                            }
                         }
                         Ok(completed)
                     });
                     if !completed_steps.is_empty() {
                         let action_completed =
-                            result.is_ok() || (intent != Intent::Uninstall && completed_steps.len() == plan.steps.len());
+                            result.is_ok()
+                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall)
+                                    && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,
                             protocol.label(),

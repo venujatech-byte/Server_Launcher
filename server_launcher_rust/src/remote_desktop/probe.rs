@@ -2828,6 +2828,11 @@ ManualSteps,
                             prior_unit_enabled,
                             completed_steps,
                             action_completed,
+                            match (result.is_ok(), intent) {
+                                (true, Intent::InstallAndStart) => Some(true),
+                                (true, Intent::Uninstall) => Some(false),
+                                _ => None,
+                            },
                         ) {
                             let _ = sender
                                 .send(super::setup::exec::ActionEvent::HistoryWarning(warning));
@@ -3740,6 +3745,13 @@ fn show_service_history(
                                 ui.weak(distro);
                             }
                             ui.weak(if record.completed { "Complete" } else { "Partial" });
+                            if let Some(installed) = record.verified_server_installed {
+                                ui.weak(if installed {
+                                    "Scan confirmed server installed"
+                                } else {
+                                    "Scan confirmed server removed"
+                                });
+                            }
                             ui.weak(format!("{} step(s)", record.completed_steps.len()));
                             if index == 0 && protocol == DesktopProtocol::Rdp {
                                 let service = report.service(protocol);

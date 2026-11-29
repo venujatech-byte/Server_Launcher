@@ -35,6 +35,8 @@ pub(crate) struct HistoryRecord {
     pub prior_unit_enabled: Option<bool>,
     pub completed_steps: Vec<String>,
     pub completed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_server_installed: Option<bool>,
 }
 
 pub(crate) fn record_action(
@@ -46,6 +48,7 @@ pub(crate) fn record_action(
     prior_unit_enabled: Option<bool>,
     completed_steps: Vec<String>,
     completed: bool,
+    verified_server_installed: Option<bool>,
 ) -> Result<(), String> {
     if completed_steps.is_empty() {
         return Ok(());
@@ -65,6 +68,7 @@ pub(crate) fn record_action(
         prior_unit_enabled,
         completed_steps,
         completed,
+        verified_server_installed,
     };
     let _guard = HISTORY_LOCK
         .lock()
@@ -231,6 +235,7 @@ mod tests {
                     prior_unit_enabled: Some(false),
                     completed_steps: vec!["start".into()],
                     completed: true,
+                    verified_server_installed: None,
                 },
             )
             .unwrap();
@@ -246,5 +251,6 @@ mod tests {
         let old = r#"{"version":1,"records":[{"at":"2026-01-01T00:00:00Z","host_id":"host","host_name":"Host","host":"192.0.2.10","ssh_port":22,"ssh_user":"user","protocol":"RDP","action":"Start xrdp","prior_unit_active":false,"prior_unit_enabled":false,"completed_steps":["start"],"completed":true}]}"#;
         let history: HistoryFile = serde_json::from_str(old).unwrap();
         assert_eq!(history.records[0].distro, None);
+        assert_eq!(history.records[0].verified_server_installed, None);
     }
 }

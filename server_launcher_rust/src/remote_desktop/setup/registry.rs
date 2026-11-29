@@ -1,5 +1,6 @@
 use super::model::ServiceInventoryReport;
 use serde::Deserialize;
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
@@ -46,12 +47,62 @@ pub(super) enum Release {
 fn registry() -> Option<&'static Registry> {
     static REGISTRY: OnceLock<Option<Registry>> = OnceLock::new();
     REGISTRY
-        .get_or_init(|| {
-            let registry: Registry =
-                serde_json::from_str(include_str!("installer_registry.json")).ok()?;
-            (registry.schema_version == 1).then_some(registry)
-        })
+        .get_or_init(|| parse_registry(include_str!("installer_registry.json")))
         .as_ref()
+}
+
+fn parse_registry(input: &str) -> Option<Registry> {
+    let registry: Registry = serde_json::from_str(input).ok()?;
+    if registry.schema_version != 1 || registry.targets.is_empty() {
+        return None;
+    }
+    let mut ids = HashSet::new();
+    let mut windows_builds = HashSet::new();
+    for target in &registry.targets {
+        if target.id.is_empty()
+            || !(target
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+            || target
+                .name_contains
+                .as_ref()
+                .is_some_and(|name| name.trim().is_empty())
+            || usize::from(target.rolling)
+                + usize::from(!target.releases.is_empty())
+                + usize::from(!target.majors.is_empty())
+                != 1
+        {
+            return None;
+        }
+        let mut versions = HashSet::new();
+        if !target.releases.iter().chain(&target.majors).all(|version| {
+            version
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+                && versions.insert(version)
+        }) || (!target.majors.is_empty()
+            && (!matches!(target.family, Family::Rhel)
+                || target.majors.iter().any(|major| major.contains('.'))))
+        {
+            return None;
+        }
+        if target.id == "windows" {
+            if !matches!(target.family, Family::Windows)
+                || target.name_contains.is_none()
+                || target.releases.is_empty()
+                || !target
+                    .releases
+                    .iter()
+                    .all(|build| windows_builds.insert(build))
+            {
+                return None;
+            }
+        } else if matches!(target.family, Family::Windows) || !ids.insert(&target.id) {
+            return None;
+        }
+    }
+    Some(registry)
 }
 
 pub(super) fn resolve(report: &ServiceInventoryReport) -> Release {
@@ -104,6 +155,21 @@ pub(super) fn resolve(report: &ServiceInventoryReport) -> Release {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_rejects_duplicate_targets_and_mixed_version_rules() {
+        assert!(registry().is_some());
+        for targets in [
+            r#"{"id":"arch","family":"arch","rolling":true,"releases":["1"]}"#,
+            r#"{"id":"ubuntu","family":"debian","releases":["24.04"]},{"id":"ubuntu","family":"debian","releases":["26.04"]}"#,
+            r#"{"id":"windows","family":"windows","releases":["26100"]}"#,
+        ] {
+            assert!(
+                parse_registry(&format!(r#"{{"schema_version":1,"targets":[{targets}]}}"#))
+                    .is_none()
+            );
+        }
+    }
 
     fn release(id: &str, version: &str, name: &str) -> Release {
         resolve(&ServiceInventoryReport {

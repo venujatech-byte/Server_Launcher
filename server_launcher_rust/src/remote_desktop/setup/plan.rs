@@ -1095,12 +1095,12 @@ mod tests {
     #[test]
     fn xrdp_key_access_requires_the_known_default_key_and_missing_membership() {
         let mut report = verified_ubuntu();
-        let build = |report| build_plan(report, DesktopProtocol::Rdp, Intent::GrantXrdpKeyAccess);
-        assert!(build(&report).is_err());
+        let (protocol, intent) = (DesktopProtocol::Rdp, Intent::GrantXrdpKeyAccess);
+        assert!(build_plan(&report, protocol, intent).is_err());
         report.xrdp_ssl_cert_member = Some(false);
-        assert_eq!(build(&report).unwrap().steps[0].command, "sudo adduser xrdp ssl-cert");
+        assert_eq!(build_plan(&report, protocol, intent).unwrap().steps[0].command, "sudo adduser xrdp ssl-cert");
         report.xrdp_ssl_cert_member = Some(true);
-        assert!(build(&report).is_err());
+        assert!(build_plan(&report, protocol, intent).is_err());
     }
 
     #[test]

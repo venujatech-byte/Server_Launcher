@@ -1578,7 +1578,7 @@ impl eframe::App for Viewer {
                     egui::Button::new(egui::RichText::new(format!("{} Upload", crate::lucide::UPLOAD)).size(11.5))
                         .min_size(egui::vec2(82.0, 28.0))
                         .rounding(egui::Rounding::same(8.0)),
-                ).on_hover_text("Upload local files; choose an SSH destination folder").clicked() {
+                ).on_hover_text("Upload files to an SSH destination folder").clicked() {
                     begin_clipboard_upload = true;
                 }
                 if !connected && self.texture.is_some() && !self.test_pattern {
@@ -1988,13 +1988,19 @@ impl eframe::App for Viewer {
         }
         if start_upload {
             let mut paths = self.clipboard_upload_offer.clone();
-            if paths.is_empty() || paths.iter().any(|path| !path.exists()) {
+            if self.protocol == DesktopProtocol::Rdp
+                && (paths.is_empty() || paths.iter().any(|path| !path.exists()))
+            {
                 paths = rfd::FileDialog::new()
                     .set_title("Choose local files to upload to the SSH PC")
                     .pick_files()
                     .unwrap_or_default();
             }
-            if !paths.is_empty() {
+            if paths.is_empty() && self.protocol == DesktopProtocol::Vnc {
+                self.transfer_result = Some(Err(
+                    "No local files were detected on the clipboard. Copy files in your local file manager and try Upload again.".into(),
+                ));
+            } else if !paths.is_empty() {
                 self.pending_upload_paths = Some(paths);
                 self.remote_upload_picker = Some(crate::app::DesktopDirectoryPicker::default());
                 self.transfer_result = None;

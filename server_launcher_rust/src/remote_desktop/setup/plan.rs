@@ -741,6 +741,21 @@ fn linux_package_plan(
         DesktopProtocol::Rdp => rdp.ok_or("Use the manual instructions for this xrdp package.")?,
         DesktopProtocol::Vnc => vnc,
     };
+    if report.os_id.as_deref() == Some("ol")
+        && protocol == DesktopProtocol::Rdp
+        && matches!(intent, Intent::InstallAndStart | Intent::Update)
+    {
+        let expected = match report.os_version.as_deref().and_then(|version| version.split('.').next()) {
+            Some("8") => "ol8_developer_EPEL",
+            Some("9") => "ol9_developer_EPEL",
+            _ => return Err("Use the manual instructions for this Oracle Linux release."),
+        };
+        if !report.enabled_extra_repositories.as_deref()
+            .is_some_and(|repos| repos.split(", ").any(|repo| repo == expected))
+        {
+            return Err("Enable the release-specific Oracle developer EPEL repository and scan again.");
+        }
+    }
     let service = report.service(protocol);
     match (intent, service.installed) {
         (Intent::InstallAndStart, Some(false)) | (Intent::Update | Intent::Uninstall, Some(true)) => {}
@@ -1438,6 +1453,7 @@ mod tests {
             ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp xorgxrdp xrdp-selinux", Some("sudo dnf -y upgrade xrdp"), Some("sudo rpm -e xrdp")),
             ("fedora", "dnf", Vnc, "sudo dnf -y install tigervnc-x11-server", Some("sudo dnf -y upgrade tigervnc-x11-server"), Some("sudo rpm -e tigervnc-x11-server")),
             ("amzn", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
+            ("ol", "dnf", Rdp, "sudo dnf -y install xrdp xorgxrdp xrdp-selinux", Some("sudo dnf -y upgrade xrdp"), Some("sudo rpm -e xrdp")),
             ("ol", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
             ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
             ("rocky", "yum", Rdp, "sudo yum -y install xrdp xorgxrdp xrdp-selinux", Some("sudo yum -y update xrdp"), Some("sudo rpm -e xrdp")),
@@ -1455,6 +1471,7 @@ mod tests {
                     "alpine" => Some("3.24.4".into()),
                     _ => None,
                 },
+                enabled_extra_repositories: (distro == "ol").then(|| "ol9_developer_EPEL".into()),
                 package_manager: Some(manager.into()),
                 ..Default::default()
             };

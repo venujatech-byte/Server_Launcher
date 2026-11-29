@@ -4,7 +4,7 @@ use super::model::{InitSystem, ServiceInventoryReport};
 pub(crate) fn rpm_rdp_packages(report: &ServiceInventoryReport) -> Option<&'static str> {
     let supported_manager = matches!(
         (report.os_id.as_deref(), report.package_manager.as_deref()),
-        (Some("fedora"), Some("dnf"))
+        (Some("fedora" | "ol"), Some("dnf"))
             | (Some("almalinux" | "rocky" | "centos"), Some("dnf" | "yum"))
     );
     (supported_manager && super::registry::resolve(report) == super::registry::Release::Listed)
@@ -48,7 +48,7 @@ fn linux_package_profile(
     Some(match (os_id, manager) {
         ("amzn", "dnf") => (None, "tigervnc-server", "sudo dnf install"),
         ("ubuntu" | "debian" | "kali", "apt") => (Some("xrdp"), "tigervnc-standalone-server", "sudo apt-get install"),
-        ("ol", "dnf") => (None, "tigervnc-server", "sudo dnf install"),
+        ("ol", "dnf") => (Some("xrdp"), "tigervnc-server", "sudo dnf install"),
         ("ol", "yum") => (None, "tigervnc-server", "sudo yum install"),
         ("fedora", "dnf") => (Some("xrdp"), "tigervnc-x11-server", "sudo dnf install"),
         ("rocky" | "almalinux" | "rhel" | "centos", "dnf") =>

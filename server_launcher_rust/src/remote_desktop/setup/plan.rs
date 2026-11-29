@@ -1179,6 +1179,32 @@ mod tests {
     }
 
     #[test]
+    fn debian_releases_offer_guarded_xfce_and_rdp_session_plans() {
+        for version in ["12", "13"] {
+            let mut report = verified_ubuntu();
+            report.os_id = Some("debian".into());
+            report.os_version = Some(version.into());
+            report.uid = Some(1000);
+            report.rdp_session_file = Some(false);
+            report.desktop_sessions.clear();
+
+            let desktop = build_plan(&report, DesktopProtocol::Rdp, Intent::InstallDesktop).unwrap();
+            assert!(desktop.steps[0].command.ends_with("install -y xfce4 dbus-x11"));
+
+            report.desktop_sessions.push("xfce".into());
+            let session = build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).unwrap();
+            assert_eq!(session.steps[0].command, "setup-rdp-xsession debian");
+            report.rdp_session_file = Some(true);
+            assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());
+        }
+
+        let mut unlisted = verified_ubuntu();
+        unlisted.os_id = Some("debian".into());
+        unlisted.os_version = Some("11".into());
+        assert!(build_plan(&unlisted, DesktopProtocol::Rdp, Intent::InstallDesktop).is_err());
+    }
+
+    #[test]
     fn rpm_rdp_session_uses_xclients_only_for_listed_release_and_empty_home() {
         for (id, version, manager, pretty_name) in [
             ("fedora", "45", "dnf", "Fedora 45"),

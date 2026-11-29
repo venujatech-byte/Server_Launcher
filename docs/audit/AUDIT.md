@@ -24,7 +24,7 @@
 | Check or matrix | Evidence status | Result or constraint |
 |---|---|---|
 | Debug and release builds, Clippy, cargo test | Not executed | Workspace compilation rule limits execution to cargo check. All-targets checking compiled test targets. |
-| Remote `cargo check --locked --all-targets` | Executed | Post-audit fast-forwards passed at `9a8aacc`, `9043cfb` and `8b31e51`; `server_launcher_rust` finished successfully without warnings. The remote worktree contained unrelated untracked `.venv/` and `ui_debug.py`, which were left untouched. |
+| Remote `cargo check --locked --all-targets` | Executed | Post-audit fast-forwards passed through `284dc50`; `server_launcher_rust` finished successfully without warnings. The remote worktree contained unrelated untracked `.venv/` and `ui_debug.py`, which were left untouched. |
 | Old and new JSON | Static only | `profile.rs:238–303` contains legacy security, missing fields, port provenance, legacy host and credential serialization fixtures. No round-trip was executed. |
 | Ubuntu, Debian, Fedora, Rocky, openSUSE, Arch and Alpine inventory script (empty containers) | Executed, shell only | Ran `podman run --rm -i IMAGE sh -s < server_launcher_rust/src/remote_desktop/setup/scripts/detect.sh`. All seven emitted the expected `os_id` and package manager; minimal images reported missing `ss` without failing. Ubuntu/Debian/Fedora/Rocky/openSUSE reported `init=unknown`; Arch/Alpine reported `init=other` because these containers do not run their host init. This did not exercise SSH transport or the Rust parser. |
 | OS-first package-manager selection | Executed, shell fixtures | At `a0f16d9`, the inventory script returned the expected managers for Ubuntu, Debian, Fedora, Rocky, Arch and Alpine. An OS-release fixture with `ID=linuxmint`, `ID_LIKE="ubuntu debian"` selected APT; an unsupported Gentoo-like identity returned `unknown` even though apt-get was present. |
@@ -218,7 +218,7 @@ Implementation status after the audit:
 |---|---|---|
 | S1, S2 | TigerVNC uses a fixed, APT lock-aware `remove -y` command; no implicit purge or autoremove. | Disposable VM verification of active-session refusal and preserved packages. |
 | S3 | Commits `9a8aacc` and `9043cfb` add APT lock-aware removal, missing-unit recovery, package-manager-specific removal, systemd/OpenRC stop and disable ordering, detected PID/owner review, and pre/post scans. All-targets `cargo check` passed on both revisions. | Run action and destructive service/package checks on disposable systemd/OpenRC VMs; confirm exact failure output and fresh post-removal state. Cargo tests remain unexecuted. |
-| U3 | Commit `8b31e51` exposes an Install action for confirmed missing services when a reviewed plan exists, and routes unsupported profiles to OS-specific manual install steps. VNC start/login controls stay disabled until installed. All-targets `cargo check` passed. | Screenshot and keyboard verification remain part of the unexecuted UI matrix. |
+| U3 | Commits `8b31e51` and `284dc50` expose install actions only for confirmed missing services: reviewed automatic install where available, otherwise OS-specific manual steps. Unknown and unscanned states do not show install controls; VNC session controls stay disabled until installed. Remote all-targets `cargo check` passed. | Screenshot and keyboard verification remain part of the unexecuted UI matrix. |
 | U1 | Misleading bind control removed; manual guidance is shown. | UI matrix still untested. |
 | O1 | OS-first scan dispatch and Windows inventory implemented. | Windows OpenSSH runtime and edition/policy matrix not executed. Windows automation remains limited to reviewed installed-service controls. |
 | C1 | Explicit top-center download and upload prompts are implemented. `clipboard_sync.rs` reads the OS clipboard file list through the existing dependency. | Platform-specific runtime behavior and Windows/xrdp transfer matrix remain unverified. |
@@ -226,7 +226,7 @@ Implementation status after the audit:
 | O2 | Package-manager selection uses OS ID/ID_LIKE. Common exact IDs get reviewed actions; derivatives get manual family hints; other Linux IDs receive OS-specific manual-only guidance with no guessed commands. | Additional distro profiles and VM action validation remain; this is not proof of automated all-distro support. |
 | U2 | Shared controls use active theme colors. | Required theme, DPI, focus and modal screenshots remain unexecuted. |
 | D1 | Unused SSH streaming helpers and obsolete suppressions were removed. | The original audit's remaining dead-code/dependency inventories are still static-only. |
-| T1, T2 | Service docs were updated; package-plan fixtures and compile CI were added. Workflow `46252870698` passed for `8fe0037`; remote all-targets checks passed through `8b31e51`. Cargo tests, Clippy, formatting baseline and packaging checks remain unexecuted under workspace constraints. |
+| T1, T2 | Service docs were updated; package-plan fixtures and compile CI were added. Workflow `46252870698` passed for `8fe0037`; remote all-targets checks passed through `284dc50`. Cargo tests, Clippy, formatting baseline and packaging checks remain unexecuted under workspace constraints. |
 | T3 | Static inspection confirms Python config rewrites can erase Rust-only remote desktop settings. Python is out of scope; keep the warning and avoid sharing a writable config until separately fixed. |
 
 These are source-state observations, not proof of runtime behavior. The
@@ -331,7 +331,7 @@ The following directions supersede the defaults from the original audit stop.
 | C1 | RDP file clipboard | Medium | Missing | Implement prompts and transfers | Prompts and OS file-list path present; interop tests pending. |
 | O2 | Partial Linux detection | Medium | Bug | Detect all IDs; automate reviewed profiles, manual fallback elsewhere | OS-first selection and fallback implemented; coverage expansion and VM validation pending. |
 | S3 | xrdp uninstall recovery, ordering and timeout | Medium | Bug | Fix and verify | Planner fixes committed in `9a8aacc` and `9043cfb`; all-targets checks passed; destructive VM matrix pending. |
-| U3 | Install button and manual fallback for not-installed states | Medium | UX / Bug | Fix | Implemented in `8b31e51`; automated and manual paths depend on OS profile. VNC session controls remain unavailable until installed. UI runtime check pending. |
+| U3 | Install button and manual fallback for not-installed states | Medium | UX / Bug | Fix | Implemented in `8b31e51` and gated to confirmed absence in `284dc50`; remote all-targets check passed. UI runtime check pending. |
 | U2 | Hardcoded widget palette | Medium | UX | Fix | Theme colors changed; visual matrix pending. |
 | D1 | Unused helper and suppressions | Low | Dead code | Delete | Removed in code; full dead-code inventory remains. |
 | T1 | Stale support documentation | Low | Docs | Fix | Updated; reconcile after runtime validation. |

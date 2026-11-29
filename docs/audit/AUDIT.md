@@ -24,13 +24,17 @@
 | Check or matrix | Evidence status | Result or constraint |
 |---|---|---|
 | Debug and release builds, Clippy, cargo test | Not executed | Workspace compilation rule limits execution to cargo check. All-targets checking compiled test targets. |
+| Remote `cargo check --locked --all-targets` | Executed | On the designated SSH PC, fast-forwarded `vnc/rdp` to `61900b7`; `server_launcher_rust` check finished successfully without warnings. The remote worktree contained unrelated untracked `.venv/` and `ui_debug.py`, which were left untouched. |
 | Old and new JSON | Static only | `profile.rs:238–303` contains legacy security, missing fields, port provenance, legacy host and credential serialization fixtures. No round-trip was executed. |
-| Ubuntu, Debian, Fedora, Rocky/Alma, openSUSE, Arch, Alpine scans | Not executed | Podman could not initialize its sandboxed runtime directory. No disposable SSH servers provisioned. No raw inventory or parsed result for any installed/stopped/running/manual/both or sudo permutation. |
+| Ubuntu, Debian, Fedora, Rocky, Arch and Alpine inventory script (empty containers) | Executed, shell only | At `61900b7`, ran `podman run --rm -i IMAGE sh -s < server_launcher_rust/src/remote_desktop/setup/scripts/detect.sh` in each available image. The script emitted the correct `os_id` and package manager for all six; minimal images reported missing `ss` without failing. Ubuntu/Debian/Fedora/Rocky reported `init=unknown`; Arch/Alpine reported `init=other` because these containers do not run their host init. This did not exercise SSH transport or the Rust parser. |
+| openSUSE inventory script | Not executed | Pulling `opensuse/leap:16.0` from Docker Hub failed (`requested access to the resource is denied`, Podman exit 125). No usable local image was available. |
+| Rust scan/parser over SSH, installed/stopped/running/manual/both and sudo permutations | Not executed | Container runs invoked the shell script directly as root in empty containers. No disposable SSH server was started, and package/action state permutations were not exercised. |
 | Windows OpenSSH scan and Windows RDP control | Not executed | No disposable Windows server available. |
-| Linux action permutations | Not executed | Libvirt could not initialize its runtime directory. Install/start/restart/stop/update/uninstall, purge, restriction, password, auth, lock contention and cancel remain unverified on a disposable VM. |
+| Linux action permutations | Not executed | Libvirt cannot connect to the hypervisor in this environment. Install/start/restart/stop/update/uninstall, purge, restriction, password, auth, lock contention and cancel remain unverified on a disposable VM. |
 | xrdp, TigerVNC and mock sessions | Not executed | No test binary or authorized live fixture available. No real server inventory or mutation was requested or run. |
 | UI and client matrix | Not executed | No instrumented GUI session. All eight themes, two light themes, Nocturnal Command and another dark theme, narrow dimensions, 150% and 200% scale, Esc, modal stacking, scroll and focus traversal remain open. Linux X11, native Wayland, and Windows interop remain open. macOS shipping status and runtime were unverified. |
-| Dead dependency scanners, binary size, CI runs and packaging output | Not executed | No extra tools installed for the audit. No equivalent builds or CI run records inspected. |
+| Dead dependency scanners, binary size and packaging output | Not executed | No extra tools installed for the audit. No equivalent builds or packaging output inspected. |
+| CI compile checks | Partly executed | Workflow `46251030472` at `ffcd7f2` passed Linux and the `server_launcher_rust` Windows target. The `server_launcher_windows` Windows target was still in progress when checked; run `46250946579` had the same remaining job. |
 
 ## Feature Truth Table
 

@@ -11,18 +11,21 @@ Start with `git status --short --branch` and `git log -15 --oneline`. Work on
 advance. Take one item per commit. Use the smallest change that covers the real
 entry point and add a regression fixture when behavior changes.
 
-Latest checked product revision at handoff is `ffcd7f2`. The designated SSH PC
-pulled that revision and passed `cargo check --locked --all-targets` for
-`server_launcher_rust` without warnings. Inventory ran in seven ordinary
-Linux containers. Alpine also covered installed packages, a running TigerVNC
-listener on a custom port, and a non-root OpenSSH command fixture. A Debian
-fixture verified that direct removal refuses reverse-dependent packages.
-These fixtures exercised the inventory script and package command. Live GUI
-actions and Rust scan execution remain separate checks.
+Latest checked product revision is `ffcd7f2`; `61900b7` only adds this handoff.
+The designated SSH PC fast-forwarded to `61900b7` and passed
+`cargo check --locked --all-targets` for `server_launcher_rust` without
+warnings. In a follow-up, the shell inventory script ran as root in Ubuntu
+24.04, Debian 13, Fedora 44, Rocky 9.9, Arch and Alpine 3.23 containers. Each
+reported the expected OS ID and package manager. Minimal images exercised the
+missing-`ss` path without failing. The openSUSE Docker Hub pull was denied, so
+that result remains untested here. This did not exercise SSH or the Rust
+parser. Earlier fixtures also covered Alpine package/listener discovery, a
+non-root OpenSSH command and a Debian dependency-safe removal check. Live
+service actions and GUI/session checks remain separate.
 
 | Order | Remaining work | Start here | Evidence required to close |
 |---|---|---|---|
-| 1 | Windows compile | `.github/workflows/remote-desktop-check.yml`; run `gh run view 46250946579 --json status,conclusion,jobs`, then find the matching workflow run for the newest product SHA. The first run's Linux job passed and both Windows jobs were still in progress at handoff. | Both Windows client jobs pass for the relevant product revision. Inspect any failure before rerunning. The Linux-host cross-check lacked the Windows target standard library. |
+| 1 | Windows compile | `.github/workflows/remote-desktop-check.yml`; inspect the active run with `gh run view 46251030472 --json status,conclusion,jobs`. Linux and `server_launcher_rust` Windows jobs passed for `ffcd7f2`. The separate `server_launcher_windows` Windows job remained in progress in runs `46250946579` and `46251030472` at the latest check. | The `server_launcher_windows` Windows target passes for the product revision. If those runs are stale, inspect their logs and rerun against the current product SHA. The Linux-host cross-check lacked the Windows target standard library. |
 | 2 | Linux service actions and removal | `setup/{plan,exec,detect}.rs`, `setup/scripts/detect.sh`, `probe.rs`. Distro package plans and xrdp init controls exist. TigerVNC still needs verified per-user lifecycle behavior beyond existing paths. Inspect password setup, current process ownership, stop/disable ordering, and post-remove inventory. | Use disposable systemd/OpenRC VMs for supported actions. Capture actual command output, fresh service state, unrelated packages, denied privileges, failure and cancellation. Use containers only for scan/command fixtures. |
 | 3 | Windows service actions | `setup/scripts/detect.ps1`, `setup/{plan,exec,manual}.rs`, `probe.rs`. Existing reviewed controls cover installed services. RDP enablement and vendor package actions still need validated support where available. | Test real OpenSSH with cmd.exe and PowerShell on a disposable Windows VM. Cover edition, startup state, policy, elevation, exact vendor services, and no unexpected firewall changes. |
 | 4 | Clipboard transfers | `viewer.rs`, `clipboard_sync.rs`, `rdp_clipboard.rs`, `rdp.rs`, `vnc.rs`. Both editions have top-center prompts. `ecfdeff` binds download approval to the displayed remote clipboard revision. | Test contents, cancellation, stale same-count offers, reconnect, clipboard directions, and view-only against Windows RDP and xrdp. Verify X11, native Wayland, and Windows clipboard file-list support. |

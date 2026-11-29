@@ -74,6 +74,7 @@ pub(crate) struct ServiceInventory {
     pub configured_port: Option<u16>,
     pub configured_loopback: Option<bool>,
     pub manual_process: Option<bool>,
+    pub listener_scan_complete: bool,
     pub listeners: Vec<Listener>,
     pub displays: Vec<VncDisplay>,
 }
@@ -421,6 +422,7 @@ fn set_field(
             service.configured_port = Some(port);
         }
         "manual_process" => service.manual_process = Some(parse_bool(value)?),
+        "listener_scan_complete" => service.listener_scan_complete = parse_bool(value)?,
         _ => {}
     }
     Ok(())

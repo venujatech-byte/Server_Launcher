@@ -3646,6 +3646,9 @@ fn removal_verification_failure(
         Some(true) => reasons.push("the package is still reported installed".to_owned()),
         None => reasons.push("package installation state is unknown".to_owned()),
     }
+    if !service.listener_scan_complete {
+        reasons.push("the listener scan did not complete".into());
+    }
     for listener in &service.listeners {
         reasons.push(format!(
             "{} still listens on {}:{} (PID: {}, owner: {})",
@@ -5309,9 +5312,14 @@ mod tests {
     fn removal_verification_names_remaining_package_and_listener() {
         let removed = crate::remote_desktop::setup::model::ServiceInventory {
             installed: Some(false),
+            listener_scan_complete: true,
             ..Default::default()
         };
         assert_eq!(removal_verification_failure(&removed), None);
+        assert!(removal_verification_failure(&crate::remote_desktop::setup::model::ServiceInventory {
+            listener_scan_complete: false,
+            ..removed
+        }).unwrap().contains("listener scan did not complete"));
 
         let remaining = crate::remote_desktop::setup::model::ServiceInventory {
             installed: None,

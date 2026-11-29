@@ -354,7 +354,9 @@ disk=$(df -Pm "${HOME:-/}" 2>/dev/null | awk 'NR == 2 { print $4; exit }')
 case "$disk" in ''|*[!0-9]*) ;; *) field host free_disk_mb "$disk" ;; esac
 
 if command -v ss >/dev/null 2>&1; then
-    ss -H -ltnp 2>/dev/null | awk -v rdp_port="$rdp_port" -v vnc_ports="$vnc_ports" '
+    { ss -H -ltnp 2>/dev/null && printf '%s\n' 'SLD-LISTENERS-OK'; } | awk -v rdp_port="$rdp_port" -v vnc_ports="$vnc_ports" '
+        $0 == "SLD-LISTENERS-OK" { ok=1; next }
+        END { exit !ok }
         {
             endpoint = $4
             count = split(endpoint, parts, ":")
@@ -373,9 +375,11 @@ if command -v ss >/dev/null 2>&1; then
             gsub(/%/, "%25", process)
             printf "SLD/1\tlistener\t%s\t%s\t%d\t%s\t%s\t%s\n", protocol, address, port, process, pid, owner
         }
-    '
+    ' && listener_scan_complete=1
 elif command -v netstat >/dev/null 2>&1; then
-    netstat -ltnp 2>/dev/null | awk -v rdp_port="$rdp_port" -v vnc_ports="$vnc_ports" '
+    { netstat -ltnp 2>/dev/null && printf '%s\n' 'SLD-LISTENERS-OK'; } | awk -v rdp_port="$rdp_port" -v vnc_ports="$vnc_ports" '
+        $0 == "SLD-LISTENERS-OK" { ok=1; next }
+        END { exit !ok }
         $1 ~ /^tcp/ && $6 == "LISTEN" {
             endpoint = $4
             count = split(endpoint, parts, ":")
@@ -393,7 +397,7 @@ elif command -v netstat >/dev/null 2>&1; then
             gsub(/%/, "%25", process)
             printf "SLD/1\tlistener\t%s\t%s\t%d\t%s\t%s\t%s\n", protocol, address, port, process, pid, owner
         }
-    '
+    ' && listener_scan_complete=1
 else
     awk -v rdp_port="$rdp_port" -v vnc_ports="$vnc_ports" '
         function hexbyte(value, i, digit, number) {
@@ -418,6 +422,10 @@ else
             protocol = port == rdp_port ? "rdp" : "vnc"
             printf "SLD/1\tlistener\t%s\t%s\t%d\t-\t-\t-\n", protocol, address, port
         }
-    ' /proc/net/tcp /proc/net/tcp6 2>/dev/null
+    ' /proc/net/tcp /proc/net/tcp6 2>/dev/null && listener_scan_complete=1
+fi
+if [ "${listener_scan_complete:-0}" = 1 ]; then
+    field rdp listener_scan_complete 1
+    field vnc listener_scan_complete 1
 fi
 printf 'SLD/1\tend\n'

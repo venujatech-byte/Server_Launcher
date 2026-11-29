@@ -42,3 +42,7 @@ OS marked P means identity evidence exists without exact release resolution. Sca
 ## Reuse
 
 Keep inventory framing, the approval and sudo UI, worker events, listener selection and tunnel verification. Replace distro package switches with the registry after equivalent behavior is covered by fixtures. Extend the executor with typed operations instead of broadening the shell-string parser. Keep ownership and rollback state separate from action history. Generate the Manual view and action previews from the same plan data.
+
+## Progress since baseline
+
+- Windows RDP now has reviewed Enable and Disable actions for listed non-Home releases. Both require an elevated SSH session and reject a Group Policy managed connection setting. Enable additionally requires RDP disabled and NLA already enabled, starts TermService, then verifies RDP enabled, service running and NLA enabled. The action does not change firewall rules. OpenSSH remains status-only and must already be installed, running and reachable. Remote `cargo check --locked --all-targets` passed for the implementation. Windows VM execution and network reachability verification remain untested.

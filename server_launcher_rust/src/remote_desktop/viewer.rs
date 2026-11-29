@@ -1490,38 +1490,6 @@ impl eframe::App for Viewer {
                     self.fullscreen = !fullscreen;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
                 }
-                if remote_clipboard_file_count > 0 {
-                    let response = ui.add_enabled(
-                        connected
-                            && !self.view_only
-                            && self.receive_clipboard
-                            && self.session_host.is_some(),
-                        egui::Button::new(
-                            toolbar_icon_text(&format!("{} {remote_clipboard_file_count}", crate::lucide::DOWNLOAD)),
-                        )
-                        .min_size(egui::vec2(30.0, 28.0)),
-                    );
-                    if response
-                        .on_hover_text(if self.protocol == DesktopProtocol::Vnc {
-                            "Download remote clipboard files over SSH."
-                        } else {
-                            "Save files currently offered by the remote clipboard."
-                        })
-                        .clicked()
-                    {
-                        if let Some(directory) = rfd::FileDialog::new()
-                            .set_title("Choose a folder for remote clipboard files")
-                            .pick_folder()
-                        {
-                            if let Some(connection) = &self.connection {
-                                connection
-                                    .lock()
-                                    .unwrap()
-                                    .send_input(Input::DownloadClipboardFiles(directory));
-                            }
-                        }
-                    }
-                }
                 if self.protocol == DesktopProtocol::Rdp {
                     let response = ui.add_enabled(
                         connected && !self.view_only && self.send_clipboard,
@@ -1789,6 +1757,40 @@ impl eframe::App for Viewer {
                 ctx.request_repaint_after(remaining);
             } else {
                 self.clipboard_notice = None;
+            }
+        }
+        if connected
+            && !self.view_only
+            && self.receive_clipboard
+            && self.session_host.is_some()
+            && remote_clipboard_file_count > 0
+        {
+            let label = if remote_clipboard_file_count == 1 {
+                "Download copied file".to_owned()
+            } else {
+                format!("Download {remote_clipboard_file_count} copied files")
+            };
+            let mut download = false;
+            egui::Area::new(egui::Id::new("remote_clipboard_download"))
+                .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 56.0))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        download = ui.button(label).clicked();
+                    });
+                });
+            if download {
+                if let Some(directory) = rfd::FileDialog::new()
+                    .set_title("Choose a folder for remote clipboard files")
+                    .pick_folder()
+                {
+                    if let Some(connection) = &self.connection {
+                        connection
+                            .lock()
+                            .unwrap()
+                            .send_input(Input::DownloadClipboardFiles(directory));
+                    }
+                }
             }
         }
         let dropped = ctx.input(|input| {

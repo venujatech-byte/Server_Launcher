@@ -923,6 +923,7 @@ impl eframe::App for Viewer {
             remote_cursor,
             remote_clipboard_file_count,
             clipboard_file_download,
+            rdp_playback_status,
         ) = if let Some(connection) = &self.connection {
             let mut connection = connection.lock().unwrap();
             if connection.clipboard_sent.swap(false, Ordering::Relaxed) {
@@ -954,6 +955,7 @@ impl eframe::App for Viewer {
                     clipboard.set_remote_image(image);
                 }
             }
+            let rdp_playback_status = *connection.rdp_playback_status.lock().unwrap();
             (
                 if connection.receiving_frame {
                     Vec::new()
@@ -979,6 +981,7 @@ impl eframe::App for Viewer {
                 }),
                 connection.remote_clipboard_file_count,
                 connection.clipboard_file_download.take(),
+                rdp_playback_status,
             )
         } else {
             (
@@ -995,6 +998,7 @@ impl eframe::App for Viewer {
                 None,
                 0,
                 None,
+                super::rdp::PlaybackStatus::Off,
             )
         };
         if finished
@@ -1342,6 +1346,9 @@ impl eframe::App for Viewer {
                         ui.set_min_width(360.0);
                         ui.label(self.protocol.label());
                         ui.label(&status);
+                        if self.protocol == DesktopProtocol::Rdp {
+                            ui.label(format!("Audio  {}", rdp_playback_status.label()));
+                        }
                         if let Some(texture) = &self.texture {
                             let [width, height] = texture.size();
                             ui.label(format!("Remote resolution  {width} × {height}"));

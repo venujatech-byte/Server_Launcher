@@ -61,19 +61,62 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const AUDIO_INPUT_QUEUE: usize = 64;
 const MAX_RDP_DAMAGE_REGIONS: usize = 32;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum PlaybackStatus {
+    #[default]
+    Off,
+    WaitingForServer,
+    NoCompatibleFormat,
+    WaitingForSamples,
+    ReceivingSamples,
+}
+
+impl PlaybackStatus {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::WaitingForServer => "Waiting for the server to offer audio",
+            Self::NoCompatibleFormat => "The server offered no compatible audio format",
+            Self::WaitingForSamples => "Format negotiated, waiting for the server to send samples",
+            Self::ReceivingSamples => "Audio data received. If silent, check the local output device and volume.",
+        }
+    }
+}
+
+#[test]
+fn playback_diagnostics_keep_received_samples_when_another_channel_negotiates() {
+    use PlaybackStatus::*;
+    assert!(NoCompatibleFormat > WaitingForServer);
+    assert_eq!(NoCompatibleFormat.max(WaitingForSamples), WaitingForSamples);
+    assert_eq!(ReceivingSamples.max(NoCompatibleFormat), ReceivingSamples);
+}
+
 #[derive(Debug, Clone)]
 struct SharedPlayback {
     backend: Arc<Mutex<ironrdp_rdpsnd_native::cpal::RdpsndBackend>>,
     formats: Arc<[AudioFormat]>,
+    status: Arc<Mutex<PlaybackStatus>>,
+    ctx: egui::Context,
 }
 
 impl SharedPlayback {
-    fn new() -> Self {
+    fn new(status: Arc<Mutex<PlaybackStatus>>, ctx: egui::Context) -> Self {
+        *status.lock().unwrap() = PlaybackStatus::WaitingForServer;
         let backend = ironrdp_rdpsnd_native::cpal::RdpsndBackend::new();
         let formats = backend.get_formats().to_vec().into();
         Self {
             backend: Arc::new(Mutex::new(backend)),
             formats,
+            status,
+            ctx,
+        }
+    }
+
+    fn advance_status(&self, next: PlaybackStatus) {
+        let mut status = self.status.lock().unwrap();
+        if next > *status {
+            *status = next;
+            self.ctx.request_repaint();
         }
     }
 
@@ -95,10 +138,19 @@ impl RdpsndClientHandler for SharedPlayback {
     }
 
     fn choose_formats(&self, formats: &[AudioFormat]) -> Vec<AudioFormat> {
-        self.with_backend(|backend| backend.choose_formats(formats))
+        let selected = self.with_backend(|backend| backend.choose_formats(formats));
+        self.advance_status(if selected.is_empty() {
+            PlaybackStatus::NoCompatibleFormat
+        } else {
+            PlaybackStatus::WaitingForSamples
+        });
+        selected
     }
 
     fn wave(&mut self, format: &AudioFormat, timestamp: u32, data: Cow<'_, [u8]>) {
+        if !data.is_empty() {
+            self.advance_status(PlaybackStatus::ReceivingSamples);
+        }
         self.with_backend(|backend| backend.wave(format, timestamp, data));
     }
 
@@ -304,7 +356,8 @@ fn run(
         )));
     }
     let playback = if profile.audio == Audio::Local {
-        let playback = SharedPlayback::new();
+        let audio_status = state.lock().unwrap().rdp_playback_status.clone();
+        let playback = SharedPlayback::new(audio_status, ctx.clone());
         connector.attach_static_channel(ironrdp::rdpsnd::client::Rdpsnd::new(Box::new(
             playback.clone(),
         )));

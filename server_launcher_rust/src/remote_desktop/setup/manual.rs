@@ -37,7 +37,8 @@ fn linux_package_profile(
 ) -> Option<(Option<&'static str>, &'static str, &'static str)> {
     Some(match (os_id, manager) {
         ("ubuntu" | "debian" | "kali", "apt") => (Some("xrdp"), "tigervnc-standalone-server", "sudo apt-get install"),
-        ("fedora" | "rocky" | "almalinux" | "rhel" | "centos", "dnf") =>
+        ("fedora", "dnf") => (Some("xrdp"), "tigervnc-x11-server", "sudo dnf install"),
+        ("rocky" | "almalinux" | "rhel" | "centos", "dnf") =>
             (Some("xrdp"), "tigervnc-server", "sudo dnf install"),
         ("rocky" | "almalinux" | "rhel" | "centos", "yum") =>
             (Some("xrdp"), "tigervnc-server", "sudo yum install"),

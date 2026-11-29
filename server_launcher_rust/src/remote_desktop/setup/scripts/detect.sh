@@ -192,10 +192,10 @@ fi
 field vnc version "$vnc_version"
 
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    if loaded_units=$(systemctl list-units --all --type=service --plain --no-legend --no-pager 2>/dev/null) &&
-       installed_units=$(systemctl list-unit-files --type=service --no-legend --no-pager 2>/dev/null); then
-        vnc_units=$(printf '%s\n' "$loaded_units" | awk 'tolower($1) ~ /vnc.*\.service$/ { print }')
-        vnc_files=$(printf '%s\n' "$installed_units" | awk 'tolower($1) ~ /vnc.*\.service$/ && $1 !~ /@\.service$/ { print }')
+    if loaded_units=$(systemctl list-units --all --type=service,socket --plain --no-legend --no-pager 2>/dev/null) &&
+       installed_units=$(systemctl list-unit-files --type=service,socket --no-legend --no-pager 2>/dev/null); then
+        vnc_units=$(printf '%s\n' "$loaded_units" | awk 'tolower($1) ~ /vnc.*\.(service|socket)$/ { print }')
+        vnc_files=$(printf '%s\n' "$installed_units" | awk 'tolower($1) ~ /vnc.*\.(service|socket)$/ && $1 !~ /@\.(service|socket)$/ { print }')
         if [ -n "$vnc_units$vnc_files" ]; then
             field vnc unit_present 1
             if printf '%s\n' "$vnc_units" | awk 'NF && $3 != "inactive" && $3 != "failed" { found=1 } END { exit !found }'; then

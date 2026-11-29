@@ -1176,6 +1176,7 @@ mod tests {
 
         for (distro, manager, protocol, install, update, remove) in [
             ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp", Some("sudo dnf -y upgrade xrdp"), Some("sudo rpm -e xrdp")),
+            ("fedora", "dnf", Vnc, "sudo dnf -y install tigervnc-x11-server", Some("sudo dnf -y upgrade tigervnc-x11-server"), Some("sudo rpm -e tigervnc-x11-server")),
             ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
             ("rocky", "yum", Rdp, "sudo yum -y install xrdp", Some("sudo yum -y update xrdp"), Some("sudo rpm -e xrdp")),
             ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install xorg-x11-Xvnc", Some("sudo zypper --non-interactive update xorg-x11-Xvnc"), Some("sudo rpm -e xorg-x11-Xvnc")),

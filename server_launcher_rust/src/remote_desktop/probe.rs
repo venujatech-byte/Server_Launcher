@@ -426,6 +426,16 @@ fn footer_actions(
     actions
 }
 
+fn needs_manual_install(
+    report: Option<&super::setup::model::ServiceInventoryReport>,
+    protocol: DesktopProtocol,
+) -> bool {
+    report.is_some_and(|report| {
+        report.service(protocol).state() == super::setup::model::ServiceState::NotInstalled
+            && super::setup::plan::build_plan(report, protocol, Intent::InstallAndStart).is_err()
+    })
+}
+
 fn footer_button(
     ui: &mut egui::Ui,
     label: &'static str,
@@ -451,6 +461,27 @@ fn footer_button(
     }
 }
 
+fn manual_install_button(
+    ui: &mut egui::Ui,
+    palette: &crate::theme::ThemePalette,
+    enabled: bool,
+    reason: &str,
+    requested_manual_install: &mut bool,
+) {
+    let response = ui.add_enabled(
+        enabled,
+        compact_tonal_button(
+            "Install manually",
+            tonal_fill(palette.bg_card, palette.accent, 16.0),
+            palette.accent,
+        ),
+    );
+    let response = response.on_hover_text(reason);
+    if response.clicked() {
+        *requested_manual_install = true;
+    }
+}
+
 /// Switch control: pill track with knob on the left, label + helper text right.
 /// Returns `true` if the toggle changed state this frame.
 fn show_service_footer(
@@ -462,6 +493,7 @@ fn show_service_footer(
     checking: bool,
     pending_intent: Option<Intent>,
     requested_intent: &mut Option<Intent>,
+    requested_manual_install: &mut bool,
 ) {
     ui.separator();
     ui.add_space(4.0);
@@ -488,6 +520,9 @@ fn show_service_footer(
         for (label, intent, allowed) in actions {
             let plan_error = report
                 .and_then(|report| super::setup::plan::build_plan(report, protocol, intent).err());
+            if intent == Intent::InstallAndStart && plan_error.is_some() {
+                continue;
+            }
             if protocol == DesktopProtocol::Vnc && plan_error.is_some() && allowed && !checking {
                 continue;
             }
@@ -518,6 +553,15 @@ fn show_service_footer(
         }
         ui.add_space(8.0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if needs_manual_install(report, protocol) {
+                manual_install_button(
+                    ui,
+                    palette,
+                    !busy && !checking,
+                    "No reviewed automatic install plan is available for this OS. Open the OS-specific manual install steps.",
+                    requested_manual_install,
+                );
+            }
             for (label, intent, color, percent) in maintenance.into_iter().rev() {
                 let plan_error = report.and_then(|report| {
                     super::setup::plan::build_plan(report, protocol, intent).err()
@@ -555,6 +599,7 @@ fn show_vnc_footer(
     checking: bool,
     requested_vnc_action: &mut Option<VncFooterAction>,
     requested_intent: &mut Option<Intent>,
+    requested_manual_install: &mut bool,
 ) {
     use super::setup::model::ServiceState;
     ui.separator();
@@ -565,15 +610,18 @@ fn show_vnc_footer(
             ServiceState::RunningManual | ServiceState::RunningSystemd
         )
     });
-    let enabled = report.is_some() && !busy && !checking;
+    let can_manage = report.is_some() && !busy && !checking;
+    let installed = report.is_some_and(|report| report.vnc.installed == Some(true));
+    let enabled = can_manage && installed;
     let disabled_reason = if busy {
         "Wait for the current action to finish."
     } else if checking {
         "Unavailable while checking the service."
+    } else if report.is_some() && !installed {
+        "Install TigerVNC before starting a VNC session."
     } else {
         "Scan the service first."
     };
-    let installed = report.is_some_and(|report| report.vnc.installed == Some(true));
 
     ui.horizontal_wrapped(|ui| {
         ui.set_width(ui.available_width());
@@ -629,7 +677,7 @@ fn show_vnc_footer(
             );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let maintenance: Vec<(&'static str, Intent, Color32, f32)> = if installed {
+            let mut maintenance: Vec<(&'static str, Intent, Color32, f32)> = if installed {
                 vec![
                     ("Update", Intent::Update, palette.accent, 16.0),
                     ("Uninstall", Intent::Uninstall, palette.danger, 14.0),
@@ -637,6 +685,27 @@ fn show_vnc_footer(
             } else {
                 Vec::new()
             };
+            if !installed {
+                let install_error = report.and_then(|report| {
+                    super::setup::plan::build_plan(
+                        report,
+                        DesktopProtocol::Vnc,
+                        Intent::InstallAndStart,
+                    )
+                    .err()
+                });
+                if install_error.is_none() {
+                    maintenance.push(("Install", Intent::InstallAndStart, palette.accent, 16.0));
+                } else if can_manage && needs_manual_install(report, DesktopProtocol::Vnc) {
+                    manual_install_button(
+                        ui,
+                        palette,
+                        true,
+                        "No reviewed automatic install plan is available for this OS. Open the OS-specific manual install steps.",
+                        requested_manual_install,
+                    );
+                }
+            }
             for (label, intent, color, percent) in maintenance.into_iter().rev() {
                 let plan_error = report.and_then(|report| {
                     super::setup::plan::build_plan(report, DesktopProtocol::Vnc, intent).err()
@@ -647,7 +716,11 @@ fn show_vnc_footer(
                     intent,
                     tonal_fill(palette.bg_card, color, percent),
                     color,
-                    enabled && plan_error.is_none(),
+                    (if intent == Intent::InstallAndStart {
+                        can_manage
+                    } else {
+                        enabled
+                    }) && plan_error.is_none(),
                     if enabled { plan_error.unwrap_or(disabled_reason) } else { disabled_reason },
                     false,
                     requested_intent,
@@ -1123,6 +1196,7 @@ impl ServerDetection {
         let mut requested_intent = None;
         let mut requested_undo = None;
         let mut requested_vnc_action = None;
+        let mut requested_manual_install = false;
         let mut request_manual_scan = false;
         let mut open = self.scan_window_open;
         if open {
@@ -1357,6 +1431,7 @@ ManualSteps,
                             checking,
                             &mut requested_vnc_action,
                             &mut requested_intent,
+                            &mut requested_manual_install,
                         );
                     } else {
                         show_service_footer(
@@ -1368,10 +1443,14 @@ ManualSteps,
                             checking,
                             pending_intent,
                             &mut requested_intent,
+                            &mut requested_manual_install,
                         );
                     }
                 });
             self.scan_window_open = open;
+        }
+        if requested_manual_install {
+            self.active_tab = ServiceTab::ManualSteps;
         }
         if request_manual_scan && self.pending.is_none() {
             self.start(host.clone(), key.clone(), timeout, ui.ctx().clone());
@@ -4816,6 +4895,39 @@ mod tests {
             .collect::<Vec<_>>(),
             vec![("Restart", false), ("Start", false)]
         );
+    }
+
+    #[test]
+    fn missing_services_keep_an_install_path_for_automatic_and_manual_profiles() {
+        use super::super::setup::model::{InitSystem, ServiceInventory, ServiceInventoryReport};
+
+        let ubuntu = ServiceInventoryReport {
+            os_id: Some("ubuntu".into()),
+            init_system: Some(InitSystem::Systemd),
+            package_manager: Some("apt".into()),
+            rdp: ServiceInventory {
+                installed: Some(false),
+                ..Default::default()
+            },
+            vnc: ServiceInventory {
+                installed: Some(false),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(!needs_manual_install(Some(&ubuntu), DesktopProtocol::Rdp));
+        assert!(!needs_manual_install(Some(&ubuntu), DesktopProtocol::Vnc));
+
+        let windows = ServiceInventoryReport {
+            os_id: Some("windows".into()),
+            rdp: ServiceInventory {
+                installed: Some(false),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(needs_manual_install(Some(&windows), DesktopProtocol::Rdp));
+        assert!(super::super::setup::manual::instructions(&windows, DesktopProtocol::Rdp, 3389).is_some());
     }
 
     #[test]

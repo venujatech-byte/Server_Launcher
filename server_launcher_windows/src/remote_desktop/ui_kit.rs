@@ -325,7 +325,7 @@ where
         .inner;
     focus_ring(ui, palette, &response, response.rect, CONTROL_RADIUS);
     if let Some(text) = field_hint {
-        hint(ui, text);
+        hint(ui, palette, text);
     }
     response
 }
@@ -393,7 +393,7 @@ where
         })
         .inner;
     if let Some(text) = suffix {
-        hint(ui, text);
+        hint(ui, palette, text);
     }
     response
 }

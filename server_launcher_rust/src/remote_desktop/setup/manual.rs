@@ -110,9 +110,10 @@ fn legacy_instructions(
                 start: vec!["Start-Process ms-settings:remotedesktop".into()],
                 verify: vec![
                     "Get-Service TermService".into(),
+                    r#"Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication"#.into(),
                     format!("Get-NetTCPConnection -State Listen -LocalPort {port}"),
                 ],
-                note: "Open Remote Desktop settings on the Windows PC and review access before enabling it. Windows Home cannot host Microsoft Remote Desktop.".into(),
+                note: "Use a Windows administrator console. Before enabling RDP, confirm access is restricted to the SSH tunnel and keep Network Level Authentication enabled. Group Policy can override local settings. Verify the effective access before connecting. Windows Home cannot host Microsoft Remote Desktop.".into(),
             },
             DesktopProtocol::Vnc => ManualInstructions {
                 install: vec![],

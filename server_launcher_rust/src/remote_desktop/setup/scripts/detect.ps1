@@ -11,16 +11,21 @@ $rdp = Get-Service TermService -ErrorAction SilentlyContinue
 $services = @(Get-Service)
 $sshd = $services | Where-Object Name -EQ 'sshd'
 $vnc = @($services | Where-Object Name -Match '^(tvnserver|uvnc_service|vncserver|winvnc|TigerVNC|vncserverui)(?:$|[-_])')
-$port = (Get-ItemProperty "$ts\WinStations\RDP-Tcp" -ErrorAction SilentlyContinue).PortNumber
+$rdpTcp = Get-ItemProperty "$ts\WinStations\RDP-Tcp" -ErrorAction SilentlyContinue
+$port = $rdpTcp.PortNumber
 if (-not $port) { $port = 3389 }
 $policy = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction SilentlyContinue
 $enabled = $policy.fDenyTSConnections
 if ($null -eq $enabled) { $enabled = (Get-ItemProperty $ts -ErrorAction SilentlyContinue).fDenyTSConnections }
+$nla = $policy.UserAuthentication
+if ($null -eq $nla) { $nla = $rdpTcp.UserAuthentication }
 $home = $current.EditionID -match '^(Core|Starter)'
 "SLD/1`tbegin"
 Field host os_id windows
 Field host os_pretty_name "$($current.ProductName) ($($current.EditionID))"
 Field host os_version $current.CurrentBuildNumber
+if ($current.EditionID) { Flag host windows_home_edition $home }
+if ($nla -eq 0 -or $nla -eq 1) { Flag host windows_rdp_nla ($nla -eq 1) }
 if ($sshd) {
     Field host windows_sshd_state $sshd.Status
 } else {

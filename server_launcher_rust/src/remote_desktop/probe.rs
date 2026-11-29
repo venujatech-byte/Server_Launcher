@@ -472,7 +472,16 @@ fn show_setup_inventory(
             };
             if windows {
                 row(ui, "OpenSSH Server", report.windows_sshd_state.as_deref().unwrap_or("Unknown"));
-                row(ui, "Remote Desktop", service_status(&report.rdp));
+                row(ui, "Remote Desktop", match (report.windows_home_edition, report.rdp.connection_enabled) {
+                    (Some(true), _) => "This Windows edition cannot host RDP",
+                    (_, Some(false)) => "Connections disabled",
+                    _ => service_status(&report.rdp),
+                });
+                row(ui, "Network Level Authentication", match report.windows_rdp_nla {
+                    Some(true) => "Enabled",
+                    Some(false) => "Disabled",
+                    None => "Unknown",
+                });
                 row(ui, "VNC server", service_status(&report.vnc));
                 row(ui, "RDP audio", "Native redirection");
             } else {

@@ -78,6 +78,11 @@ pub(crate) fn instructions(
     if protocol == DesktopProtocol::Rdp && report.xrdp_audio_installed == Some(true) {
         instructions.note.push_str(" To test playback, enable audio in the RDP client, sign out of the remote desktop, then start a new login through the SSH tunnel. Select the xrdp output in the remote sound settings and play a known audio file. Confirm that it can be heard on the client.");
     }
+    if protocol == DesktopProtocol::Rdp && report.rdp.installed == Some(true)
+        && report.os_id.as_deref() != Some("windows") && report.audio_stack.is_none()
+    {
+        instructions.note.push_str(" For audio, run pactl info inside the intended remote desktop session and check Server Name before choosing a PipeWire or PulseAudio module from the release's repositories. Setup could not identify an active sound server for the SSH account.");
+    }
     Some(instructions)
 }
 

@@ -235,17 +235,33 @@ if command -v pgrep >/dev/null 2>&1 && [ -d /proc ]; then
     if [ "$vnc_found" -eq 1 ]; then field vnc manual_process 1; else field vnc manual_process 0; fi
 fi
 
-# This is host-level evidence. The xrdp login runs its own user audio session.
+# Query the SSH user's local sound server only. The xrdp login may use a different session.
 audio_package=
-if command -v pipewire >/dev/null 2>&1 && command -v pipewire-pulse >/dev/null 2>&1; then
-    field host audio_stack PipeWire
-    audio_package=pipewire-module-xrdp
-elif command -v pulseaudio >/dev/null 2>&1; then
-    field host audio_stack PulseAudio
-    audio_package=pulseaudio-module-xrdp
-elif command -v pipewire >/dev/null 2>&1; then
-    field host audio_stack PipeWire
-    audio_package=pipewire-module-xrdp
+audio_active=0
+case "$uid" in
+    ''|0|*[!0-9]*) ;;
+    *)
+        pulse_socket="/run/user/$uid/pulse/native"
+        if [ -S "$pulse_socket" ] && command -v timeout >/dev/null 2>&1 &&
+            command -v pactl >/dev/null 2>&1; then
+            pulse_server=$(LC_ALL=C timeout 2 pactl --server="unix:$pulse_socket" info 2>/dev/null |
+                awk '/^Server Name: / { sub(/^Server Name: /, ""); print; exit }')
+            case "$pulse_server" in
+                'PulseAudio (on PipeWire '*) field host audio_stack PipeWire; audio_package=pipewire-module-xrdp ;;
+                pulseaudio|PulseAudio) field host audio_stack PulseAudio; audio_package=pulseaudio-module-xrdp ;;
+            esac
+        fi
+        ;;
+esac
+if [ -n "$audio_package" ]; then
+    audio_active=1
+elif command -v dpkg-query >/dev/null 2>&1; then
+    # Keep reporting an existing package even if no audio session is running.
+    for installed_audio in pipewire-module-xrdp pulseaudio-module-xrdp; do
+        [ -n "$(installed_deb_version "$installed_audio")" ] || continue
+        if [ -n "$audio_package" ]; then audio_package=; break; fi
+        audio_package=$installed_audio
+    done
 fi
 if [ -n "$audio_package" ] && command -v dpkg-query >/dev/null 2>&1; then
     if [ -n "$(installed_deb_version "$audio_package")" ]; then
@@ -265,7 +281,7 @@ if [ -n "$audio_package" ] && command -v dpkg-query >/dev/null 2>&1; then
         fi
     else
         field host xrdp_audio_installed 0
-        if command -v apt-cache >/dev/null 2>&1 &&
+        if [ "$audio_active" -eq 1 ] && command -v apt-cache >/dev/null 2>&1 &&
             LC_ALL=C apt-cache policy "$audio_package" 2>/dev/null |
             awk '$1 == "Candidate:" && $2 != "(none)" { found=1 } END { exit !found }'; then
             field host xrdp_audio_candidate "$audio_package"

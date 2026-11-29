@@ -2586,7 +2586,7 @@ HostDetails,
                             host_detail_row(ui, "Packages", package_manager, palette, None);
                         }
                         if let Some(stack) = &report.audio_stack {
-                            host_detail_row(ui, "Host sound server", stack, palette, None);
+                            host_detail_row(ui, "SSH user sound server", stack, palette, None);
                         }
                         let audio_status = match (protocol, report.xrdp_audio_installed) {
                             (DesktopProtocol::Vnc, _) => "This VNC viewer uses RFB without an audio channel.",
@@ -2595,7 +2595,7 @@ HostDetails,
                             (_, Some(true)) => "Package installed. Module or startup files could not be confirmed.",
                             (_, Some(false)) if report.xrdp_audio_candidate.is_some() => "Matching module available. Review Install audio.",
                             (_, Some(false)) => "No matching module is available from the configured APT repositories.",
-                            _ => "xrdp audio module availability is unknown.",
+                            _ => "The scan could not identify an active sound server and matching module. Use Manual Steps.",
                         };
                         host_detail_row(ui, "Session audio", audio_status, palette, None);
                         match report.sudo_available {

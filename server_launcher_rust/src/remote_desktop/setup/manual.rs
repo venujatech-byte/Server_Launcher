@@ -65,6 +65,16 @@ pub(crate) fn instructions(
     };
     instructions.note.push(' ');
     instructions.note.push_str(status);
+    if protocol == DesktopProtocol::Vnc
+        && report.os_id.as_deref() == Some("fedora")
+        && report.init_system == Some(InitSystem::Systemd)
+        && resolve(report) == Release::Listed
+        && port == 5901
+    {
+        instructions.note.push_str(" For display :1, back up /etc/tigervnc/vncserver.users and add :1=YOUR_USER only if the display is unassigned. Use a regular desktop account. As that user, set session=xfce and localhost in ~/.config/tigervnc/config after checking that /usr/share/xsessions/xfce.desktop exists. Review the mandatory settings in /etc/tigervnc/vncserver-config-mandatory and any systemd overrides before starting. Run vncpasswd as the desktop user. Then start vncserver@:1.service and verify every listener on port 5901 is loopback before connecting through SSH. For removal, save open work and stop and disable vncserver@:1.service and any active xvnc.socket before reviewing package removal.");
+        instructions.start.push("sudo systemctl start vncserver@:1.service".into());
+        instructions.verify.insert(0, "systemctl status vncserver@:1.service --no-pager".into());
+    }
     if protocol == DesktopProtocol::Vnc && report.os_id.as_deref() == Some("alpine") {
         instructions.verify.insert(0, "rc-service vncserver status".into());
         instructions.note.push_str(" The tigervnc-openrc package provides /etc/init.d/vncserver and /etc/conf.d/vncserver. Review its settings and verify loopback binding before starting the service. Before removal, save session work and stop and disable each configured instance. Review sudo apk --simulate del tigervnc tigervnc-openrc and proceed with sudo apk del tigervnc tigervnc-openrc only if all listed removals are intended.");
@@ -274,6 +284,22 @@ mod tests {
             init_system: Some(init),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn fedora_service_guide_requires_a_listed_release_and_default_port() {
+        let mut report = profile("fedora", "dnf", InitSystem::Systemd);
+        report.os_version = Some("45".into());
+        let guide = instructions(&report, DesktopProtocol::Vnc, 5901).unwrap();
+        assert!(guide.note.contains("vncserver-config-mandatory"));
+        assert!(guide.start.iter().any(|command| command.contains("vncserver@:1.service")));
+        for port in [5902, 5999] {
+            let guide = instructions(&report, DesktopProtocol::Vnc, port).unwrap();
+            assert!(!guide.start.iter().any(|command| command.contains("vncserver@:1.service")));
+        }
+        report.os_version = Some("43".into());
+        let guide = instructions(&report, DesktopProtocol::Vnc, 5901).unwrap();
+        assert!(!guide.start.iter().any(|command| command.contains("vncserver@:1.service")));
     }
 
     #[test]

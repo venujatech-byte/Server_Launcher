@@ -96,10 +96,18 @@ case "$os_id:$package_manager" in
             ')
             field host enabled_extra_repositories "$extras"
         fi
-        if [ "$os_id:$package_manager" = almalinux:dnf ] &&
-           disabled_repositories=$(dnf --cacheonly repolist --disabled 2>/dev/null); then
-            builder=$(printf '%s\n' "$disabled_repositories" | awk '$1 == "crb" || $1 == "powertools" { print $1 }')
-            case "$builder" in crb|powertools) field host disabled_builder_repo "$builder" ;; esac
+        builder=
+        version=$(os_field VERSION_ID)
+        case "$os_id:${version%%.*}:$package_manager" in
+            almalinux:8:dnf|rocky:8:dnf) builder=powertools ;;
+            almalinux:9:dnf|rocky:9:dnf) builder=crb ;;
+            ol:8:dnf) builder=ol8_codeready_builder ;;
+            ol:9:dnf) builder=ol9_codeready_builder ;;
+        esac
+        if [ -n "$builder" ] &&
+           disabled_repositories=$(dnf --cacheonly repolist --disabled 2>/dev/null) &&
+           printf '%s\n' "$disabled_repositories" | awk -v id="$builder" '$1 == id { found=1 } END { exit !found }'; then
+            field host disabled_builder_repo "$builder"
         fi
         if groups=$("$package_manager" --cacheonly group list --ids --hidden 2>/dev/null); then
             group=$(printf '%s\n' "$groups" | awk '

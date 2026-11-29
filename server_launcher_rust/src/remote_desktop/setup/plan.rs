@@ -89,24 +89,25 @@ pub(crate) fn build_plan(
         });
     }
     if intent == Intent::EnableBuilderRepository {
-        if report.os_id.as_deref() != Some("almalinux")
-            || report.package_manager.as_deref() != Some("dnf")
+        if report.package_manager.as_deref() != Some("dnf")
             || super::registry::resolve(report) != super::registry::Release::Listed
         {
             return Err("Use the distribution's manual repository instructions.");
         }
         let major = report.os_version.as_deref().and_then(|version| version.split('.').next());
-        let repo = match (major, report.disabled_builder_repo.as_deref()) {
-            (Some("8"), Some("powertools")) => "powertools",
-            (Some("9"), Some("crb")) => "crb",
+        let (repo, flag) = match (report.os_id.as_deref(), major, report.disabled_builder_repo.as_deref()) {
+            (Some("almalinux" | "rocky"), Some("8"), Some("powertools")) => ("powertools", "--set-enabled"),
+            (Some("almalinux" | "rocky"), Some("9"), Some("crb")) => ("crb", "--set-enabled"),
+            (Some("ol"), Some("8"), Some("ol8_codeready_builder")) => ("ol8_codeready_builder", "--enable"),
+            (Some("ol"), Some("9"), Some("ol9_codeready_builder")) => ("ol9_codeready_builder", "--enable"),
             _ => return Err("The scan did not confirm that the expected builder repository is configured and disabled."),
         };
         return Ok(ActionPlan {
-            summary: "Enable AlmaLinux builder repository",
+            summary: "Enable builder repository",
             steps: vec![ActionStep {
                 id: "enable-builder-repo",
                 title: "Enable the detected builder repository",
-                command: format!("sudo dnf config-manager --set-enabled {repo}").into(),
+                command: format!("sudo dnf config-manager {flag} {repo}").into(),
                 effect: "Enables the distribution repository for future DNF transactions.",
                 needs_root: true,
                 undo_note: "Review dependent packages before disabling the repository again.",
@@ -1028,15 +1029,22 @@ mod tests {
     }
 
     #[test]
-    fn almalinux_repository_plan_requires_the_release_specific_disabled_repo() {
+    fn builder_repository_plan_requires_the_release_specific_disabled_repo() {
         let mut report = verified_ubuntu();
-        report.os_id = Some("almalinux".into());
         report.package_manager = Some("dnf".into());
-        for (version, repo) in [("8.10", "powertools"), ("9.6", "crb")] {
+        for (id, version, repo, flag) in [
+            ("almalinux", "8.10", "powertools", "--set-enabled"),
+            ("almalinux", "9.6", "crb", "--set-enabled"),
+            ("rocky", "8.10", "powertools", "--set-enabled"),
+            ("rocky", "9.6", "crb", "--set-enabled"),
+            ("ol", "8.10", "ol8_codeready_builder", "--enable"),
+            ("ol", "9.6", "ol9_codeready_builder", "--enable"),
+        ] {
+            report.os_id = Some(id.into());
             report.os_version = Some(version.into());
             report.disabled_builder_repo = Some(repo.into());
             let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::EnableBuilderRepository).unwrap();
-            assert_eq!(plan.steps[0].command, format!("sudo dnf config-manager --set-enabled {repo}"));
+            assert_eq!(plan.steps[0].command, format!("sudo dnf config-manager {flag} {repo}"));
             report.disabled_builder_repo = Some("epel".into());
             assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::EnableBuilderRepository).is_err());
         }

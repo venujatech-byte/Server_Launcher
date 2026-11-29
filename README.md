@@ -143,8 +143,10 @@ The RDP and VNC tabs in **Edit Remote PC** identify the remote OS over SSH,
 then use a Linux or Windows inventory. The scan shows package and service
 state, listeners, exposure, and protocol handshake separately. The primary Rust
 client offers reviewed actions based on the detected package manager, init
-system, or Windows service. Windows installation and RDP enablement use manual
-steps. A confirmed not-installed state shows **Install** for reviewed automatic
+system, or Windows service. Windows OpenSSH must already be installed and
+reachable. Listed non-Home Windows editions have reviewed RDP Enable and Disable
+actions that preserve NLA and leave firewall rules unchanged. Windows VNC
+installation remains manual. A confirmed not-installed state shows **Install** for reviewed automatic
 profiles or **Install manually** for OS-specific guidance when automation is
 not available; VNC session actions appear after installation is detected.
 Linux xrdp can offer a matching PipeWire or PulseAudio module from the

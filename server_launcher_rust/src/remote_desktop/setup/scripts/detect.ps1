@@ -19,6 +19,9 @@ $home = $current.EditionID -match '^(Core|Starter)'
 Field host os_id windows
 Field host os_pretty_name "$($current.ProductName) ($($current.EditionID))"
 Field host os_version $current.CurrentBuildNumber
+$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+Flag host windows_admin ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+if ($vnc.Count -eq 1) { Field vnc windows_service $vnc[0].Name }
 Field rdp configured_port $port
 Flag rdp installed ($rdp -and -not $home)
 Flag rdp unit_present $rdp

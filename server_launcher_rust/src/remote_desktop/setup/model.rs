@@ -68,6 +68,7 @@ pub(crate) struct ServiceInventory {
     pub unit_present: Option<bool>,
     pub unit_active: Option<bool>,
     pub connection_enabled: Option<bool>,
+    pub windows_service: Option<String>,
     pub unit_enabled: Option<bool>,
     pub unit_failed: Option<bool>,
     pub configured_port: Option<u16>,
@@ -141,6 +142,7 @@ pub(crate) struct ServiceInventoryReport {
     pub os_id: Option<String>,
     pub os_like: Option<String>,
     pub os_version: Option<String>,
+    pub windows_admin: Option<bool>,
     pub os_pretty_name: Option<String>,
     pub init_system: Option<InitSystem>,
     pub user: Option<String>,
@@ -324,6 +326,7 @@ fn set_field(
             "os_id" => report.os_id = nonempty(value),
             "os_like" => report.os_like = nonempty(value),
             "os_version" => report.os_version = nonempty(value),
+            "windows_admin" => report.windows_admin = Some(parse_bool(value)?),
             "os_pretty_name" => report.os_pretty_name = nonempty(value),
             "init" => {
                 report.init_system = Some(match value {
@@ -368,6 +371,7 @@ fn set_field(
         "unit_present" => service.unit_present = Some(parse_bool(value)?),
         "unit_active" => service.unit_active = Some(parse_bool(value)?),
         "connection_enabled" => service.connection_enabled = Some(parse_bool(value)?),
+        "windows_service" => service.windows_service = nonempty(value),
         "unit_enabled" => service.unit_enabled = Some(parse_bool(value)?),
         "unit_failed" => service.unit_failed = Some(parse_bool(value)?),
         "configured_port" => {

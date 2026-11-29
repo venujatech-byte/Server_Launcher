@@ -1346,7 +1346,9 @@ ManualSteps,
                         }
                     }
                         }); // end ScrollArea
-                    if protocol == DesktopProtocol::Vnc {
+                    if protocol == DesktopProtocol::Vnc
+                        && !current_report.as_ref().is_some_and(|report| report.os_id.as_deref() == Some("windows"))
+                    {
                         show_vnc_footer(
                             ui,
                             current_report.as_ref(),
@@ -1441,15 +1443,17 @@ ManualSteps,
             {
                 if let Ok(plan) = super::setup::plan::build_plan(report, protocol, intent) {
                     self.action_password.clear();
+                    let plan_needs_sudo = plan.steps.iter().any(|step| step.needs_root);
                     self.action_review = Some(PendingAction {
                         host: host.clone(),
                         key: key.clone(),
                         protocol,
                         plan,
                         intent,
-                        needs_password: report.uid != Some(0)
+                        needs_password: plan_needs_sudo
+                            && report.uid != Some(0)
                             && report.passwordless_sudo != Some(true),
-                        sudo_available: report.uid == Some(0)
+                        sudo_available: !plan_needs_sudo || report.uid == Some(0)
                             || report.sudo_available != Some(false),
                         password_attempts: 0,
                         focus_requested: false,

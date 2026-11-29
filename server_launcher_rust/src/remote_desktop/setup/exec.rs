@@ -23,10 +23,12 @@ pub(crate) fn run_approved_plan(
     cancel: &AtomicBool,
     report: impl FnMut(ActionEvent),
 ) -> Result<usize, String> {
+    let mut host = host.clone();
+    host.remote_cwd.clear();
     let password = if host.user != "root" {
         match password {
-            Some(password) if !sudo_is_passwordless(host)? => {
-                validate_sudo_password(host, &password)?;
+            Some(password) if !sudo_is_passwordless(&host)? => {
+                validate_sudo_password(&host, &password)?;
                 Some(password)
             }
             _ => None,
@@ -41,7 +43,7 @@ pub(crate) fn run_approved_plan(
         cancel,
         report,
         |remote_command, timeout, input| {
-            let command = crate::remote::build_ssh_command(host, remote_command);
+            let command = crate::remote::build_ssh_command(&host, remote_command);
             crate::remote::ssh_probe_output_with_stdin(command, timeout, input)
         },
     )
@@ -162,6 +164,23 @@ pub(crate) fn command_for_step(
     ssh_as_root: bool,
     has_sudo_password: bool,
 ) -> Result<String, String> {
+    if let Some(spec) = step.command.strip_prefix("windows-service ") {
+        let (verb, name) = spec.split_once(' ').ok_or("Invalid Windows service action.")?;
+        let name = if name == "TermService" {
+            "TermService"
+        } else {
+            super::plan::windows_vnc_service(name).ok_or("Unsupported Windows service.")?
+        };
+        let (cmdlet, state) = match verb {
+            "start" => ("Start-Service", "Running"),
+            "stop" => ("Stop-Service", "Stopped"),
+            "restart" => ("Restart-Service", "Running"),
+            _ => return Err("Unsupported Windows service action.".into()),
+        };
+        return Ok(super::detect::powershell(&format!(
+            "$ErrorActionPreference='Stop'; {cmdlet} -Name '{name}'; (Get-Service -Name '{name}').WaitForStatus('{state}', [TimeSpan]::FromSeconds(25))"
+        )));
+    }
     let (program, args) = parse_fixed_command(&step.command)?;
     let quoted = std::iter::once(program)
         .chain(args.iter().copied())

@@ -36,6 +36,9 @@ pub(crate) fn build_plan(
     protocol: DesktopProtocol,
     intent: Intent,
 ) -> Result<ActionPlan, &'static str> {
+    if report.os_id.as_deref() == Some("windows") {
+        return windows_service_plan(report, protocol, intent);
+    }
     let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))
         && report.init_system == Some(InitSystem::Systemd);
     let rdp_lifecycle = protocol == DesktopProtocol::Rdp
@@ -320,6 +323,48 @@ pub(crate) fn build_plan(
     })
 }
 
+pub(super) fn windows_vnc_service(name: &str) -> Option<&'static str> {
+    ["tvnserver", "uvnc_service", "vncserver", "winvnc", "TigerVNC"]
+        .into_iter()
+        .find(|supported| supported.eq_ignore_ascii_case(name))
+}
+
+fn windows_service_plan(
+    report: &ServiceInventoryReport,
+    protocol: DesktopProtocol,
+    intent: Intent,
+) -> Result<ActionPlan, &'static str> {
+    let service = report.service(protocol);
+    if report.windows_admin != Some(true) || service.installed != Some(true) {
+        return Err("Review the Windows manual steps. Automation requires an installed service and an elevated SSH session.");
+    }
+    let name = match protocol {
+        DesktopProtocol::Rdp if service.connection_enabled == Some(true) || intent == Intent::Stop => "TermService",
+        DesktopProtocol::Rdp => return Err("Enable Remote Desktop in Windows settings before starting the service."),
+        DesktopProtocol::Vnc => service.windows_service.as_deref()
+            .and_then(windows_vnc_service)
+            .ok_or("A single supported Windows VNC service must be identified.")?,
+    };
+    let (id, title, effect) = match intent {
+        Intent::Start => ("start", "Start Windows service", "Starts the detected Windows service."),
+        Intent::Stop => ("stop", "Stop Windows service", "Stops the detected Windows service and may disconnect active sessions."),
+        Intent::Restart => ("restart", "Restart Windows service", "Restarts the detected Windows service and may disconnect active sessions."),
+        _ => return Err("Use Windows settings or the vendor installer for this operation."),
+    };
+    Ok(ActionPlan {
+        summary: title,
+        steps: vec![ActionStep {
+            id,
+            title,
+            command: Cow::Owned(format!("windows-service {id} {name}")),
+            effect,
+            needs_root: false,
+            undo_note: "Use the reviewed service controls to change its state again.",
+        }],
+        warnings: vec!["Review the service configuration and listener exposure before starting it."],
+    })
+}
+
 fn linux_package_plan(
     report: &ServiceInventoryReport,
     protocol: DesktopProtocol,
@@ -477,6 +522,26 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn windows_service_actions_require_elevation_and_an_exact_vendor_service() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("windows".into());
+        report.rdp.connection_enabled = Some(true);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Start).is_err());
+        report.windows_admin = Some(true);
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::Start).unwrap();
+        assert!(!plan.steps[0].needs_root);
+        assert!(super::super::exec::command_for_step(&plan.steps[0], false, false)
+            .unwrap().starts_with("powershell.exe -NoProfile"));
+        report.rdp.connection_enabled = Some(false);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Start).is_err());
+        report.vnc.installed = Some(true);
+        report.vnc.windows_service = Some("tvnserver-custom".into());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Start).is_err());
+        report.vnc.windows_service = Some("tvnserver".into());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Stop).is_ok());
     }
 
     #[test]

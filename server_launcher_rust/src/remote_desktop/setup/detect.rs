@@ -53,7 +53,7 @@ fn output_is(output: &Output, expected: &str) -> bool {
         && std::str::from_utf8(&output.stdout).is_ok_and(|value| value.trim() == expected)
 }
 
-fn powershell(script: &str) -> String {
+pub(super) fn powershell(script: &str) -> String {
     let bytes = script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
     format!("powershell.exe -NoProfile -NonInteractive -EncodedCommand {}", STANDARD.encode(bytes))
 }

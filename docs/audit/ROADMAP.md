@@ -17,11 +17,11 @@ without warnings. Workflow `46251030472` passed Linux and both Windows crate
 targets at `ffcd7f2`; workflow `46252669234` passed all three at `a0f16d9`.
 Workflow `46252870698` for `8fe0037` passed Linux and both Windows crate checks. The
 shell inventory script ran as root in Ubuntu 24.04, Debian 13, Fedora 44,
-Rocky 9.9, Arch and Alpine 3.23 containers. Each reported the expected OS ID
-and package manager. Minimal images exercised the missing-`ss` path without
-failing. The openSUSE Docker Hub pull was denied, so that result remains
-untested here. Debian 13, Ubuntu 24.04 and Alpine 3.23 also completed as UID
-65534 with `sudo_available=0`. An OS-release fixture selected APT for a Linux
+Rocky 9.9, openSUSE Leap 16, Arch and Alpine 3.23 containers. Each reported the
+expected OS ID and package manager. Minimal images exercised the missing-`ss`
+path without failing. Debian 13, Ubuntu 24.04, Alpine 3.23 and openSUSE Leap 16
+also completed as UID 65534 with `sudo_available=0`. An OS-release fixture
+selected APT for a Linux
 Mint-like identity and returned `unknown` for a Gentoo-like identity even when
 apt-get was present. These runs did not exercise SSH or the Rust parser.
 Earlier fixtures also covered Alpine package/listener discovery, a non-root

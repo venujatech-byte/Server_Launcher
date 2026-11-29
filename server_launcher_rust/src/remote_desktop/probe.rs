@@ -493,7 +493,7 @@ fn show_setup_inventory(
                     Some("") => "No recognized extras enabled",
                     Some(repositories) => repositories,
                     None => "Unknown",
-                }, DesktopProtocol::Rdp, &[("Enable builder repo", plan::Intent::EnableBuilderRepository)]);
+                }, DesktopProtocol::Rdp, &[("Enable builder repo", plan::Intent::EnableBuilderRepository), ("Install EPEL", plan::Intent::InstallEpelRelease)]);
                 let xfce = report.has_xfce_session();
                 action_row(ui, "XFCE desktop", if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallDesktop)]);
                 action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
@@ -3106,6 +3106,15 @@ HostDetails,
                             if let Some(reason) = removal_verification_failure(service) {
                                 return Err(format!("Removal could not be verified: {reason}"));
                             }
+                        } else if intent == Intent::InstallEpelRelease {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify EPEL installation: {error}"))?;
+                            if report.epel_release_installed != Some(true)
+                                || !report.enabled_extra_repositories.as_deref()
+                                    .is_some_and(|repos| repos.split(", ").any(|id| id == "epel"))
+                            {
+                                return Err("The scan did not confirm both the release package and enabled EPEL repository.".into());
+                            }
                         } else if intent == Intent::EnableBuilderRepository {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify repository enablement: {error}"))?;
@@ -3184,7 +3193,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository)
+                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,

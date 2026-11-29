@@ -13,6 +13,7 @@ pub(crate) enum Intent {
     DisableWindowsRdp,
     InstallDesktop,
     EnableBuilderRepository,
+    InstallEpelRelease,
     ConfigureSession,
     Update,
     Uninstall,
@@ -23,7 +24,7 @@ impl Intent {
     pub(crate) fn changes_packages(self) -> bool {
         matches!(
             self,
-            Self::InstallAndStart | Self::InstallAudio | Self::RemoveAudio | Self::InstallDesktop | Self::Update | Self::Uninstall
+            Self::InstallAndStart | Self::InstallAudio | Self::RemoveAudio | Self::InstallDesktop | Self::InstallEpelRelease | Self::Update | Self::Uninstall
         )
     }
 }
@@ -86,6 +87,35 @@ pub(crate) fn build_plan(
                 undo_note: "Reinstall the module from the same repository if needed.",
             }],
             warnings: vec!["This package may have been installed outside Server Launcher. Confirm that you want to remove it. New RDP sessions may have no audio.".into()],
+        });
+    }
+    if intent == Intent::InstallEpelRelease {
+        let builder = match report.os_version.as_deref().and_then(|version| version.split('.').next()) {
+            Some("8") => "powertools",
+            Some("9") => "crb",
+            _ => return Err("Use the manual EPEL instructions for this release."),
+        };
+        if !matches!(report.os_id.as_deref(), Some("almalinux" | "rocky"))
+            || report.package_manager.as_deref() != Some("dnf")
+            || report.epel_release_installed != Some(false)
+            || !report.enabled_extra_repositories.as_deref().is_some_and(|repos| {
+                let mut ids = repos.split(", ");
+                !ids.clone().any(|id| id == "epel") && ids.any(|id| id == builder)
+            })
+        {
+            return Err("Requires a listed AlmaLinux or Rocky Linux host with its builder repository enabled and the EPEL release package absent.");
+        }
+        return Ok(ActionPlan {
+            summary: "Install the EPEL release package",
+            steps: vec![ActionStep {
+                id: "install",
+                title: "Install epel-release from Extras",
+                command: Cow::Borrowed("sudo dnf -y --repo=extras --setopt=extras.gpgcheck=1 install epel-release"),
+                effect: "Installs the signed repository configuration for future EPEL package transactions.",
+                needs_root: true,
+                undo_note: "Review packages installed from EPEL before disabling its repository.",
+            }],
+            warnings: vec!["Experimental. Confirm that Extras on this host points to the distribution's official signed repository.".into()],
         });
     }
     if intent == Intent::EnableBuilderRepository {
@@ -495,7 +525,7 @@ pub(crate) fn build_plan(
         Intent::RestoreState => return Err("Use the reviewed restore-state planner."),
         Intent::InstallAudio | Intent::RemoveAudio => return Err("Use the xrdp audio planner."),
         Intent::ConfigureSession => return Err("Use the session planner."),
-        Intent::EnableBuilderRepository => return Err("Use the repository planner."),
+        Intent::EnableBuilderRepository | Intent::InstallEpelRelease => return Err("Use the repository planner."),
         Intent::InstallDesktop => return Err("Use the desktop planner."),
         Intent::DisableWindowsRdp => return Err("Use the Windows RDP planner."),
     };
@@ -1026,6 +1056,21 @@ mod tests {
             report.dnf_xfce_group = group.map(str::to_owned);
             assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).is_err());
         }
+    }
+
+    #[test]
+    fn epel_install_requires_confirmed_absence_and_enabled_builder_repository() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("rocky".into());
+        report.os_version = Some("9.6".into());
+        report.package_manager = Some("dnf".into());
+        report.enabled_extra_repositories = Some("crb".into());
+        let intent = Intent::InstallEpelRelease;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, intent).is_err());
+        report.epel_release_installed = Some(false);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, intent).unwrap().steps[0].command.contains("--repo=extras"));
+        report.enabled_extra_repositories = Some("crb, epel".into());
+        assert!(build_plan(&report, DesktopProtocol::Rdp, intent).is_err());
     }
 
     #[test]

@@ -150,7 +150,7 @@ package_rows=$(
         manager == "apt" && $2 != "installed" { next }
         manager == "apk" && match($1, /-[0-9]/) { $2=substr($1, RSTART+1); $1=substr($1, 1, RSTART-1) }
         $1 == "tigervnc" && manager != "pacman" && manager != "apk" { next }
-        $1 ~ /^(xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-server|tigervnc-x11-server|xorg-x11-Xvnc)$/ {
+        $1 ~ /^(epel-release|xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-server|tigervnc-x11-server|xorg-x11-Xvnc)$/ {
             version = manager == "apt" ? $3 : $2
             if (version != "") print $1, version
         }
@@ -158,6 +158,17 @@ package_rows=$(
 )
 package_scan_complete=0
 case "$package_rows" in *SLD-PACKAGES-OK) package_scan_complete=1 ;; esac
+if [ "$package_scan_complete" -eq 1 ]; then
+    case "$os_id:$package_manager" in
+        almalinux:dnf|rocky:dnf)
+            if printf '%s\n' "$package_rows" | awk '$1 == "epel-release" { found=1 } END { exit !found }'; then
+                field host epel_release_installed 1
+            else
+                field host epel_release_installed 0
+            fi
+            ;;
+    esac
+fi
 rdp_version=$(printf '%s\n' "$package_rows" | awk '$1 == "xrdp" { print $2; exit }')
 if command -v xrdp >/dev/null 2>&1 || [ -n "$rdp_version" ]; then
     field rdp installed 1

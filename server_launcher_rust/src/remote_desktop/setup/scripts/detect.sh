@@ -254,6 +254,19 @@ for session_dir in /usr/share/xsessions /usr/share/wayland-sessions; do
     done
 done
 
+case "${HOME:-}" in
+    /*)
+        if [ -n "$uid" ] && [ "$uid" != 0 ] && [ -d "$HOME" ] && [ -x "$HOME" ]; then
+            if [ -f "$HOME/.xsession" ]; then field host rdp_session_file 1; else field host rdp_session_file 0; fi
+            if [ -f "$HOME/.config/tigervnc/xstartup" ] || [ -f "$HOME/.vnc/xstartup" ]; then
+                field host vnc_session_file 1
+            else
+                field host vnc_session_file 0
+            fi
+        fi
+        ;;
+esac
+
 if command -v ufw >/dev/null 2>&1; then
     if [ "$passwordless_sudo" -eq 1 ]; then
         ufw_hint=$(sudo -n ufw status 2>&1 | sed -n '1p')

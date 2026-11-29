@@ -2395,11 +2395,25 @@ ManualSteps,
                         if !report.desktop_sessions.is_empty() {
                             host_detail_row(
                                 ui,
-                                "Desktop",
+                                "Available desktops",
                                 &report.desktop_sessions.join(", "),
                                 palette,
                                 None,
                             );
+                        }
+                        if report.os_id.as_deref().is_some_and(|id| id != "windows") {
+                            for (label, present) in [
+                                ("RDP startup file", report.rdp_session_file),
+                                ("VNC startup file", report.vnc_session_file),
+                            ] {
+                                let status = match (report.uid, present) {
+                                    (Some(0), _) => "Use a regular desktop user to check session files",
+                                    (_, Some(true)) => "Found for the SSH user. Session startup unverified.",
+                                    (_, Some(false)) => "No startup file found at the usual paths for the SSH user",
+                                    _ => "Startup file status unknown",
+                                };
+                                host_detail_row(ui, label, status, palette, None);
+                            }
                         }
                         for hint in &report.firewall_hints {
                             let (label, tooltip) = friendly_firewall_hint(hint);

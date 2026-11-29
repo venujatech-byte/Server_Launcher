@@ -151,6 +151,8 @@ pub(crate) struct ServiceInventoryReport {
     pub passwordless_sudo: Option<bool>,
     pub package_manager: Option<String>,
     pub desktop_sessions: Vec<String>,
+    pub rdp_session_file: Option<bool>,
+    pub vnc_session_file: Option<bool>,
     pub audio_stack: Option<String>,
     pub xrdp_audio_installed: Option<bool>,
     pub xrdp_audio_candidate: Option<String>,
@@ -342,6 +344,8 @@ fn set_field(
             "sudo_available" => report.sudo_available = Some(parse_bool(value)?),
             "passwordless_sudo" => report.passwordless_sudo = Some(parse_bool(value)?),
             "package_manager" => report.package_manager = nonempty(value),
+            "rdp_session_file" => report.rdp_session_file = Some(parse_bool(value)?),
+            "vnc_session_file" => report.vnc_session_file = Some(parse_bool(value)?),
             "audio_stack" => report.audio_stack = nonempty(value),
             "xrdp_audio_installed" => report.xrdp_audio_installed = Some(parse_bool(value)?),
             "xrdp_audio_candidate" => report.xrdp_audio_candidate = nonempty(value),
@@ -571,6 +575,18 @@ mod tests {
             ServiceInventoryReport::default().readiness(DesktopProtocol::Rdp),
             Readiness::LimitedDetection
         );
+    }
+
+    #[test]
+    fn parses_desktop_startup_file_evidence() {
+        let report = parse_inventory(concat!(
+            "SLD/1\tbegin\n",
+            "SLD/1\tfield\thost\trdp_session_file\t1\n",
+            "SLD/1\tfield\thost\tvnc_session_file\t0\n",
+            "SLD/1\tend\n",
+        )).unwrap();
+        assert_eq!(report.rdp_session_file, Some(true));
+        assert_eq!(report.vnc_session_file, Some(false));
     }
 
     #[test]

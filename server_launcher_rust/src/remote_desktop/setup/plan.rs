@@ -695,9 +695,7 @@ fn linux_package_plan(
         (Some("yum"), Intent::Update) => "sudo yum -y update",
         (Some("zypper"), Intent::InstallAndStart) => "sudo zypper --non-interactive install",
         (Some("zypper"), Intent::Update) => "sudo zypper --non-interactive update",
-        (Some("dnf"), Intent::Uninstall) => "sudo dnf --setopt=clean_requirements_on_remove=False -y remove",
-        (Some("yum"), Intent::Uninstall) => "sudo yum --setopt=clean_requirements_on_remove=False -y remove",
-        (Some("zypper"), Intent::Uninstall) => "sudo zypper --non-interactive remove",
+        (Some("dnf" | "yum" | "zypper"), Intent::Uninstall) => "sudo rpm -e",
         (Some("pacman"), Intent::InstallAndStart) => "sudo pacman -S --needed --noconfirm",
         (Some("pacman"), Intent::Uninstall) => "sudo pacman -R --noconfirm",
         (Some("apk"), Intent::InstallAndStart) => "sudo apk add",
@@ -712,6 +710,17 @@ fn linux_package_plan(
         _ => return Err("Use the manual steps for this package action."),
     };
     let mut steps = Vec::new();
+    if command == "sudo rpm -e" {
+        // RPM checks dependents without asking a solver to remove them.
+        steps.push(ActionStep {
+            id: "rpm-removal-check",
+            title: "Check single-package removal",
+            command: format!("sudo rpm -e --test {package}").into(),
+            effect: "Checks whether RPM can remove just the selected package before stopping services.",
+            needs_root: true,
+            undo_note: "The test transaction does not remove packages.",
+        });
+    }
     if intent == Intent::Uninstall
         && protocol == DesktopProtocol::Rdp
         && report.init_system == Some(InitSystem::Systemd)
@@ -770,10 +779,14 @@ fn linux_package_plan(
         needs_root: true,
         undo_note: "Package changes are not reversed by service-state undo.",
     });
+    let mut warnings = uninstall_warnings(report, protocol);
+    if command == "sudo rpm -e" {
+        warnings.push(format!("Confirm removal of {package}, which may have been installed outside Server Launcher. RPM will reject removal if another installed package requires it."));
+    }
     Ok(ActionPlan {
         summary: title,
         steps,
-        warnings: uninstall_warnings(report, protocol),
+        warnings,
     })
 }
 
@@ -1158,10 +1171,10 @@ mod tests {
         use Intent::{InstallAndStart, Uninstall, Update};
 
         for (distro, manager, protocol, install, update, remove) in [
-            ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp", Some("sudo dnf -y upgrade xrdp"), Some("sudo dnf --setopt=clean_requirements_on_remove=False -y remove xrdp")),
-            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo dnf --setopt=clean_requirements_on_remove=False -y remove tigervnc-server")),
-            ("rocky", "yum", Rdp, "sudo yum -y install xrdp", Some("sudo yum -y update xrdp"), Some("sudo yum --setopt=clean_requirements_on_remove=False -y remove xrdp")),
-            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install xorg-x11-Xvnc", Some("sudo zypper --non-interactive update xorg-x11-Xvnc"), Some("sudo zypper --non-interactive remove xorg-x11-Xvnc")),
+            ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp", Some("sudo dnf -y upgrade xrdp"), Some("sudo rpm -e xrdp")),
+            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
+            ("rocky", "yum", Rdp, "sudo yum -y install xrdp", Some("sudo yum -y update xrdp"), Some("sudo rpm -e xrdp")),
+            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install xorg-x11-Xvnc", Some("sudo zypper --non-interactive update xorg-x11-Xvnc"), Some("sudo rpm -e xorg-x11-Xvnc")),
             ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc", None, Some("sudo pacman -R --noconfirm tigervnc")),
             ("alpine", "apk", Rdp, "sudo apk add xrdp", Some("sudo apk add --upgrade xrdp"), Some("sudo apk del xrdp")),
         ] {
@@ -1193,11 +1206,17 @@ mod tests {
                 let actual = build_plan(&report, protocol, intent);
                 if let Some(expected) = expected {
                     let plan = actual.unwrap();
-                    assert_eq!(plan.steps.len(), 1);
-                    let step = &plan.steps[0];
-                    assert_eq!(step.command, expected);
-                    for (root, password) in [(true, false), (false, false), (false, true)] {
-                        assert!(super::super::exec::command_for_step(step, root, password).is_ok());
+                    if let Some(package) = expected.strip_prefix("sudo rpm -e ") {
+                        assert_eq!(plan.steps.len(), 2);
+                        assert_eq!(plan.steps[0].command, format!("sudo rpm -e --test {package}"));
+                    } else {
+                        assert_eq!(plan.steps.len(), 1);
+                    }
+                    assert_eq!(plan.steps.last().unwrap().command, expected);
+                    for step in &plan.steps {
+                        for (root, password) in [(true, false), (false, false), (false, true)] {
+                            assert!(super::super::exec::command_for_step(step, root, password).is_ok());
+                        }
                     }
                 } else {
                     assert!(actual.is_err());
@@ -1229,8 +1248,8 @@ mod tests {
         report.rdp.unit_enabled = Some(false);
         report.rdp.listeners.clear();
         let remove = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
-        assert_eq!(remove.steps.iter().map(|step| step.id).collect::<Vec<_>>(), ["stop", "disable", "uninstall"]);
-        assert_eq!(remove.steps[2].command, "sudo dnf --setopt=clean_requirements_on_remove=False -y remove xrdp");
+        assert_eq!(remove.steps.iter().map(|step| step.id).collect::<Vec<_>>(), ["rpm-removal-check", "stop", "disable", "uninstall"]);
+        assert_eq!(remove.steps[3].command, "sudo rpm -e xrdp");
         assert!(super::super::exec::command_for_step(&remove.steps[0], false, false).is_ok());
 
         report.os_id = Some("alpine".into());

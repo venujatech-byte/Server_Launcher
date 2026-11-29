@@ -365,7 +365,10 @@ fn show_setup_terminal(ui: &mut egui::Ui, id: egui::Id, output: &mut String) {
         }
     });
     ui.ctx().data_mut(|data| data.insert_temp(follow_id, follow));
-    let lines: Vec<_> = output.lines().collect();
+    let lines: Vec<_> = output
+        .lines()
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
     egui::Frame::none()
         .fill(ui.visuals().extreme_bg_color)
         .inner_margin(egui::Margin::same(8.0))
@@ -384,27 +387,49 @@ fn show_setup_terminal(ui: &mut egui::Ui, id: egui::Id, output: &mut String) {
 }
 
 fn append_setup_output(buffer: &mut String, text: &str) {
-    for line in text.lines() {
-        // A carriage return replaces the current progress line.
-        let visible = line.rsplit('\r').find(|part| !part.is_empty()).unwrap_or("");
-        let mut chars = visible.chars().peekable();
-        let mut width = 0;
-        while let Some(c) = chars.next() {
-            if c == '\u{1b}' && chars.peek() == Some(&'[') {
-                chars.next();
-                for code in chars.by_ref() {
-                    if ('@'..='~').contains(&code) {
-                        break;
-                    }
-                }
-            } else if !c.is_control() || c == '\t' {
-                buffer.push(c);
-                width += 1;
-                if width == 512 {
+    if buffer.ends_with('\r') {
+        buffer.pop();
+        if text != "\n" {
+            if let Some(newline) = buffer.rfind('\n') {
+                buffer.truncate(newline + 1);
+            } else {
+                buffer.clear();
+            }
+        }
+    }
+    let mut chars = text.chars().peekable();
+    let mut width = 0;
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for code in chars.by_ref() {
+                if ('@'..='~').contains(&code) {
                     break;
                 }
             }
+        } else if matches!(c, '\r' | '\n') {
+            if c == '\n' && buffer.ends_with('\r') {
+                buffer.pop();
+            }
+            buffer.push(c);
+            width = 0;
+        } else if !c.is_control() || c == '\t' {
+            if buffer.ends_with('\r') {
+                buffer.pop();
+                if let Some(newline) = buffer.rfind('\n') {
+                    buffer.truncate(newline + 1);
+                } else {
+                    buffer.clear();
+                }
+                width = 0;
+            }
+            if width < 512 {
+                buffer.push(c);
+                width += 1;
+            }
         }
+    }
+    if !text.ends_with('\r') && !text.ends_with('\n') {
         buffer.push('\n');
     }
     let excess = buffer.len().saturating_sub(24 * 1024);
@@ -4898,6 +4923,25 @@ impl ProbeControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_terminal_overwrites_carriage_return_progress_and_strips_ansi() {
+        let mut output = String::new();
+        append_setup_output(&mut output, "previous\n");
+        append_setup_output(&mut output, "10%\r");
+        append_setup_output(&mut output, "20%\r");
+        assert_eq!(output, "previous\n20%\r");
+
+        append_setup_output(&mut output, "\u{1b}[31mDone\u{1b}[0m\n");
+        assert_eq!(output, "previous\nDone\n");
+    }
+
+    #[test]
+    fn setup_terminal_caps_line_length_and_preserves_completed_lines() {
+        let mut output = String::new();
+        append_setup_output(&mut output, &"x".repeat(600));
+        assert_eq!(output, format!("{}\n", "x".repeat(512)));
+    }
 
     #[test]
     fn failed_actions_name_completed_steps_and_keep_cancellation_classifiable() {

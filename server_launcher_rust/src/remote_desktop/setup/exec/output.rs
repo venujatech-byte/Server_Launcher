@@ -122,36 +122,80 @@ fn spawn_reader(
         let mut chunk = Zeroizing::new([0; 4096]);
         let mut line = Zeroizing::new(Vec::new());
         let mut overflow = false;
-        let forward = |line: &[u8], overflow| {
+        let forward = |line: &[u8], overflow, ending: Option<u8>| {
             if overflow {
                 return send
                     .send((stderr, "[Long output line omitted]".into()))
                     .is_ok();
             }
             let message = String::from_utf8_lossy(line);
-            let message = super::redact_secret(&message, secret.as_deref().map(String::as_str));
+            let mut message = super::redact_secret(&message, secret.as_deref().map(String::as_str));
+            if let Some(ending) = ending {
+                message.push(ending as char);
+            }
             send.send((stderr, message)).is_ok()
         };
+        let mut pending_cr = false;
         while let Ok(count) = reader.read(&mut *chunk) {
             if count == 0 {
                 break;
             }
             for &byte in &chunk[..count] {
-                if matches!(byte, b'\n' | b'\r') {
-                    if (!line.is_empty() || overflow) && !forward(&line, overflow) {
+                if pending_cr {
+                    let ending = if byte == b'\n' { b'\n' } else { b'\r' };
+                    if (!line.is_empty() || overflow) && !forward(&line, overflow, Some(ending)) {
                         return;
                     }
                     line.zeroize();
                     overflow = false;
-                } else if line.len() < MAX_LINE {
-                    line.push(byte);
-                } else {
-                    overflow = true;
+                    pending_cr = false;
+                    if byte == b'\n' {
+                        continue;
+                    }
+                }
+                match byte {
+                    b'\r' => pending_cr = true,
+                    b'\n' => {
+                        if (!line.is_empty() || overflow) && !forward(&line, overflow, Some(b'\n'))
+                        {
+                            return;
+                        }
+                        line.zeroize();
+                        overflow = false;
+                    }
+                    _ if line.len() < MAX_LINE => line.push(byte),
+                    _ => overflow = true,
                 }
             }
         }
+        if pending_cr {
+            if (!line.is_empty() || overflow) && !forward(&line, overflow, Some(b'\r')) {
+                return;
+            }
+            line.zeroize();
+            overflow = false;
+        }
         if !line.is_empty() || overflow {
-            forward(&line, overflow);
+            forward(&line, overflow, None);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reader_preserves_progress_and_newline_terminators() {
+        let (send, receive) = mpsc::sync_channel(8);
+        spawn_reader(
+            io::Cursor::new(b"10%\r20%\r\nfinished\nlast".to_vec()),
+            false,
+            send,
+            None,
+        );
+
+        let output: Vec<_> = receive.into_iter().map(|(_, line)| line).collect();
+        assert_eq!(output, ["10%\r", "20%\n", "finished\n", "last"]);
+    }
 }

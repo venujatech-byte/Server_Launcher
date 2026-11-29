@@ -90,38 +90,49 @@ pub(crate) fn build_plan(
         });
     }
     if intent == Intent::InstallEpelRelease {
-        let builder = match report.os_version.as_deref().and_then(|version| version.split('.').next()) {
-            Some("8") => "powertools",
-            Some("9") => "crb",
+        let major = report.os_version.as_deref().and_then(|version| version.split('.').next());
+        let distro = report.os_id.as_deref();
+        let centos = distro == Some("centos");
+        let (builder, repository, epel_id, packages) = match (distro, major) {
+            (Some("almalinux" | "rocky"), Some("8")) => ("powertools", "extras", "epel", "epel-release"),
+            (Some("almalinux" | "rocky"), Some("9")) => ("crb", "extras", "epel", "epel-release"),
+            (Some("centos"), Some("9")) => ("crb", "extras-common", "epel", "epel-release epel-next-release"),
+            (Some("ol"), Some("8")) => ("ol8_codeready_builder", "ol8_baseos_latest", "ol8_developer_EPEL", "oracle-epel-release-el8"),
+            (Some("ol"), Some("9")) => ("ol9_codeready_builder", "ol9_baseos_latest", "ol9_developer_EPEL", "oracle-epel-release-el9"),
             _ => return Err("Use the manual EPEL instructions for this release."),
         };
-        let centos = report.os_id.as_deref() == Some("centos");
-        if !matches!(report.os_id.as_deref(), Some("almalinux" | "rocky" | "centos"))
-            || report.package_manager.as_deref() != Some("dnf")
+        if report.package_manager.as_deref() != Some("dnf")
             || report.epel_release_installed != Some(false)
             || (centos && report.epel_next_release_installed != Some(false))
             || !report.enabled_extra_repositories.as_deref().is_some_and(|repos| {
                 let mut ids = repos.split(", ");
-                !ids.clone().any(|id| id == "epel" || (centos && id == "epel-next")) && ids.any(|id| id == builder)
+                !ids.clone().any(|id| id == epel_id || id == "epel" || (centos && id == "epel-next")) && ids.any(|id| id == builder)
             })
         {
-            return Err("Requires a listed AlmaLinux, Rocky Linux or CentOS Stream host with its builder repository enabled and the EPEL release packages absent.");
+            return Err("Requires a listed host with its builder repository enabled and the EPEL release packages absent.");
+        }
+        let mut steps = vec![ActionStep {
+            id: "install",
+            title: "Install the EPEL release packages",
+            command: format!("sudo dnf -y --repo={repository} --setopt={repository}.gpgcheck=1 install {packages}").into(),
+            effect: "Installs signed repository configuration for future EPEL package transactions.",
+            needs_root: true,
+            undo_note: "Review packages installed from EPEL before disabling its repository.",
+        }];
+        if distro == Some("ol") {
+            steps.push(ActionStep {
+                id: "enable-epel",
+                title: "Enable Oracle developer EPEL",
+                command: format!("sudo dnf config-manager --enable {epel_id}").into(),
+                effect: "Enables the Oracle developer EPEL repository from the installed package.",
+                needs_root: true,
+                undo_note: "Review packages installed from EPEL before disabling its repository.",
+            });
         }
         return Ok(ActionPlan {
             summary: "Install the EPEL release package",
-            steps: vec![ActionStep {
-                id: "install",
-                title: "Install EPEL release packages from Extras",
-                command: Cow::Borrowed(if centos {
-                    "sudo dnf -y --repo=extras-common --setopt=extras-common.gpgcheck=1 install epel-release epel-next-release"
-                } else {
-                    "sudo dnf -y --repo=extras --setopt=extras.gpgcheck=1 install epel-release"
-                }),
-                effect: "Installs the signed repository configuration for future EPEL package transactions.",
-                needs_root: true,
-                undo_note: "Review packages installed from EPEL before disabling its repository.",
-            }],
-            warnings: vec!["Experimental. Confirm that Extras on this host points to the distribution's official signed repository.".into()],
+            steps,
+            warnings: vec!["Experimental. Confirm the configured package source is the distribution's official signed repository.".into()],
         });
     }
     if intent == Intent::EnableBuilderRepository {
@@ -1077,6 +1088,20 @@ mod tests {
         assert!(build_plan(&report, DesktopProtocol::Rdp, intent).unwrap().steps[0].command.contains("--repo=extras"));
         report.enabled_extra_repositories = Some("crb, epel".into());
         assert!(build_plan(&report, DesktopProtocol::Rdp, intent).is_err());
+    }
+
+    #[test]
+    fn oracle_epel_plan_installs_then_enables_the_release_specific_repo() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("ol".into());
+        report.os_version = Some("9.6".into());
+        report.package_manager = Some("dnf".into());
+        report.enabled_extra_repositories = Some("ol9_codeready_builder".into());
+        report.epel_release_installed = Some(false);
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::InstallEpelRelease).unwrap();
+        assert!(plan.steps[0].command.contains("--repo=ol9_baseos_latest"));
+        assert!(plan.steps[0].command.ends_with(" install oracle-epel-release-el9"));
+        assert_eq!(plan.steps[1].command, "sudo dnf config-manager --enable ol9_developer_EPEL");
     }
 
     #[test]

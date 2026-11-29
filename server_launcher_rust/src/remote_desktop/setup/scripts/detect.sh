@@ -150,7 +150,7 @@ package_rows=$(
         manager == "apt" && $2 != "installed" { next }
         manager == "apk" && match($1, /-[0-9]/) { $2=substr($1, RSTART+1); $1=substr($1, 1, RSTART-1) }
         $1 == "tigervnc" && manager != "pacman" && manager != "apk" { next }
-        $1 ~ /^(epel-release|epel-next-release|xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-server|tigervnc-x11-server|xorg-x11-Xvnc)$/ {
+        $1 ~ /^(epel-release|epel-next-release|oracle-epel-release-el[89]|xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-server|tigervnc-x11-server|xorg-x11-Xvnc)$/ {
             version = manager == "apt" ? $3 : $2
             if (version != "") print $1, version
         }
@@ -173,6 +173,18 @@ if [ "$package_scan_complete" -eq 1 ]; then
                     field host epel_next_release_installed 0
                 fi
             fi
+            ;;
+        ol:dnf)
+            version=$(os_field VERSION_ID)
+            case "${version%%.*}" in
+                8|9)
+                    if printf '%s\n' "$package_rows" | awk -v package="oracle-epel-release-el${version%%.*}" '$1 == package { found=1 } END { exit !found }'; then
+                        field host epel_release_installed 1
+                    else
+                        field host epel_release_installed 0
+                    fi
+                    ;;
+            esac
             ;;
     esac
 fi

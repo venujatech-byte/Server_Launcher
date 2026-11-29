@@ -3112,7 +3112,10 @@ HostDetails,
                             let requires_next = plan.steps.iter().any(|step| step.command.ends_with(" epel-next-release"));
                             let enabled = |repo| report.enabled_extra_repositories.as_deref()
                                 .is_some_and(|repos| repos.split(", ").any(|id| id == repo));
-                            if report.epel_release_installed != Some(true) || !enabled("epel")
+                            let expected_repo = plan.steps.iter().find(|step| step.id == "enable-epel")
+                                .and_then(|step| step.command.split_whitespace().last())
+                                .unwrap_or("epel");
+                            if report.epel_release_installed != Some(true) || !enabled(expected_repo)
                                 || (requires_next && (report.epel_next_release_installed != Some(true) || !enabled("epel-next")))
                             {
                                 return Err("The scan did not confirm the requested release packages and enabled repositories.".into());

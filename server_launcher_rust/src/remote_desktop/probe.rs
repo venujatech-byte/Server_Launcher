@@ -348,6 +348,73 @@ fn friendly_firewall_hint(hint: &str) -> (&str, Option<&str>) {
     }
 }
 
+fn show_setup_terminal(ui: &mut egui::Ui, id: egui::Id, output: &mut String) {
+    if output.is_empty() {
+        return;
+    }
+    let follow_id = id.with("follow");
+    let mut follow = ui.ctx().data(|data| data.get_temp::<bool>(follow_id)).unwrap_or(true);
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("Action output");
+        ui.checkbox(&mut follow, "Follow output");
+        if ui.button("Copy").clicked() {
+            ui.ctx().copy_text(output.clone());
+        }
+        if ui.button("Clear").clicked() {
+            output.clear();
+        }
+    });
+    ui.ctx().data_mut(|data| data.insert_temp(follow_id, follow));
+    let lines: Vec<_> = output.lines().collect();
+    egui::Frame::none()
+        .fill(ui.visuals().extreme_bg_color)
+        .inner_margin(egui::Margin::same(8.0))
+        .show(ui, |ui| {
+            let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
+            egui::ScrollArea::both()
+                .id_salt(id)
+                .max_height(150.0)
+                .stick_to_bottom(follow)
+                .show_rows(ui, row_height, lines.len(), |ui, range| {
+                    for line in &lines[range] {
+                        ui.add(egui::Label::new(egui::RichText::new(*line).monospace()).extend());
+                    }
+                });
+        });
+}
+
+fn append_setup_output(buffer: &mut String, text: &str) {
+    for line in text.lines() {
+        // A carriage return replaces the current progress line.
+        let visible = line.rsplit('\r').find(|part| !part.is_empty()).unwrap_or("");
+        let mut chars = visible.chars().peekable();
+        let mut width = 0;
+        while let Some(c) = chars.next() {
+            if c == '\u{1b}' && chars.peek() == Some(&'[') {
+                chars.next();
+                for code in chars.by_ref() {
+                    if ('@'..='~').contains(&code) {
+                        break;
+                    }
+                }
+            } else if !c.is_control() || c == '\t' {
+                buffer.push(c);
+                width += 1;
+                if width == 512 {
+                    break;
+                }
+            }
+        }
+        buffer.push('\n');
+    }
+    let excess = buffer.len().saturating_sub(24 * 1024);
+    if excess > 0 {
+        let boundary = buffer.char_indices().find(|(i, _)| *i >= excess)
+            .map_or(buffer.len(), |(i, _)| i);
+        buffer.drain(..boundary);
+    }
+}
+
 fn show_setup_inventory(
     ui: &mut egui::Ui,
     report: &super::setup::model::ServiceInventoryReport,
@@ -1139,6 +1206,7 @@ impl ServerDetection {
                     title,
                 } => {
                     self.action_status = format!("Step {index}/{total}: {title}");
+                    append_setup_output(&mut self.action_logs, &self.action_status);
                 }
                 super::setup::exec::ActionEvent::StepFinished {
                     index,
@@ -1148,16 +1216,7 @@ impl ServerDetection {
                 } => {
                     self.action_status = format!("Completed {index}/{total}: {title}");
                     if !output.trim().is_empty() {
-                        self.action_logs.push_str(&format!("\n{title}\n{output}"));
-                        let excess = self.action_logs.len().saturating_sub(24 * 1024);
-                        if excess > 0 {
-                            let boundary = self
-                                .action_logs
-                                .char_indices()
-                                .find(|(i, _)| *i >= excess)
-                                .map_or(self.action_logs.len(), |(i, _)| i);
-                            self.action_logs.drain(..boundary);
-                        }
+                        append_setup_output(&mut self.action_logs, &output);
                     }
                 }
                 super::setup::exec::ActionEvent::HistoryWarning(warning) => {
@@ -1221,6 +1280,10 @@ impl ServerDetection {
                                 | super::setup::plan::Intent::InstallAndStart
                         ) {
                             self.last = None;
+                        }
+                        match &result {
+                            Ok(_) => append_setup_output(&mut self.action_logs, "Done"),
+                            Err(error) => append_setup_output(&mut self.action_logs, error),
                         }
                         self.action_result = Some((action.key.clone(), action.protocol, result));
                         self.start(action.host, action.key, timeout, ui.ctx().clone());
@@ -1728,7 +1791,7 @@ HostDetails,
         }
 
         if let Some((result_key, result_protocol, result)) = &self.action_result {
-            if result_key == &key && *result_protocol == protocol {
+            if result_key == &key && (*result_protocol == protocol || self.active_tab == ServiceTab::Setup) {
                 match result {
                     Ok(count) => {
                         ui.colored_label(
@@ -1765,6 +1828,15 @@ HostDetails,
                     }
                 }
             }
+        }
+        if self.action_pending.is_none()
+            && self.action_result.as_ref().is_some_and(|(result_key, result_protocol, _)| {
+                result_key == &key && (*result_protocol == protocol || self.active_tab == ServiceTab::Setup)
+            })
+        {
+            egui::CollapsingHeader::new("Last setup action output")
+                .id_salt(("last_setup_output", &key))
+                .show(ui, |ui| show_setup_terminal(ui, egui::Id::new(("completed_setup_logs", &key)), &mut self.action_logs));
         }
         if let Some((warning_key, warning_protocol, warning)) = &self.action_history_warning {
             if warning_key == &key && *warning_protocol == protocol {
@@ -2830,22 +2902,8 @@ HostDetails,
                     ui.colored_label(palette.danger, &self.action_status);
                 }
 
-                if running && !self.action_logs.is_empty() {
-                    ui.add_space(6.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt(id.with("logs"))
-                        .max_height(100.0)
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(&self.action_logs)
-                                        .monospace()
-                                        .small()
-                                        .color(palette.text_muted),
-                                )
-                                .wrap(),
-                            );
-                        });
+                if running {
+                    show_setup_terminal(ui, id.with("logs"), &mut self.action_logs);
                 }
                 ui.separator();
                 ui.add_space(8.0);
@@ -2940,6 +2998,7 @@ HostDetails,
                 self.action_pending = Some(receiver);
                 self.action_status.clear();
                 self.action_logs.clear();
+                self.action_result = None;
                 self.action_history_warning = None;
                 let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 self.action_cancel = Some(cancel.clone());

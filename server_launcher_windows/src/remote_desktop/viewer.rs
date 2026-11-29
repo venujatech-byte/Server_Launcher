@@ -921,7 +921,7 @@ impl eframe::App for Viewer {
             sent_bytes,
             display_updates,
             remote_cursor,
-            remote_clipboard_file_count,
+            (remote_clipboard_revision, remote_clipboard_file_count),
             clipboard_file_download,
             rdp_playback_status,
         ) = if let Some(connection) = &self.connection {
@@ -979,7 +979,7 @@ impl eframe::App for Viewer {
                         connection.vnc_cursor_revision,
                     )
                 }),
-                connection.remote_clipboard_file_count,
+                connection.remote_clipboard_offer,
                 connection.clipboard_file_download.take(),
                 rdp_playback_status,
             )
@@ -996,7 +996,7 @@ impl eframe::App for Viewer {
                 0,
                 0,
                 None,
-                0,
+                (0, 0),
                 None,
                 super::rdp::PlaybackStatus::Off,
             )
@@ -1802,10 +1802,13 @@ impl eframe::App for Viewer {
                     .pick_folder()
                 {
                     if let Some(connection) = &self.connection {
-                        connection
-                            .lock()
-                            .unwrap()
-                            .send_input(Input::DownloadClipboardFiles(directory));
+                        let connection = connection.lock().unwrap();
+                        if connection.connected && connection.connected_since == connected_since {
+                            connection.send_input(Input::DownloadClipboardFiles {
+                                directory,
+                                revision: remote_clipboard_revision,
+                            });
+                        }
                     }
                 }
             }

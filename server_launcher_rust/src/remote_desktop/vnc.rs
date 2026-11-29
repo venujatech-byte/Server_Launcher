@@ -74,7 +74,7 @@ pub(crate) enum Input {
     ClipboardText(String),
     ClipboardImage(super::clipboard_image::ClipboardImage),
     ClipboardFiles(Vec<PathBuf>),
-    DownloadClipboardFiles(PathBuf),
+    DownloadClipboardFiles { directory: PathBuf, revision: u64 },
     VncResize {
         size: [u16; 2],
         screen: [u8; 16],
@@ -96,7 +96,7 @@ impl Input {
                 stream.write_all(&[6, 0, 0, 0, a, b, c, d])?;
                 stream.write_all(&text).map(|()| true)
             }
-            Self::ClipboardImage(_) | Self::ClipboardFiles(_) | Self::DownloadClipboardFiles(_) => {
+            Self::ClipboardImage(_) | Self::ClipboardFiles(_) | Self::DownloadClipboardFiles { .. } => {
                 Ok(false)
             }
             #[cfg(target_os = "windows")]
@@ -151,7 +151,7 @@ fn clipboard_unsupported_reason(event: &Input) -> Option<&'static str> {
         }
         Input::ClipboardImage(_) => Some("Classic VNC does not support clipboard images"),
         Input::ClipboardFiles(_) => Some("Classic VNC does not support clipboard files"),
-        Input::DownloadClipboardFiles(_) => {
+        Input::DownloadClipboardFiles { .. } => {
             Some("Classic VNC does not support clipboard file downloads")
         }
         _ => None,
@@ -200,7 +200,7 @@ pub(crate) struct Connection {
     pub(crate) clipboard_text: Option<String>,
     pub(crate) clipboard_image: Option<super::clipboard_image::ClipboardImage>,
     pub(crate) remote_clipboard_paths: Vec<String>,
-    pub(crate) remote_clipboard_file_count: usize,
+    pub(crate) remote_clipboard_offer: (u64, usize),
     clipboard_download_active: bool,
     pub(crate) clipboard_file_download: Option<String>,
     pub(crate) vnc_screen: Option<[u8; 16]>,
@@ -259,7 +259,7 @@ impl Connection {
             clipboard_text: None,
             clipboard_image: None,
             remote_clipboard_paths: Vec::new(),
-            remote_clipboard_file_count: 0,
+            remote_clipboard_offer: (0, 0),
             clipboard_download_active: false,
             clipboard_file_download: None,
             vnc_screen: None,
@@ -304,7 +304,7 @@ impl Connection {
                 state.clipboard_text = None;
                 state.clipboard_image = None;
                 state.remote_clipboard_paths.clear();
-                state.remote_clipboard_file_count = 0;
+                state.remote_clipboard_offer = (state.remote_clipboard_offer.0.wrapping_add(1), 0);
                 state.clipboard_download_active = false;
                 state.clipboard_file_download = None;
                 state.clipboard_too_large = false;
@@ -611,9 +611,14 @@ fn run(
         let download_state = Arc::clone(state);
         std::thread::spawn(move || {
             while let Ok(event) = pending.recv() {
-                if let Input::DownloadClipboardFiles(directory) = event {
+                if let Input::DownloadClipboardFiles { directory, revision } = event {
                     let paths = {
                         let mut state = download_state.lock().unwrap();
+                        if state.remote_clipboard_offer.0 != revision || state.remote_clipboard_offer.1 == 0 {
+                            state.clipboard_file_download = Some("The remote clipboard offer changed. Copy the files again and retry.".into());
+                            ctx.request_repaint();
+                            continue;
+                        }
                         if state.clipboard_download_active {
                             state.clipboard_file_download =
                                 Some("A clipboard file download is already running.".into());
@@ -754,7 +759,7 @@ fn run(
                     let text: String = text.into_iter().map(char::from).collect();
                     let paths = remote_file_uri_paths(&text);
                     let mut state = state.lock().unwrap();
-                    state.remote_clipboard_file_count = paths.len();
+                    state.remote_clipboard_offer = (state.remote_clipboard_offer.0.wrapping_add(1), paths.len());
                     state.remote_clipboard_paths = paths;
                     state.clipboard_text = Some(text);
                     drop(state);

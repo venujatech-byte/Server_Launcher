@@ -578,7 +578,7 @@ fn run(
         }
         events.clear();
         for event in input.try_iter().take(32) {
-            if let Input::DownloadClipboardFiles(directory) = &event {
+            if let Input::DownloadClipboardFiles { directory, revision } = &event {
                 if matches!(profile.clipboard, Clipboard::Both | Clipboard::RemoteToLocal) {
                     if let Some(clipboard) = stage
                         .get_svc_processor_mut::<CliprdrClient>()
@@ -588,7 +588,15 @@ fn run(
                             >()
                         })
                     {
-                        clipboard.start_remote_download(directory.clone());
+                        let (current_revision, count) = clipboard.remote_file_offer();
+                        if current_revision == *revision && count > 0 {
+                            clipboard.start_remote_download(directory.clone());
+                        } else {
+                            state.lock().unwrap().clipboard_file_download = Some(
+                                "The remote clipboard offer changed. Copy the files again and retry.".into(),
+                            );
+                            ctx.request_repaint();
+                        }
                     }
                 }
             } else if let Input::ClipboardFiles(paths) = &event {
@@ -698,7 +706,7 @@ fn run(
                     file_response,
                     remote_file_request,
                     request_format,
-                    clipboard.remote_file_count(),
+                    clipboard.remote_file_offer(),
                     clipboard.take_remote_download_result(),
                 )
             });
@@ -709,7 +717,7 @@ fn run(
             file_response,
             remote_file_request,
             request_format,
-            remote_file_count,
+            remote_file_offer,
             download_result,
         )) = clipboard_messages
         {
@@ -781,7 +789,10 @@ fn run(
                 }
             }
             let mut state = state.lock().unwrap();
-            state.remote_clipboard_file_count = remote_file_count;
+            if state.remote_clipboard_offer != remote_file_offer {
+                state.remote_clipboard_offer = remote_file_offer;
+                ctx.request_repaint();
+            }
             if download_result.is_some() {
                 state.clipboard_file_download = download_result;
                 ctx.request_repaint();

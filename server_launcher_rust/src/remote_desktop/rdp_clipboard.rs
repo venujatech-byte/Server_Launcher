@@ -47,6 +47,7 @@ pub(super) struct ClipboardBackend {
     locked_files: HashMap<u32, Vec<PathBuf>>,
     file_responses: VecDeque<FileContentsResponse<'static>>,
     remote_files: Vec<FileDescriptor>,
+    remote_offer_revision: u64,
     remote_file_data_id: Option<u32>,
     remote_download_queue: VecDeque<(i32, PathBuf, Option<u32>)>,
     active_remote_download: Option<RemoteDownload>,
@@ -79,7 +80,11 @@ impl ClipboardBackend {
         }
     }
 
-    pub(super) fn remote_file_count(&self) -> usize {
+    pub(super) fn remote_file_offer(&self) -> (u64, usize) {
+        (self.remote_offer_revision, self.remote_file_count())
+    }
+
+    fn remote_file_count(&self) -> usize {
         let mut names = HashSet::new();
         self.remote_files
             .iter()
@@ -319,6 +324,7 @@ impl CliprdrBackend for ClipboardBackend {
         self.superseded = self.pending.is_some();
         self.received = None;
         self.received_image = None;
+        self.remote_offer_revision = self.remote_offer_revision.wrapping_add(1);
         self.remote_files.clear();
         self.remote_file_data_id = None;
         self.offered.clear();
@@ -419,6 +425,7 @@ impl CliprdrBackend for ClipboardBackend {
             self.superseded = false;
             return;
         }
+        self.remote_offer_revision = self.remote_offer_revision.wrapping_add(1);
         self.remote_files = files.iter().take(MAX_SHARED_FILES).cloned().collect();
         self.remote_file_data_id = clip_data_id;
         self.pending = None;
@@ -536,6 +543,20 @@ mod tests {
             safe_remote_filename("report.txt").as_deref(),
             Some("report.txt")
         );
+    }
+
+    #[test]
+    fn replacement_file_offer_changes_revision_even_with_the_same_count() {
+        let mut backend = ClipboardBackend::new(true, false, 0);
+        backend.on_remote_file_list(&[FileDescriptor::new("first.txt")], None);
+        let first = backend.remote_file_offer();
+        backend.on_remote_copy(&[]);
+        assert_eq!(backend.remote_file_offer().1, 0);
+        backend.on_remote_file_list(&[FileDescriptor::new("second.txt")], None);
+        let second = backend.remote_file_offer();
+        assert_eq!(first.1, 1);
+        assert_eq!(second.1, 1);
+        assert_ne!(first.0, second.0);
     }
 
     #[test]

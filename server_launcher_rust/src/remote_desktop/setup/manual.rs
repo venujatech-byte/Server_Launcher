@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn windows_manual_guides_explain_openssh_prerequisite_and_firewall_boundary() {
-        let mut report = profile("windows", "powershell", InitSystem::Scm);
+        let mut report = profile("windows", "powershell", InitSystem::Other);
         report.os_version = Some("26200".into());
         for protocol in [DesktopProtocol::Rdp, DesktopProtocol::Vnc] {
             let manual = instructions(&report, protocol, 3389).unwrap();

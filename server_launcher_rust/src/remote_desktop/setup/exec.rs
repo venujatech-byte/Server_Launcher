@@ -26,8 +26,8 @@ pub(crate) fn run_approved_plan(
     cancel: &AtomicBool,
     report: impl FnMut(ActionEvent),
 ) -> Result<usize, String> {
-    let mut host = host.clone();
-    host.remote_cwd.clear();
+    let mut host = super::detect::setup_ssh_host(host);
+    host.strict_host_key = true;
     let password = if host.user != "root" {
         match password {
             Some(password) if !sudo_is_passwordless(&host)? => {

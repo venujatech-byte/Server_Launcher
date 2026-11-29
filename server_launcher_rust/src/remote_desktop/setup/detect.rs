@@ -7,12 +7,22 @@ const WINDOWS_PROBE: &str = "if ([Environment]::OSVersion.Platform -eq 'Win32NT'
 
 const DETECTION_SCRIPT: &str = include_str!("scripts/detect.sh");
 
+pub(super) fn setup_ssh_host(
+    host: &crate::config::SshRemoteHost,
+) -> crate::config::SshRemoteHost {
+    use zeroize::Zeroize;
+
+    let mut host = host.clone();
+    host.password.zeroize();
+    host.remote_cwd.clear();
+    host
+}
+
 pub(crate) fn scan(
     host: &crate::config::SshRemoteHost,
     timeout: Duration,
 ) -> Result<ServiceInventoryReport, String> {
-    let mut host = host.clone();
-    host.remote_cwd.clear();
+    let host = setup_ssh_host(host);
     let started = Instant::now();
     let step = |remote: &str, limit: Duration| {
         let remaining = timeout.saturating_sub(started.elapsed()).min(limit);
@@ -51,6 +61,9 @@ fn ssh(host: &crate::config::SshRemoteHost, remote: &str, timeout: Duration) -> 
         .map_err(|error| format!("SSH scan failed: {error}"))?;
     if output.status.code() == Some(255) {
         let detail = String::from_utf8_lossy(&output.stderr);
+        if detail.contains("Permission denied") {
+            return Err("SSH setup authentication failed. Configure an SSH key or agent for this host and scan again.".into());
+        }
         return Err(format!("SSH scan failed: {}", detail.trim()));
     }
     Ok(output)

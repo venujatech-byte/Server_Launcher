@@ -66,6 +66,9 @@ pub(crate) fn build_plan(
     {
         return Err("xrdp packages can start the server. Confirm a loopback-only xrdp configuration first or use the manual instructions.");
     }
+    if protocol == DesktopProtocol::Rdp && intent == Intent::Uninstall && !report.rdp.listener_scan_complete {
+        return Err("The XRDP listener scan did not complete. Scan again before removing the package.");
+    }
     let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian" | "kali"))
         && report.init_system == Some(InitSystem::Systemd);
     if intent == Intent::RemoveAudio {
@@ -1043,6 +1046,7 @@ mod tests {
             package_manager: Some("apt".into()),
             rdp: super::super::model::ServiceInventory {
                 installed: Some(true),
+                listener_scan_complete: true,
                 configured_loopback: Some(true),
                 unit_present: Some(true),
                 unit_active: Some(false),
@@ -1357,6 +1361,20 @@ mod tests {
         assert!(plan.steps[0].command.ends_with("xrdp.service xrdp-sesman.service"));
         assert!(plan.steps[2].command.ends_with("remove -y xrdp"));
         assert!(plan.steps[2].command.contains("DPkg::Lock::Timeout=60"));
+    }
+
+    #[test]
+    fn xrdp_uninstall_requires_completed_listener_inventory() {
+        let mut report = verified_ubuntu();
+        report.rdp.listener_scan_complete = false;
+        for (os, version, manager) in [("ubuntu", "24.04", "apt"), ("fedora", "45", "dnf")] {
+            report.os_id = Some(os.into());
+            report.os_version = Some(version.into());
+            report.package_manager = Some(manager.into());
+            assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall)
+                .unwrap_err()
+                .contains("listener scan did not complete"));
+        }
     }
 
     #[test]

@@ -5,10 +5,12 @@ on:
     branches: [vnc/rdp]
     paths:
       - "server_launcher_rust/**"
+      - "server_launcher_windows/**"
       - ".github/workflows/remote-desktop-check.yml"
   pull_request:
     paths:
       - "server_launcher_rust/**"
+      - "server_launcher_windows/**"
       - ".github/workflows/remote-desktop-check.yml"
   workflow_dispatch:
 
@@ -56,8 +58,12 @@ jobs:
         run: cargo check --locked --all-targets
 
   check-windows:
-    name: Check Rust desktop app for Windows
+    name: Check Windows target (${{ matrix.crate }})
     runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [server_launcher_rust, server_launcher_windows]
 
     steps:
       - name: Checkout repository
@@ -71,8 +77,8 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: server_launcher_rust
+          workspaces: ${{ matrix.crate }}
 
       - name: Check all targets
-        working-directory: server_launcher_rust
+        working-directory: ${{ matrix.crate }}
         run: cargo check --locked --all-targets --target x86_64-pc-windows-msvc

@@ -533,7 +533,7 @@ fn show_setup_inventory(
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(10.0);
                     ui.weak("Manual only · vendor installer");
-                    if ui.button("Manual install").clicked() {
+                    if ui.button("Manual install / removal").clicked() {
                         open_manual = true;
                     }
                 });

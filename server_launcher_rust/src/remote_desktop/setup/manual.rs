@@ -186,10 +186,14 @@ fn legacy_instructions(
                 install: vec![],
                 start: vec![],
                 verify: {
+                    verify_openssh.push(
+                        "Get-Service -Name tvnserver,uvnc_service,vncserver,winvnc,TigerVNC -ErrorAction SilentlyContinue"
+                            .into(),
+                    );
                     verify_openssh.push(format!("Get-NetTCPConnection -State Listen -LocalPort {port}"));
                     verify_openssh
                 },
-                note: "Setup requires OpenSSH Server (sshd) installed, running and reachable before it can scan this host. From an administrator PowerShell console, if the OpenSSH Server capability is absent, review and install it with Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0, then run Set-Service sshd -StartupType Automatic and Start-Service sshd. Verify Get-Service sshd and the SSH listener before reconnecting. Windows may create a firewall rule during capability installation. Review it under existing firewall policy. Server Launcher does not change firewall rules. Use your VNC vendor's Windows installer and service controls. Set a password in the vendor's configuration before starting its service.".into(),
+                note: "Setup requires OpenSSH Server (sshd) installed, running and reachable before it can scan this host. From an administrator PowerShell console, if the OpenSSH Server capability is absent, review and install it with Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0, then run Set-Service sshd -StartupType Automatic and Start-Service sshd. Verify Get-Service sshd and the SSH listener before reconnecting. Windows may create a firewall rule during capability installation. Review it under existing firewall policy. Server Launcher does not change firewall rules. Install VNC only from its vendor's official source; verify the publisher signature before running the installer. Configure a unique VNC password and loopback-only listening where the server supports it, then use the SSH tunnel. Confirm the service and listener with the verification commands. To remove it, stop the identified service from Server Launcher, then use that vendor's documented uninstaller and rescan. Server Launcher does not automate third-party VNC installation or removal.".into(),
             },
         });
     }
@@ -373,6 +377,14 @@ mod tests {
                 .verify
                 .iter()
                 .any(|command| command.contains("OpenSSH.Server")));
+            if protocol == DesktopProtocol::Vnc {
+                assert!(manual.note.contains("publisher signature"));
+                assert!(manual.note.contains("documented uninstaller"));
+                assert!(manual
+                    .verify
+                    .iter()
+                    .any(|command| command.contains("Get-Service -Name tvnserver")));
+            }
         }
     }
 

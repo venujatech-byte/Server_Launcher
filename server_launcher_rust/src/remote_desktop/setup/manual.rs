@@ -13,6 +13,25 @@ pub(crate) fn instructions(
     protocol: DesktopProtocol,
     port: u16,
 ) -> Option<ManualInstructions> {
+    if os_id == Some("windows") && port != 0 {
+        return Some(match protocol {
+            DesktopProtocol::Rdp => ManualInstructions {
+                install: vec![],
+                start: vec!["Start-Process ms-settings:remotedesktop".into()],
+                verify: vec![
+                    "Get-Service TermService".into(),
+                    format!("Get-NetTCPConnection -State Listen -LocalPort {port}"),
+                ],
+                note: "Open Remote Desktop settings on the Windows PC and review access before enabling it. Windows Home cannot host Microsoft Remote Desktop.",
+            },
+            DesktopProtocol::Vnc => ManualInstructions {
+                install: vec![],
+                start: vec![],
+                verify: vec![format!("Get-NetTCPConnection -State Listen -LocalPort {port}")],
+                note: "Use your VNC vendor's Windows installer and service controls. Set a password in the vendor's configuration before starting its service.",
+            },
+        });
+    }
     if !matches!(os_id, Some("ubuntu" | "debian")) || port == 0 {
         return None;
     }

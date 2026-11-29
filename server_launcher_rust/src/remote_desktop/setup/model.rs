@@ -66,6 +66,7 @@ pub(crate) struct ServiceInventory {
     pub version: Option<String>,
     pub unit_present: Option<bool>,
     pub unit_active: Option<bool>,
+    pub connection_enabled: Option<bool>,
     pub unit_enabled: Option<bool>,
     pub unit_failed: Option<bool>,
     pub configured_port: Option<u16>,
@@ -358,6 +359,7 @@ fn set_field(
         "version" => service.version = nonempty(value),
         "unit_present" => service.unit_present = Some(parse_bool(value)?),
         "unit_active" => service.unit_active = Some(parse_bool(value)?),
+        "connection_enabled" => service.connection_enabled = Some(parse_bool(value)?),
         "unit_enabled" => service.unit_enabled = Some(parse_bool(value)?),
         "unit_failed" => service.unit_failed = Some(parse_bool(value)?),
         "configured_port" => {

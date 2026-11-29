@@ -2337,7 +2337,11 @@ ManualSteps,
                     let Some(instructions) = super::setup::manual::instructions(
                         report.os_id.as_deref(),
                         protocol,
-                        configured_port,
+                        if protocol == DesktopProtocol::Rdp {
+                            report.rdp.configured_port.unwrap_or(3389)
+                        } else {
+                            configured_port
+                        },
                     ) else {
                         ui.label("No automatic guidance is available for this distribution. Use its official xrdp/TigerVNC documentation. The app will not guess package or service commands.");
                         return;
@@ -3255,10 +3259,12 @@ fn show_check_strip(
         (None, _) => "Unknown".into(),
     };
     let svc_active = service.unit_active == Some(true) || service.manual_process == Some(true);
-    let svc_val = if service.manual_process == Some(true) {
+    let svc_val = if service.connection_enabled == Some(false) {
+        "Remote access disabled"
+    } else if service.manual_process == Some(true) {
         "Manual process"
     } else if service.unit_active == Some(true) {
-        "Systemd active"
+        "Active"
     } else if service.unit_active == Some(false) {
         "Inactive"
     } else {
@@ -3281,7 +3287,7 @@ fn show_check_strip(
     let items: &[(&str, bool, &str)] = &[
         ("SSH", true, ssh_user),
         ("Installed", service.installed == Some(true), &installed_val),
-        ("Service", svc_active, svc_val),
+        ("Service", svc_active && service.connection_enabled != Some(false), svc_val),
         ("Handshake", hs_ok, hs_val),
     ];
 

@@ -11,7 +11,7 @@ Start with `git status --short --branch` and `git log -15 --oneline`. Work on
 advance. Take one item per commit. Use the smallest change that covers the real
 entry point and add a regression fixture when behavior changes.
 
-Latest product revision is `88063e1`. Commits `9a8aacc` and `9043cfb` address
+Latest product revision is `385aec4`. Commits `9a8aacc` and `9043cfb` address
 S3 by using package-manager removal commands with APT lock handling, allowing
 safe removal when xrdp units are missing, showing detected listener PID/owner
 details, and ordering systemd/OpenRC stop and disable before package removal.
@@ -29,6 +29,9 @@ offering a useless VNC audio install.
 Commit `88063e1` adds Alpine/OpenRC init detection and xrdp state inventory to
 the Windows client. Its current `detect.sh` passed an absent-service and a
 registered-stopped dummy service scan in disposable Alpine 3.23.
+Commit `385aec4` aligns the Windows client's xrdp uninstall with stop, disable,
+targeted removal and process/service-state checks, and displays listener PID
+and owner in the approval warning.
 Commits `8b31e51` and `284dc50` ensure confirmed missing services expose either
 a reviewed automatic install or an enabled route to OS-specific manual install
 steps; unscanned/unknown states do not show install controls, and VNC session
@@ -39,10 +42,10 @@ Windows-client output included `os_id=alpine`, `package_manager=apk`, and init
 `openrc`; a registered dummy service was present, inactive and enabled. The
 dummy service was not started; package/action behavior remains unverified. The
 designated SSH PC passed `cargo check --locked --all-targets` for both Rust
-client crates after fetching `88063e1` without warnings. Workflow `46269347994`
-also passed Linux and Windows-target checks for both clients. These checks
-compile but do not execute test assertions. Additional distro profiles and
-Windows-client automated service actions remain unverified.
+client crates after fetching `385aec4` without warnings. Workflow `46269954365`
+also passed Linux plus Windows-target checks for both crates at that revision.
+These checks compile but do not execute test assertions. Additional distro
+profiles and Windows-client automated service actions remain unverified.
 The Windows CI workflow history includes `46251030472` passing Linux and both Windows crate
 targets at `ffcd7f2`; workflow `46252669234` passed all three at `a0f16d9`.
 Workflow `46252870698` for `8fe0037` passed Linux and both Windows crate checks. The

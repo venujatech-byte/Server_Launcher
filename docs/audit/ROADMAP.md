@@ -11,20 +11,29 @@ Start with `git status --short --branch` and `git log -15 --oneline`. Work on
 advance. Take one item per commit. Use the smallest change that covers the real
 entry point and add a regression fixture when behavior changes.
 
-Latest checked product revision is `ffcd7f2`; `61900b7` and `eead4bb` only add
-audit evidence and handoff updates.
-The designated SSH PC fast-forwarded to `61900b7` and passed
-`cargo check --locked --all-targets` for `server_launcher_rust` without
-warnings. In a follow-up, the shell inventory script ran as root in Ubuntu
-24.04, Debian 13, Fedora 44, Rocky 9.9, Arch and Alpine 3.23 containers. Each
-reported the expected OS ID and package manager. Minimal images exercised the
-missing-`ss` path without failing. The openSUSE Docker Hub pull was denied, so
-that result remains untested here. Debian 13, Ubuntu 24.04 and Alpine 3.23
-also completed as UID 65534 with `sudo_available=0`. These runs did not
-exercise SSH or the Rust parser. Workflow `46251030472` completed successfully for Linux and both
-Windows crate targets at `ffcd7f2`. Earlier fixtures also covered Alpine package/listener discovery, a
-non-root OpenSSH command and a Debian dependency-safe removal check. Live
-service actions and GUI/session checks remain separate.
+Latest product revision is `8fe0037`. The designated SSH PC fast-forwarded to
+it and passed `cargo check --locked --all-targets` for `server_launcher_rust`
+without warnings. Workflow `46251030472` passed Linux and both Windows crate
+targets at `ffcd7f2`; workflow `46252669234` passed all three at `a0f16d9`.
+Workflow `46252870698` for `8fe0037` passed Linux and both Windows crate checks. The
+shell inventory script ran as root in Ubuntu 24.04, Debian 13, Fedora 44,
+Rocky 9.9, Arch and Alpine 3.23 containers. Each reported the expected OS ID
+and package manager. Minimal images exercised the missing-`ss` path without
+failing. The openSUSE Docker Hub pull was denied, so that result remains
+untested here. Debian 13, Ubuntu 24.04 and Alpine 3.23 also completed as UID
+65534 with `sudo_available=0`. An OS-release fixture selected APT for a Linux
+Mint-like identity and returned `unknown` for a Gentoo-like identity even when
+apt-get was present. These runs did not exercise SSH or the Rust parser.
+Earlier fixtures also covered Alpine package/listener discovery, a non-root
+OpenSSH command and a Debian dependency-safe removal check. Live service actions
+and GUI/session checks remain separate.
+
+At `8fe0037`, manual package hints can be selected from a recognized
+`ID_LIKE` family. Unsupported Linux IDs show their detected identity and safe
+manual-only guidance without guessed commands or empty command panels.
+Automation still requires an exact supported `os_id` and package-manager
+match. Regression fixtures are compiled by the remote all-targets check but
+have not been executed because the workspace permits `cargo check` only.
 
 | Order | Remaining work | Start here | Evidence required to close |
 |---|---|---|---|

@@ -24,9 +24,10 @@
 | Check or matrix | Evidence status | Result or constraint |
 |---|---|---|
 | Debug and release builds, Clippy, cargo test | Not executed | Workspace compilation rule limits execution to cargo check. All-targets checking compiled test targets. |
-| Remote `cargo check --locked --all-targets` | Executed | On the designated SSH PC, fast-forwarded `vnc/rdp` to `61900b7`; `server_launcher_rust` check finished successfully without warnings. The remote worktree contained unrelated untracked `.venv/` and `ui_debug.py`, which were left untouched. |
+| Remote `cargo check --locked --all-targets` | Executed | On the designated SSH PC, fast-forwarded `vnc/rdp` to `8fe0037`; `server_launcher_rust` check finished successfully without warnings. The remote worktree contained unrelated untracked `.venv/` and `ui_debug.py`, which were left untouched. |
 | Old and new JSON | Static only | `profile.rs:238–303` contains legacy security, missing fields, port provenance, legacy host and credential serialization fixtures. No round-trip was executed. |
 | Ubuntu, Debian, Fedora, Rocky, Arch and Alpine inventory script (empty containers) | Executed, shell only | At `61900b7`, ran `podman run --rm -i IMAGE sh -s < server_launcher_rust/src/remote_desktop/setup/scripts/detect.sh` in each available image. The script emitted the correct `os_id` and package manager for all six; minimal images reported missing `ss` without failing. Ubuntu/Debian/Fedora/Rocky reported `init=unknown`; Arch/Alpine reported `init=other` because these containers do not run their host init. This did not exercise SSH transport or the Rust parser. |
+| OS-first package-manager selection | Executed, shell fixtures | At `a0f16d9`, the inventory script returned the expected managers for Ubuntu, Debian, Fedora, Rocky, Arch and Alpine. An OS-release fixture with `ID=linuxmint`, `ID_LIKE="ubuntu debian"` selected APT; an unsupported Gentoo-like identity returned `unknown` even though apt-get was present. |
 | Missing-sudo inventory | Executed, shell only | Ran the script as UID 65534 in disposable Debian 13, Ubuntu 24.04 and Alpine 3.23 containers. It completed successfully, emitted `sudo_available=0` and `passwordless_sudo=0`, and retained the correct package manager. No services or packages were installed. |
 | openSUSE inventory script | Not executed | Pulling `opensuse/leap:16.0` from Docker Hub failed (`requested access to the resource is denied`, Podman exit 125). No usable local image was available. |
 | Rust scan/parser over SSH, installed/stopped/running/manual/both and sudo permutations | Not executed | Container runs invoked the shell script directly as root in empty containers. No disposable SSH server was started, and package/action state permutations were not exercised. |
@@ -35,9 +36,12 @@
 | xrdp, TigerVNC and mock sessions | Not executed | No test binary or authorized live fixture available. No real server inventory or mutation was requested or run. |
 | UI and client matrix | Not executed | No instrumented GUI session. All eight themes, two light themes, Nocturnal Command and another dark theme, narrow dimensions, 150% and 200% scale, Esc, modal stacking, scroll and focus traversal remain open. Linux X11, native Wayland, and Windows interop remain open. macOS shipping status and runtime were unverified. |
 | Dead dependency scanners, binary size and packaging output | Not executed | No extra tools installed for the audit. No equivalent builds or packaging output inspected. |
-| CI compile checks | Executed | Workflow `46251030472` at `ffcd7f2` completed successfully: Linux, `server_launcher_rust` Windows and `server_launcher_windows` Windows jobs all passed. |
+| CI compile checks | Executed | Workflows `46251030472` at `ffcd7f2`, `46252669234` at `a0f16d9`, and `46252870698` at `8fe0037` completed successfully, each passing Linux and both Windows crate targets. |
 
 ## Feature Truth Table
+
+This table records the pre-remediation audit baseline. Current code changes and
+remaining runtime gates are listed in “Remediation progress after the audit.”
 
 References below are relative to `server_launcher_rust` unless specified. **Unknown** means that the implementation or availability was inspected without validating behavior against a target. Conditional means a profile, session, server capability or platform gates reachability. Related options of a single control share a row.
 
@@ -197,7 +201,7 @@ References below are relative to `server_launcher_rust` unless specified. **Unkn
 | Windows server scan | Service scan | Audit brief | No | Generic scan button | Static only | No | O1. |
 | Dedicated remote-desktop command palette entry | Command palette | Audit brief | Not identified | Unknown | Static only | Unknown | `src/app.rs:3587` dispatches the generic palette. Full reachability was not verified. |
 
-## Known issues and root causes
+## Known issues and root causes at the audit baseline
 
 - **Audio (C2, Static only, Hypothesis for the reported failure).** The RDP connector enables playback for the Local setting and adds static and dynamic RDPSND channels. The shared native CPAL backend provides formats, selects formats and receives wave frames. The client code thus contains a playback backend. Server module installation, remote sound server, negotiation, decoder behavior, output stream creation and actual playback were unverified. The Windows control would separate client and xrdp-specific failures. No VNC audio control was identified.
 - **File clipboard (C1, Static only, Confirmed scope).** The backend advertises stream-file capability, identifies the FILE_LIST format and handles file contents requests and responses. The viewer offers an explicit local picker and remote download action subject to clipboard direction. The focused clipboard path handles text/images, without normal file-list copy/paste integration. xrdp version capability and Windows interop remain unverified.
@@ -205,7 +209,28 @@ References below are relative to `server_launcher_rust` unless specified. **Unkn
 - **Uninstall (S1/S2/S3, Static only).** TigerVNC rejection is deterministic at command validation. Actual VM command output is unavailable because the package command was never sent. xrdp separately requires installed packages and both units before building a stop/remove plan. The reported xrdp failure remains a hypothesis pending VM evidence.
 - **Dead code and UI (D1/U1/U2, Static only).** The compiler independently identifies the unused streaming functions. Action-plan allow attributes are stale because the planner has live consumers. The exposure action and hardcoded widget colors have concrete source evidence. The visual matrix remains open.
 
-## Findings
+### Remediation progress after the audit
+
+Implementation status after the audit:
+
+| IDs | Code state | Remaining work |
+|---|---|---|
+| S1, S2 | Targeted TigerVNC package removal; no implicit purge or autoremove. | Disposable VM verification of active-session refusal and preserved packages. |
+| S3 | Stop/disable before xrdp removal, package timeouts, fresh inventory. | Verify the post-removal state and failure/cancellation cases in disposable VMs. |
+| U1 | Misleading bind control removed; manual guidance is shown. | UI matrix still untested. |
+| O1 | OS-first scan dispatch and Windows inventory implemented. | Windows OpenSSH runtime and edition/policy matrix not executed. Windows automation remains limited to reviewed installed-service controls. |
+| C1 | Explicit top-center download and upload prompts are implemented. `clipboard_sync.rs` reads the OS clipboard file list through the existing dependency. | Platform-specific runtime behavior and Windows/xrdp transfer matrix remain unverified. |
+| C2 | RDPSND status and APT audio-module action are implemented. | Audible output and Windows/xrdp controls remain unverified; module installation is currently APT-only. Classic VNC has no audio channel. |
+| O2 | Package-manager selection uses OS ID/ID_LIKE. Common exact IDs get reviewed actions; derivatives get manual family hints; other Linux IDs receive OS-specific manual-only guidance with no guessed commands. | Additional distro profiles and VM action validation remain; this is not proof of automated all-distro support. |
+| U2 | Shared controls use active theme colors. | Required theme, DPI, focus and modal screenshots remain unexecuted. |
+| D1 | Unused SSH streaming helpers and obsolete suppressions were removed. | The original audit's remaining dead-code/dependency inventories are still static-only. |
+| T1, T2 | Service docs were updated; package-plan fixtures and compile CI were added. Workflow `46252870698` passed for `8fe0037`. Cargo tests, Clippy, formatting baseline and packaging checks remain unexecuted under workspace constraints. |
+
+These are source-state observations, not proof of runtime behavior. The
+`ID_LIKE` regression is compiled by remote `cargo check --all-targets` but was
+not executed.
+
+## Findings recorded at the audit baseline
 
 Severity is ranked by user impact. Effort S is under an hour, M under a day and L more than a day. Confirmed here can mean an implementation property established statically.
 

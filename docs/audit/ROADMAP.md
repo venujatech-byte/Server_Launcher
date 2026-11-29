@@ -11,7 +11,7 @@ Start with `git status --short --branch` and `git log -15 --oneline`. Work on
 advance. Take one item per commit. Use the smallest change that covers the real
 entry point and add a regression fixture when behavior changes.
 
-Latest product revision is `df45eee`. This commit fixes the remaining Windows-client exposure-warning control by routing it to Manual Steps and deleting its unsupported action intent. Remote all-targets checks passed for both crates; CI is running. Commits `9a8aacc` and `9043cfb` address
+Latest product revision is `df45eee`. This commit fixes the remaining Windows-client exposure-warning control by routing it to Manual Steps and deleting its unsupported action intent. Remote all-targets checks and workflow `46271061653` passed for both crates. Commits `9a8aacc` and `9043cfb` address
 S3 by using package-manager removal commands with APT lock handling, allowing
 safe removal when xrdp units are missing, showing detected listener PID/owner
 details, and ordering systemd/OpenRC stop and disable before package removal.

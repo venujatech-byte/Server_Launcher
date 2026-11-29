@@ -97,30 +97,7 @@ pub(crate) fn build_plan(
             if report.init_system != Some(InitSystem::OpenRc) {
                 return Err("The Alpine XFCE recipe requires detected OpenRC.");
             }
-            // This recipe is pinned to the reviewed Alpine branch, including on patch releases.
-            let prefix = "sudo apk --no-cache --repositories-file /dev/null --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/community";
-            return Ok(ActionPlan {
-                summary: "Install Alpine XFCE desktop",
-                steps: vec![
-                    ActionStep {
-                        id: "package-index",
-                        title: "Check Alpine XFCE package availability",
-                        command: format!("{prefix} --simulate add {package} dbus-x11").into(),
-                        effect: "Checks dependency resolution using the official stable repositories.",
-                        needs_root: true,
-                        undo_note: "This simulation does not install packages.",
-                    },
-                    ActionStep {
-                        id: "install",
-                        title: "Install Alpine XFCE and D-Bus support",
-                        command: format!("{prefix} add {package} dbus-x11").into(),
-                        effect: "Uses official Alpine 3.24 main and Community for this transaction only.",
-                        needs_root: true,
-                        undo_note: "Review package ownership before removing desktop packages.",
-                    },
-                ],
-                warnings: vec!["Experimental. This uses Alpine Community without modifying the host repository configuration. It does not configure or start a remote session.".into()],
-            });
+            return Ok(alpine_install_plan("Install Alpine XFCE desktop", &format!("{package} dbus-x11")));
         }
         return Ok(ActionPlan {
             summary: "Install XFCE desktop",
@@ -575,6 +552,32 @@ fn windows_service_plan(
     })
 }
 
+fn alpine_install_plan(summary: &'static str, packages: &str) -> ActionPlan {
+    let prefix = "sudo apk --no-cache --repositories-file /dev/null --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/community";
+    ActionPlan {
+        summary,
+        steps: vec![
+            ActionStep {
+                id: "package-index",
+                title: "Check Alpine package availability",
+                command: format!("{prefix} --simulate add {packages}").into(),
+                effect: "Checks dependency resolution using the official stable repositories.",
+                needs_root: true,
+                undo_note: "This simulation does not install packages.",
+            },
+            ActionStep {
+                id: "install",
+                title: summary,
+                command: format!("{prefix} add {packages}").into(),
+                effect: "Uses official Alpine 3.24 Main and Community for this transaction only.",
+                needs_root: true,
+                undo_note: "Review package ownership before removing installed packages.",
+            },
+        ],
+        warnings: vec!["Experimental. This uses Alpine Community without modifying the host repository configuration. It does not configure or start a remote session.".into()],
+    }
+}
+
 fn linux_package_plan(
     report: &ServiceInventoryReport,
     protocol: DesktopProtocol,
@@ -590,6 +593,14 @@ fn linux_package_plan(
     match (intent, service.installed) {
         (Intent::InstallAndStart, Some(false)) | (Intent::Update | Intent::Uninstall, Some(true)) => {}
         _ => return Err("Scan again to confirm the package state before changing it."),
+    }
+    if report.os_id.as_deref() == Some("alpine") && intent == Intent::InstallAndStart
+        && protocol == DesktopProtocol::Vnc
+    {
+        if report.init_system != Some(InitSystem::OpenRc) {
+            return Err("The Alpine TigerVNC package recipe requires OpenRC.");
+        }
+        return Ok(alpine_install_plan("Install Alpine TigerVNC", "tigervnc tigervnc-openrc"));
     }
     if intent == Intent::Uninstall {
         if protocol == DesktopProtocol::Vnc

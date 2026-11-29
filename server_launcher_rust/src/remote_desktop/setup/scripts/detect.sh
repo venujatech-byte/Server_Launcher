@@ -251,6 +251,16 @@ elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
         field rdp unit_enabled 0
     fi
 fi
+# Inspect the packaged key path and service group without reading key material.
+if [ "$package_manager" = apt ] &&
+   [ "$(readlink -f /etc/xrdp/key.pem 2>/dev/null)" = /etc/ssl/private/ssl-cert-snakeoil.key ] &&
+   groups=$(id -nG xrdp 2>/dev/null); then
+    if printf '%s\n' "$groups" | awk '{ for (i=1; i<=NF; i++) if ($i == "ssl-cert") found=1 } END { exit !found }'; then
+        field host xrdp_ssl_cert_member 1
+    else
+        field host xrdp_ssl_cert_member 0
+    fi
+fi
 rdp_port=3389
 if [ -r /etc/xrdp/xrdp.ini ]; then
     binding=$(awk '

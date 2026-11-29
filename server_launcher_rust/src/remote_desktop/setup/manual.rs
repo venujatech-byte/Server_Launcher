@@ -107,6 +107,10 @@ pub(crate) fn instructions(
     {
         instructions.note.push_str(" For XFCE, confirm that the installed xrdp startup script invokes Xsession and allows user startup files. As the regular desktop user, review any existing ~/.xsession or ~/.Xsession before editing it. The XFCE startup script should run exec xfce4-session. Then verify by signing in through the SSH tunnel.");
     }
+    if protocol == DesktopProtocol::Rdp && report.xrdp_ssl_cert_member == Some(false) {
+        instructions.note.push_str(" The packaged XRDP key path resolves to the distribution's default ssl-cert key, but the xrdp account is outside the ssl-cert group. If xrdp.ini uses this key and local policy permits granting access to ssl-cert keys, run sudo adduser xrdp ssl-cert. Restart XRDP after saving session work, then verify TLS through the SSH tunnel.");
+        instructions.verify.push("id -nG xrdp".into());
+    }
     if protocol == DesktopProtocol::Rdp && linux_packages(report).is_some()
         && report.rdp.configured_loopback != Some(true)
     {

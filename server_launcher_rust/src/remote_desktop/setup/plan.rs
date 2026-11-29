@@ -9,7 +9,7 @@ pub(crate) enum Intent {
     Restart,
     InstallAndStart,
     InstallAudio,
-    ConfigureRdpSession,
+    ConfigureSession,
     Update,
     Uninstall,
     RestoreState,
@@ -57,7 +57,33 @@ pub(crate) fn build_plan(
     }
     let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))
         && report.init_system == Some(InitSystem::Systemd);
-    if intent == Intent::ConfigureRdpSession {
+    if intent == Intent::ConfigureSession {
+        if protocol == DesktopProtocol::Vnc {
+            let (command, title) = match (report.os_id.as_deref(), report.os_version.as_deref()) {
+                (Some("debian"), Some("12")) => ("setup-vnc-xstartup legacy", "Create ~/.vnc/xstartup"),
+                (Some("debian"), Some("13")) => ("setup-vnc-xstartup xdg", "Create ~/.config/tigervnc/xstartup"),
+                _ => return Err("Use manual instructions for this TigerVNC startup path."),
+            };
+            if !apt_systemd || report.vnc.installed != Some(true)
+                || !matches!(report.uid, Some(uid) if uid != 0)
+                || report.vnc_session_file != Some(false)
+                || !report.desktop_sessions.iter().any(|name| name.eq_ignore_ascii_case("xfce"))
+            {
+                return Err("Requires XFCE and TigerVNC for a regular SSH user without a detected startup file.");
+            }
+            return Ok(ActionPlan {
+                summary: "Configure TigerVNC XFCE startup",
+                steps: vec![ActionStep {
+                    id: "vnc-xstartup",
+                    title,
+                    command: Cow::Borrowed(command),
+                    effect: "Creates an XFCE startup file for the SSH user. Applies when a new compatible TigerVNC session starts.",
+                    needs_root: false,
+                    undo_note: "Review the startup file and remove it manually if it is still the generated file.",
+                }],
+                warnings: vec!["Experimental. Confirm the installed TigerVNC wrapper uses this path and verify the next session over the SSH tunnel.".into()],
+            });
+        }
         if !apt_systemd
             || super::registry::resolve(report) != super::registry::Release::Listed
             || protocol != DesktopProtocol::Rdp
@@ -301,7 +327,7 @@ pub(crate) fn build_plan(
         ),
         Intent::RestoreState => return Err("Use the reviewed restore-state planner."),
         Intent::InstallAudio => return Err("Use the xrdp audio planner."),
-        Intent::ConfigureRdpSession => return Err("Use the session planner."),
+        Intent::ConfigureSession => return Err("Use the session planner."),
     };
 
     if intent != Intent::InstallAndStart && report.rdp.installed != Some(true) {
@@ -713,6 +739,24 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn debian_vnc_startup_plan_uses_release_specific_paths() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("debian".into());
+        report.uid = Some(1000);
+        report.vnc.installed = Some(true);
+        report.vnc_session_file = Some(false);
+        report.desktop_sessions.push("xfce".into());
+        for (version, mode) in [("12", "legacy"), ("13", "xdg")] {
+            report.os_version = Some(version.into());
+            let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).unwrap();
+            assert!(plan.steps[0].command.ends_with(mode));
+            assert!(!plan.steps[0].needs_root);
+        }
+        report.vnc_session_file = Some(true);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
     }
 
     #[test]

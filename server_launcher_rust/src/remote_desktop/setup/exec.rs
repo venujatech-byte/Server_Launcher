@@ -248,6 +248,17 @@ pub(crate) fn command_for_step(
         let script = include_str!("scripts/rdp-xsession.sh");
         return Ok(format!("sh -c {}", crate::remote::shell_quote(script)));
     }
+    if !step.needs_root && !ssh_as_root {
+        let mode = match step.command.as_ref() {
+            "setup-vnc-xstartup legacy" => Some("legacy"),
+            "setup-vnc-xstartup xdg" => Some("xdg"),
+            _ => None,
+        };
+        if let Some(mode) = mode {
+            let script = include_str!("scripts/vnc-xstartup.sh");
+            return Ok(format!("sh -c {} setup-vnc-xstartup {mode}", crate::remote::shell_quote(script)));
+        }
+    }
     if let Some(spec) = step.command.strip_prefix("windows-service ") {
         let (verb, name) = spec.split_once(' ').ok_or("Invalid Windows service action.")?;
         let name = if name == "TermService" {

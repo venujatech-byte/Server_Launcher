@@ -13,7 +13,14 @@ pub(super) fn linux_packages(
     report: &ServiceInventoryReport,
 ) -> Option<(Option<&'static str>, &'static str, &'static str)> {
     let manager = report.package_manager.as_deref()?;
-    Some(match (report.os_id.as_deref()?, manager) {
+    linux_package_profile(report.os_id.as_deref()?, manager)
+}
+
+fn linux_package_profile(
+    os_id: &str,
+    manager: &str,
+) -> Option<(Option<&'static str>, &'static str, &'static str)> {
+    Some(match (os_id, manager) {
         ("ubuntu" | "debian", "apt") => (Some("xrdp"), "tigervnc-standalone-server", "sudo apt-get install"),
         ("fedora" | "rocky" | "almalinux" | "rhel" | "centos", "dnf") =>
             (Some("xrdp"), "tigervnc-server", "sudo dnf install"),
@@ -56,7 +63,14 @@ pub(crate) fn instructions(
         });
     }
     let manager = report.package_manager.as_deref()?;
-    let (rdp_package, vnc_package, install_prefix) = linux_packages(report)?;
+    let exact_profile = linux_packages(report);
+    let inferred_profile = report.os_like.as_deref().and_then(|os_like| {
+        os_like
+            .split_ascii_whitespace()
+            .find_map(|like| linux_package_profile(like, manager))
+    });
+    let inferred_from_os_like = exact_profile.is_none() && inferred_profile.is_some();
+    let (rdp_package, vnc_package, install_prefix) = exact_profile.or(inferred_profile)?;
     let mut install = Vec::new();
     if manager == "apt" {
         install.push("sudo apt-get update".into());
@@ -91,7 +105,11 @@ pub(crate) fn instructions(
                 install,
                 start: (manager != "zypper").then(|| "vncpasswd".into()).into_iter().collect(),
                 verify: vec![listener],
-                note: "Use the distribution's TigerVNC setup instructions to map a display to the intended desktop user and bind it to loopback. Set the password as that user. If ss is unavailable, use the Service Manager scan to check the listener.",
+                note: if inferred_from_os_like {
+                    "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. Configure TigerVNC for the intended desktop user and bind it to loopback."
+                } else {
+                    "Use the distribution's TigerVNC setup instructions to map a display to the intended desktop user and bind it to loopback. Set the password as that user. If ss is unavailable, use the Service Manager scan to check the listener."
+                },
             },
         });
     }
@@ -104,7 +122,11 @@ pub(crate) fn instructions(
                 "systemctl status xrdp.service --no-pager".into(),
                 format!("ss -ltn | grep ':{port}'"),
             ],
-            note: "A graphical desktop session is required. xrdp uses its configured port (normally 3389); review your installed xrdp.ini before changing a custom port. The app will not change firewall or cloud security rules.",
+            note: if inferred_from_os_like {
+                "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. A graphical desktop session is required."
+            } else {
+                "A graphical desktop session is required. xrdp uses its configured port (normally 3389); review your installed xrdp.ini before changing a custom port. The app will not change firewall or cloud security rules."
+            },
         },
         DesktopProtocol::Vnc => {
             let display = port
@@ -171,5 +193,20 @@ mod tests {
         assert!(instructions(&profile("fedora", "apt", InitSystem::Systemd), DesktopProtocol::Rdp, 3389).is_none());
         assert!(instructions(&ServiceInventoryReport::default(), DesktopProtocol::Vnc, 5901).is_none());
         assert!(instructions(&profile("ubuntu", "apt", InitSystem::Systemd), DesktopProtocol::Vnc, 0).is_none());
+    }
+
+    #[test]
+    fn derives_manual_package_hints_from_id_like_without_enabling_automation() {
+        let mut mint = profile("linuxmint", "apt", InitSystem::Systemd);
+        mint.os_like = Some("ubuntu debian".into());
+        let manual = instructions(&mint, DesktopProtocol::Rdp, 3389).unwrap();
+        assert!(manual.install.iter().any(|command| command.contains("xrdp")));
+        assert!(manual.note.contains("ID_LIKE"));
+        assert!(super::super::plan::build_plan(
+            &mint,
+            DesktopProtocol::Rdp,
+            super::super::plan::Intent::InstallAndStart
+        )
+        .is_err());
     }
 }

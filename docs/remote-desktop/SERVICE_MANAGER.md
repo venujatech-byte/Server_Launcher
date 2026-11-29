@@ -65,8 +65,9 @@ Rust keeps `ssh_hosts` and all existing keys; new protocol fields must remain se
 
 ## Validation record
 
-- **Executed.** The designated Linux compile host synced `3de2ba2` and passed `cargo check --locked --all-targets` for both Rust client crates without warnings. This compiled test targets but did not execute assertions.
-- **Executed.** Workflow `46268774685` passed Linux and Windows-target checks for both Rust client crates at `3de2ba2`.
+- **Executed.** The designated Linux compile host synced `88063e1` and passed `cargo check --locked --all-targets` for both Rust client crates without warnings. This compiled test targets but did not execute assertions.
+- **Executed.** Workflow `46269347994` passed Linux and Windows-target checks for both Rust client crates at `88063e1`.
+- **Executed.** The Windows client's inventory script reported Alpine/APK/OpenRC correctly for an absent and a registered-stopped dummy xrdp service in an auto-removed Alpine 3.23 container. The dummy service was not started.
 - **Executed.** Shell fixtures checked installed versus residual APT records, RPM missing-package errors, Pacman/APK version parsing, and xrdp audio package candidates. The encoded Windows inventory command was below the cmd.exe command limit.
 - **Static only.** Rust test targets compile. Fixtures cover malformed and truncated inventory, approved action command validation, missing-service install routing, package removal plans, partial completion, cancellation, and output redaction. Compile checking does not execute their assertions.
 - **Not executed.** Live Windows PowerShell inventory, package transactions and service actions in disposable targets, RDP audible playback, and the UI theme/DPI matrix. Windows-client distro-specific manual hints and audio-module plans are compile-checked only; their commands were not executed on target systems.

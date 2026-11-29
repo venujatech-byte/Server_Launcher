@@ -1003,6 +1003,7 @@ pub(crate) struct ServerDetection {
     vnc_stop_error: Option<String>,
     vnc_auth_result: Option<(String, Result<String, String>)>,
     manual_copied: Option<Instant>,
+    manual_protocol: Option<DesktopProtocol>,
     action_status: String,
     action_logs: String,
     action_history_warning: Option<(String, DesktopProtocol, String)>,
@@ -1483,16 +1484,21 @@ HostDetails,
                                         );
                                     }
                                     ServiceTab::ManualSteps => {
+                                        let mut manual_protocol = self.manual_protocol.unwrap_or(protocol);
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.selectable_value(&mut manual_protocol, DesktopProtocol::Rdp, "RDP");
+                                            ui.selectable_value(&mut manual_protocol, DesktopProtocol::Vnc, "VNC");
+                                        });
+                                        self.manual_protocol = Some(manual_protocol);
                                         Self::show_accordion_panel(
                                             ui,
                                             &report,
-                                            protocol,
-                                            host.vnc.as_ref().map_or(0, |profile| profile.port),
-                                                                                        &mut request_manual_scan,
+                                            manual_protocol,
+                                            host.vnc.as_ref().map_or(5901, |profile| profile.port),
+                                            &mut request_manual_scan,
                                             &mut self.manual_copied,
                                             palette,
-                                            ServiceTab::
-ManualSteps,
+                                            ServiceTab::ManualSteps,
                                         );
                                     }
                                     ServiceTab::RecentChanges => {
@@ -2602,6 +2608,17 @@ ManualSteps,
                     }
                     if !instructions.verify.is_empty() {
                         show_manual_commands(ui, "Verify", &instructions.verify, manual_copied, palette);
+                    }
+                    if let Ok(plan) = super::setup::plan::build_plan(
+                        report, protocol, super::setup::plan::Intent::Uninstall,
+                    ) {
+                        for warning in &plan.warnings {
+                            ui.colored_label(palette.warning, warning.as_str());
+                        }
+                        let commands: Vec<_> = plan.steps.iter()
+                            .map(|step| step.command.to_string())
+                            .collect();
+                        show_manual_commands(ui, "Uninstall manually", &commands, manual_copied, palette);
                     }
                     if ui.button("I did it manually, check again").clicked() {
                         *request_manual_scan = true;

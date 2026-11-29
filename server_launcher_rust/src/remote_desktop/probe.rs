@@ -638,14 +638,17 @@ fn show_vnc_footer(
                 Vec::new()
             };
             for (label, intent, color, percent) in maintenance.into_iter().rev() {
+                let plan_error = report.and_then(|report| {
+                    super::setup::plan::build_plan(report, DesktopProtocol::Vnc, intent).err()
+                });
                 footer_button(
                     ui,
                     label,
                     intent,
                     tonal_fill(palette.bg_card, color, percent),
                     color,
-                    enabled,
-                    disabled_reason,
+                    enabled && plan_error.is_none(),
+                    if enabled { plan_error.unwrap_or(disabled_reason) } else { disabled_reason },
                     false,
                     requested_intent,
                 );

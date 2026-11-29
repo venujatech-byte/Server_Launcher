@@ -162,7 +162,7 @@ pub(crate) fn command_for_step(
     ssh_as_root: bool,
     has_sudo_password: bool,
 ) -> Result<String, String> {
-    let (program, args) = parse_fixed_command(step.command)?;
+    let (program, args) = parse_fixed_command(&step.command)?;
     let quoted = std::iter::once(program)
         .chain(args.iter().copied())
         .map(crate::remote::shell_quote)
@@ -242,7 +242,7 @@ mod tests {
         let step = super::super::plan::ActionStep {
             id: "start",
             title: "Start xrdp",
-            command: "sudo systemctl start xrdp.service",
+            command: "sudo systemctl start xrdp.service".into(),
             effect: "Starts xrdp now.",
             needs_root: true,
             undo_note: "Can be stopped again.",
@@ -291,7 +291,7 @@ mod tests {
                 super::super::plan::ActionStep {
                     id: "start-sesman",
                     title: "Start xrdp-sesman",
-                    command: "sudo systemctl start xrdp-sesman.service",
+                    command: "sudo systemctl start xrdp-sesman.service".into(),
                     effect: "Starts sesman",
                     needs_root: true,
                     undo_note: "Stop sesman",
@@ -299,7 +299,7 @@ mod tests {
                 super::super::plan::ActionStep {
                     id: "start-xrdp",
                     title: "Start xrdp",
-                    command: "sudo systemctl start xrdp.service",
+                    command: "sudo systemctl start xrdp.service".into(),
                     effect: "Starts xrdp",
                     needs_root: true,
                     undo_note: "Stop xrdp",

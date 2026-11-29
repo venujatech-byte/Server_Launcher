@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use super::model::{InitSystem, ServiceInventoryReport};
 use super::super::credentials::DesktopProtocol;
 
@@ -17,7 +18,7 @@ pub(crate) enum Intent {
 pub(crate) struct ActionStep {
     pub id: &'static str,
     pub title: &'static str,
-    pub command: &'static str,
+    pub command: Cow<'static, str>,
     pub effect: &'static str,
     pub needs_root: bool,
     pub undo_note: &'static str,
@@ -39,6 +40,11 @@ pub(crate) fn build_plan(
         && report.init_system == Some(InitSystem::Systemd);
     let rdp_lifecycle = protocol == DesktopProtocol::Rdp
         && matches!(intent, Intent::Start | Intent::Stop | Intent::Restart);
+    if !apt_systemd
+        && matches!(intent, Intent::InstallAndStart | Intent::Update | Intent::Uninstall)
+    {
+        return linux_package_plan(report, protocol, intent);
+    }
     if !apt_systemd {
         if !rdp_lifecycle || super::manual::linux_packages(report).is_none() {
             return Err("Use the manual steps for this distribution and action.");
@@ -70,7 +76,7 @@ pub(crate) fn build_plan(
             steps: vec![ActionStep {
                 id: "install",
                 title: "Install the xrdp session audio module",
-                command,
+                command: Cow::Borrowed(command),
                 effect: "Installs the matching sound module. It loads in a new xrdp desktop login.",
                 needs_root: true,
                 undo_note: "Remove the audio module manually if it is no longer needed.",
@@ -88,7 +94,7 @@ pub(crate) fn build_plan(
                 ActionStep {
                     id: "package-index",
                     title: "Update package index",
-                    command: "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update",
+                    command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update"),
                     effect: "Refreshes package metadata.",
                     needs_root: true,
                     undo_note: "No automatic undo is needed.",
@@ -96,7 +102,7 @@ pub(crate) fn build_plan(
                 ActionStep {
                     id: "upgrade",
                     title: "Upgrade TigerVNC",
-                    command: "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y --only-upgrade tigervnc-standalone-server",
+                    command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y --only-upgrade tigervnc-standalone-server"),
                     effect: "Upgrades tigervnc-standalone-server to the latest available version.",
                     needs_root: true,
                     undo_note: "Package downgrade is not part of automatic undo.",
@@ -115,7 +121,7 @@ pub(crate) fn build_plan(
                 ActionStep {
                     id: "package-index",
                     title: "Update package index",
-                    command: "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update",
+                    command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update"),
                     effect: "Refreshes package metadata; uses noninteractive mode and waits up to 60 seconds for APT locks.",
                     needs_root: true,
                     undo_note: "No automatic undo is needed.",
@@ -123,7 +129,7 @@ pub(crate) fn build_plan(
                 ActionStep {
                     id: "install",
                     title: "Install TigerVNC",
-                    command: "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y tigervnc-standalone-server",
+                    command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y tigervnc-standalone-server"),
                     effect: "Installs tigervnc-standalone-server without prompts; does not set a VNC password or start a session.",
                     needs_root: true,
                     undo_note: "Package removal is not part of automatic undo.",
@@ -154,7 +160,7 @@ pub(crate) fn build_plan(
             steps: vec![ActionStep {
                 id: "uninstall",
                 title: "Uninstall TigerVNC",
-                command: "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 remove -y tigervnc-standalone-server",
+                command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 remove -y tigervnc-standalone-server"),
                 effect: "Removes the TigerVNC standalone server package and preserves its configuration.",
                 needs_root: true,
                 undo_note: "Reinstall with apt-get install tigervnc-standalone-server.",
@@ -289,7 +295,7 @@ pub(crate) fn build_plan(
             .map(|(id, title, command, effect)| ActionStep {
                 id,
                 title,
-                command,
+                command: Cow::Borrowed(command),
                 effect,
                 needs_root: true,
                 undo_note: match *id {
@@ -314,6 +320,67 @@ pub(crate) fn build_plan(
     })
 }
 
+fn linux_package_plan(
+    report: &ServiceInventoryReport,
+    protocol: DesktopProtocol,
+    intent: Intent,
+) -> Result<ActionPlan, &'static str> {
+    let (rdp, vnc, _) = super::manual::linux_packages(report)
+        .ok_or("No supported package profile matches this distribution and package manager.")?;
+    let package = match protocol {
+        DesktopProtocol::Rdp => rdp.ok_or("Use the manual instructions for this xrdp package.")?,
+        DesktopProtocol::Vnc => vnc,
+    };
+    let service = report.service(protocol);
+    match (intent, service.installed) {
+        (Intent::InstallAndStart, Some(false)) | (Intent::Update | Intent::Uninstall, Some(true)) => {}
+        _ => return Err("Scan again to confirm the package state before changing it."),
+    }
+    if intent == Intent::Uninstall
+        && (!service.listeners.is_empty()
+            || !service.displays.is_empty()
+            || service.manual_process == Some(true)
+            || !(service.unit_present == Some(false)
+                || (service.unit_active == Some(false) && service.unit_enabled == Some(false)))
+            || (protocol == DesktopProtocol::Vnc && service.manual_process != Some(false)))
+    {
+        return Err("Stop sessions and stop and disable the service before removing the package. Then scan again.");
+    }
+
+    let command = match (report.package_manager.as_deref(), intent) {
+        (Some("dnf"), Intent::InstallAndStart) => "sudo dnf -y install",
+        (Some("dnf"), Intent::Update) => "sudo dnf -y upgrade",
+        (Some("yum"), Intent::InstallAndStart) => "sudo yum -y install",
+        (Some("yum"), Intent::Update) => "sudo yum -y update",
+        (Some("zypper"), Intent::InstallAndStart) => "sudo zypper --non-interactive install",
+        (Some("zypper"), Intent::Update) => "sudo zypper --non-interactive update",
+        (Some("dnf" | "yum" | "zypper"), Intent::Uninstall) => "sudo rpm -e",
+        (Some("pacman"), Intent::InstallAndStart) => "sudo pacman -S --needed --noconfirm",
+        (Some("pacman"), Intent::Uninstall) => "sudo pacman -R --noconfirm",
+        (Some("apk"), Intent::InstallAndStart) => "sudo apk add",
+        (Some("apk"), Intent::Update) => "sudo apk add --upgrade",
+        _ => return Err("Use the manual steps for this package action."),
+    };
+    let (id, title, effect) = match intent {
+        Intent::InstallAndStart => ("install", "Install server package", "Installs the server from the configured repositories. Configure and start the service after installation."),
+        Intent::Update => ("upgrade", "Update server package", "Updates the selected package and its required dependencies. Active sessions may disconnect."),
+        Intent::Uninstall => ("uninstall", "Remove server package", "Removes the selected package without an explicit orphan cleanup or purge."),
+        _ => return Err("Use the manual steps for this package action."),
+    };
+    Ok(ActionPlan {
+        summary: title,
+        steps: vec![ActionStep {
+            id,
+            title,
+            command: Cow::Owned(format!("{command} {package}")),
+            effect,
+            needs_root: true,
+            undo_note: "Package changes are not reversed by service-state undo.",
+        }],
+        warnings: vec![],
+    })
+}
+
 fn openrc_xrdp_plan(
     report: &ServiceInventoryReport,
     intent: Intent,
@@ -335,7 +402,7 @@ fn openrc_xrdp_plan(
         steps: vec![ActionStep {
             id,
             title,
-            command,
+            command: Cow::Borrowed(command),
             effect,
             needs_root: true,
             undo_note: "Use the reviewed Start or Stop action to change the xrdp state again.",
@@ -387,7 +454,7 @@ fn restore_step(id: &'static str, title: &'static str, command: &'static str) ->
     ActionStep {
         id,
         title,
-        command,
+        command: Cow::Borrowed(command),
         effect: "Restores the prior active/enabled service state; package changes are not reversed.",
         needs_root: true,
         undo_note: "Restores the observed state from before the app action.",
@@ -517,6 +584,11 @@ mod tests {
         let service = build_plan(&report, DesktopProtocol::Rdp, Intent::Restart).unwrap();
         assert_eq!(service.steps[0].command, "sudo systemctl restart xrdp.service");
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).is_err());
+        report.rdp.unit_active = Some(false);
+        report.rdp.unit_enabled = Some(false);
+        let remove = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
+        assert_eq!(remove.steps[0].command, "sudo rpm -e xrdp");
+        assert!(super::super::exec::command_for_step(&remove.steps[0], false, false).is_ok());
 
         report.os_id = Some("alpine".into());
         report.package_manager = Some("apk".into());

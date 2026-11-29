@@ -179,7 +179,7 @@ pub(crate) fn build_plan(
             steps: vec![ActionStep {
                 id: "uninstall",
                 title: "Uninstall TigerVNC",
-                command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 remove -y tigervnc-standalone-server"),
+                command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y tigervnc-standalone-server"),
                 effect: "Removes the TigerVNC standalone server package and preserves its configuration.",
                 needs_root: true,
                 undo_note: "Reinstall with apt-get install tigervnc-standalone-server.",
@@ -325,7 +325,7 @@ pub(crate) fn build_plan(
         steps.push(ActionStep {
             id: "uninstall",
             title: "Uninstall xrdp",
-            command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 remove -y xrdp"),
+            command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y xrdp"),
             effect: "Removes only the xrdp package and preserves its configuration; waits up to 60 seconds for APT locks.",
             needs_root: true,
             undo_note: "Reinstall xrdp with apt-get if needed.",

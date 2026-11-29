@@ -24,7 +24,7 @@ pub(crate) fn run_approved_plan(
     plan: &ActionPlan,
     password: Option<Zeroizing<String>>,
     cancel: &AtomicBool,
-    report: impl FnMut(ActionEvent),
+    mut report: impl FnMut(ActionEvent),
 ) -> Result<usize, String> {
     let mut host = super::detect::setup_ssh_host(host);
     host.strict_host_key = true;
@@ -39,6 +39,7 @@ pub(crate) fn run_approved_plan(
     } else {
         None
     };
+    verify_apt_removal(&host, plan, password.as_deref().map(String::as_str), &mut report)?;
     let report = std::cell::RefCell::new(report);
     let sudo_secret = password.clone();
     run_approved_plan_with(
@@ -54,6 +55,64 @@ pub(crate) fn run_approved_plan(
             })
         },
     )
+}
+
+fn verify_apt_removal(
+    host: &SshRemoteHost,
+    plan: &ActionPlan,
+    secret: Option<&str>,
+    report: &mut impl FnMut(ActionEvent),
+) -> Result<(), String> {
+    for step in plan.steps.iter().filter(|step| {
+        step.id == "uninstall" && step.command.split_whitespace().any(|arg| arg == "apt-get")
+    }) {
+        let package = step.command.split_whitespace().last().ok_or("Missing APT package.")?;
+        let mut simulation = step.clone();
+        simulation.command = format!("{} --simulate", step.command).into();
+        let command = command_for_step(&simulation, host.user == "root", secret.is_some())?;
+        let mut input = Zeroizing::new(Vec::new());
+        if let Some(secret) = secret {
+            input.extend_from_slice(secret.as_bytes());
+            input.push(b'\n');
+        }
+        report(ActionEvent::Output(format!("Checking APT removal plan for {package}…")));
+        let command = crate::remote::build_ssh_command(host, &command);
+        let mut lines = Vec::new();
+        let result = output::run(command, Duration::from_secs(30), &input, secret, |line| {
+            lines.push(line);
+        })
+        .map_err(|error| format!("Could not preview APT removal: {error}"))?;
+        if !result.status.success() {
+            let detail = String::from_utf8_lossy(&result.stderr);
+            return Err(format!("APT removal preview failed ({}): {detail}", result.status));
+        }
+        check_apt_removal(package, lines.iter().map(String::as_str))?;
+        report(ActionEvent::Output(format!("APT preview confirms removal of {package} only.")));
+    }
+    Ok(())
+}
+
+fn check_apt_removal<'a>(package: &str, lines: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    let mut removals = 0;
+    for line in lines {
+        let mut fields = line.split_ascii_whitespace();
+        match fields.next() {
+            Some("Remv") if fields.next() == Some(package) => removals += 1,
+            Some("Remv" | "Purg" | "Inst" | "Conf") => {
+                let operation = line.escape_debug().take(200).collect::<String>();
+                return Err(format!("APT preview includes an unapproved operation: {operation}"));
+            }
+            _ if line.starts_with("Output limit reached") || line.starts_with("[Long output line omitted]") => {
+                return Err("APT preview exceeded the output limit.".into());
+            }
+            _ => {}
+        }
+    }
+    if removals == 1 {
+        Ok(())
+    } else {
+        Err(format!("APT preview could not confirm removal of {package} only."))
+    }
 }
 
 fn run_approved_plan_with(
@@ -243,6 +302,15 @@ fn parse_fixed_command(command: &str) -> Result<(&str, Vec<&str>), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apt_preview_requires_only_the_approved_removal() {
+        assert!(check_apt_removal("xrdp", ["Remv xrdp [1.0]"]).is_ok());
+        for extra in ["Remv xorgxrdp [1.0]", "Purg xrdp [1.0]", "Conf xfce4", "Output limit reached"] {
+            assert!(check_apt_removal("xrdp", ["Remv xrdp [1.0]", extra]).is_err());
+        }
+        assert!(check_apt_removal("xrdp", ["Nothing to do"]).is_err());
+    }
 
     #[test]
     fn accepts_only_simple_fixed_plan_commands() {

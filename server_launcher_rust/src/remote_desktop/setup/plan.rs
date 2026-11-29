@@ -642,6 +642,52 @@ mod tests {
     }
 
     #[test]
+    fn each_linux_package_profile_produces_fixed_reviewable_commands() {
+        use DesktopProtocol::{Rdp, Vnc};
+        use Intent::{InstallAndStart, Uninstall, Update};
+
+        for (distro, manager, protocol, install, update, remove) in [
+            ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp", Some("sudo dnf -y upgrade xrdp"), Some("sudo rpm -e xrdp")),
+            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
+            ("rhel", "yum", Rdp, "sudo yum -y install xrdp", Some("sudo yum -y update xrdp"), Some("sudo rpm -e xrdp")),
+            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install xorg-x11-Xvnc", Some("sudo zypper --non-interactive update xorg-x11-Xvnc"), Some("sudo rpm -e xorg-x11-Xvnc")),
+            ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc", None, Some("sudo pacman -R --noconfirm tigervnc")),
+            ("alpine", "apk", Rdp, "sudo apk add xrdp", Some("sudo apk add --upgrade xrdp"), None),
+        ] {
+            let mut report = ServiceInventoryReport {
+                os_id: Some(distro.into()),
+                package_manager: Some(manager.into()),
+                ..Default::default()
+            };
+            let stopped = super::super::model::ServiceInventory {
+                installed: Some(false),
+                unit_present: Some(false),
+                manual_process: Some(false),
+                ..Default::default()
+            };
+            report.rdp = stopped.clone();
+            report.vnc = stopped;
+            for (intent, expected) in [(InstallAndStart, Some(install)), (Update, update), (Uninstall, remove)] {
+                let installed = Some(intent != InstallAndStart);
+                report.rdp.installed = installed;
+                report.vnc.installed = installed;
+                let actual = build_plan(&report, protocol, intent);
+                if let Some(expected) = expected {
+                    let plan = actual.unwrap();
+                    assert_eq!(plan.steps.len(), 1);
+                    let step = &plan.steps[0];
+                    assert_eq!(step.command, expected);
+                    for (root, password) in [(true, false), (false, false), (false, true)] {
+                        assert!(super::super::exec::command_for_step(step, root, password).is_ok());
+                    }
+                } else {
+                    assert!(actual.is_err());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn uses_the_detected_init_for_xrdp_lifecycle_actions() {
         let mut report = verified_ubuntu();
         report.os_id = Some("fedora".into());

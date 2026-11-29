@@ -54,6 +54,24 @@ pub(crate) fn instructions(
     protocol: DesktopProtocol,
     port: u16,
 ) -> Option<ManualInstructions> {
+    use super::registry::{resolve, Release};
+
+    let mut instructions = legacy_instructions(report, protocol, port)?;
+    let status = match resolve(report) {
+        Release::Listed => "Installer registry: release listed, provisioning unverified.",
+        Release::Unsupported => "Installer registry: unsupported or unlisted release.",
+        Release::Unknown => "Installer registry: release could not be identified.",
+    };
+    instructions.note.push(' ');
+    instructions.note.push_str(status);
+    Some(instructions)
+}
+
+fn legacy_instructions(
+    report: &ServiceInventoryReport,
+    protocol: DesktopProtocol,
+    port: u16,
+) -> Option<ManualInstructions> {
     if port == 0 {
         return None;
     }

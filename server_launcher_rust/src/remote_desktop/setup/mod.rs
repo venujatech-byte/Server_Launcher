@@ -4,3 +4,4 @@ pub(crate) mod history;
 pub(crate) mod manual;
 pub(crate) mod model;
 pub(crate) mod plan;
+mod registry;

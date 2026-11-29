@@ -1100,7 +1100,7 @@ pub(crate) struct ServerDetection {
     action_logs: String,
     action_history_warning: Option<(String, DesktopProtocol, String)>,
     action_result: Option<(String, DesktopProtocol, ActionResult)>,
-    action_port_update: Option<(String, String, DesktopProtocol, Instant)>,
+    action_port_update: Option<(String, String, DesktopProtocol, Instant, Option<u16>)>,
     active_tab: ServiceTab,
 }
 
@@ -1256,6 +1256,7 @@ impl ServerDetection {
                     result,
                     completed_step_titles,
                     total_steps,
+                    verified_loopback_port,
                 } => {
                     self.action_pending = None;
                     self.action_cancel = None;
@@ -1291,12 +1292,18 @@ impl ServerDetection {
                                     | super::setup::plan::Intent::Update
                             )
                         {
-                            self.action_port_update = Some((
-                                action.host.id.clone(),
-                                action.key.clone(),
-                                action.protocol,
-                                Instant::now(),
-                            ));
+                            if action.protocol != DesktopProtocol::Rdp
+                                || action.intent != super::setup::plan::Intent::InstallAndStart
+                                || verified_loopback_port.is_some()
+                            {
+                                self.action_port_update = Some((
+                                    action.host.id.clone(),
+                                    action.key.clone(),
+                                    action.protocol,
+                                    Instant::now(),
+                                    verified_loopback_port,
+                                ));
+                            }
                         }
                         // For destructive actions (Uninstall) or successful installs, clear the
                         // stale cached result immediately so the UI shows the scan placeholder
@@ -3098,6 +3105,7 @@ HostDetails,
                             },
                         )
                     });
+                    let mut verified_loopback_port = None;
                     let result = result.and_then(|completed| {
                         if intent == Intent::Uninstall {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
@@ -3200,6 +3208,7 @@ HostDetails,
                                     .ok_or("The XRDP listener port is unknown.")?);
                                 let message = run_with_target(&request, None, Duration::from_secs(5))
                                     .map_err(|error| format!("XRDP is listening locally, but its SSH tunnel handshake failed: {error}"))?;
+                                verified_loopback_port = Some(request.port);
                                 let _ = sender.send(super::setup::exec::ActionEvent::Output(message));
                                 ctx.request_repaint();
                             }
@@ -3234,6 +3243,7 @@ HostDetails,
                         result,
                         completed_step_titles,
                         total_steps: plan.steps.len(),
+                        verified_loopback_port,
                     });
                     ctx.request_repaint();
                 });
@@ -3292,8 +3302,8 @@ HostDetails,
         &mut self,
         host: &crate::config::SshRemoteHost,
         protocol: DesktopProtocol,
-    ) -> Option<u16> {
-        let (action_host_id, key, action_protocol, started) = self.action_port_update.as_ref()?;
+    ) -> Option<(u16, bool)> {
+        let (action_host_id, key, action_protocol, started, verified_loopback_port) = self.action_port_update.as_ref()?;
         if action_host_id != &host.id || *action_protocol != protocol {
             return None;
         }
@@ -3301,12 +3311,13 @@ HostDetails,
             self.action_port_update = None;
             return None;
         }
-        if self.pending.is_some() {
+        if self.pending.is_some() && verified_loopback_port.is_none() {
             return None;
         }
         let auto_assign_allowed = match protocol {
             DesktopProtocol::Rdp => host.rdp.as_ref().map_or(true, |profile| {
-                profile.port_auto || profile.port_manual == Some(false)
+                (profile.port_auto || profile.port_manual == Some(false))
+                    && (verified_loopback_port.is_none() || profile.gateway.trim().is_empty())
             }),
             DesktopProtocol::Vnc => host.vnc.as_ref().map_or(true, |profile| {
                 profile.port_auto || profile.port_manual == Some(false)
@@ -3317,13 +3328,14 @@ HostDetails,
             .as_ref()
             .filter(|(tested, _, scanned)| tested == key && scanned >= started)
             .and_then(|(_, result, _)| result.as_ref().ok());
-        let port = report.and_then(|report| {
+        let verified = *verified_loopback_port;
+        let port = verified.map(|port| (port, true)).or_else(|| report.and_then(|report| {
             let configured = match protocol {
                 DesktopProtocol::Rdp => host.rdp.as_ref().map_or(3389, |profile| profile.port),
                 DesktopProtocol::Vnc => host.vnc.as_ref().map_or(5900, |profile| profile.port),
             };
-            find_port_suggestion(report.service(protocol), protocol, configured)
-        });
+            find_port_suggestion(report.service(protocol), protocol, configured).map(|port| (port, false))
+        }));
         self.action_port_update = None;
         if auto_assign_allowed {
             port
@@ -4838,6 +4850,7 @@ mod tests {
                 key.clone(),
                 DesktopProtocol::Rdp,
                 started + Duration::from_secs(1),
+                None,
             )),
             ..Default::default()
         };
@@ -4849,12 +4862,29 @@ mod tests {
         detection.last = Some((key, Ok(report), started + Duration::from_secs(2)));
         assert_eq!(
             detection.take_action_port_update(&host, DesktopProtocol::Rdp),
-            Some(3390)
+            Some((3390, false))
         );
         assert_eq!(
             detection.take_action_port_update(&host, DesktopProtocol::Rdp),
             None
         );
+    }
+
+    #[test]
+    fn installer_port_update_uses_the_verified_endpoint_and_respects_gateway() {
+        let mut host = detection_host();
+        host.rdp.as_mut().unwrap().port_auto = true;
+        let mut detection = ServerDetection::default();
+        for gateway in ["rdg.example.invalid", ""] {
+            host.rdp.as_mut().unwrap().gateway = gateway.into();
+            detection.action_port_update = Some((
+                host.id.clone(), detection_key(&host), DesktopProtocol::Rdp, Instant::now(), Some(3390),
+            ));
+            assert_eq!(
+                detection.take_action_port_update(&host, DesktopProtocol::Rdp),
+                gateway.is_empty().then_some((3390, true)),
+            );
+        }
     }
 
     #[test]
@@ -4881,7 +4911,7 @@ mod tests {
             };
             let mut detection = ServerDetection {
                 last: Some((key.clone(), Ok(report), started + Duration::from_secs(2))),
-                action_port_update: Some((host.id.clone(), key, DesktopProtocol::Rdp, started)),
+                action_port_update: Some((host.id.clone(), key, DesktopProtocol::Rdp, started, None)),
                 ..Default::default()
             };
             assert_eq!(

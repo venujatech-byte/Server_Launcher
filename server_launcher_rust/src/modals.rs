@@ -2418,17 +2418,22 @@ pub fn render_ssh_host_modal(
                                         palette,
                                     );
                                     let mut notices = Vec::new();
-                                    if let Some(port) = state
+                                    if let Some((port, verified_tunnel)) = state
                                         .server_detection
                                         .take_action_port_update(&detection_host, protocol)
                                     {
                                         let profile = state.rdp.get_or_insert_with(Default::default);
+                                        if verified_tunnel {
+                                            profile.tunnel_via_ssh = true;
+                                        }
                                         profile.port = port;
                                         profile.port_auto = true;
                                         profile.port_manual = Some(false);
-                                        notices.push(format!(
-                                            "Port {port} applied from the post-action scan."
-                                        ));
+                                        notices.push(if verified_tunnel {
+                                            format!("SSH tunnel enabled on verified RDP port {port}.")
+                                        } else {
+                                            format!("Port {port} applied from the post-action scan.")
+                                        });
                                     }
                                     let configured_port =
                                         state.rdp.as_ref().map_or(3389, |profile| profile.port);
@@ -2618,7 +2623,7 @@ pub fn render_ssh_host_modal(
                                         palette,
                                     );
                                     let mut notices = Vec::new();
-                                    if let Some(port) = state
+                                    if let Some((port, _)) = state
                                         .server_detection
                                         .take_action_port_update(&detection_host, protocol)
                                     {

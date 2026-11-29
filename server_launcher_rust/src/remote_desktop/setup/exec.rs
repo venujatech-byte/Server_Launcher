@@ -15,6 +15,7 @@ pub(crate) enum ActionEvent {
         result: Result<usize, String>,
         completed_step_titles: Vec<String>,
         total_steps: usize,
+        verified_loopback_port: Option<u16>,
     },
 }
 

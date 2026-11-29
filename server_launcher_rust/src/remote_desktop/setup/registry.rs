@@ -28,6 +28,8 @@ enum Family {
 struct Target {
     id: String,
     family: Family,
+    name: String,
+    manual_note: String,
     #[serde(default)]
     releases: Vec<String>,
     #[serde(default)]
@@ -51,6 +53,23 @@ fn registry() -> Option<&'static Registry> {
         .as_ref()
 }
 
+pub(in crate::remote_desktop) fn references(
+) -> impl Iterator<Item = (&'static str, String, &'static str)> {
+    registry()
+        .into_iter()
+        .flat_map(|registry| &registry.targets)
+        .map(|target| {
+            let versions = if target.rolling {
+                "Rolling".into()
+            } else if !target.majors.is_empty() {
+                target.majors.join(" / ")
+            } else {
+                target.releases.join(" / ")
+            };
+            (target.name.as_str(), versions, target.manual_note.as_str())
+        })
+}
+
 fn parse_registry(input: &str) -> Option<Registry> {
     let registry: Registry = serde_json::from_str(input).ok()?;
     if registry.schema_version != 1 || registry.targets.is_empty() {
@@ -59,7 +78,9 @@ fn parse_registry(input: &str) -> Option<Registry> {
     let mut ids = HashSet::new();
     let mut windows_builds = HashSet::new();
     for target in &registry.targets {
-        if target.id.is_empty()
+        if target.name.trim().is_empty()
+            || target.manual_note.trim().is_empty()
+            || target.id.is_empty()
             || !(target
                 .id
                 .bytes()
@@ -160,9 +181,9 @@ mod tests {
     fn registry_rejects_duplicate_targets_and_mixed_version_rules() {
         assert!(registry().is_some());
         for targets in [
-            r#"{"id":"arch","family":"arch","rolling":true,"releases":["1"]}"#,
-            r#"{"id":"ubuntu","family":"debian","releases":["24.04"]},{"id":"ubuntu","family":"debian","releases":["26.04"]}"#,
-            r#"{"id":"windows","family":"windows","releases":["26100"]}"#,
+            r#"{"id":"arch","family":"arch","name":"Fixture","manual_note":"Fixture","rolling":true,"releases":["1"]}"#,
+            r#"{"id":"ubuntu","family":"debian","name":"Fixture","manual_note":"Fixture","releases":["24.04"]},{"id":"ubuntu","family":"debian","name":"Fixture","manual_note":"Fixture","releases":["26.04"]}"#,
+            r#"{"id":"windows","family":"windows","name":"Fixture","manual_note":"Fixture","releases":["26100"]}"#,
         ] {
             assert!(
                 parse_registry(&format!(r#"{{"schema_version":1,"targets":[{targets}]}}"#))

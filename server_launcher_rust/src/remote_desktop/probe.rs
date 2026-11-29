@@ -1004,6 +1004,7 @@ pub(crate) struct ServerDetection {
     vnc_auth_result: Option<(String, Result<String, String>)>,
     manual_copied: Option<Instant>,
     manual_protocol: Option<DesktopProtocol>,
+    manual_reference: Option<usize>,
     action_status: String,
     action_logs: String,
     action_history_warning: Option<(String, DesktopProtocol, String)>,
@@ -1500,6 +1501,27 @@ HostDetails,
                                             palette,
                                             ServiceTab::ManualSteps,
                                         );
+                                        ui.add_space(8.0);
+                                        ui.collapsing("OS reference", |ui| {
+                                            let entries: Vec<_> = super::setup::registry::references().collect();
+                                            if entries.is_empty() {
+                                                ui.label("Installer reference unavailable.");
+                                                return;
+                                            }
+                                            let current = self.manual_reference.unwrap_or(0).min(entries.len() - 1);
+                                            let mut selected = current;
+                                            egui::ComboBox::from_id_salt("setup_os_reference")
+                                                .selected_text(entries[current].0)
+                                                .show_ui(ui, |ui| {
+                                                    for (index, (name, _, _)) in entries.iter().enumerate() {
+                                                        ui.selectable_value(&mut selected, index, *name);
+                                                    }
+                                                });
+                                            self.manual_reference = Some(selected);
+                                            let (_, releases, note) = &entries[selected];
+                                            ui.weak(format!("{releases} · Provisioning unverified"));
+                                            ui.label(*note);
+                                        });
                                     }
                                     ServiceTab::RecentChanges => {
                                         requested_undo = show_service_history(

@@ -995,6 +995,7 @@ pub(crate) fn build_restore_plan(
     prior_enabled: Option<bool>,
     current_active: Option<bool>,
     current_enabled: Option<bool>,
+    configured_loopback: Option<bool>,
 ) -> Result<ActionPlan, &'static str> {
     let (Some(prior_active), Some(prior_enabled), Some(current_active), Some(current_enabled)) =
         (prior_active, prior_enabled, current_active, current_enabled)
@@ -1002,6 +1003,11 @@ pub(crate) fn build_restore_plan(
         return Err("The previous or current xrdp service state is unknown; Undo is unavailable.");
     };
 
+    if ((prior_active && !current_active) || (prior_enabled && !current_enabled))
+        && configured_loopback != Some(true)
+    {
+        return Err("Confirm a loopback-only xrdp configuration before restoring running or boot-enabled state.");
+    }
     let mut steps = Vec::new();
     if current_active != prior_active {
         let (id, title, command) = if prior_active {
@@ -1613,11 +1619,14 @@ mod tests {
 
     #[test]
     fn restore_plan_only_contains_fixed_changes_needed_for_known_prior_state() {
-        let plan = build_restore_plan(Some(false), Some(true), Some(true), Some(false)).unwrap();
+        let plan = build_restore_plan(Some(false), Some(true), Some(true), Some(false), Some(true)).unwrap();
         assert_eq!(plan.steps.len(), 2);
         assert_eq!(plan.steps[0].command, "sudo systemctl stop xrdp.service");
         assert_eq!(plan.steps[1].command, "sudo systemctl enable xrdp.service");
-        assert!(build_restore_plan(None, Some(true), Some(true), Some(false)).is_err());
-        assert!(build_restore_plan(Some(true), Some(true), Some(true), Some(true)).is_err());
+        assert!(build_restore_plan(Some(true), Some(false), Some(false), Some(false), None).is_err());
+        assert!(build_restore_plan(Some(false), Some(true), Some(false), Some(false), Some(false)).is_err());
+        assert!(build_restore_plan(Some(false), Some(false), Some(true), Some(true), None).is_ok());
+        assert!(build_restore_plan(None, Some(true), Some(true), Some(false), Some(true)).is_err());
+        assert!(build_restore_plan(Some(true), Some(true), Some(true), Some(true), Some(true)).is_err());
     }
 }

@@ -1793,6 +1793,7 @@ HostDetails,
                             record.prior_unit_enabled,
                             service.unit_active,
                             service.unit_enabled,
+                            service.configured_loopback,
                         ) {
                             self.action_password.clear();
                             self.action_review = Some(PendingAction {
@@ -3069,13 +3070,27 @@ HostDetails,
                     let mut completed_step_titles = Vec::new();
                     let verify_xrdp_start = protocol == DesktopProtocol::Rdp
                         && os_id.as_deref() != Some("windows")
-                        && matches!(intent, Intent::Start | Intent::Restart);
-                    let preflight = if verify_xrdp_start || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository) {
+                        && (matches!(intent, Intent::Start | Intent::Restart)
+                            || plan.steps.iter().any(|step| step.id == "restore-start"));
+                    let restore_exposure = intent == Intent::RestoreState
+                        && plan.steps.iter().any(|step| matches!(step.id, "restore-start" | "restore-enable"));
+                    let preflight = if verify_xrdp_start || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
                                 if report.os_id != os_id || report.os_version != os_version {
                                     return Err("The host OS release changed. Scan again and review a new plan.".into());
+                                }
+                                if restore_exposure {
+                                    if report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                                        && report.rdp.unit_present == Some(true)
+                                        && report.rdp.configured_loopback == Some(true)
+                                        && report.rdp.unit_active == prior_unit_active
+                                        && report.rdp.unit_enabled == prior_unit_enabled
+                                    {
+                                        return Ok(());
+                                    }
+                                    return Err("XRDP service state or loopback configuration changed. Scan again and review the restore.".into());
                                 }
                                 let current_plan = super::setup::plan::build_plan(&report, protocol, intent);
                                 match current_plan {
@@ -4180,6 +4195,7 @@ fn show_service_history(
                                         record.prior_unit_enabled,
                                         service.unit_active,
                                         service.unit_enabled,
+                                        service.configured_loopback,
                                     )
                                     .err()
                                 };

@@ -481,13 +481,18 @@ fn show_setup_inventory(
             };
             let mut action_row = |ui: &mut egui::Ui, label, status, protocol, actions: &[(&str, plan::Intent)]| {
                 row(ui, label, status);
+                let reviewed_action_available = actions
+                    .iter()
+                    .any(|(_, intent)| plan::build_plan(report, protocol, *intent).is_ok());
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(10.0);
-                    ui.weak(match registry::resolve(report) {
-                        registry::Release::Listed => "Experimental · not VM verified",
-                        registry::Release::Unsupported => "Unsupported · manual only",
-                        registry::Release::Unknown => "Support unknown · manual only",
-                    });
+                    let support = match (registry::resolve(report), reviewed_action_available) {
+                        (registry::Release::Listed, true) => "Experimental · not VM verified",
+                        (registry::Release::Unsupported, _) => "Unsupported · manual only",
+                        (registry::Release::Unknown, _) => "Support unknown · manual only",
+                        (registry::Release::Listed, false) => "Manual for current state",
+                    };
+                    ui.weak(support);
                     for &(label, intent) in actions {
                         let error = plan::build_plan(report, protocol, intent).err();
                         let button = ui.add_enabled(

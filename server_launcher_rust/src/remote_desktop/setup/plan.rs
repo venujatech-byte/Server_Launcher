@@ -88,11 +88,33 @@ pub(crate) fn build_plan(
         });
     }
     if intent == Intent::InstallDesktop {
-        let package = super::registry::xfce_package(report)
-            .ok_or("Use the manual XFCE instructions for this distribution.")?;
         if report.has_xfce_session() {
             return Err("An XFCE desktop session is already available.");
         }
+        if report.os_id.as_deref() == Some("fedora")
+            && super::registry::resolve(report) == super::registry::Release::Listed
+            && report.package_manager.as_deref() == Some("dnf")
+        {
+            let group = match report.fedora_xfce_group.as_deref() {
+                Some("xfce-desktop-environment") => "xfce-desktop-environment",
+                Some("xfce-desktop") => "xfce-desktop",
+                _ => return Err("The scan could not find an XFCE group in the DNF cache. See Manual steps."),
+            };
+            return Ok(ActionPlan {
+                summary: "Install Fedora XFCE desktop",
+                steps: vec![ActionStep {
+                    id: "install",
+                    title: "Install the discovered XFCE group",
+                    command: format!("sudo dnf5 -y group install {group}").into(),
+                    effect: "Installs XFCE using the configured Fedora repositories.",
+                    needs_root: true,
+                    undo_note: "Review DNF's transaction history before removing desktop packages.",
+                }],
+                warnings: vec!["Experimental. An XFCE environment install can require significant disk space.".into()],
+            });
+        }
+        let package = super::registry::xfce_package(report)
+            .ok_or("Use the manual XFCE instructions for this distribution.")?;
         if report.package_manager.as_deref() == Some("apk") {
             if report.init_system != Some(InitSystem::OpenRc) {
                 return Err("The Alpine XFCE recipe requires detected OpenRC.");
@@ -918,6 +940,23 @@ mod tests {
                 ..Default::default()
             },
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn fedora_desktop_uses_only_discovered_xfce_groups() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("fedora".into());
+        report.os_version = Some("45".into());
+        report.package_manager = Some("dnf".into());
+        for group in ["xfce-desktop-environment", "xfce-desktop"] {
+            report.fedora_xfce_group = Some(group.into());
+            let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).unwrap();
+            assert_eq!(plan.steps[0].command, format!("sudo dnf5 -y group install {group}"));
+        }
+        for group in [None, Some("other-desktop"), Some("xfce-desktop; id")] {
+            report.fedora_xfce_group = group.map(str::to_owned);
+            assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).is_err());
         }
     }
 

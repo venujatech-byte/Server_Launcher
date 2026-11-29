@@ -26,7 +26,7 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 | Debian 12 / 13 | P | M | U | M | U | P | P | U | P |
 | AlmaLinux 8 / 9 | P | M | P | M | P | M | M | P | P |
 | Rocky Linux 8 / 9 | P | M | P | M | P | M | M | P | P |
-| Fedora supported releases | P | M | P | M | P | M | M | P | P |
+| Fedora supported releases | P | P (experimental DNF5 discovery) | P | M | P | M | M | P | P |
 | CentOS Stream 9 | P | M | P | M | P | M | M | P | P |
 | Oracle Linux 8 / 9 | P | M | M | M | M | M | M | M | P |
 | openSUSE Leap / Tumbleweed | P | P (experimental on Leap 16.0) | P | M | P | M | M | P | P |

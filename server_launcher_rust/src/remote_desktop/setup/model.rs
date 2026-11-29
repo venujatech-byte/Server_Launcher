@@ -167,6 +167,7 @@ pub(crate) struct ServiceInventoryReport {
     pub passwordless_sudo: Option<bool>,
     pub package_manager: Option<String>,
     pub desktop_sessions: Vec<String>,
+    pub fedora_xfce_group: Option<String>,
     pub rdp_session_file: Option<bool>,
     pub vnc_session_file: Option<bool>,
     pub audio_stack: Option<String>,
@@ -384,6 +385,7 @@ fn set_field(
             "xrdp_audio_files_present" => report.xrdp_audio_files_present = Some(parse_bool(value)?),
             "xrdp_audio_installed" => report.xrdp_audio_installed = Some(parse_bool(value)?),
             "xrdp_audio_candidate" => report.xrdp_audio_candidate = nonempty(value),
+            "fedora_xfce_group" => report.fedora_xfce_group = nonempty(value),
             "desktop_session" => {
                 if !value.is_empty() {
                     report.desktop_sessions.push(value.to_owned());

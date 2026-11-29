@@ -85,6 +85,16 @@ case "$os_family" in
 esac
 field host package_manager "$package_manager"
 
+if [ "$os_id" = fedora ] && [ "$package_manager" = dnf ] && command -v dnf5 >/dev/null 2>&1; then
+    if groups=$(dnf5 --cacheonly environment list xfce-desktop-environment 2>/dev/null) &&
+       printf '%s\n' "$groups" | awk '$1 == "xfce-desktop-environment" { found=1 } END { exit !found }'; then
+        field host fedora_xfce_group xfce-desktop-environment
+    elif groups=$(dnf5 --cacheonly group list --hidden xfce-desktop 2>/dev/null) &&
+         printf '%s\n' "$groups" | awk '$1 == "xfce-desktop" { found=1 } END { exit !found }'; then
+        field host fedora_xfce_group xfce-desktop
+    fi
+fi
+
 # dpkg retains configuration records after a non-purge removal.
 installed_deb_version() {
     dpkg-query -W -f='${db:Status-Status} ${Version}\n' "$1" 2>/dev/null |

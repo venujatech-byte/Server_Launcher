@@ -32,6 +32,9 @@ Earlier fixtures also covered Alpine package/listener discovery, a non-root
 OpenSSH command and a Debian dependency-safe removal check. Live service actions
 and GUI/session checks remain separate.
 
+Elevated `virsh list --all` returned no guests. No disposable Linux or Windows
+VM is currently configured for service-action or host-session verification.
+
 At `8fe0037`, manual package hints can be selected from a recognized
 `ID_LIKE` family. Unsupported Linux IDs show their detected identity and safe
 manual-only guidance without guessed commands or empty command panels.

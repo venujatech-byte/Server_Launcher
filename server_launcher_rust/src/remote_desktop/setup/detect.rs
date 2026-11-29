@@ -1,6 +1,6 @@
 use super::model::{parse_inventory, ServiceInventoryReport};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{process::Output, time::Duration};
+use std::{process::Output, time::{Duration, Instant}};
 
 const WINDOWS_INVENTORY: &str = include_str!("scripts/detect.ps1");
 const WINDOWS_PROBE: &str = "if ([Environment]::OSVersion.Platform -eq 'Win32NT') { 'SLD-Windows' }";
@@ -13,18 +13,26 @@ pub(crate) fn scan(
 ) -> Result<ServiceInventoryReport, String> {
     let mut host = host.clone();
     host.remote_cwd.clear();
-    let probe_timeout = timeout.min(Duration::from_secs(5));
-    let kernel = ssh(&host, "uname -s", probe_timeout)?;
+    let started = Instant::now();
+    let step = |remote: &str, limit: Duration| {
+        let remaining = timeout.saturating_sub(started.elapsed()).min(limit);
+        if remaining.is_zero() {
+            return Err("SSH scan timed out before inventory was completed.".into());
+        }
+        ssh(&host, remote, remaining)
+    };
+    let probe_limit = Duration::from_secs(5);
+    let kernel = step("uname -s", probe_limit)?;
     let inventory = if output_is(&kernel, "Linux") {
         format!("sh -c {}", crate::remote::shell_quote(DETECTION_SCRIPT))
     } else {
-        let windows = ssh(&host, &powershell(WINDOWS_PROBE), probe_timeout)?;
+        let windows = step(&powershell(WINDOWS_PROBE), probe_limit)?;
         if !output_is(&windows, "SLD-Windows") {
             return Err("Unsupported or unidentified SSH host OS. Check the remote desktop service using the host's system tools.".into());
         }
         powershell(WINDOWS_INVENTORY)
     };
-    let output = ssh(&host, &inventory, timeout)?;
+    let output = step(&inventory, timeout)?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(if error.is_empty() {
@@ -61,6 +69,16 @@ pub(super) fn powershell(script: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exhausted_scan_budget_stops_before_launching_ssh() {
+        let host = serde_json::from_str(r#"{"id":"fixture","name":"Fixture","host":"example.invalid"}"#)
+            .unwrap();
+        assert_eq!(
+            scan(&host, Duration::ZERO).unwrap_err(),
+            "SSH scan timed out before inventory was completed."
+        );
+    }
 
     #[test]
     fn windows_inventory_fits_the_default_cmd_shell() {

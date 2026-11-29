@@ -102,3 +102,10 @@ exercise inventory. They do not exercise the SSH transport or an RDP login.
 **Executed** in a disposable Debian 13 container. With two fixture packages
 installed, direct removal of the required package failed with a dependency
 error and both packages remained installed.
+
+**Executed** against disposable Alpine OpenSSH. A pinned host key and a
+key-authenticated account with UID 1000 and no sudo ran the Linux OS probe and
+the quoted inventory command. The result reported Alpine/APK, the unprivileged
+account, both packages absent, and complete record framing. The fixture
+exercised the SSH command shape and shell script directly. The Rust caller
+still needs an end-to-end runtime check.

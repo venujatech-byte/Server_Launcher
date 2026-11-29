@@ -187,8 +187,14 @@ pub(crate) fn build_plan(
                 (
                     "stop",
                     "Stop xrdp",
-                    "sudo systemctl stop xrdp.service",
-                    "Stops the running xrdp service before removal.",
+                    "sudo systemctl stop xrdp.service xrdp-sesman.service",
+                    "Stops xrdp and its session manager. Active sessions may disconnect.",
+                ),
+                (
+                    "disable",
+                    "Disable xrdp at boot",
+                    "sudo systemctl disable xrdp.service",
+                    "Disables xrdp before removing the package.",
                 ),
                 (
                     "uninstall",
@@ -335,6 +341,15 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn xrdp_uninstall_stops_and_disables_before_removing() {
+        let plan = build_plan(&verified_ubuntu(), DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
+        assert_eq!(plan.steps.iter().map(|step| step.id).collect::<Vec<_>>(),
+            ["stop", "disable", "uninstall"]);
+        assert!(plan.steps[0].command.ends_with("xrdp.service xrdp-sesman.service"));
+        assert!(plan.steps[2].command.ends_with("remove -y xrdp"));
     }
 
     #[test]

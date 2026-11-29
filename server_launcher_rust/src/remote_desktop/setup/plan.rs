@@ -178,6 +178,9 @@ pub(crate) fn build_plan(
             let (command, title) = match (report.os_id.as_deref(), report.os_version.as_deref()) {
                 (Some("debian"), Some("12")) => ("setup-vnc-xstartup legacy", "Create ~/.vnc/xstartup"),
                 (Some("debian"), Some("13")) => ("setup-vnc-xstartup xdg", "Create ~/.config/tigervnc/xstartup"),
+                (Some("kali"), _) if report.vnc.version.as_deref() == Some("1.16.2+dfsg-1") => {
+                    ("setup-vnc-xstartup xdg", "Create ~/.config/tigervnc/xstartup")
+                }
                 _ => return Err("Use manual instructions for this TigerVNC startup path."),
             };
             if !apt_systemd || report.vnc.installed != Some(true)
@@ -1080,6 +1083,14 @@ mod tests {
             assert!(plan.steps[0].command.ends_with(mode));
             assert!(!plan.steps[0].needs_root);
         }
+        report.os_id = Some("kali".into());
+        report.os_version = None;
+        report.vnc.version = Some("1.16.2+dfsg-1".into());
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).unwrap();
+        assert_eq!(plan.steps[0].command, "setup-vnc-xstartup xdg");
+        report.vnc.version = Some("1.15.0+dfsg-2.2".into());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
+        report.vnc.version = Some("1.16.2+dfsg-1".into());
         report.vnc_session_file = Some(true);
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
     }

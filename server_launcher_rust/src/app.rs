@@ -8,7 +8,7 @@ mod commands;
 mod systemd;
 mod settings;
 mod ssh;
-pub(crate) use ssh::DesktopUpload;
+pub(crate) use ssh::DesktopTransfer;
 mod sensors;
 
 use crate::config::{ConfigFile, CustomScript, SavedCommand, ServerConfig, SshRemoteHost};

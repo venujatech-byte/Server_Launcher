@@ -147,6 +147,71 @@ They compile under the required `cargo check --all-targets` gate, but their
 assertions have not been executed. Use clipboard cases 7–8 above for the
 required Windows RDP and xrdp interoperability run.
 
+### Manual clipboard run
+
+Use synthetic files only, keep View only off, and set the profile clipboard
+direction to **Both**. Record the app revision, client OS/display backend,
+server OS/version, route, and result for each case.
+
+1. On the Ubuntu SSH host, create a unique remote fixture directory and record
+   its path and hashes:
+
+   ```sh
+   test_dir=$(mktemp -d "$HOME/rdp-clipboard-test.XXXXXX")
+   printf 'clipboard smoke test\n' > "$test_dir/one.txt"
+   printf 'file with spaces\n' > "$test_dir/file with spaces.txt"
+   dd if=/dev/zero of="$test_dir/two-megabytes.bin" bs=1M count=2 status=none
+   sha256sum "$test_dir"/*
+   printf 'Fixture directory: %s\n' "$test_dir"
+   ```
+
+2. **Ubuntu xrdp → local PC:** In the remote desktop file manager, select the
+   three fixture files and copy them. The viewer should show **Download copied
+   files** at the top center. Click it, choose a new empty local folder, then
+   compare names, sizes and SHA-256 hashes. Repeat with an existing same-name
+   destination; the transfer must refuse to overwrite it. Cancel the folder
+   picker once; no file should be written.
+3. **Windows RDP → local PC:** In PowerShell on the Windows server, create
+   synthetic files and record their hashes:
+
+   ```powershell
+   $testDir = Join-Path $env:TEMP 'rdp-clipboard-test'
+   New-Item -ItemType Directory -Force $testDir | Out-Null
+   Set-Content -NoNewline (Join-Path $testDir 'one.txt') 'clipboard smoke test'
+   Set-Content -NoNewline (Join-Path $testDir 'file with spaces.txt') 'file with spaces'
+   [IO.File]::WriteAllBytes((Join-Path $testDir 'two-megabytes.bin'), (New-Object byte[] 2097152))
+   Get-ChildItem $testDir | Get-FileHash -Algorithm SHA256
+   ```
+
+   Copy all three in File Explorer and repeat the download, hash,
+   existing-name and picker-cancel checks. A missing file offer on either
+   server is a test failure to record with that server's OS/version and
+   clipboard policy; do not infer support from the other server.
+4. **Local PC → Ubuntu SSH host:** Copy one local synthetic file and one local
+   file with spaces in its name in the local file manager, focus the viewer,
+   and click **Upload copied files**. This prompt uploads over SSH to the
+   profile's remote working directory (or the SSH user's starting directory if
+   none is configured). Verify the resulting names, sizes and hashes through
+   the existing SSH session. This is separate from RDP clipboard transfer.
+5. **Local PC → RDP desktop using CLIPRDR:** Click **Share files** in the RDP
+   viewer, select the local test files, then paste in a remote desktop file
+   manager. Verify their hashes. Include the 2 MiB file to exercise multiple
+   range requests. Repeat against Windows RDP and Ubuntu xrdp.
+6. **VNC behavior:** Copy Ubuntu file selections in the remote file manager.
+   If the desktop exports a `text/uri-list`, the viewer should show a download
+   prompt; clicking it downloads through SSH/SCP into the chosen local folder.
+   Classic RFB does not transfer file contents itself. Also test the local
+   **Upload copied files** prompt as in step 4. Do not mark VNC as supporting
+   RDP/CLIPRDR file transfer.
+7. Repeat with clipboard direction set to **Remote to local** and **Local to
+   remote**; only the allowed prompt/action should work. Reconnect and confirm
+   an old offer does not transfer after a new clipboard offer replaces it.
+
+For every failure, record the displayed message and whether the source was the
+server clipboard offer, local file-list detection, folder picker, or SSH/SCP
+transfer. Do not include file contents, credentials, or private paths in the
+report.
+
 The renderer accepts legacy bitmap updates and EGFX updates. AVC decoding is
 available only when a supported Cisco OpenH264 library is configured. Without
 one, verify the client advertises AVC disabled and the server negotiates its

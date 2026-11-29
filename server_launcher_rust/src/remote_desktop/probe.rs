@@ -448,6 +448,12 @@ fn show_setup_inventory(
             });
             ui.add_space(8.0);
             let row = |ui: &mut egui::Ui, label, status| host_detail_row(ui, label, status, palette, None);
+            let detail = |ui: &mut egui::Ui, version: Option<&str>, service: &str| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.weak(format!("Version: {} · Service: {service}", version.unwrap_or("Unknown")));
+                });
+            };
             let mut action_row = |ui: &mut egui::Ui, label, status, protocol, actions: &[(&str, plan::Intent)]| {
                 row(ui, label, status);
                 ui.horizontal_wrapped(|ui| {
@@ -480,12 +486,14 @@ fn show_setup_inventory(
                     ("Enable", plan::Intent::EnableWindowsRdp),
                     ("Disable", plan::Intent::DisableWindowsRdp),
                 ]);
+                detail(ui, report.rdp.version.as_deref(), "TermService");
                 row(ui, "Network Level Authentication", match report.windows_rdp_nla {
                     Some(true) => "Enabled",
                     Some(false) => "Disabled",
                     None => "Unknown",
                 });
                 row(ui, "VNC server", service_status(&report.vnc));
+                detail(ui, report.vnc.version.as_deref(), report.vnc.windows_service.as_deref().unwrap_or("Unknown"));
                 row(ui, "RDP audio", "Native redirection");
             } else {
                 let package_actions = [
@@ -500,12 +508,26 @@ fn show_setup_inventory(
                 let xfce = report.has_xfce_session();
                 action_row(ui, "XFCE desktop", if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallDesktop)]);
                 action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
+                detail(ui, report.rdp.version.as_deref(), match report.init_system {
+                    Some(super::setup::model::InitSystem::Systemd) => "xrdp.service",
+                    Some(super::setup::model::InitSystem::OpenRc) => "xrdp (OpenRC)",
+                    _ => "Unknown",
+                });
                 if let Some(member) = report.xrdp_ssl_cert_member {
                     action_row(ui, "XRDP default TLS key", if member { "ssl-cert member" } else { "ssl-cert membership missing" },
                         DesktopProtocol::Rdp, &[("Grant key access", plan::Intent::GrantXrdpKeyAccess)]);
                 }
                 action_row(ui, "RDP desktop session", file_status(report.rdp_session_file), DesktopProtocol::Rdp, &[("Install", plan::Intent::ConfigureSession)]);
                 action_row(ui, "TigerVNC server", service_status(&report.vnc), DesktopProtocol::Vnc, &package_actions);
+                detail(ui, report.vnc.version.as_deref(), match report.init_system {
+                    Some(super::setup::model::InitSystem::Systemd) => match report.os_id.as_deref() {
+                        Some("debian" | "ubuntu" | "kali") => "tigervncserver@:1.service",
+                        Some("almalinux" | "rocky" | "centos" | "ol") => "vncserver@:1.service",
+                        _ => "Unknown",
+                    },
+                    Some(super::setup::model::InitSystem::OpenRc) => "vncserver (OpenRC)",
+                    _ => "Unknown",
+                });
                 action_row(ui, "VNC desktop session", file_status(report.vnc_session_file), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession)]);
                 if report.vnc.installed == Some(true) {
                     use super::setup::model::VncDisplayMapping;

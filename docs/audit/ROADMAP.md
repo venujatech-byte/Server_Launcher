@@ -11,10 +11,13 @@ Start with `git status --short --branch` and `git log -15 --oneline`. Work on
 advance. Take one item per commit. Use the smallest change that covers the real
 entry point and add a regression fixture when behavior changes.
 
-Latest product revision is `284dc50`. Commits `9a8aacc` and `9043cfb` address
+Latest product revision is `ae3bca9`. Commits `9a8aacc` and `9043cfb` address
 S3 by using package-manager removal commands with APT lock handling, allowing
 safe removal when xrdp units are missing, showing detected listener PID/owner
 details, and ordering systemd/OpenRC stop and disable before package removal.
+Commit `c20e505` applies targeted TigerVNC removal and active/unknown-state
+refusal to the separate Windows client. Commits `e1e15eb` and `ae3bca9` add
+confirmed-missing install routing to its RDP/VNC UI and compile-check fixture.
 Commits `8b31e51` and `284dc50` ensure confirmed missing services expose either
 a reviewed automatic install or an enabled route to OS-specific manual install
 steps; unscanned/unknown states do not show install controls, and VNC session
@@ -23,8 +26,10 @@ The current `detect.sh` was run end-to-end in an auto-removed Alpine 3.23
 OpenRC container: it reported a missing xrdp service as absent and a registered
 dummy stopped service as present, inactive and enabled. The dummy service was
 not started; package/action behavior remains unverified. The designated SSH PC
-passed `cargo check --locked --all-targets` after fetching `4f3cd2b` without
-warnings; this compiles but does not execute test targets.
+passed `cargo check --locked --all-targets` for both Rust client crates after
+fetching `ae3bca9` without warnings; this compiles but does not execute test
+targets or establish Windows-target runtime behavior. The Windows client's
+manual instruction profiles still need broader distro coverage.
 The Windows CI workflow history includes `46251030472` passing Linux and both Windows crate
 targets at `ffcd7f2`; workflow `46252669234` passed all three at `a0f16d9`.
 Workflow `46252870698` for `8fe0037` passed Linux and both Windows crate checks. The

@@ -65,10 +65,10 @@ Rust keeps `ssh_hosts` and all existing keys; new protocol fields must remain se
 
 ## Validation record
 
-- **Executed.** The designated Linux compile host synced `284dc50` and passed `cargo check --locked --all-targets` for the primary Rust client without warnings. This compiled all targets but did not execute test assertions.
+- **Executed.** The designated Linux compile host synced `ae3bca9` and passed `cargo check --locked --all-targets` for both Rust client crates without warnings. This compiled test targets but did not execute assertions or establish Windows-target runtime behavior.
 - **Executed.** Shell fixtures checked installed versus residual APT records, RPM missing-package errors, Pacman/APK version parsing, and xrdp audio package candidates. The encoded Windows inventory command was below the cmd.exe command limit.
 - **Static only.** Rust test targets compile. Fixtures cover malformed and truncated inventory, approved action command validation, missing-service install routing, package removal plans, partial completion, cancellation, and output redaction. Compile checking does not execute their assertions.
-- **Not executed.** Live Windows PowerShell inventory, package transactions and service actions in disposable targets, RDP audible playback, and the UI theme/DPI matrix. The separate Windows client was also excluded from the Linux compile result. Its Windows cross-check stopped at a missing target standard library.
+- **Not executed.** Live Windows PowerShell inventory, package transactions and service actions in disposable targets, RDP audible playback, and the UI theme/DPI matrix. A native Windows-target cross-check for the latest revision remains pending.
 
 ### Clean-image Linux inventory
 

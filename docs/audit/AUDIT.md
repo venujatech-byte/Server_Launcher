@@ -2,15 +2,15 @@
 
 ## Summary
 
-1. **Executed** — Linux `cargo check --locked --all-targets` passed with five warnings at product revision `9bb1ba7`.
-2. **Executed** — Formatting check exited 1 and produced 30,323 lines of diagnostics across the crate.
+1. **Executed** — Baseline Linux `cargo check --locked --all-targets` passed with five warnings at `9bb1ba7`; the follow-up check passed at `9043cfb` without warnings.
+2. **Executed** — Baseline formatting check exited 1 with 30,323 diagnostic lines; formatting remains unverified after scoped follow-up changes.
 3. **Static only** — RDP and VNC connection, input, resize, reconnect and tunneling have implementation paths. Their live baseline remains unverified.
-4. **Static only** — TigerVNC uninstall is rejected before package execution because its command chain violates the fixed-command parser.
-5. **Static only** — That same plan schedules purge and autoremove without separate opt-in and displays only the purge effect.
-6. **Static only** — Linux inventory reads distro identity and has RPM and listener fallbacks. Windows lacks an initial OS dispatch path.
+4. **Static only** — Baseline TigerVNC uninstall command chaining was rejected; the current plan uses a fixed APT remove command, with VM verification still open.
+5. **Static only** — Baseline uninstall included purge/autoremove; current removal plans do not request either operation.
+6. **Static only** — Baseline Windows OS dispatch was missing; OS-first Windows inventory and Linux distro profiles are now implemented, with runtime coverage still open.
 7. **Static only** — Audio has client channel and playback wiring. The reported silence has an unresolved runtime cause.
 8. **Static only** — RDP picker-based file transfer is wired. Normal OS file-list clipboard integration is absent from the inspected path.
-9. **Static only** — The exposure action offers an operation the planner refuses. The unused SSH streaming helper has no callers.
+9. **Static only** — Baseline exposure action was a dead control and the SSH streaming helper had no callers; both were removed in follow-up code.
 10. **Not executed** — Live session, destructive VM, theme/DPI and performance baselines remain open.
 
 ## Method and limits
@@ -24,12 +24,13 @@
 | Check or matrix | Evidence status | Result or constraint |
 |---|---|---|
 | Debug and release builds, Clippy, cargo test | Not executed | Workspace compilation rule limits execution to cargo check. All-targets checking compiled test targets. |
-| Remote `cargo check --locked --all-targets` | Executed | On the designated SSH PC, fast-forwarded `vnc/rdp` to `8fe0037`; `server_launcher_rust` check finished successfully without warnings. The remote worktree contained unrelated untracked `.venv/` and `ui_debug.py`, which were left untouched. |
+| Remote `cargo check --locked --all-targets` | Executed | Post-audit fast-forwards passed at `9a8aacc` and `9043cfb`; `server_launcher_rust` finished successfully without warnings. The remote worktree contained unrelated untracked `.venv/` and `ui_debug.py`, which were left untouched. |
 | Old and new JSON | Static only | `profile.rs:238–303` contains legacy security, missing fields, port provenance, legacy host and credential serialization fixtures. No round-trip was executed. |
 | Ubuntu, Debian, Fedora, Rocky, openSUSE, Arch and Alpine inventory script (empty containers) | Executed, shell only | Ran `podman run --rm -i IMAGE sh -s < server_launcher_rust/src/remote_desktop/setup/scripts/detect.sh`. All seven emitted the expected `os_id` and package manager; minimal images reported missing `ss` without failing. Ubuntu/Debian/Fedora/Rocky/openSUSE reported `init=unknown`; Arch/Alpine reported `init=other` because these containers do not run their host init. This did not exercise SSH transport or the Rust parser. |
 | OS-first package-manager selection | Executed, shell fixtures | At `a0f16d9`, the inventory script returned the expected managers for Ubuntu, Debian, Fedora, Rocky, Arch and Alpine. An OS-release fixture with `ID=linuxmint`, `ID_LIKE="ubuntu debian"` selected APT; an unsupported Gentoo-like identity returned `unknown` even though apt-get was present. |
 | Installed-package scan | Executed, disposable container | In openSUSE Leap 16, installed `xrdp` and `xorg-x11-Xvnc` with Zypper inside a disposable container. The script reported both installed with versions `0.9.26-bp160.2.1` and `1.15.0-160000.4.1`. No services started; the container had no running init system. This was a scan fixture, not an action-matrix test. |
 | Missing-sudo inventory | Executed, shell only | Ran the script as UID 65534 in disposable Debian 13, Ubuntu 24.04, Alpine 3.23 and openSUSE Leap 16 containers. It completed successfully, emitted `sudo_available=0` and `passwordless_sudo=0`, and retained the correct package manager. No services or packages were installed. |
+| OpenRC runlevel query | Executed, disposable Alpine container | Installed OpenRC and registered a dummy service only inside an auto-removed Alpine 3.23 container. `rc-update show` emitted the service and runlevel (`demo | default`); no service was started. This verifies the output shape, not xrdp action behavior. |
 | Rust scan/parser over SSH, installed/stopped/running/manual/both and sudo permutations | Not executed | Container runs invoked the shell script directly as root in empty containers. No disposable SSH server was started, and package/action state permutations were not exercised. |
 | Windows OpenSSH scan and Windows RDP control | Not executed | No disposable Windows server available. |
 | Linux action permutations | Not executed | Elevated `virsh list --all` succeeded and returned no guests; the unprivileged command cannot access its read-only runtime directory. Install/start/restart/stop/update/uninstall, purge, restriction, password, auth, lock contention and cancel remain unverified because no disposable VM is configured. |
@@ -215,8 +216,8 @@ Implementation status after the audit:
 
 | IDs | Code state | Remaining work |
 |---|---|---|
-| S1, S2 | Targeted TigerVNC package removal; no implicit purge or autoremove. | Disposable VM verification of active-session refusal and preserved packages. |
-| S3 | Stop/disable before xrdp removal, package timeouts, fresh inventory. | Verify the post-removal state and failure/cancellation cases in disposable VMs. |
+| S1, S2 | TigerVNC uses a fixed, APT lock-aware `remove -y` command; no implicit purge or autoremove. | Disposable VM verification of active-session refusal and preserved packages. |
+| S3 | Commits `9a8aacc` and `9043cfb` add APT lock-aware removal, missing-unit recovery, package-manager-specific removal, systemd/OpenRC stop and disable ordering, detected PID/owner review, and pre/post scans. All-targets `cargo check` passed on both revisions. | Run action and destructive service/package checks on disposable systemd/OpenRC VMs; confirm exact failure output and fresh post-removal state. Cargo tests remain unexecuted. |
 | U1 | Misleading bind control removed; manual guidance is shown. | UI matrix still untested. |
 | O1 | OS-first scan dispatch and Windows inventory implemented. | Windows OpenSSH runtime and edition/policy matrix not executed. Windows automation remains limited to reviewed installed-service controls. |
 | C1 | Explicit top-center download and upload prompts are implemented. `clipboard_sync.rs` reads the OS clipboard file list through the existing dependency. | Platform-specific runtime behavior and Windows/xrdp transfer matrix remain unverified. |
@@ -224,7 +225,7 @@ Implementation status after the audit:
 | O2 | Package-manager selection uses OS ID/ID_LIKE. Common exact IDs get reviewed actions; derivatives get manual family hints; other Linux IDs receive OS-specific manual-only guidance with no guessed commands. | Additional distro profiles and VM action validation remain; this is not proof of automated all-distro support. |
 | U2 | Shared controls use active theme colors. | Required theme, DPI, focus and modal screenshots remain unexecuted. |
 | D1 | Unused SSH streaming helpers and obsolete suppressions were removed. | The original audit's remaining dead-code/dependency inventories are still static-only. |
-| T1, T2 | Service docs were updated; package-plan fixtures and compile CI were added. Workflow `46252870698` passed for `8fe0037`. Cargo tests, Clippy, formatting baseline and packaging checks remain unexecuted under workspace constraints. |
+| T1, T2 | Service docs were updated; package-plan fixtures and compile CI were added. Workflow `46252870698` passed for `8fe0037`; remote all-targets checks passed at `9043cfb`. Cargo tests, Clippy, formatting baseline and packaging checks remain unexecuted under workspace constraints. |
 | T3 | Static inspection confirms Python config rewrites can erase Rust-only remote desktop settings. Python is out of scope; keep the warning and avoid sharing a writable config until separately fixed. |
 
 These are source-state observations, not proof of runtime behavior. The
@@ -320,14 +321,14 @@ The following directions supersede the defaults from the original audit stop.
 
 | ID | Title | Sev | Type | User direction | Current implementation status |
 |---|---|---|---|---|---|
-| S1 | TigerVNC uninstall rejection | High | Bug | Fix | Targeted removal plan; disposable VM verification pending. |
+| S1 | TigerVNC uninstall rejection | High | Bug | Fix | Fixed-command APT removal plan committed; disposable VM verification pending. |
 | S2 | Implicit purge/autoremove | High | Security | Delete implicit cleanup | No implicit purge/autoremove; VM verification pending. |
 | U1 | Dead exposure action | High | Dead code | Remove and show manual guidance | Removed in code. |
 | O1 | Windows detection missing | High | Missing | Detect OS first; Windows instructions and reviewed actions | Implemented in code; Windows VM matrix pending. |
 | C2 | RDP audio | High | Bug | Keep option and diagnose; VNC must describe actual capability | Status and APT module action present; audible runtime checks pending. |
 | C1 | RDP file clipboard | Medium | Missing | Implement prompts and transfers | Prompts and OS file-list path present; interop tests pending. |
 | O2 | Partial Linux detection | Medium | Bug | Detect all IDs; automate reviewed profiles, manual fallback elsewhere | OS-first selection and fallback implemented; coverage expansion and VM validation pending. |
-| S3 | xrdp uninstall verification and timeout | Medium | Bug | Fix and verify | Code mitigation present; destructive VM matrix pending. |
+| S3 | xrdp uninstall recovery, ordering and timeout | Medium | Bug | Fix and verify | Planner fixes committed in `9a8aacc` and `9043cfb`; all-targets checks passed; destructive VM matrix pending. |
 | U2 | Hardcoded widget palette | Medium | UX | Fix | Theme colors changed; visual matrix pending. |
 | D1 | Unused helper and suppressions | Low | Dead code | Delete | Removed in code; full dead-code inventory remains. |
 | T1 | Stale support documentation | Low | Docs | Fix | Updated; reconcile after runtime validation. |

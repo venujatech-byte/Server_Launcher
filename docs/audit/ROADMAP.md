@@ -11,9 +11,14 @@ Start with `git status --short --branch` and `git log -15 --oneline`. Work on
 advance. Take one item per commit. Use the smallest change that covers the real
 entry point and add a regression fixture when behavior changes.
 
-Latest product revision is `8fe0037`. The designated SSH PC fast-forwarded to
-it and passed `cargo check --locked --all-targets` for `server_launcher_rust`
-without warnings. Workflow `46251030472` passed Linux and both Windows crate
+Latest product revision is `9043cfb`. Commits `9a8aacc` and `9043cfb` address
+S3 by using package-manager removal commands with APT lock handling, allowing
+safe removal when xrdp units are missing, showing detected listener PID/owner
+details, and ordering systemd/OpenRC stop and disable before package removal.
+OpenRC runlevel output was inspected in a disposable Alpine container. The
+designated SSH PC passed `cargo check --locked --all-targets` at both product
+revisions without warnings; this compiles but does not execute test targets.
+The Windows CI workflow history includes `46251030472` passing Linux and both Windows crate
 targets at `ffcd7f2`; workflow `46252669234` passed all three at `a0f16d9`.
 Workflow `46252870698` for `8fe0037` passed Linux and both Windows crate checks. The
 shell inventory script ran as root in Ubuntu 24.04, Debian 13, Fedora 44,

@@ -1269,6 +1269,7 @@ mod tests {
         for (distro, manager, protocol, install, update, remove) in [
             ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp", Some("sudo dnf -y upgrade xrdp"), Some("sudo rpm -e xrdp")),
             ("fedora", "dnf", Vnc, "sudo dnf -y install tigervnc-x11-server", Some("sudo dnf -y upgrade tigervnc-x11-server"), Some("sudo rpm -e tigervnc-x11-server")),
+            ("amzn", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
             ("ol", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
             ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
             ("rocky", "yum", Rdp, "sudo yum -y install xrdp", Some("sudo yum -y update xrdp"), Some("sudo rpm -e xrdp")),
@@ -1281,6 +1282,7 @@ mod tests {
                 os_version: match distro {
                     "fedora" => Some("45".into()),
                     "rocky" | "ol" => Some("9".into()),
+                    "amzn" => Some("2023".into()),
                     "opensuse-leap" => Some("16.1".into()),
                     "alpine" => Some("3.24.4".into()),
                     _ => None,

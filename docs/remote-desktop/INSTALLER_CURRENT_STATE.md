@@ -32,7 +32,7 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 | openSUSE Leap / Tumbleweed | P | P (experimental on Leap 16.0) | P | M | P | M | M | P | P |
 | Arch rolling | P | P (experimental XFCE group) | M | M | P | M | M | P | P |
 | Alpine stable | P | M | P | M | P | M | M | P | P |
-| Amazon Linux 2023 | P | M | M | M | M | M | M | M | P |
+| Amazon Linux 2023 | P | M (manual GNOME) | M | M | P (experimental) | P (manual) | M | P | P |
 | Kali rolling | P | P | P | P (experimental Xsession) | P | P (startup file only) | P | P | P |
 | Gentoo rolling | P | M | M | M | M | M | M | M | P |
 | Windows Server 2019/2022/2025 / 11 Pro | P | — | P | — | P | — | — | M | P |

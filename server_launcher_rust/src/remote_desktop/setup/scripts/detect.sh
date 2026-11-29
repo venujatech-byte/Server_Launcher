@@ -69,7 +69,7 @@ case "$os_family" in
     *" ubuntu "*|*" debian "*)
         if command -v apt-get >/dev/null 2>&1; then package_manager=apt; fi
         ;;
-    *" fedora "*|*" rhel "*|*" centos "*)
+    *" fedora "*|*" rhel "*|*" centos "*|*" amzn "*)
         if command -v dnf >/dev/null 2>&1; then package_manager=dnf
         elif command -v yum >/dev/null 2>&1; then package_manager=yum
         fi

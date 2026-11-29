@@ -36,6 +36,7 @@ fn linux_package_profile(
     manager: &str,
 ) -> Option<(Option<&'static str>, &'static str, &'static str)> {
     Some(match (os_id, manager) {
+        ("amzn", "dnf") => (None, "tigervnc-server", "sudo dnf install"),
         ("ubuntu" | "debian" | "kali", "apt") => (Some("xrdp"), "tigervnc-standalone-server", "sudo apt-get install"),
         ("ol", "dnf") => (None, "tigervnc-server", "sudo dnf install"),
         ("ol", "yum") => (None, "tigervnc-server", "sudo yum install"),
@@ -76,6 +77,15 @@ pub(crate) fn instructions(
         instructions.note.push_str(" For display :1, back up /etc/tigervnc/vncserver.users and add :1=YOUR_USER only if the display is unassigned. Use a regular desktop account. As that user, set session=xfce and localhost in ~/.config/tigervnc/config after checking that /usr/share/xsessions/xfce.desktop exists. Review the mandatory settings in /etc/tigervnc/vncserver-config-mandatory and any systemd overrides before starting. Run vncpasswd as the desktop user. Then start vncserver@:1.service and verify every listener on port 5901 is loopback before connecting through SSH. For removal, save open work and stop and disable vncserver@:1.service and any active xvnc.socket before reviewing package removal.");
         instructions.start.push("sudo systemctl start vncserver@:1.service".into());
         instructions.verify.insert(0, "systemctl status vncserver@:1.service --no-pager".into());
+    }
+    if protocol == DesktopProtocol::Vnc
+        && report.os_id.as_deref() == Some("amzn")
+        && resolve(report) == Release::Listed
+    {
+        instructions.note.push_str(" Amazon's GNOME desktop recipe requires AL2023.7 or later. Follow the AWS GNOME guide and install the Desktop DNF group before configuring TigerVNC. Preserve existing display assignments in /etc/tigervnc/vncserver.users. Set session=gnome and localhost in the documented TigerVNC configuration, review overrides, and set the password as the regular desktop user. Verify loopback binding and connect through SSH. See https://docs.aws.amazon.com/linux/al2023/ug/vnc-configuration-al2023.html.");
+        if report.init_system == Some(InitSystem::Systemd) && port == 5901 {
+            instructions.verify.insert(0, "systemctl status vncserver@:1.service --no-pager".into());
+        }
     }
     if protocol == DesktopProtocol::Vnc && report.os_id.as_deref() == Some("alpine") {
         instructions.verify.insert(0, "rc-service vncserver status".into());

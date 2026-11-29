@@ -3187,10 +3187,13 @@ HostDetails,
                                 return Err("The scan could not confirm the Xorg backend and XRDP SELinux policy packages.".into());
                             }
                             if protocol == DesktopProtocol::Rdp
-                                && plan.steps.iter().any(|step| step.id == "start")
-                                && !report.rdp.has_configured_loopback_listener()
+                                && (!report.rdp.listener_scan_complete
+                                    || ((plan.steps.iter().any(|step| step.id == "start")
+                                        || report.rdp.unit_active == Some(true)
+                                        || !report.rdp.listeners.is_empty())
+                                        && !report.rdp.has_configured_loopback_listener()))
                             {
-                                return Err("xrdp was installed, but the scan could not confirm an active listener on its configured loopback port. Review the service and its bind address before connecting.".into());
+                                return Err("xrdp was installed, but the scan could not verify its listener state. Review the service and its bind address before connecting.".into());
                             }
                         }
                         Ok(completed)

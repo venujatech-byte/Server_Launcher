@@ -81,7 +81,8 @@ pub(crate) struct ServiceInventory {
 
 impl ServiceInventory {
     pub(crate) fn has_configured_loopback_listener(&self) -> bool {
-        self.configured_loopback == Some(true)
+        self.listener_scan_complete
+            && self.configured_loopback == Some(true)
             && self.unit_active == Some(true)
             && self.exposure() == Exposure::LocalhostOnly
             && self.configured_port.is_some_and(|port| {
@@ -658,9 +659,13 @@ mod tests {
             "SLD/1\tfield\trdp\tconfigured_port\t3389\n",
             "SLD/1\tfield\trdp\tunit_active\t1\n",
             "SLD/1\tlistener\trdp\t127.0.0.1\t3389\t-\t-\t-\n",
+            "SLD/1\tfield\trdp\tlistener_scan_complete\t1\n",
             "SLD/1\tend\n",
         )).unwrap();
         assert!(report.rdp.has_configured_loopback_listener());
+        report.rdp.listener_scan_complete = false;
+        assert!(!report.rdp.has_configured_loopback_listener());
+        report.rdp.listener_scan_complete = true;
         report.rdp.listeners[0].port = 3390;
         assert!(!report.rdp.has_configured_loopback_listener());
         report.rdp.listeners[0].port = 3389;

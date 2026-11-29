@@ -250,6 +250,19 @@ fi
 if [ -n "$audio_package" ] && command -v dpkg-query >/dev/null 2>&1; then
     if [ -n "$(installed_deb_version "$audio_package")" ]; then
         field host xrdp_audio_installed 1
+        field host xrdp_audio_package "$audio_package"
+        case "$audio_package" in
+            pipewire-module-xrdp) module=libpipewire-module-xrdp.so; launcher=pipewire-xrdp.desktop ;;
+            pulseaudio-module-xrdp) module=module-xrdp-sink.so; launcher=pulseaudio-xrdp.desktop ;;
+        esac
+        files=$(dpkg-query -L "$audio_package" 2>/dev/null)
+        module_path=$(printf '%s\n' "$files" | awk -F/ -v name="$module" '$NF == name && /^\// { print; exit }')
+        launcher_path=$(printf '%s\n' "$files" | awk -F/ -v name="$launcher" '$NF == name && /^\// { print; exit }')
+        if [ -f "$module_path" ] && [ -f "$launcher_path" ]; then
+            field host xrdp_audio_files_present 1
+        else
+            field host xrdp_audio_files_present 0
+        fi
     else
         field host xrdp_audio_installed 0
         if command -v apt-cache >/dev/null 2>&1 &&

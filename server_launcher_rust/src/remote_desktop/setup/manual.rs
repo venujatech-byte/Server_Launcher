@@ -75,6 +75,9 @@ pub(crate) fn instructions(
     {
         instructions.note.push_str(" Before installing or updating xrdp, use your distribution's service-start controls so the package cannot start an unconfigured listener. Review the installed xrdp.ini examples and configure a single IPv4 loopback listener (for example port=tcp://127.0.0.1:3389 in [Globals] where supported). Review service overrides, confirm the actual listener, and connect through the SSH tunnel.");
     }
+    if protocol == DesktopProtocol::Rdp && report.xrdp_audio_installed == Some(true) {
+        instructions.note.push_str(" To test playback, enable audio in the RDP client, sign out of the remote desktop, then start a new login through the SSH tunnel. Select the xrdp output in the remote sound settings and play a known audio file. Confirm that it can be heard on the client.");
+    }
     Some(instructions)
 }
 

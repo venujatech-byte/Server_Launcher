@@ -488,7 +488,8 @@ fn show_setup_inventory(
                 action_row(ui, "TigerVNC server", service_status(&report.vnc), DesktopProtocol::Vnc, &package_actions);
                 action_row(ui, "VNC desktop session", file_status(report.vnc_session_file), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession)]);
                 action_row(ui, "RDP audio", match report.xrdp_audio_installed {
-                    Some(true) => "Module installed · playback unverified",
+                    Some(true) if report.xrdp_audio_files_present == Some(true) => "Module installed · playback unverified",
+                    Some(true) => "Package installed · module or startup files unconfirmed",
                     Some(false) => "Module not installed",
                     None => "Unknown",
                 }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio)]);
@@ -2590,7 +2591,8 @@ HostDetails,
                         let audio_status = match (protocol, report.xrdp_audio_installed) {
                             (DesktopProtocol::Vnc, _) => "This VNC viewer uses RFB without an audio channel.",
                             (DesktopProtocol::Rdp, _) if report.os_id.as_deref() == Some("windows") => "Windows Remote Desktop manages audio through Windows settings and policy.",
-                            (_, Some(true)) => "Module installed. Sign out and start a new xrdp login to load it.",
+                            (_, Some(true)) if report.xrdp_audio_files_present == Some(true) => "Module and startup entry found. Sign out and start a new xrdp login to test playback.",
+                            (_, Some(true)) => "Package installed. Module or startup files could not be confirmed.",
                             (_, Some(false)) if report.xrdp_audio_candidate.is_some() => "Matching module available. Review Install audio.",
                             (_, Some(false)) => "No matching module is available from the configured APT repositories.",
                             _ => "xrdp audio module availability is unknown.",
@@ -3054,6 +3056,16 @@ HostDetails,
                             if let Some(reason) = removal_verification_failure(service) {
                                 return Err(format!("Removal could not be verified: {reason}"));
                             }
+                        } else if intent == Intent::InstallAudio {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify xrdp audio installation: {error}"))?;
+                            let expected = plan.steps.iter().find(|step| step.id == "install")
+                                .and_then(|step| step.command.split_whitespace().last());
+                            if expected.is_none() || report.xrdp_audio_package.as_deref() != expected
+                                || report.xrdp_audio_files_present != Some(true)
+                            {
+                                return Err("The scan could not confirm the selected audio package, playback module, and startup entry.".into());
+                            }
                         } else if intent == Intent::InstallDesktop {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify XFCE installation: {error}"))?;
@@ -3088,7 +3100,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop)
+                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,

@@ -168,6 +168,8 @@ pub(crate) struct ServiceInventoryReport {
     pub vnc_session_file: Option<bool>,
     pub audio_stack: Option<String>,
     pub xrdp_audio_installed: Option<bool>,
+    pub xrdp_audio_package: Option<String>,
+    pub xrdp_audio_files_present: Option<bool>,
     pub xrdp_audio_candidate: Option<String>,
     pub firewall_hints: Vec<String>,
     pub available_memory_mb: Option<u64>,
@@ -367,6 +369,8 @@ fn set_field(
             "rdp_session_file" => report.rdp_session_file = Some(parse_bool(value)?),
             "vnc_session_file" => report.vnc_session_file = Some(parse_bool(value)?),
             "audio_stack" => report.audio_stack = nonempty(value),
+            "xrdp_audio_package" => report.xrdp_audio_package = nonempty(value),
+            "xrdp_audio_files_present" => report.xrdp_audio_files_present = Some(parse_bool(value)?),
             "xrdp_audio_installed" => report.xrdp_audio_installed = Some(parse_bool(value)?),
             "xrdp_audio_candidate" => report.xrdp_audio_candidate = nonempty(value),
             "desktop_session" => {

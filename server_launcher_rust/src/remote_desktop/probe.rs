@@ -1292,8 +1292,7 @@ impl ServerDetection {
                                     | super::setup::plan::Intent::Update
                             )
                         {
-                            if action.protocol != DesktopProtocol::Rdp
-                                || action.intent != super::setup::plan::Intent::InstallAndStart
+                            if action.intent != super::setup::plan::Intent::InstallAndStart
                                 || verified_loopback_port.is_some()
                             {
                                 self.action_port_update = Some((
@@ -3203,11 +3202,15 @@ HostDetails,
                             {
                                 return Err("xrdp was installed, but the scan could not verify its listener state. Review the service and its bind address before connecting.".into());
                             }
-                            if protocol == DesktopProtocol::Rdp && report.rdp.has_configured_loopback_listener() {
-                                let request = setup_rdp_probe(&host, report.rdp.configured_port
-                                    .ok_or("The XRDP listener port is unknown.")?);
+                            let loopback_port = match protocol {
+                                DesktopProtocol::Rdp if report.rdp.has_configured_loopback_listener() => report.rdp.configured_port,
+                                DesktopProtocol::Vnc => setup_vnc_loopback_port(&report.vnc),
+                                _ => None,
+                            };
+                            if let Some(port) = loopback_port {
+                                let request = setup_tunnel_probe(&host, protocol, port);
                                 let message = run_with_target(&request, None, Duration::from_secs(5))
-                                    .map_err(|error| format!("XRDP is listening locally, but its SSH tunnel handshake failed: {error}"))?;
+                                    .map_err(|error| format!("{} is listening locally, but its SSH tunnel handshake failed: {error}", protocol.label()))?;
                                 verified_loopback_port = Some(request.port);
                                 let _ = sender.send(super::setup::exec::ActionEvent::Output(message));
                                 ctx.request_repaint();
@@ -4316,7 +4319,27 @@ pub(crate) struct ProbeRequest {
     pub config_path: Option<std::path::PathBuf>,
 }
 
-fn setup_rdp_probe(host: &crate::config::SshRemoteHost, port: u16) -> ProbeRequest {
+fn setup_vnc_loopback_port(service: &super::setup::model::ServiceInventory) -> Option<u16> {
+    if !service.listener_scan_complete || service.exposure() != super::setup::model::Exposure::LocalhostOnly {
+        return None;
+    }
+    let first = service.listeners.first()?;
+    let port = first.port;
+    let identifies_vnc = service.displays.iter().any(|display| display.port == port)
+        || service.listeners.iter().any(|listener| matches!(
+            listener.process.as_deref(), Some("Xtigervnc" | "Xvnc")
+        ));
+    (identifies_vnc
+        && service.listeners.iter().all(|listener| listener.port == port)
+        && service.listeners.iter().any(|listener| listener.address == "127.0.0.1"))
+        .then_some(port)
+}
+
+fn setup_tunnel_probe(
+    host: &crate::config::SshRemoteHost,
+    protocol: DesktopProtocol,
+    port: u16,
+) -> ProbeRequest {
     let mut ssh_host = host.clone();
     ssh_host.password.clear();
     ssh_host.credential_ref = None;
@@ -4324,7 +4347,7 @@ fn setup_rdp_probe(host: &crate::config::SshRemoteHost, port: u16) -> ProbeReque
     ProbeRequest {
         host: host.host.trim().trim_matches(['[', ']']).to_owned(),
         port,
-        protocol: DesktopProtocol::Rdp,
+        protocol,
         rdp_security: host.rdp.as_ref().map_or_else(RdpSecurity::default, |profile| profile.security),
         ssh_host: Some(ssh_host),
         tunnel_via_ssh: true,
@@ -5415,13 +5438,36 @@ mod tests {
     }
 
     #[test]
+    fn installer_vnc_probe_requires_one_identified_loopback_port() {
+        use super::super::setup::model::{Listener, ServiceInventory};
+        let mut service = ServiceInventory {
+            listener_scan_complete: true,
+            listeners: vec![Listener {
+                address: "127.0.0.1".into(), port: 5901, process: Some("Xvnc".into()), pid: None, owner: None,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(setup_vnc_loopback_port(&service), Some(5901));
+        let mut second = service.listeners[0].clone();
+        second.port = 5902;
+        service.listeners.push(second);
+        assert_eq!(setup_vnc_loopback_port(&service), None);
+        service.listeners.pop();
+        service.listeners[0].process = None;
+        assert_eq!(setup_vnc_loopback_port(&service), None);
+        service.listeners[0].process = Some("Xvnc".into());
+        service.listeners[0].address = "0.0.0.0".into();
+        assert_eq!(setup_vnc_loopback_port(&service), None);
+    }
+
+    #[test]
     fn installer_probe_requires_ssh_and_strict_host_verification() {
         let mut host: crate::config::SshRemoteHost = serde_json::from_str(
             r#"{"id":"fixture","name":"Fixture","host":"example.invalid"}"#,
         ).unwrap();
         host.credential_ref = Some("fixture-reference".into());
         host.strict_host_key = false;
-        let request = setup_rdp_probe(&host, 3390);
+        let request = setup_tunnel_probe(&host, DesktopProtocol::Rdp, 3390);
         assert!(request.tunnel_via_ssh);
         assert_eq!(request.port, 3390);
         assert!(request.gateway.is_none());

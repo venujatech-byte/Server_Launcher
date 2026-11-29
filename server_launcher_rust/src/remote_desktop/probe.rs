@@ -515,6 +515,11 @@ fn show_setup_inventory(
             };
             if windows {
                 row(ui, "OpenSSH Server", report.windows_sshd_state.as_deref().unwrap_or("Unknown"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.weak("Status only · must be available before scanning");
+                    open_manual |= ui.button("Setup instructions").clicked();
+                });
                 action_row(ui, "Remote Desktop", match (report.windows_home_edition, report.rdp.connection_enabled) {
                     (Some(true), _) => "This Windows edition cannot host RDP",
                     (_, Some(false)) => "Connections disabled",

@@ -2383,9 +2383,15 @@ ManualSteps,
                         };
                         ui.label(guidance);
                     }
-                    show_manual_commands(ui, "Install manually", &instructions.install, manual_copied, palette);
-                    show_manual_commands(ui, "Start manually", &instructions.start, manual_copied, palette);
-                    show_manual_commands(ui, "Verify", &instructions.verify, manual_copied, palette);
+                    if !instructions.install.is_empty() {
+                        show_manual_commands(ui, "Install manually", &instructions.install, manual_copied, palette);
+                    }
+                    if !instructions.start.is_empty() {
+                        show_manual_commands(ui, "Start manually", &instructions.start, manual_copied, palette);
+                    }
+                    if !instructions.verify.is_empty() {
+                        show_manual_commands(ui, "Verify", &instructions.verify, manual_copied, palette);
+                    }
                     if ui.button("I did it manually, check again").clicked() {
                         *request_manual_scan = true;
                     }

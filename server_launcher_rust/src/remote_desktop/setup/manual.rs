@@ -6,7 +6,7 @@ pub(crate) struct ManualInstructions {
     pub install: Vec<String>,
     pub start: Vec<String>,
     pub verify: Vec<String>,
-    pub note: &'static str,
+    pub note: String,
 }
 
 pub(super) fn linux_packages(
@@ -52,17 +52,19 @@ pub(crate) fn instructions(
                     "Get-Service TermService".into(),
                     format!("Get-NetTCPConnection -State Listen -LocalPort {port}"),
                 ],
-                note: "Open Remote Desktop settings on the Windows PC and review access before enabling it. Windows Home cannot host Microsoft Remote Desktop.",
+                note: "Open Remote Desktop settings on the Windows PC and review access before enabling it. Windows Home cannot host Microsoft Remote Desktop.".into(),
             },
             DesktopProtocol::Vnc => ManualInstructions {
                 install: vec![],
                 start: vec![],
                 verify: vec![format!("Get-NetTCPConnection -State Listen -LocalPort {port}")],
-                note: "Use your VNC vendor's Windows installer and service controls. Set a password in the vendor's configuration before starting its service.",
+                note: "Use your VNC vendor's Windows installer and service controls. Set a password in the vendor's configuration before starting its service.".into(),
             },
         });
     }
-    let manager = report.package_manager.as_deref()?;
+    let Some(manager) = report.package_manager.as_deref() else {
+        return Some(unsupported_linux_instructions(report));
+    };
     let exact_profile = linux_packages(report);
     let inferred_profile = report.os_like.as_deref().and_then(|os_like| {
         os_like
@@ -70,7 +72,9 @@ pub(crate) fn instructions(
             .find_map(|like| linux_package_profile(like, manager))
     });
     let inferred_from_os_like = exact_profile.is_none() && inferred_profile.is_some();
-    let (rdp_package, vnc_package, install_prefix) = exact_profile.or(inferred_profile)?;
+    let Some((rdp_package, vnc_package, install_prefix)) = exact_profile.or(inferred_profile) else {
+        return Some(unsupported_linux_instructions(report));
+    };
     let mut install = Vec::new();
     if manager == "apt" {
         install.push("sudo apt-get update".into());
@@ -95,11 +99,11 @@ pub(crate) fn instructions(
                     start: (!start.is_empty()).then(|| start.into()).into_iter().collect(),
                     verify: (!status.is_empty()).then(|| status.into()).into_iter().chain([listener]).collect(),
                     note: if inferred_from_os_like {
-                        "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. Configure a desktop backend before starting xrdp."
+                        "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. Configure a desktop backend before starting xrdp.".into()
                     } else if os_id == Some("arch") {
-                        "Review the Arch User Repository xrdp package before installing it. Configure a desktop backend before starting xrdp."
+                        "Review the Arch User Repository xrdp package before installing it. Configure a desktop backend before starting xrdp.".into()
                     } else {
-                        "Confirm xrdp is available in the repositories configured for this release. RHEL-family systems may require an administrator-approved EPEL repository. Configure a desktop backend before starting xrdp."
+                        "Confirm xrdp is available in the repositories configured for this release. RHEL-family systems may require an administrator-approved EPEL repository. Configure a desktop backend before starting xrdp.".into()
                     },
                 }
             }
@@ -108,9 +112,9 @@ pub(crate) fn instructions(
                 start: (manager != "zypper").then(|| "vncpasswd".into()).into_iter().collect(),
                 verify: vec![listener],
                 note: if inferred_from_os_like {
-                    "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. Configure TigerVNC for the intended desktop user and bind it to loopback."
+                    "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. Configure TigerVNC for the intended desktop user and bind it to loopback.".into()
                 } else {
-                    "Use the distribution's TigerVNC setup instructions to map a display to the intended desktop user and bind it to loopback. Set the password as that user. If ss is unavailable, use the Service Manager scan to check the listener."
+                    "Use the distribution's TigerVNC setup instructions to map a display to the intended desktop user and bind it to loopback. Set the password as that user. If ss is unavailable, use the Service Manager scan to check the listener.".into()
                 },
             },
         });
@@ -125,9 +129,9 @@ pub(crate) fn instructions(
                 format!("ss -ltn | grep ':{port}'"),
             ],
             note: if inferred_from_os_like {
-                "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. A graphical desktop session is required."
+                "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. A graphical desktop session is required.".into()
             } else {
-                "A graphical desktop session is required. xrdp uses its configured port (normally 3389); review your installed xrdp.ini before changing a custom port. The app will not change firewall or cloud security rules."
+                "A graphical desktop session is required. xrdp uses its configured port (normally 3389); review your installed xrdp.ini before changing a custom port. The app will not change firewall or cloud security rules.".into()
             },
         },
         DesktopProtocol::Vnc => {
@@ -146,13 +150,31 @@ pub(crate) fn instructions(
                     format!("ss -ltn | grep ':{port}'"),
                 ],
                 note: if inferred_from_os_like {
-                    "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. Run as the intended desktop user, not root, and bind the server to loopback."
+                    "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. Run as the intended desktop user, not root, and bind the server to loopback.".into()
                 } else {
-                    "Run as the intended desktop user, not root. Classic VNC passwords use at most eight bytes. The SSH tunnel is recommended; this server is bound to localhost. A desktop startup script may be needed for a usable session."
+                    "Run as the intended desktop user, not root. Classic VNC passwords use at most eight bytes. The SSH tunnel is recommended; this server is bound to localhost. A desktop startup script may be needed for a usable session.".into()
                 },
             }
         }
     })
+}
+
+fn unsupported_linux_instructions(report: &ServiceInventoryReport) -> ManualInstructions {
+    let os_name = report
+        .os_pretty_name
+        .as_deref()
+        .or(report.os_id.as_deref())
+        .unwrap_or("unknown Linux distribution");
+    let os_id = report.os_id.as_deref().unwrap_or("unknown");
+    let package_manager = report.package_manager.as_deref().unwrap_or("unknown");
+    ManualInstructions {
+        install: Vec::new(),
+        start: Vec::new(),
+        verify: Vec::new(),
+        note: format!(
+            "No reviewed package profile is available for {os_name} (ID {os_id}, package manager {package_manager}). Follow this distribution's xrdp or TigerVNC documentation; the app will not guess package or service commands. Rescan after making the change."
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -196,8 +218,18 @@ mod tests {
 
     #[test]
     fn leaves_unknown_distributions_manual_only() {
-        assert!(instructions(&profile("fedora", "apt", InitSystem::Systemd), DesktopProtocol::Rdp, 3389).is_none());
-        assert!(instructions(&ServiceInventoryReport::default(), DesktopProtocol::Vnc, 5901).is_none());
+        let fedora = instructions(
+            &profile("fedora", "apt", InitSystem::Systemd),
+            DesktopProtocol::Rdp,
+            3389,
+        )
+        .unwrap();
+        assert!(fedora.install.is_empty());
+        assert!(fedora.note.contains("fedora"));
+        let unknown = instructions(&ServiceInventoryReport::default(), DesktopProtocol::Vnc, 5901)
+            .unwrap();
+        assert!(unknown.install.is_empty());
+        assert!(unknown.note.contains("unknown"));
         assert!(instructions(&profile("ubuntu", "apt", InitSystem::Systemd), DesktopProtocol::Vnc, 0).is_none());
     }
 

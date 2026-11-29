@@ -28,7 +28,7 @@ pub(crate) struct ActionStep {
 pub(crate) struct ActionPlan {
     pub summary: &'static str,
     pub steps: Vec<ActionStep>,
-    pub warnings: Vec<&'static str>,
+    pub warnings: Vec<String>,
 }
 
 pub(crate) fn build_plan(
@@ -84,7 +84,7 @@ pub(crate) fn build_plan(
                 needs_root: true,
                 undo_note: "Remove the audio module manually if it is no longer needed.",
             }],
-            warnings: vec!["Sign out of the remote desktop and start a new xrdp login to load the module. Save open work first."],
+            warnings: vec!["Sign out of the remote desktop and start a new xrdp login to load the module. Save open work first.".into()],
         });
     }
     if protocol == DesktopProtocol::Vnc && intent == Intent::Update {
@@ -139,7 +139,7 @@ pub(crate) fn build_plan(
                 },
             ],
             warnings: vec![
-                "After installation, set a VNC password with vncpasswd over SSH before starting TigerVNC.",
+                "After installation, set a VNC password with vncpasswd over SSH before starting TigerVNC.".into(),
             ],
         });
     }
@@ -158,17 +158,18 @@ pub(crate) fn build_plan(
         {
             return Err("Stop TigerVNC sessions and stop and disable its service units before removing the package. Then scan again.");
         }
+        let warnings = uninstall_warnings(report, DesktopProtocol::Vnc);
         return Ok(ActionPlan {
             summary: "Uninstall TigerVNC",
             steps: vec![ActionStep {
                 id: "uninstall",
                 title: "Uninstall TigerVNC",
-                command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive dpkg --remove tigervnc-standalone-server"),
+                command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 remove -y tigervnc-standalone-server"),
                 effect: "Removes the TigerVNC standalone server package and preserves its configuration.",
                 needs_root: true,
                 undo_note: "Reinstall with apt-get install tigervnc-standalone-server.",
             }],
-            warnings: vec!["Removing the package does not delete user ~/.vnc configuration files."],
+            warnings,
         });
     }
     if protocol != DesktopProtocol::Rdp {
@@ -228,29 +229,7 @@ pub(crate) fn build_plan(
                 ),
             ],
         ),
-        Intent::Uninstall => (
-            "Uninstall xrdp",
-            &[
-                (
-                    "stop",
-                    "Stop xrdp",
-                    "sudo systemctl stop xrdp.service xrdp-sesman.service",
-                    "Stops xrdp and its session manager. Active sessions may disconnect.",
-                ),
-                (
-                    "disable",
-                    "Disable xrdp at boot",
-                    "sudo systemctl disable xrdp.service",
-                    "Disables xrdp before removing the package.",
-                ),
-                (
-                    "uninstall",
-                    "Uninstall xrdp",
-                    "sudo env DEBIAN_FRONTEND=noninteractive dpkg --remove xrdp",
-                    "Removes the xrdp package.",
-                ),
-            ],
-        ),
+        Intent::Uninstall => return Err("Use the verified xrdp removal planner."),
         Intent::InstallAndStart => (
             "Install and start xrdp",
             &[
@@ -287,8 +266,60 @@ pub(crate) fn build_plan(
     if intent != Intent::InstallAndStart && report.rdp.installed != Some(true) {
         return Err("xrdp is not confirmed installed; use the install plan or manual instructions.");
     }
-    if intent != Intent::InstallAndStart && report.rdp.unit_present != Some(true) {
+    if intent != Intent::InstallAndStart
+        && intent != Intent::Uninstall
+        && report.rdp.unit_present != Some(true)
+    {
         return Err("The xrdp systemd units are not confirmed installed; use manual instructions.");
+    }
+
+    if intent == Intent::Uninstall {
+        if report.rdp.unit_present.is_none()
+            || report.rdp.unit_active.is_none()
+            || report.rdp.unit_enabled.is_none()
+            || report.rdp.manual_process == Some(true)
+        {
+            return Err("Could not confirm xrdp process and service state. Rescan and review active sessions before removing the package.");
+        }
+        if report.rdp.unit_active == Some(false) && !report.rdp.listeners.is_empty() {
+            return Err("xrdp is stopped but a matching listener remains. Review the process owner and PID before removing the package.");
+        }
+        let mut steps = Vec::new();
+        if report.rdp.unit_present == Some(true) {
+            steps.extend([
+                ActionStep {
+                    id: "stop",
+                    title: "Stop xrdp",
+                    command: Cow::Borrowed("sudo systemctl stop xrdp.service xrdp-sesman.service"),
+                    effect: "Stops xrdp and its session manager. Active sessions may disconnect.",
+                    needs_root: true,
+                    undo_note: "Start xrdp again if needed.",
+                },
+                ActionStep {
+                    id: "disable",
+                    title: "Disable xrdp at boot",
+                    command: Cow::Borrowed("sudo systemctl disable xrdp.service"),
+                    effect: "Disables xrdp before removing the package.",
+                    needs_root: true,
+                    undo_note: "Enable xrdp again if needed.",
+                },
+            ]);
+        } else if report.rdp.unit_active != Some(false) || report.rdp.unit_enabled != Some(false) {
+            return Err("The xrdp units are missing but their service state is not confirmed stopped and disabled.");
+        }
+        steps.push(ActionStep {
+            id: "uninstall",
+            title: "Uninstall xrdp",
+            command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 remove -y xrdp"),
+            effect: "Removes only the xrdp package and preserves its configuration; waits up to 60 seconds for APT locks.",
+            needs_root: true,
+            undo_note: "Reinstall xrdp with apt-get if needed.",
+        });
+        return Ok(ActionPlan {
+            summary: "Uninstall xrdp",
+            steps,
+            warnings: uninstall_warnings(report, DesktopProtocol::Rdp),
+        });
     }
 
     Ok(ActionPlan {
@@ -319,6 +350,7 @@ pub(crate) fn build_plan(
         ]
         .into_iter()
         .flatten()
+        .map(str::to_owned)
         .collect(),
     })
 }
@@ -361,7 +393,7 @@ fn windows_service_plan(
             needs_root: false,
             undo_note: "Use the reviewed service controls to change its state again.",
         }],
-        warnings: vec!["Review the service configuration and listener exposure before starting it."],
+        warnings: vec!["Review the service configuration and listener exposure before starting it.".into()],
     })
 }
 
@@ -381,15 +413,37 @@ fn linux_package_plan(
         (Intent::InstallAndStart, Some(false)) | (Intent::Update | Intent::Uninstall, Some(true)) => {}
         _ => return Err("Scan again to confirm the package state before changing it."),
     }
-    if intent == Intent::Uninstall
-        && (!service.listeners.is_empty()
-            || !service.displays.is_empty()
-            || service.manual_process == Some(true)
-            || !(service.unit_present == Some(false)
-                || (service.unit_active == Some(false) && service.unit_enabled == Some(false)))
-            || (protocol == DesktopProtocol::Vnc && service.manual_process != Some(false)))
-    {
-        return Err("Stop sessions and stop and disable the service before removing the package. Then scan again.");
+    if intent == Intent::Uninstall {
+        if protocol == DesktopProtocol::Vnc
+            && (!service.listeners.is_empty()
+                || !service.displays.is_empty()
+                || service.manual_process != Some(false)
+                || !(service.unit_present == Some(false)
+                    || (service.unit_active == Some(false)
+                        && service.unit_enabled == Some(false))))
+        {
+            return Err("Stop VNC sessions and disable its service before removing the package. Then rescan.");
+        }
+        if protocol == DesktopProtocol::Rdp
+            && report.init_system == Some(InitSystem::Systemd)
+            && (service.unit_present.is_none()
+                || service.unit_active.is_none()
+                || service.unit_enabled.is_none()
+                || service.manual_process == Some(true)
+                || (service.unit_active == Some(false) && !service.listeners.is_empty()))
+        {
+            return Err("Could not confirm xrdp process and service state. Review active sessions before removing the package.");
+        }
+        if protocol == DesktopProtocol::Rdp
+            && report.init_system != Some(InitSystem::Systemd)
+            && (!service.listeners.is_empty()
+                || service.manual_process == Some(true)
+                || !(service.unit_present == Some(false)
+                    || (service.unit_active == Some(false)
+                        && service.unit_enabled == Some(false))))
+        {
+            return Err("Stop xrdp and disable its service before removing the package. Then rescan.");
+        }
     }
 
     let command = match (report.package_manager.as_deref(), intent) {
@@ -399,11 +453,14 @@ fn linux_package_plan(
         (Some("yum"), Intent::Update) => "sudo yum -y update",
         (Some("zypper"), Intent::InstallAndStart) => "sudo zypper --non-interactive install",
         (Some("zypper"), Intent::Update) => "sudo zypper --non-interactive update",
-        (Some("dnf" | "yum" | "zypper"), Intent::Uninstall) => "sudo rpm -e",
+        (Some("dnf"), Intent::Uninstall) => "sudo dnf -y remove",
+        (Some("yum"), Intent::Uninstall) => "sudo yum -y remove",
+        (Some("zypper"), Intent::Uninstall) => "sudo zypper --non-interactive remove",
         (Some("pacman"), Intent::InstallAndStart) => "sudo pacman -S --needed --noconfirm",
         (Some("pacman"), Intent::Uninstall) => "sudo pacman -R --noconfirm",
         (Some("apk"), Intent::InstallAndStart) => "sudo apk add",
         (Some("apk"), Intent::Update) => "sudo apk add --upgrade",
+        (Some("apk"), Intent::Uninstall) => "sudo apk del",
         _ => return Err("Use the manual steps for this package action."),
     };
     let (id, title, effect) = match intent {
@@ -412,17 +469,43 @@ fn linux_package_plan(
         Intent::Uninstall => ("uninstall", "Remove server package", "Removes the selected package without an explicit orphan cleanup or purge."),
         _ => return Err("Use the manual steps for this package action."),
     };
+    let mut steps = Vec::new();
+    if intent == Intent::Uninstall
+        && protocol == DesktopProtocol::Rdp
+        && report.init_system == Some(InitSystem::Systemd)
+        && service.unit_present == Some(true)
+    {
+        steps.extend([
+            ActionStep {
+                id: "stop",
+                title: "Stop xrdp",
+                command: Cow::Borrowed("sudo systemctl stop xrdp.service xrdp-sesman.service"),
+                effect: "Stops xrdp and its session manager. Active sessions may disconnect.",
+                needs_root: true,
+                undo_note: "Start xrdp again if needed.",
+            },
+            ActionStep {
+                id: "disable",
+                title: "Disable xrdp at boot",
+                command: Cow::Borrowed("sudo systemctl disable xrdp.service"),
+                effect: "Disables xrdp before removing the package.",
+                needs_root: true,
+                undo_note: "Enable xrdp again if needed.",
+            },
+        ]);
+    }
+    steps.push(ActionStep {
+        id,
+        title,
+        command: Cow::Owned(format!("{command} {package}")),
+        effect,
+        needs_root: true,
+        undo_note: "Package changes are not reversed by service-state undo.",
+    });
     Ok(ActionPlan {
         summary: title,
-        steps: vec![ActionStep {
-            id,
-            title,
-            command: Cow::Owned(format!("{command} {package}")),
-            effect,
-            needs_root: true,
-            undo_note: "Package changes are not reversed by service-state undo.",
-        }],
-        warnings: vec![],
+        steps,
+        warnings: uninstall_warnings(report, protocol),
     })
 }
 
@@ -454,6 +537,33 @@ fn openrc_xrdp_plan(
         }],
         warnings: vec![],
     })
+}
+
+fn uninstall_warnings(report: &ServiceInventoryReport, protocol: DesktopProtocol) -> Vec<String> {
+    let service = report.service(protocol);
+    let mut warnings = vec!["Uninstalling may disconnect remote sessions. Review the reported displays, process IDs, and owners before continuing.".into()];
+    if !service.listeners.is_empty() || !service.displays.is_empty() {
+        warnings.push("The following sessions or listeners may be disconnected:".into());
+        for display in &service.displays {
+            warnings.push(format!(
+                "Display {} on port {} (owner: {}).",
+                display.display,
+                display.port,
+                display.user.as_deref().unwrap_or("unknown")
+            ));
+        }
+        for listener in &service.listeners {
+            warnings.push(format!(
+                "{} on {}:{} (PID: {}, owner: {}).",
+                listener.process.as_deref().unwrap_or("Unknown process"),
+                listener.address,
+                listener.port,
+                listener.pid.map_or_else(|| "unknown".into(), |pid| pid.to_string()),
+                listener.owner.as_deref().unwrap_or("unknown")
+            ));
+        }
+    }
+    warnings
 }
 
 pub(crate) fn build_restore_plan(
@@ -518,6 +628,8 @@ mod tests {
             rdp: super::super::model::ServiceInventory {
                 installed: Some(true),
                 unit_present: Some(true),
+                unit_active: Some(false),
+                unit_enabled: Some(false),
                 ..Default::default()
             },
             ..Default::default()
@@ -565,7 +677,19 @@ mod tests {
         assert_eq!(plan.steps.iter().map(|step| step.id).collect::<Vec<_>>(),
             ["stop", "disable", "uninstall"]);
         assert!(plan.steps[0].command.ends_with("xrdp.service xrdp-sesman.service"));
-        assert!(plan.steps[2].command.ends_with("--remove xrdp"));
+        assert!(plan.steps[2].command.ends_with("remove -y xrdp"));
+        assert!(plan.steps[2].command.contains("DPkg::Lock::Timeout=60"));
+    }
+
+    #[test]
+    fn xrdp_package_can_be_removed_when_its_systemd_units_are_missing() {
+        let mut report = verified_ubuntu();
+        report.rdp.unit_present = Some(false);
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
+        assert_eq!(plan.steps.iter().map(|step| step.id).collect::<Vec<_>>(), ["uninstall"]);
+
+        report.rdp.unit_present = None;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).is_err());
     }
 
     #[test]
@@ -577,7 +701,7 @@ mod tests {
         let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).unwrap();
         assert_eq!(plan.steps.len(), 1);
         let command = super::super::exec::command_for_step(&plan.steps[0], false, false).unwrap();
-        assert!(command.ends_with("'dpkg' '--remove' 'tigervnc-standalone-server'"));
+        assert!(command.ends_with("'apt-get' '-o' 'DPkg::Lock::Timeout=60' 'remove' '-y' 'tigervnc-standalone-server'"));
         report.vnc.manual_process = Some(true);
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).is_err());
     }
@@ -647,12 +771,12 @@ mod tests {
         use Intent::{InstallAndStart, Uninstall, Update};
 
         for (distro, manager, protocol, install, update, remove) in [
-            ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp", Some("sudo dnf -y upgrade xrdp"), Some("sudo rpm -e xrdp")),
-            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
-            ("rhel", "yum", Rdp, "sudo yum -y install xrdp", Some("sudo yum -y update xrdp"), Some("sudo rpm -e xrdp")),
-            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install xorg-x11-Xvnc", Some("sudo zypper --non-interactive update xorg-x11-Xvnc"), Some("sudo rpm -e xorg-x11-Xvnc")),
+            ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp", Some("sudo dnf -y upgrade xrdp"), Some("sudo dnf -y remove xrdp")),
+            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo dnf -y remove tigervnc-server")),
+            ("rhel", "yum", Rdp, "sudo yum -y install xrdp", Some("sudo yum -y update xrdp"), Some("sudo yum -y remove xrdp")),
+            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install xorg-x11-Xvnc", Some("sudo zypper --non-interactive update xorg-x11-Xvnc"), Some("sudo zypper --non-interactive remove xorg-x11-Xvnc")),
             ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc", None, Some("sudo pacman -R --noconfirm tigervnc")),
-            ("alpine", "apk", Rdp, "sudo apk add xrdp", Some("sudo apk add --upgrade xrdp"), None),
+            ("alpine", "apk", Rdp, "sudo apk add xrdp", Some("sudo apk add --upgrade xrdp"), Some("sudo apk del xrdp")),
         ] {
             let mut report = ServiceInventoryReport {
                 os_id: Some(distro.into()),
@@ -694,11 +818,23 @@ mod tests {
         report.package_manager = Some("dnf".into());
         let service = build_plan(&report, DesktopProtocol::Rdp, Intent::Restart).unwrap();
         assert_eq!(service.steps[0].command, "sudo systemctl restart xrdp.service");
-        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).is_err());
+        report.rdp.unit_active = Some(true);
+        report.rdp.unit_enabled = Some(true);
+        report.rdp.listeners.push(super::super::model::Listener {
+            address: "0.0.0.0".into(),
+            port: 3389,
+            process: Some("xrdp".into()),
+            pid: Some(123),
+            owner: Some("alice".into()),
+        });
+        let active = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
+        assert!(active.warnings.iter().any(|warning| warning.contains("PID: 123, owner: alice")));
         report.rdp.unit_active = Some(false);
         report.rdp.unit_enabled = Some(false);
+        report.rdp.listeners.clear();
         let remove = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
-        assert_eq!(remove.steps[0].command, "sudo rpm -e xrdp");
+        assert_eq!(remove.steps.iter().map(|step| step.id).collect::<Vec<_>>(), ["stop", "disable", "uninstall"]);
+        assert_eq!(remove.steps[2].command, "sudo dnf -y remove xrdp");
         assert!(super::super::exec::command_for_step(&remove.steps[0], false, false).is_ok());
 
         report.os_id = Some("alpine".into());

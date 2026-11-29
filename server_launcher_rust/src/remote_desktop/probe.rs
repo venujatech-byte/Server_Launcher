@@ -2524,7 +2524,7 @@ ManualSteps,
                     for warning in &action.plan.warnings {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("⚠").color(palette.warning));
-                            ui.label(egui::RichText::new(*warning).small().color(palette.warning));
+                            ui.label(egui::RichText::new(warning.as_str()).small().color(palette.warning));
                         });
                     }
                 }

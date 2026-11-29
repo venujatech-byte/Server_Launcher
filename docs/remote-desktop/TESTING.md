@@ -137,8 +137,10 @@ The checked app revision was `8ec3a0d`.
 ### Clipboard interoperability attempt (2026-11-29)
 
 **Not executed** against Windows RDP or xrdp: no disposable endpoints are
-configured. The local system has no xrdp, FreeRDP, or Windows RDP server binary,
-and no listener on TCP 3389/3390. No real host was contacted. **Static only:**
+configured. The user reports Ubuntu RDP/VNC servers on the SSH PC; they were not
+contacted because they are not verified disposable targets. The local system
+has no xrdp, FreeRDP, or Windows RDP server binary, and no listener on TCP
+3389/3390. **Static only:**
 the app wires `FileGroupDescriptorW` and `FileContents` requests in both
 directions; local file-list access uses the existing `arboard` dependency.
 Fixtures cover stale/replaced offers, safe names, bounded range reads, locked

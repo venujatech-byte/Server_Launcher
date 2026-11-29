@@ -379,6 +379,14 @@ case "${HOME:-}" in
             for startup in "$HOME/.config/tigervnc/xstartup" "$HOME/.vnc/xstartup" "$HOME/.vnc/Xtigervnc-session"; do
                 if [ -e "$startup" ] || [ -L "$startup" ]; then vnc_session_file=1; fi
             done
+            if [ "$os_id" = fedora ]; then
+                config="$HOME/.config/tigervnc/config"
+                if [ -e "$config" ] || [ -L "$config" ]; then vnc_session_file=1; fi
+                if [ -f "$config" ] && [ ! -L "$config" ] &&
+                   printf '%s\n' 'session=xfce' 'localhost' | cmp -s - "$config"; then
+                    field host vnc_fedora_config 1
+                fi
+            fi
             field host vnc_session_file "$vnc_session_file"
             for mode in xdg legacy; do
                 case "$mode" in

@@ -3144,6 +3144,7 @@ HostDetails,
                                 DesktopProtocol::Vnc => Some(plan.steps.iter().any(|step| match step.command.as_ref() {
                                     "setup-vnc-xstartup xdg" => report.vnc_xstartup_xdg,
                                     "setup-vnc-xstartup legacy" => report.vnc_xstartup_legacy,
+                                    "setup-vnc-xstartup fedora" => report.vnc_fedora_config,
                                     _ => false,
                                 })),
                             };

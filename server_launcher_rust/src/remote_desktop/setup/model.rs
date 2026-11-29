@@ -182,6 +182,7 @@ pub(crate) struct ServiceInventoryReport {
     pub vnc_display_one_mapping: Option<VncDisplayMapping>,
     pub vnc_xstartup_xdg: bool,
     pub vnc_xstartup_legacy: bool,
+    pub vnc_fedora_config: bool,
     pub audio_stack: Option<String>,
     pub xrdp_audio_installed: Option<bool>,
     pub xrdp_audio_package: Option<String>,
@@ -389,6 +390,7 @@ fn set_field(
             "rdp_session_file" => report.rdp_session_file = Some(parse_bool(value)?),
             "vnc_xstartup_xdg" => report.vnc_xstartup_xdg = parse_bool(value)?,
             "vnc_xstartup_legacy" => report.vnc_xstartup_legacy = parse_bool(value)?,
+            "vnc_fedora_config" => report.vnc_fedora_config = parse_bool(value)?,
             "vnc_display_one_mapping" => {
                 report.vnc_display_one_mapping = Some(match value {
                     "unassigned" => VncDisplayMapping::Unassigned,

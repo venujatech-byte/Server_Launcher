@@ -26,7 +26,7 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 | Debian 12 / 13 | P | M | U | M | U | P | P | U | P |
 | AlmaLinux 8 / 9 | P | P (experimental XFCE discovery) | P | M | P | M | M | P | P |
 | Rocky Linux 8 / 9 | P | P (experimental XFCE discovery) | P | M | P | M | M | P | P |
-| Fedora supported releases | P | P (experimental DNF5 discovery) | P | M | P | M | M | P | P |
+| Fedora supported releases | P | P (experimental DNF5 discovery) | P | M | P | P (experimental user config) | M | P | P |
 | CentOS Stream 9 | P | P (experimental XFCE discovery) | P | M | P | M | M | P | P |
 | Oracle Linux 8 / 9 | P | P (experimental XFCE discovery) | M | M | P (AppStream) | M | M | P | P |
 | openSUSE Leap / Tumbleweed | P | P (experimental on Leap 16.0 and Tumbleweed) | P | M | P | M | M | P | P |

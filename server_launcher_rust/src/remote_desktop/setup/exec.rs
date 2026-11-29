@@ -257,6 +257,7 @@ pub(crate) fn command_for_step(
         let mode = match step.command.as_ref() {
             "setup-vnc-xstartup legacy" => Some("legacy"),
             "setup-vnc-xstartup xdg" => Some("xdg"),
+            "setup-vnc-xstartup fedora" => Some("fedora"),
             _ => None,
         };
         if let Some(mode) = mode {

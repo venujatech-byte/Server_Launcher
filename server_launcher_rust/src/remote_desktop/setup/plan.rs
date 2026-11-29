@@ -178,7 +178,12 @@ pub(crate) fn build_plan(
     }
     if intent == Intent::ConfigureSession {
         if protocol == DesktopProtocol::Vnc {
+            let fedora = report.os_id.as_deref() == Some("fedora")
+                && super::registry::resolve(report) == super::registry::Release::Listed
+                && report.init_system == Some(InitSystem::Systemd)
+                && report.package_manager.as_deref() == Some("dnf");
             let (command, title) = match (report.os_id.as_deref(), report.os_version.as_deref()) {
+                (Some("fedora"), _) if fedora => ("setup-vnc-xstartup fedora", "Create ~/.config/tigervnc/config"),
                 (Some("debian"), Some("12")) | (Some("ubuntu"), Some("22.04" | "24.04")) => ("setup-vnc-xstartup legacy", "Create ~/.vnc/xstartup"),
                 (Some("debian"), Some("13")) | (Some("ubuntu"), Some("26.04")) => ("setup-vnc-xstartup xdg", "Create ~/.config/tigervnc/xstartup"),
                 (Some("kali"), _) if report.vnc.version.as_deref() == Some("1.16.2+dfsg-1") => {
@@ -186,7 +191,7 @@ pub(crate) fn build_plan(
                 }
                 _ => return Err("Use manual instructions for this TigerVNC startup path."),
             };
-            if !apt_systemd || report.vnc.installed != Some(true)
+            if !(apt_systemd || fedora) || report.vnc.installed != Some(true)
                 || !matches!(report.uid, Some(uid) if uid != 0)
                 || report.vnc_session_file != Some(false)
                 || !report.has_xfce_session()
@@ -199,11 +204,15 @@ pub(crate) fn build_plan(
                     id: "vnc-xstartup",
                     title,
                     command: Cow::Borrowed(command),
-                    effect: "Creates an XFCE startup file for the SSH user. Applies when a new compatible TigerVNC session starts.",
+                    effect: if fedora {
+                        "Sets session=xfce and localhost in a new TigerVNC user configuration file."
+                    } else {
+                        "Creates an XFCE startup file for the SSH user."
+                    },
                     needs_root: false,
                     undo_note: "Review the startup file and remove it manually if it is still the generated file.",
                 }],
-                warnings: vec!["Experimental. Confirm the installed TigerVNC wrapper uses this path and verify the next session over the SSH tunnel.".into()],
+                warnings: vec!["Experimental. Review mandatory settings and service overrides before starting TigerVNC. Verify the next session through the SSH tunnel.".into()],
             });
         }
         if !apt_systemd

@@ -122,6 +122,16 @@ pub(crate) fn instructions(
     {
         instructions.note.push_str(" For XFCE, confirm that the installed xrdp startup script invokes Xsession and allows user startup files. As the regular desktop user, review any existing ~/.xsession or ~/.Xsession before editing it. The XFCE startup script should run exec xfce4-session. Then verify by signing in through the SSH tunnel.");
     }
+    if resolve(report) == Release::Listed
+        && protocol == DesktopProtocol::Rdp
+        && report.os_id.as_deref() == Some("fedora")
+        && report.package_manager.as_deref() == Some("dnf")
+        && report.init_system == Some(InitSystem::Systemd)
+    {
+        instructions.verify.insert(0, "grep -F '/etc/X11/xinit/Xsession' /etc/xrdp/startwm.sh && grep -F '$HOME/.Xclients' /etc/X11/xinit/Xsession".into());
+        instructions.verify.insert(1, "test -x \"$HOME/.Xclients\"".into());
+        instructions.note.push_str(" Fedora's xrdp startwm uses /etc/X11/xinit/Xsession when present. That session handler supports an executable ~/.Xclients file. Before creating it, verify the installed startwm and Xsession with the command above, and confirm ~/.xsession, ~/.Xsession and ~/.Xclients do not already exist. Create ~/.Xclients as the regular desktop user with a shebang and `exec xfce4-session`, mode 700. This file can also affect other X11 logins for the user. Then sign in through the SSH tunnel and verify XFCE starts.");
+    }
     if protocol == DesktopProtocol::Rdp && report.xrdp_ssl_cert_member == Some(false) {
         instructions.note.push_str(" The packaged XRDP key path resolves to the distribution's default ssl-cert key, but the xrdp account is outside the ssl-cert group. If xrdp.ini uses this key and local policy permits granting access to ssl-cert keys, run sudo adduser xrdp ssl-cert. Restart XRDP after saving session work, then verify TLS through the SSH tunnel.");
         instructions.verify.push("id -nG xrdp".into());
@@ -420,6 +430,20 @@ mod tests {
             .start
             .iter()
             .any(|command| command.contains("vncserver@:1.service")));
+    }
+
+    #[test]
+    fn fedora_rdp_manual_explains_the_xclients_handoff() {
+        let mut report = profile("fedora", "dnf", InitSystem::Systemd);
+        report.os_version = Some("45".into());
+        let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
+        assert!(guide.note.contains("~/.Xclients"));
+        assert!(guide.note.contains("exec xfce4-session"));
+        assert!(guide.verify.iter().any(|command| command.contains("$HOME/.Xclients")));
+
+        report.os_version = Some("46".into());
+        let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
+        assert!(!guide.note.contains("Fedora's xrdp startwm"));
     }
 
     #[test]

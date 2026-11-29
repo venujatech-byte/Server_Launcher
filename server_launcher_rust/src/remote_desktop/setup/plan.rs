@@ -322,27 +322,41 @@ pub(crate) fn build_plan(
                 warnings: vec!["Experimental. Review mandatory settings and service overrides before starting TigerVNC. Verify the next session through the SSH tunnel.".into()],
             });
         }
-        if !apt_systemd
-            || super::registry::apt_server_packages(report, DesktopProtocol::Rdp).is_none()
+        let fedora_systemd = report.os_id.as_deref() == Some("fedora")
+            && report.package_manager.as_deref() == Some("dnf")
+            && report.init_system == Some(InitSystem::Systemd)
+            && super::registry::resolve(report) == super::registry::Release::Listed;
+        if (!(apt_systemd
+            && super::registry::apt_server_packages(report, DesktopProtocol::Rdp).is_some())
+            && !fedora_systemd)
             || protocol != DesktopProtocol::Rdp
             || report.rdp.installed != Some(true)
             || !matches!(report.uid, Some(uid) if uid != 0)
             || report.rdp_session_file != Some(false)
             || !report.has_xfce_session()
         {
-            return Err("Requires a listed APT-based setup target with XFCE, xrdp, and a regular SSH user without a startup file.");
+            return Err("Requires a supported APT/Fedora target with XFCE, xrdp, and a regular SSH user without an existing startup file.");
         }
+        let (command, title) = if fedora_systemd {
+            ("setup-rdp-xsession fedora", "Create the SSH user's ~/.Xclients")
+        } else {
+            ("setup-rdp-xsession debian", "Create the SSH user's ~/.xsession")
+        };
         return Ok(ActionPlan {
             summary: "Configure XFCE startup",
             steps: vec![ActionStep {
                 id: "rdp-xsession",
-                title: "Create the SSH user's ~/.xsession",
-                command: Cow::Borrowed("setup-rdp-xsession"),
-                effect: "Creates an XFCE startup script for the SSH user if no X session file exists.",
+                title,
+                command: Cow::Borrowed(command),
+                effect: "Creates an XFCE startup script for the SSH user only after confirming the installed xrdp session handoff and no existing X session file.",
                 needs_root: false,
-                undo_note: "Review ~/.xsession and remove it manually if it is still the generated file.",
+                undo_note: "Review the generated startup file and remove it manually only if it is unchanged.",
             }],
-            warnings: vec!["Experimental. Other X11 logins for this user may also use ~/.xsession.".into()],
+            warnings: vec![if fedora_systemd {
+                "Experimental. Fedora's Xsession may also use ~/.Xclients for other X11 logins. Review the installed handoff before consent.".into()
+            } else {
+                "Experimental. Other X11 logins for this user may also use ~/.xsession.".into()
+            }],
         });
     }
     let rdp_lifecycle = protocol == DesktopProtocol::Rdp
@@ -1146,6 +1160,27 @@ mod tests {
         report.rdp_session_file = Some(false);
         report.uid = Some(0);
         assert!(build_plan(&report, protocol, action).is_err());
+    }
+
+    #[test]
+    fn fedora_rdp_session_uses_xclients_only_for_listed_release_and_empty_home() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("fedora".into());
+        report.os_version = Some("45".into());
+        report.package_manager = Some("dnf".into());
+        report.uid = Some(1000);
+        report.rdp_session_file = Some(false);
+        report.desktop_sessions.push("xfce".into());
+
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).unwrap();
+        assert_eq!(plan.steps[0].command, "setup-rdp-xsession fedora");
+        assert!(plan.steps[0].title.contains(".Xclients"));
+
+        report.rdp_session_file = Some(true);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());
+        report.rdp_session_file = Some(false);
+        report.os_version = Some("46".into());
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());
     }
 
     #[test]

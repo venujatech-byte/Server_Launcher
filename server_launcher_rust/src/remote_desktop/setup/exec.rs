@@ -256,9 +256,13 @@ pub(crate) fn command_for_step(
     ssh_as_root: bool,
     has_sudo_password: bool,
 ) -> Result<String, String> {
-    if step.command == "setup-rdp-xsession" && !step.needs_root && !ssh_as_root {
+    if let Some(mode) = step.command.strip_prefix("setup-rdp-xsession ")
+        && matches!(mode, "debian" | "fedora")
+        && !step.needs_root
+        && !ssh_as_root
+    {
         let script = include_str!("scripts/rdp-xsession.sh");
-        return Ok(format!("sh -c {}", crate::remote::shell_quote(script)));
+        return Ok(format!("sh -c {} setup-rdp-xsession {mode}", crate::remote::shell_quote(script)));
     }
     if !step.needs_root && !ssh_as_root {
         let mode = match step.command.as_ref() {
@@ -389,6 +393,21 @@ mod tests {
         assert_eq!(command_for_step(&step, true, false).unwrap(), "'systemctl' 'start' 'xrdp.service'");
         assert_eq!(command_for_step(&step, false, false).unwrap(), "sudo -n -- 'systemctl' 'start' 'xrdp.service'");
         assert_eq!(command_for_step(&step, false, true).unwrap(), "sudo -k -S -p '' -- 'systemctl' 'start' 'xrdp.service'");
+    }
+
+    #[test]
+    fn fedora_rdp_session_passes_only_the_reviewed_template_name() {
+        let step = super::super::plan::ActionStep {
+            id: "rdp-xsession",
+            title: "Create ~/.Xclients",
+            command: "setup-rdp-xsession fedora".into(),
+            effect: "Creates the session file after checking the installed handoff.",
+            needs_root: false,
+            undo_note: "Remove only if unchanged.",
+        };
+        let command = command_for_step(&step, false, false).unwrap();
+        assert!(command.ends_with(" setup-rdp-xsession fedora"));
+        assert!(command.contains(".Xclients"));
     }
 
     #[test]

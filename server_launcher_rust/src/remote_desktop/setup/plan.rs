@@ -163,7 +163,7 @@ pub(crate) fn build_plan(
             steps: vec![ActionStep {
                 id: "uninstall",
                 title: "Uninstall TigerVNC",
-                command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 remove -y tigervnc-standalone-server"),
+                command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive dpkg --remove tigervnc-standalone-server"),
                 effect: "Removes the TigerVNC standalone server package and preserves its configuration.",
                 needs_root: true,
                 undo_note: "Reinstall with apt-get install tigervnc-standalone-server.",
@@ -246,7 +246,7 @@ pub(crate) fn build_plan(
                 (
                     "uninstall",
                     "Uninstall xrdp",
-                    "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 remove -y xrdp",
+                    "sudo env DEBIAN_FRONTEND=noninteractive dpkg --remove xrdp",
                     "Removes the xrdp package.",
                 ),
             ],
@@ -565,7 +565,7 @@ mod tests {
         assert_eq!(plan.steps.iter().map(|step| step.id).collect::<Vec<_>>(),
             ["stop", "disable", "uninstall"]);
         assert!(plan.steps[0].command.ends_with("xrdp.service xrdp-sesman.service"));
-        assert!(plan.steps[2].command.ends_with("remove -y xrdp"));
+        assert!(plan.steps[2].command.ends_with("--remove xrdp"));
     }
 
     #[test]
@@ -577,7 +577,7 @@ mod tests {
         let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).unwrap();
         assert_eq!(plan.steps.len(), 1);
         let command = super::super::exec::command_for_step(&plan.steps[0], false, false).unwrap();
-        assert!(command.ends_with("'remove' '-y' 'tigervnc-standalone-server'"));
+        assert!(command.ends_with("'dpkg' '--remove' 'tigervnc-standalone-server'"));
         report.vnc.manual_process = Some(true);
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).is_err());
     }

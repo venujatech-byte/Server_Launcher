@@ -18,8 +18,10 @@ five-minute command deadline. Cancellation takes effect between steps.
 | Windows OpenSSH | Start, stop and restart supported installed services with an elevated SSH session. RDP must be enabled before starting it. | Enable RDP, configure access, install or update vendor packages, and set VNC passwords. Windows Home cannot host Microsoft RDP. |
 | Other or mismatched profiles | Inventory where the OS is recognized. | Follow the host's own service documentation. |
 
-Automated package removal uses targeted commands and rescans before reporting
-success. TigerVNC must be stopped before automated removal and its configuration
+Automated package removal refreshes the inventory before execution and verifies
+removal before reporting success. Debian package removal uses `dpkg --remove`
+with dependency checks and preserves configuration. It fails if the package
+database is locked. TigerVNC must be stopped before automated removal and its configuration
 is preserved. The exposure warning opens **Manual Steps**.
 
 For Linux xrdp, Host Details displays the detected host sound stack. **Install
@@ -96,3 +98,7 @@ display because BusyBox ps lacks the options the script used. A separate Alpine
 fixture used a plain TCP listener and an xrdp configuration with port `3397`.
 Inventory correctly attributed that port to the RDP profile. These fixtures
 exercise inventory. They do not exercise the SSH transport or an RDP login.
+
+**Executed** in a disposable Debian 13 container. With two fixture packages
+installed, direct removal of the required package failed with a dependency
+error and both packages remained installed.

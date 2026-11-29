@@ -2681,24 +2681,40 @@ ManualSteps,
                 std::thread::spawn(move || {
                     let mut completed_steps = Vec::new();
                     let mut completed_step_titles = Vec::new();
-                    let result = super::setup::exec::run_approved_plan(
-                        &host,
-                        &plan,
-                        password,
-                        &cancel,
-                        |event| {
-                            if let super::setup::exec::ActionEvent::StepFinished { index, .. } =
-                                &event
-                            {
-                                if let Some(step) = plan.steps.get(index.saturating_sub(1)) {
-                                    completed_steps.push(step.id.to_owned());
-                                    completed_step_titles.push(step.title.to_owned());
+                    let preflight = if intent == Intent::Uninstall {
+                        super::setup::detect::scan(&host, Duration::from_secs(20))
+                            .map_err(|error| format!("Could not confirm removal is still safe: {error}"))
+                            .and_then(|report| {
+                                let current_plan = super::setup::plan::build_plan(&report, protocol, intent);
+                                match current_plan {
+                                    Ok(current) if current == plan => Ok(()),
+                                    Ok(_) => Err("The removal plan changed. Review it again after the scan.".into()),
+                                    Err(reason) => Err(format!("Removal conditions changed: {reason}")),
                                 }
-                            }
-                            let _ = sender.send(event);
-                            ctx.request_repaint();
-                        },
-                    );
+                            })
+                    } else {
+                        Ok(())
+                    };
+                    let result = preflight.and_then(|()| {
+                        super::setup::exec::run_approved_plan(
+                            &host,
+                            &plan,
+                            password,
+                            &cancel,
+                            |event| {
+                                if let super::setup::exec::ActionEvent::StepFinished { index, .. } =
+                                    &event
+                                {
+                                    if let Some(step) = plan.steps.get(index.saturating_sub(1)) {
+                                        completed_steps.push(step.id.to_owned());
+                                        completed_step_titles.push(step.title.to_owned());
+                                    }
+                                }
+                                let _ = sender.send(event);
+                                ctx.request_repaint();
+                            },
+                        )
+                    });
                     let result = result.and_then(|completed| {
                         if intent == Intent::Uninstall {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))

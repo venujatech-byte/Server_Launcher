@@ -35,11 +35,20 @@ pub(crate) fn build_plan(
     protocol: DesktopProtocol,
     intent: Intent,
 ) -> Result<ActionPlan, &'static str> {
-    if !matches!(report.os_id.as_deref(), Some("ubuntu" | "debian")) {
-        return Err("This distribution is not verified for automated service actions.");
-    }
-    if report.init_system != Some(InitSystem::Systemd) {
-        return Err("Automated service actions require a detected systemd host.");
+    let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))
+        && report.init_system == Some(InitSystem::Systemd);
+    let rdp_lifecycle = protocol == DesktopProtocol::Rdp
+        && matches!(intent, Intent::Start | Intent::Stop | Intent::Restart);
+    if !apt_systemd {
+        if !rdp_lifecycle || super::manual::linux_packages(report).is_none() {
+            return Err("Use the manual steps for this distribution and action.");
+        }
+        if report.init_system == Some(InitSystem::OpenRc) {
+            return openrc_xrdp_plan(report, intent);
+        }
+        if report.init_system != Some(InitSystem::Systemd) {
+            return Err("This action requires a detected systemd or OpenRC service.");
+        }
     }
     if intent == Intent::InstallAudio {
         if protocol != DesktopProtocol::Rdp
@@ -305,6 +314,36 @@ pub(crate) fn build_plan(
     })
 }
 
+fn openrc_xrdp_plan(
+    report: &ServiceInventoryReport,
+    intent: Intent,
+) -> Result<ActionPlan, &'static str> {
+    if report.os_id.as_deref() != Some("alpine")
+        || report.rdp.installed != Some(true)
+        || report.rdp.unit_present != Some(true)
+    {
+        return Err("OpenRC actions require a detected Alpine xrdp service.");
+    }
+    let (id, title, command, effect) = match intent {
+        Intent::Start => ("start", "Start xrdp", "sudo rc-service xrdp start", "Starts the xrdp service."),
+        Intent::Stop => ("stop", "Stop xrdp", "sudo rc-service xrdp stop", "Stops xrdp and may disconnect active sessions."),
+        Intent::Restart => ("restart", "Restart xrdp", "sudo rc-service xrdp restart", "Restarts xrdp and may disconnect active sessions."),
+        _ => return Err("Use the manual steps for this OpenRC action."),
+    };
+    Ok(ActionPlan {
+        summary: title,
+        steps: vec![ActionStep {
+            id,
+            title,
+            command,
+            effect,
+            needs_root: true,
+            undo_note: "Use the reviewed Start or Stop action to change the xrdp state again.",
+        }],
+        warnings: vec![],
+    })
+}
+
 pub(crate) fn build_restore_plan(
     prior_active: Option<bool>,
     prior_enabled: Option<bool>,
@@ -468,6 +507,24 @@ mod tests {
             assert!(!plan.steps[0].effect.is_empty());
             assert!(plan.steps[0].needs_root);
         }
+    }
+
+    #[test]
+    fn uses_the_detected_init_for_xrdp_lifecycle_actions() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("fedora".into());
+        report.package_manager = Some("dnf".into());
+        let service = build_plan(&report, DesktopProtocol::Rdp, Intent::Restart).unwrap();
+        assert_eq!(service.steps[0].command, "sudo systemctl restart xrdp.service");
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).is_err());
+
+        report.os_id = Some("alpine".into());
+        report.package_manager = Some("apk".into());
+        report.init_system = Some(InitSystem::OpenRc);
+        let service = build_plan(&report, DesktopProtocol::Rdp, Intent::Restart).unwrap();
+        assert_eq!(service.steps[0].command, "sudo rc-service xrdp restart");
+        report.rdp.unit_present = Some(false);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Restart).is_err());
     }
 
     #[test]

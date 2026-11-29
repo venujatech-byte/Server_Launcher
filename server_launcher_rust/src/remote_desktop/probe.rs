@@ -1468,7 +1468,9 @@ ManualSteps,
                     self.last.as_ref().filter(|(tested, _, _)| tested == &key)
                 {
                     let service = report.service(protocol);
-                    if service.unit_present == Some(true) {
+                    if report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                        && service.unit_present == Some(true)
+                    {
                         if let Ok(plan) = super::setup::plan::build_restore_plan(
                             record.prior_unit_active,
                             record.prior_unit_enabled,
@@ -3599,7 +3601,9 @@ fn show_service_history(
                                 let service = report.service(protocol);
                                 let reason = if !allow_undo {
                                     Some("Wait for the current action to finish.")
-                                } else if service.unit_present != Some(true) {
+                                } else if report.init_system != Some(super::setup::model::InitSystem::Systemd)
+                                    || service.unit_present != Some(true)
+                                {
                                     Some("Undo needs a known prior state and current systemd status.")
                                 } else {
                                     super::setup::plan::build_restore_plan(

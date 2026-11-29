@@ -9,6 +9,24 @@ pub(crate) struct ManualInstructions {
     pub note: &'static str,
 }
 
+pub(super) fn linux_packages(
+    report: &ServiceInventoryReport,
+) -> Option<(Option<&'static str>, &'static str, &'static str)> {
+    let manager = report.package_manager.as_deref()?;
+    Some(match (report.os_id.as_deref()?, manager) {
+        ("ubuntu" | "debian", "apt") => (Some("xrdp"), "tigervnc-standalone-server", "sudo apt-get install"),
+        ("fedora" | "rocky" | "almalinux" | "rhel" | "centos", "dnf") =>
+            (Some("xrdp"), "tigervnc-server", "sudo dnf install"),
+        ("rocky" | "almalinux" | "rhel" | "centos", "yum") =>
+            (Some("xrdp"), "tigervnc-server", "sudo yum install"),
+        ("opensuse-tumbleweed" | "opensuse-leap" | "opensuse" | "sles", "zypper") =>
+            (Some("xrdp"), "xorg-x11-Xvnc", "sudo zypper install"),
+        ("arch", "pacman") => (None, "tigervnc", "sudo pacman -S"),
+        ("alpine", "apk") => (Some("xrdp"), "tigervnc", "sudo apk add"),
+        _ => return None,
+    })
+}
+
 pub(crate) fn instructions(
     report: &ServiceInventoryReport,
     protocol: DesktopProtocol,
@@ -38,18 +56,7 @@ pub(crate) fn instructions(
         });
     }
     let manager = report.package_manager.as_deref()?;
-    let (rdp_package, vnc_package, install_prefix) = match (os_id?, manager) {
-        ("ubuntu" | "debian", "apt") => (Some("xrdp"), "tigervnc-standalone-server", "sudo apt-get install"),
-        ("fedora" | "rocky" | "almalinux" | "rhel" | "centos", "dnf") =>
-            (Some("xrdp"), "tigervnc-server", "sudo dnf install"),
-        ("rocky" | "almalinux" | "rhel" | "centos", "yum") =>
-            (Some("xrdp"), "tigervnc-server", "sudo yum install"),
-        ("opensuse-tumbleweed" | "opensuse-leap" | "opensuse" | "sles", "zypper") =>
-            (Some("xrdp"), "xorg-x11-Xvnc", "sudo zypper install"),
-        ("arch", "pacman") => (None, "tigervnc", "sudo pacman -S"),
-        ("alpine", "apk") => (Some("xrdp"), "tigervnc", "sudo apk add"),
-        _ => return None,
-    };
+    let (rdp_package, vnc_package, install_prefix) = linux_packages(report)?;
     let mut install = Vec::new();
     if manager == "apt" {
         install.push("sudo apt-get update".into());

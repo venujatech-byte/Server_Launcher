@@ -3195,6 +3195,14 @@ HostDetails,
                             {
                                 return Err("xrdp was installed, but the scan could not verify its listener state. Review the service and its bind address before connecting.".into());
                             }
+                            if protocol == DesktopProtocol::Rdp && report.rdp.has_configured_loopback_listener() {
+                                let request = setup_rdp_probe(&host, report.rdp.configured_port
+                                    .ok_or("The XRDP listener port is unknown.")?);
+                                let message = run_with_target(&request, None, Duration::from_secs(5))
+                                    .map_err(|error| format!("XRDP is listening locally, but its SSH tunnel handshake failed: {error}"))?;
+                                let _ = sender.send(super::setup::exec::ActionEvent::Output(message));
+                                ctx.request_repaint();
+                            }
                         }
                         Ok(completed)
                     });
@@ -4296,6 +4304,23 @@ pub(crate) struct ProbeRequest {
     pub config_path: Option<std::path::PathBuf>,
 }
 
+fn setup_rdp_probe(host: &crate::config::SshRemoteHost, port: u16) -> ProbeRequest {
+    let mut ssh_host = host.clone();
+    ssh_host.password.clear();
+    ssh_host.credential_ref = None;
+    ssh_host.strict_host_key = true;
+    ProbeRequest {
+        host: host.host.trim().trim_matches(['[', ']']).to_owned(),
+        port,
+        protocol: DesktopProtocol::Rdp,
+        rdp_security: host.rdp.as_ref().map_or_else(RdpSecurity::default, |profile| profile.security),
+        ssh_host: Some(ssh_host),
+        tunnel_via_ssh: true,
+        gateway: None,
+        config_path: None,
+    }
+}
+
 pub(crate) fn run(request: &ProbeRequest, timeout: Duration) -> Result<String, String> {
     let target = if request.tunnel_via_ssh {
         request.ssh_host.as_ref().and_then(|host| {
@@ -5357,6 +5382,22 @@ mod tests {
         let formatted = format_history_timestamp("2026-11-27T16:25:00+00:00");
         assert!(!formatted.contains('T'));
         assert!(formatted.contains("2026"));
+    }
+
+    #[test]
+    fn installer_probe_requires_ssh_and_strict_host_verification() {
+        let mut host: crate::config::SshRemoteHost = serde_json::from_str(
+            r#"{"id":"fixture","name":"Fixture","host":"example.invalid"}"#,
+        ).unwrap();
+        host.credential_ref = Some("fixture-reference".into());
+        host.strict_host_key = false;
+        let request = setup_rdp_probe(&host, 3390);
+        assert!(request.tunnel_via_ssh);
+        assert_eq!(request.port, 3390);
+        assert!(request.gateway.is_none());
+        let ssh_host = request.ssh_host.unwrap();
+        assert!(ssh_host.strict_host_key);
+        assert!(ssh_host.credential_ref.is_none());
     }
 
     #[test]

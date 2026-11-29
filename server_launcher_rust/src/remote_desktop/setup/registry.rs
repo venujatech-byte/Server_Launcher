@@ -94,7 +94,7 @@ pub(super) fn xfce_package(report: &ServiceInventoryReport) -> Option<&'static s
             target.id == id
                 && matches!(
                     (&target.family, manager),
-                    (Family::Debian, "apt") | (Family::Alpine, "apk")
+                    (Family::Debian, "apt") | (Family::Alpine, "apk") | (Family::Arch, "pacman")
                 )
         })?
         .xfce_package
@@ -151,7 +151,7 @@ fn parse_registry(input: &str) -> Option<Registry> {
             || target.xfce_package.as_deref().is_some_and(|package| {
                 !matches!(
                     (&target.family, package),
-                    (Family::Debian, "xfce4" | "kali-desktop-xfce") | (Family::Alpine, "xfce4")
+                    (Family::Debian, "xfce4" | "kali-desktop-xfce") | (Family::Alpine | Family::Arch, "xfce4")
                 )
             })
             || target.name.trim().is_empty()

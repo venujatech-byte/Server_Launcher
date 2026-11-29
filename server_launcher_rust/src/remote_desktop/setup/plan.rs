@@ -99,6 +99,20 @@ pub(crate) fn build_plan(
             }
             return Ok(alpine_install_plan("Install Alpine XFCE desktop", &format!("{package} dbus-x11")));
         }
+        if report.package_manager.as_deref() == Some("pacman") {
+            return Ok(ActionPlan {
+                summary: "Install Arch XFCE desktop",
+                steps: vec![ActionStep {
+                    id: "install",
+                    title: "Install the XFCE package group",
+                    command: format!("sudo pacman -S --needed --noconfirm extra/{package}").into(),
+                    effect: "Installs the XFCE group from the configured Extra repository using the existing package database.",
+                    needs_root: true,
+                    undo_note: "Review pacman's transaction log before removing any desktop packages.",
+                }],
+                warnings: vec!["Experimental. Run a full Arch system update separately if the host is out of date. This action does not configure or start a desktop session.".into()],
+            });
+        }
         return Ok(ActionPlan {
             summary: "Install XFCE desktop",
             steps: vec![ActionStep {
@@ -865,6 +879,19 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn arch_desktop_plan_uses_extra_without_refreshing_the_package_database() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("arch".into());
+        report.os_version = None;
+        report.package_manager = Some("pacman".into());
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).unwrap();
+        assert_eq!(plan.steps[0].command, "sudo pacman -S --needed --noconfirm extra/xfce4");
+        assert!(super::super::exec::command_for_step(&plan.steps[0], false, false).is_ok());
+        report.os_id = Some("archarm".into());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).is_err());
     }
 
     #[test]

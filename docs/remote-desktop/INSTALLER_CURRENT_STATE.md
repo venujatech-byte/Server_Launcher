@@ -30,7 +30,7 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 | CentOS Stream 9 | P | M | P | M | P | M | M | P | P |
 | Oracle Linux 8 / 9 | P | M | M | M | M | M | M | M | P |
 | openSUSE Leap / Tumbleweed | P | M | P | M | P | M | M | P | P |
-| Arch rolling | P | M | M | M | P | M | M | P | P |
+| Arch rolling | P | P (experimental XFCE group) | M | M | P | M | M | P | P |
 | Alpine stable | P | M | P | M | P | M | M | P | P |
 | Amazon Linux 2023 | P | M | M | M | M | M | M | M | P |
 | Kali rolling | P | M | M | M | M | M | P | M | P |

@@ -1,4 +1,5 @@
 set -u
+export LC_ALL=C
 
 clean() {
     printf '%s' "$1" | tr -d '\011\012\015' | sed 's/%/%25/g'
@@ -36,6 +37,8 @@ field host os_version "$(os_field VERSION_ID)"
 field host os_pretty_name "$(os_field PRETTY_NAME)"
 if [ -d /run/systemd/system ]; then
     field host init systemd
+elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
+    field host init openrc
 elif [ -x /sbin/init ] || [ -x /usr/sbin/init ]; then
     field host init other
 else
@@ -67,6 +70,8 @@ elif command -v pacman >/dev/null 2>&1; then
     field host package_manager pacman
 elif command -v zypper >/dev/null 2>&1; then
     field host package_manager zypper
+elif command -v apk >/dev/null 2>&1; then
+    field host package_manager apk
 else
     field host package_manager unknown
 fi
@@ -77,13 +82,23 @@ installed_deb_version() {
         awk '$1 == "installed" { print $2; exit }'
 }
 
-if command -v dpkg-query >/dev/null 2>&1; then
-    rdp_version=$(installed_deb_version xrdp)
-elif command -v rpm >/dev/null 2>&1; then
-    rdp_version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' xrdp 2>/dev/null || true)
-else
-    rdp_version=
-fi
+installed_version() {
+    if command -v dpkg-query >/dev/null 2>&1; then
+        installed_deb_version "$1"
+    elif command -v rpm >/dev/null 2>&1; then
+        if version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$1" 2>/dev/null); then
+            printf '%s' "$version"
+        fi
+    elif command -v pacman >/dev/null 2>&1; then
+        pacman -Q "$1" 2>/dev/null | awk 'NR == 1 { print $2 }'
+    elif command -v apk >/dev/null 2>&1; then
+        if apk info -e "$1" >/dev/null 2>&1; then
+            apk list --installed "$1" 2>/dev/null | awk -v prefix="$1-" 'index($1, prefix) == 1 { print substr($1, length(prefix) + 1); exit }'
+        fi
+    fi
+}
+
+rdp_version=$(installed_version xrdp)
 if command -v xrdp >/dev/null 2>&1 || [ -n "$rdp_version" ]; then field rdp installed 1; else field rdp installed 0; fi
 field rdp version "$rdp_version"
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
@@ -101,6 +116,13 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     else
         field rdp unit_failed 0
     fi
+elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
+    if rc-service -e xrdp >/dev/null 2>&1; then
+        field rdp unit_present 1
+        if rc-service xrdp status >/dev/null 2>&1; then field rdp unit_active 1; else field rdp unit_active 0; fi
+    else
+        field rdp unit_present 0
+    fi
 fi
 if [ -r /etc/xrdp/xrdp.ini ]; then
     configured_port=$(awk 'BEGIN { globals=0 } /^\[globals\]/ { globals=1; next } /^\[/ { globals=0 } globals && /^[[:space:]]*port[[:space:]]*=/ { sub(/^[^=]*=[[:space:]]*/, ""); if ($0 ~ /^[0-9]+$/) { print; exit } }' /etc/xrdp/xrdp.ini)
@@ -114,14 +136,18 @@ vnc_binary=0
 for binary in Xtigervnc tigervncserver vncserver Xvnc; do
     if command -v "$binary" >/dev/null 2>&1; then vnc_binary=1; break; fi
 done
+vnc_version=
 if command -v dpkg-query >/dev/null 2>&1; then
-    vnc_version=$(installed_deb_version tigervnc-standalone-server)
-    [ -n "$vnc_version" ] || vnc_version=$(installed_deb_version tigervnc-server)
+    set -- tigervnc-standalone-server tigervnc-server
 elif command -v rpm >/dev/null 2>&1; then
-    vnc_version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' tigervnc-server 2>/dev/null || true)
+    set -- tigervnc-server xorg-x11-Xvnc
 else
-    vnc_version=
+    set -- tigervnc
 fi
+for package do
+    vnc_version=$(installed_version "$package")
+    [ -z "$vnc_version" ] || break
+done
 if [ "$vnc_binary" -eq 1 ] || [ -n "$vnc_version" ]; then field vnc installed 1; else field vnc installed 0; fi
 field vnc version "$vnc_version"
 

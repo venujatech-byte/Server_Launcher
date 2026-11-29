@@ -7,6 +7,7 @@ const MAX_FIELD_BYTES: usize = 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InitSystem {
     Systemd,
+    OpenRc,
     Other,
     Unknown,
 }
@@ -327,6 +328,7 @@ fn set_field(
             "init" => {
                 report.init_system = Some(match value {
                     "systemd" => InitSystem::Systemd,
+                    "openrc" => InitSystem::OpenRc,
                     "other" => InitSystem::Other,
                     "unknown" => InitSystem::Unknown,
                     _ => return Err("The remote service inventory has an invalid init value.".into()),

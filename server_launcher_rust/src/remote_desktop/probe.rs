@@ -2264,6 +2264,7 @@ ManualSteps,
                             "Init system",
                             match report.init_system {
                                 Some(InitSystem::Systemd) => "systemd",
+                                Some(InitSystem::OpenRc) => "OpenRC",
                                 Some(InitSystem::Other) => "non-systemd init",
                                 Some(InitSystem::Unknown) | None => "init system unknown",
                             },
@@ -2353,7 +2354,7 @@ ManualSteps,
                     ui.label(egui::RichText::new("Manual steps").size(14.0).strong().color(palette.text_primary));
                     ui.add_space(8.0);
                     let Some(instructions) = super::setup::manual::instructions(
-                        report.os_id.as_deref(),
+                        report,
                         protocol,
                         if protocol == DesktopProtocol::Rdp {
                             report.rdp.configured_port.unwrap_or(3389)

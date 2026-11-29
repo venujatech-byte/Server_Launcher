@@ -1,4 +1,5 @@
 use super::super::credentials::DesktopProtocol;
+use super::model::{InitSystem, ServiceInventoryReport};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ManualInstructions {
@@ -9,11 +10,15 @@ pub(crate) struct ManualInstructions {
 }
 
 pub(crate) fn instructions(
-    os_id: Option<&str>,
+    report: &ServiceInventoryReport,
     protocol: DesktopProtocol,
     port: u16,
 ) -> Option<ManualInstructions> {
-    if os_id == Some("windows") && port != 0 {
+    if port == 0 {
+        return None;
+    }
+    let os_id = report.os_id.as_deref();
+    if os_id == Some("windows") {
         return Some(match protocol {
             DesktopProtocol::Rdp => ManualInstructions {
                 install: vec![],
@@ -32,16 +37,61 @@ pub(crate) fn instructions(
             },
         });
     }
-    if !matches!(os_id, Some("ubuntu" | "debian")) || port == 0 {
-        return None;
+    let manager = report.package_manager.as_deref()?;
+    let (rdp_package, vnc_package, install_prefix) = match (os_id?, manager) {
+        ("ubuntu" | "debian", "apt") => (Some("xrdp"), "tigervnc-standalone-server", "sudo apt-get install"),
+        ("fedora" | "rocky" | "almalinux" | "rhel" | "centos", "dnf") =>
+            (Some("xrdp"), "tigervnc-server", "sudo dnf install"),
+        ("rocky" | "almalinux" | "rhel" | "centos", "yum") =>
+            (Some("xrdp"), "tigervnc-server", "sudo yum install"),
+        ("opensuse-tumbleweed" | "opensuse-leap" | "opensuse" | "sles", "zypper") =>
+            (Some("xrdp"), "xorg-x11-Xvnc", "sudo zypper install"),
+        ("arch", "pacman") => (None, "tigervnc", "sudo pacman -S"),
+        ("alpine", "apk") => (Some("xrdp"), "tigervnc", "sudo apk add"),
+        _ => return None,
+    };
+    let mut install = Vec::new();
+    if manager == "apt" {
+        install.push("sudo apt-get update".into());
+    }
+    if let Some(package) = match protocol {
+        DesktopProtocol::Rdp => rdp_package,
+        DesktopProtocol::Vnc => Some(vnc_package),
+    } {
+        install.push(format!("{install_prefix} {package}"));
+    }
+    let listener = format!("ss -ltn | grep ':{port} '");
+    if manager != "apt" {
+        return Some(match protocol {
+            DesktopProtocol::Rdp => {
+                let (start, status) = match report.init_system {
+                    Some(InitSystem::Systemd) => ("sudo systemctl start xrdp.service", "systemctl status xrdp.service"),
+                    Some(InitSystem::OpenRc) => ("sudo rc-service xrdp start", "rc-service xrdp status"),
+                    _ => ("", ""),
+                };
+                ManualInstructions {
+                    install,
+                    start: (!start.is_empty()).then(|| start.into()).into_iter().collect(),
+                    verify: (!status.is_empty()).then(|| status.into()).into_iter().chain([listener]).collect(),
+                    note: if os_id == Some("arch") {
+                        "Review the Arch User Repository xrdp package before installing it. Configure a desktop backend before starting xrdp."
+                    } else {
+                        "Confirm xrdp is available in the repositories configured for this release. RHEL-family systems may require an administrator-approved EPEL repository. Configure a desktop backend before starting xrdp."
+                    },
+                }
+            }
+            DesktopProtocol::Vnc => ManualInstructions {
+                install,
+                start: (manager != "zypper").then(|| "vncpasswd".into()).into_iter().collect(),
+                verify: vec![listener],
+                note: "Use the distribution's TigerVNC setup instructions to map a display to the intended desktop user and bind it to loopback. Set the password as that user. If ss is unavailable, use the Service Manager scan to check the listener.",
+            },
+        });
     }
 
     Some(match protocol {
         DesktopProtocol::Rdp => ManualInstructions {
-            install: vec![
-                "sudo apt-get update".into(),
-                "sudo apt-get install xrdp".into(),
-            ],
+            install,
             start: vec!["sudo systemctl start xrdp.service".into()],
             verify: vec![
                 "systemctl status xrdp.service --no-pager".into(),
@@ -55,10 +105,7 @@ pub(crate) fn instructions(
                 .filter(|display| (1..=99).contains(display))
                 .unwrap_or(1);
             ManualInstructions {
-                install: vec![
-                    "sudo apt-get update".into(),
-                    "sudo apt-get install tigervnc-standalone-server".into(),
-                ],
+                install,
                 start: vec![
                     "vncpasswd".into(),
                     format!("vncserver :{display} -rfbport {port} -localhost yes -geometry 1920x1080 -depth 24"),
@@ -77,25 +124,45 @@ pub(crate) fn instructions(
 mod tests {
     use super::*;
 
+    fn profile(os: &str, manager: &str, init: InitSystem) -> ServiceInventoryReport {
+        ServiceInventoryReport {
+            os_id: Some(os.into()),
+            package_manager: Some(manager.into()),
+            init_system: Some(init),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn gives_verified_debian_family_commands_and_preserves_selected_vnc_port() {
-        let vnc = instructions(Some("ubuntu"), DesktopProtocol::Vnc, 5901).unwrap();
+        let vnc = instructions(&profile("ubuntu", "apt", InitSystem::Systemd), DesktopProtocol::Vnc, 5901).unwrap();
         assert!(vnc.install.iter().any(|command| command.contains("tigervnc-standalone-server")));
         assert!(vnc.start.iter().any(|command| command.contains("-rfbport 5901")));
         assert!(vnc.start.iter().any(|command| command.contains("-localhost yes")));
-        let display_two = instructions(Some("ubuntu"), DesktopProtocol::Vnc, 5902).unwrap();
+        let display_two = instructions(&profile("ubuntu", "apt", InitSystem::Systemd), DesktopProtocol::Vnc, 5902).unwrap();
         assert!(display_two.start.iter().any(|command| command.contains("vncserver :2")));
 
-        let rdp = instructions(Some("debian"), DesktopProtocol::Rdp, 3389).unwrap();
+        let rdp = instructions(&profile("debian", "apt", InitSystem::Systemd), DesktopProtocol::Rdp, 3389).unwrap();
         assert!(rdp.start.iter().any(|command| command.contains("xrdp.service")));
-        let custom_port = instructions(Some("ubuntu"), DesktopProtocol::Rdp, 3390).unwrap();
+        let custom_port = instructions(&profile("ubuntu", "apt", InitSystem::Systemd), DesktopProtocol::Rdp, 3390).unwrap();
         assert!(custom_port.verify.iter().any(|command| command.contains(":3390")));
     }
 
     #[test]
+    fn selects_package_and_init_commands_for_the_detected_host() {
+        let alpine = profile("alpine", "apk", InitSystem::OpenRc);
+        let rdp = instructions(&alpine, DesktopProtocol::Rdp, 3389).unwrap();
+        assert_eq!(rdp.install, ["sudo apk add xrdp"]);
+        assert_eq!(rdp.start, ["sudo rc-service xrdp start"]);
+        let arch = profile("arch", "pacman", InitSystem::Systemd);
+        assert!(instructions(&arch, DesktopProtocol::Rdp, 3389).unwrap().install.is_empty());
+        assert_eq!(instructions(&arch, DesktopProtocol::Vnc, 5901).unwrap().install, ["sudo pacman -S tigervnc"]);
+    }
+
+    #[test]
     fn leaves_unknown_distributions_manual_only() {
-        assert!(instructions(Some("fedora"), DesktopProtocol::Rdp, 3389).is_none());
-        assert!(instructions(None, DesktopProtocol::Vnc, 5901).is_none());
-        assert!(instructions(Some("ubuntu"), DesktopProtocol::Vnc, 0).is_none());
+        assert!(instructions(&profile("fedora", "apt", InitSystem::Systemd), DesktopProtocol::Rdp, 3389).is_none());
+        assert!(instructions(&ServiceInventoryReport::default(), DesktopProtocol::Vnc, 5901).is_none());
+        assert!(instructions(&profile("ubuntu", "apt", InitSystem::Systemd), DesktopProtocol::Vnc, 0).is_none());
     }
 }

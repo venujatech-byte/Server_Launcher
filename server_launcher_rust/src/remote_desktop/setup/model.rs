@@ -79,6 +79,17 @@ pub(crate) struct ServiceInventory {
 }
 
 impl ServiceInventory {
+    pub(crate) fn has_configured_loopback_listener(&self) -> bool {
+        self.configured_loopback == Some(true)
+            && self.unit_active == Some(true)
+            && self.exposure() == Exposure::LocalhostOnly
+            && self.configured_port.is_some_and(|port| {
+                self.listeners.iter().any(|listener| {
+                    listener.port == port && listener.address == "127.0.0.1"
+                })
+            })
+    }
+
     pub(crate) fn state(&self) -> ServiceState {
         if self.unit_failed == Some(true) {
             ServiceState::Failed
@@ -585,6 +596,26 @@ mod tests {
             ServiceInventoryReport::default().readiness(DesktopProtocol::Rdp),
             Readiness::LimitedDetection
         );
+    }
+
+    #[test]
+    fn rejects_an_extra_non_loopback_listener() {
+        let mut report = parse_inventory(concat!(
+            "SLD/1\tbegin\n",
+            "SLD/1\tfield\trdp\tconfigured_loopback\t1\n",
+            "SLD/1\tfield\trdp\tconfigured_port\t3389\n",
+            "SLD/1\tfield\trdp\tunit_active\t1\n",
+            "SLD/1\tlistener\trdp\t127.0.0.1\t3389\t-\t-\t-\n",
+            "SLD/1\tend\n",
+        )).unwrap();
+        assert!(report.rdp.has_configured_loopback_listener());
+        report.rdp.listeners[0].port = 3390;
+        assert!(!report.rdp.has_configured_loopback_listener());
+        report.rdp.listeners[0].port = 3389;
+        let mut extra = report.rdp.listeners[0].clone();
+        extra.address = "0.0.0.0".into();
+        report.rdp.listeners.push(extra);
+        assert!(!report.rdp.has_configured_loopback_listener());
     }
 
     #[test]

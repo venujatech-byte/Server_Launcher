@@ -3076,6 +3076,12 @@ HostDetails,
                             if report.service(protocol).installed != Some(true) {
                                 return Err("The install command completed, but the scan could not confirm the server is installed.".into());
                             }
+                            if protocol == DesktopProtocol::Rdp
+                                && plan.steps.iter().any(|step| step.id == "start")
+                                && !report.rdp.has_configured_loopback_listener()
+                            {
+                                return Err("xrdp was installed, but the scan could not confirm an active listener on its configured loopback port. Review the service and its bind address before connecting.".into());
+                            }
                         }
                         Ok(completed)
                     });

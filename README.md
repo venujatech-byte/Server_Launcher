@@ -144,7 +144,10 @@ then use a Linux or Windows inventory. The scan shows package and service
 state, listeners, exposure, and protocol handshake separately. The primary Rust
 client offers reviewed actions based on the detected package manager, init
 system, or Windows service. Windows installation and RDP enablement use manual
-steps. Linux xrdp can offer a matching PipeWire or PulseAudio module from the
+steps. A confirmed not-installed state shows **Install** for reviewed automatic
+profiles or **Install manually** for OS-specific guidance when automation is
+not available; VNC session actions appear after installation is detected.
+Linux xrdp can offer a matching PipeWire or PulseAudio module from the
 configured APT repositories. Audio activates on a new xrdp desktop login.
 Classic VNC carries no audio. The app never changes firewall rules.
 

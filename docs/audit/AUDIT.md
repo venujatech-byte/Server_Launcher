@@ -37,7 +37,7 @@
 | xrdp, TigerVNC and mock sessions | Not executed | No test binary or authorized live fixture available. No real server inventory or mutation was requested or run. |
 | UI and client matrix | Not executed | No instrumented GUI session. All eight themes, two light themes, Nocturnal Command and another dark theme, narrow dimensions, 150% and 200% scale, Esc, modal stacking, scroll and focus traversal remain open. Linux X11, native Wayland, and Windows interop remain open. macOS shipping status and runtime were unverified. |
 | Dead dependency scanners, binary size and packaging output | Not executed | No extra tools installed for the audit. No equivalent builds or packaging output inspected. |
-| CI compile checks | Executed | Workflows `46251030472` at `ffcd7f2`, `46252669234` at `a0f16d9`, and `46252870698` at `8fe0037` completed successfully, each passing Linux and both Windows crate targets. |
+| CI compile checks | Executed | Workflow `46265997567` at `284dc50` completed successfully, passing Linux, the `server_launcher_rust` Windows target, and the separate Windows client crate. Earlier successful runs include `46251030472`, `46252669234` and `46252870698`. |
 
 ## Feature Truth Table
 
@@ -226,7 +226,7 @@ Implementation status after the audit:
 | O2 | Package-manager selection uses OS ID/ID_LIKE. Common exact IDs get reviewed actions; derivatives get manual family hints; other Linux IDs receive OS-specific manual-only guidance with no guessed commands. | Additional distro profiles and VM action validation remain; this is not proof of automated all-distro support. |
 | U2 | Shared controls use active theme colors. | Required theme, DPI, focus and modal screenshots remain unexecuted. |
 | D1 | Unused SSH streaming helpers and obsolete suppressions were removed. | The original audit's remaining dead-code/dependency inventories are still static-only. |
-| T1, T2 | Service docs were updated; package-plan fixtures and compile CI were added. Workflow `46252870698` passed for `8fe0037`; remote all-targets checks passed through `284dc50`. Cargo tests, Clippy, formatting baseline and packaging checks remain unexecuted under workspace constraints. |
+| T1, T2 | README and service docs now match the install/manual fallback behavior; package-plan fixtures and compile CI are present. Workflow `46265997567` passed all three Linux/Windows crate targets at `284dc50`; remote all-targets checks passed through the same code revision. Cargo tests, Clippy, formatting baseline and packaging checks remain unexecuted under workspace constraints. |
 | T3 | Static inspection confirms Python config rewrites can erase Rust-only remote desktop settings. Python is out of scope; keep the warning and avoid sharing a writable config until separately fixed. |
 
 These are source-state observations, not proof of runtime behavior. The

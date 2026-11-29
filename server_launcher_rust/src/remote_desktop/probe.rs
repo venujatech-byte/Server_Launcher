@@ -2768,7 +2768,7 @@ ManualSteps,
                 std::thread::spawn(move || {
                     let mut completed_steps = Vec::new();
                     let mut completed_step_titles = Vec::new();
-                    let preflight = if matches!(intent, Intent::InstallAndStart | Intent::Uninstall) {
+                    let preflight = if intent.changes_packages() {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {

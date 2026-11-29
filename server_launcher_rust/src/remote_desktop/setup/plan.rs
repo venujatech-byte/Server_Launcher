@@ -14,6 +14,15 @@ pub(crate) enum Intent {
     RestoreState,
 }
 
+impl Intent {
+    pub(crate) fn changes_packages(self) -> bool {
+        matches!(
+            self,
+            Self::InstallAndStart | Self::InstallAudio | Self::Update | Self::Uninstall
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ActionStep {
     pub id: &'static str,
@@ -41,6 +50,9 @@ pub(crate) fn build_plan(
     }
     if report.os_id.as_deref() == Some("windows") {
         return windows_service_plan(report, protocol, intent);
+    }
+    if intent.changes_packages() && super::registry::resolve(report) != super::registry::Release::Listed {
+        return Err("The installer could not match this OS release. See the manual instructions.");
     }
     let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))
         && report.init_system == Some(InitSystem::Systemd);
@@ -663,6 +675,7 @@ mod tests {
     fn verified_ubuntu() -> ServiceInventoryReport {
         ServiceInventoryReport {
             os_id: Some("ubuntu".into()),
+            os_version: Some("24.04".into()),
             init_system: Some(InitSystem::Systemd),
             package_manager: Some("apt".into()),
             rdp: super::super::model::ServiceInventory {
@@ -673,6 +686,19 @@ mod tests {
                 ..Default::default()
             },
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn package_actions_require_a_listed_release() {
+        let mut report = verified_ubuntu();
+        for version in [None, Some("24.10")] {
+            report.os_version = version.map(str::to_owned);
+            for intent in [Intent::InstallAndStart, Intent::InstallAudio, Intent::Update, Intent::Uninstall] {
+                let error = build_plan(&report, DesktopProtocol::Rdp, intent).unwrap_err();
+                assert!(error.contains("could not match this OS release"));
+            }
+            assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Start).is_ok());
         }
     }
 
@@ -813,13 +839,20 @@ mod tests {
         for (distro, manager, protocol, install, update, remove) in [
             ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp", Some("sudo dnf -y upgrade xrdp"), Some("sudo dnf --setopt=clean_requirements_on_remove=False -y remove xrdp")),
             ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo dnf --setopt=clean_requirements_on_remove=False -y remove tigervnc-server")),
-            ("rhel", "yum", Rdp, "sudo yum -y install xrdp", Some("sudo yum -y update xrdp"), Some("sudo yum --setopt=clean_requirements_on_remove=False -y remove xrdp")),
+            ("rocky", "yum", Rdp, "sudo yum -y install xrdp", Some("sudo yum -y update xrdp"), Some("sudo yum --setopt=clean_requirements_on_remove=False -y remove xrdp")),
             ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install xorg-x11-Xvnc", Some("sudo zypper --non-interactive update xorg-x11-Xvnc"), Some("sudo zypper --non-interactive remove xorg-x11-Xvnc")),
             ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc", None, Some("sudo pacman -R --noconfirm tigervnc")),
             ("alpine", "apk", Rdp, "sudo apk add xrdp", Some("sudo apk add --upgrade xrdp"), Some("sudo apk del xrdp")),
         ] {
             let mut report = ServiceInventoryReport {
                 os_id: Some(distro.into()),
+                os_version: match distro {
+                    "fedora" => Some("45".into()),
+                    "rocky" => Some("9".into()),
+                    "opensuse-leap" => Some("16.1".into()),
+                    "alpine" => Some("3.24.4".into()),
+                    _ => None,
+                },
                 package_manager: Some(manager.into()),
                 ..Default::default()
             };
@@ -855,6 +888,7 @@ mod tests {
     fn uses_the_detected_init_for_xrdp_lifecycle_actions() {
         let mut report = verified_ubuntu();
         report.os_id = Some("fedora".into());
+        report.os_version = Some("45".into());
         report.package_manager = Some("dnf".into());
         let service = build_plan(&report, DesktopProtocol::Rdp, Intent::Restart).unwrap();
         assert_eq!(service.steps[0].command, "sudo systemctl restart xrdp.service");
@@ -878,6 +912,7 @@ mod tests {
         assert!(super::super::exec::command_for_step(&remove.steps[0], false, false).is_ok());
 
         report.os_id = Some("alpine".into());
+        report.os_version = Some("3.24.4".into());
         report.package_manager = Some("apk".into());
         report.init_system = Some(InitSystem::OpenRc);
         let service = build_plan(&report, DesktopProtocol::Rdp, Intent::Restart).unwrap();
@@ -901,6 +936,7 @@ mod tests {
     fn refuses_unverified_hosts_and_unverified_mutations() {
         let mut report = verified_ubuntu();
         report.os_id = Some("fedora".into());
+        report.os_version = Some("45".into());
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Start).is_err());
 
         let mut report = verified_ubuntu();

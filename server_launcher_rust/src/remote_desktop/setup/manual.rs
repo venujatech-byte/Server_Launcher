@@ -71,7 +71,7 @@ pub(crate) fn instructions(
     }
     if resolve(report) == Release::Listed
         && protocol == DesktopProtocol::Rdp
-        && matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))
+        && super::registry::apt_server_packages(report, DesktopProtocol::Rdp).is_some()
     {
         instructions.note.push_str(" For XFCE, confirm that the installed xrdp startup script invokes Xsession and allows user startup files. As the regular desktop user, review any existing ~/.xsession or ~/.Xsession before editing it. The XFCE startup script should run exec xfce4-session. Then verify by signing in through the SSH tunnel.");
     }

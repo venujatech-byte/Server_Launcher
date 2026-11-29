@@ -201,15 +201,14 @@ pub(crate) fn build_plan(
             });
         }
         if !apt_systemd
-            || !matches!(report.os_id.as_deref(), Some("ubuntu" | "debian"))
-            || super::registry::resolve(report) != super::registry::Release::Listed
+            || super::registry::apt_server_packages(report, DesktopProtocol::Rdp).is_none()
             || protocol != DesktopProtocol::Rdp
             || report.rdp.installed != Some(true)
             || !matches!(report.uid, Some(uid) if uid != 0)
             || report.rdp_session_file != Some(false)
             || !report.has_xfce_session()
         {
-            return Err("Requires a listed Ubuntu or Debian system with XFCE, xrdp, and a regular SSH user without a startup file.");
+            return Err("Requires a listed APT-based setup target with XFCE, xrdp, and a regular SSH user without a startup file.");
         }
         return Ok(ActionPlan {
             summary: "Configure XFCE startup",
@@ -941,6 +940,26 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn kali_rdp_session_requires_a_regular_user_without_an_existing_file() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("kali".into());
+        report.os_version = None;
+        report.uid = Some(1000);
+        report.rdp_session_file = Some(false);
+        report.desktop_sessions.push("xfce".into());
+        let action = Intent::ConfigureSession;
+        let protocol = DesktopProtocol::Rdp;
+        let plan = build_plan(&report, protocol, action).unwrap();
+        assert_eq!(plan.steps[0].command, "setup-rdp-xsession");
+        assert!(!plan.steps[0].needs_root);
+        report.rdp_session_file = Some(true);
+        assert!(build_plan(&report, protocol, action).is_err());
+        report.rdp_session_file = Some(false);
+        report.uid = Some(0);
+        assert!(build_plan(&report, protocol, action).is_err());
     }
 
     #[test]

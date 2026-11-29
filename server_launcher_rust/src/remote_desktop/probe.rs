@@ -352,8 +352,11 @@ fn show_setup_inventory(
     ui: &mut egui::Ui,
     report: &super::setup::model::ServiceInventoryReport,
     palette: &crate::theme::ThemePalette,
+    busy: bool,
+    request_scan: &mut bool,
+    requested_action: &mut Option<(DesktopProtocol, super::setup::plan::Intent)>,
 ) -> bool {
-    use super::setup::{model::ServiceInventory, registry};
+    use super::setup::{model::ServiceInventory, plan, registry};
     let service_status = |service: &ServiceInventory| match (service.installed, service.unit_active) {
         (_, Some(true)) => "Running",
         (Some(false), _) => "Not installed",
@@ -377,28 +380,59 @@ fn show_setup_inventory(
                 registry::Release::Unknown => "Release could not be identified",
             });
             ui.add_space(8.0);
-            let mut row = |label, status| host_detail_row(ui, label, status, palette, None);
+            let row = |ui: &mut egui::Ui, label, status| host_detail_row(ui, label, status, palette, None);
+            let mut action_row = |ui: &mut egui::Ui, label, status, protocol, actions: &[(&str, plan::Intent)]| {
+                row(ui, label, status);
+                ui.horizontal_wrapped(|ui| {
+                    for &(label, intent) in actions {
+                        let error = plan::build_plan(report, protocol, intent).err();
+                        let button = ui.add_enabled(
+                            !busy && error.is_none(),
+                            egui::Button::new(label).stroke(Stroke::NONE),
+                        );
+                        let button = if busy {
+                            button.on_disabled_hover_text("Wait for the current scan or action to finish.")
+                        } else if let Some(error) = error {
+                            button.on_disabled_hover_text(error)
+                        } else {
+                            button
+                        };
+                        if button.clicked() {
+                            *requested_action = Some((protocol, intent));
+                        }
+                    }
+                });
+            };
             if windows {
-                row("OpenSSH Server", report.windows_sshd_state.as_deref().unwrap_or("Unknown"));
-                row("Remote Desktop", service_status(&report.rdp));
-                row("VNC server", service_status(&report.vnc));
-                row("RDP audio", "Native redirection");
+                row(ui, "OpenSSH Server", report.windows_sshd_state.as_deref().unwrap_or("Unknown"));
+                row(ui, "Remote Desktop", service_status(&report.rdp));
+                row(ui, "VNC server", service_status(&report.vnc));
+                row(ui, "RDP audio", "Native redirection");
             } else {
-                row("Extra repositories", "Unknown");
+                let package_actions = [
+                    ("Install", plan::Intent::InstallAndStart),
+                    ("Uninstall", plan::Intent::Uninstall),
+                ];
+                row(ui, "Extra repositories", "Unknown");
                 let xfce = report.desktop_sessions.iter().any(|name| name.eq_ignore_ascii_case("xfce"));
-                row("XFCE desktop", if xfce { "Session entry found" } else { "No XFCE session entry found" });
-                row("xrdp server", service_status(&report.rdp));
-                row("RDP desktop session", file_status(report.rdp_session_file));
-                row("TigerVNC server", service_status(&report.vnc));
-                row("VNC desktop session", file_status(report.vnc_session_file));
-                row("RDP audio", match report.xrdp_audio_installed {
+                row(ui, "XFCE desktop", if xfce { "Session entry found" } else { "No XFCE session entry found" });
+                action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
+                row(ui, "RDP desktop session", file_status(report.rdp_session_file));
+                action_row(ui, "TigerVNC server", service_status(&report.vnc), DesktopProtocol::Vnc, &package_actions);
+                row(ui, "VNC desktop session", file_status(report.vnc_session_file));
+                action_row(ui, "RDP audio", match report.xrdp_audio_installed {
                     Some(true) => "Module installed · playback unverified",
                     Some(false) => "Module not installed",
                     None => "Unknown",
-                });
+                }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio)]);
             }
             ui.add_space(8.0);
-            ui.button("Manual steps").clicked()
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(!busy, egui::Button::new("Scan again").stroke(Stroke::NONE)).clicked() {
+                    *request_scan = true;
+                }
+                ui.add(egui::Button::new("Manual steps").stroke(Stroke::NONE)).clicked()
+            }).inner
         })
         .inner
 }
@@ -1249,6 +1283,7 @@ impl ServerDetection {
         };
 
         let mut requested_intent = None;
+        let mut requested_setup_action = None;
         let mut requested_undo = None;
         let mut requested_vnc_action = None;
         let mut requested_manual_install = false;
@@ -1423,7 +1458,14 @@ impl ServerDetection {
                                         }
                                     }
                                     ServiceTab::Setup => {
-                                        if show_setup_inventory(ui, &report, palette) {
+                                        if show_setup_inventory(
+                                            ui,
+                                            &report,
+                                            palette,
+                                            busy || checking,
+                                            &mut request_manual_scan,
+                                            &mut requested_setup_action,
+                                        ) {
                                             self.active_tab = ServiceTab::ManualSteps;
                                         }
                                     }
@@ -1577,7 +1619,9 @@ ManualSteps,
             }
         }
 
-        if let Some(intent) = requested_intent {
+        if let Some((protocol, intent)) =
+            requested_setup_action.or(requested_intent.map(|intent| (protocol, intent)))
+        {
             if let Some((_, Ok(report), _)) =
                 self.last.as_ref().filter(|(tested, _, _)| tested == &key)
             {

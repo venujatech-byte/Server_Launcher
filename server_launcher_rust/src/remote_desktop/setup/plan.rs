@@ -88,10 +88,39 @@ pub(crate) fn build_plan(
         });
     }
     if intent == Intent::InstallDesktop {
-        let package = super::registry::apt_xfce_package(report)
+        let package = super::registry::xfce_package(report)
             .ok_or("Use the manual XFCE instructions for this distribution.")?;
         if report.has_xfce_session() {
             return Err("An XFCE desktop session is already available.");
+        }
+        if report.package_manager.as_deref() == Some("apk") {
+            if report.init_system != Some(InitSystem::OpenRc) {
+                return Err("The Alpine XFCE recipe requires detected OpenRC.");
+            }
+            // This recipe is pinned to the reviewed Alpine branch, including on patch releases.
+            let prefix = "sudo apk --no-cache --repositories-file /dev/null --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/community";
+            return Ok(ActionPlan {
+                summary: "Install Alpine XFCE desktop",
+                steps: vec![
+                    ActionStep {
+                        id: "package-index",
+                        title: "Check Alpine XFCE package availability",
+                        command: format!("{prefix} --simulate add {package} dbus-x11").into(),
+                        effect: "Checks dependency resolution using the official stable repositories.",
+                        needs_root: true,
+                        undo_note: "This simulation does not install packages.",
+                    },
+                    ActionStep {
+                        id: "install",
+                        title: "Install Alpine XFCE and D-Bus support",
+                        command: format!("{prefix} add {package} dbus-x11").into(),
+                        effect: "Uses official Alpine 3.24 main and Community for this transaction only.",
+                        needs_root: true,
+                        undo_note: "Review package ownership before removing desktop packages.",
+                    },
+                ],
+                warnings: vec!["Experimental. This uses Alpine Community without modifying the host repository configuration. It does not configure or start a remote session.".into()],
+            });
         }
         return Ok(ActionPlan {
             summary: "Install XFCE desktop",
@@ -822,6 +851,21 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn alpine_desktop_plan_uses_only_pinned_repositories() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("alpine".into());
+        report.os_version = Some("3.24.4".into());
+        report.package_manager = Some("apk".into());
+        report.init_system = Some(InitSystem::OpenRc);
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).unwrap();
+        assert!(plan.steps[0].command.ends_with("--simulate add xfce4 dbus-x11"));
+        assert!(plan.steps[1].command.contains("/v3.24/community"));
+        assert!(plan.steps.iter().all(|step| super::super::exec::command_for_step(step, false, false).is_ok()));
+        report.os_version = Some("3.23".into());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).is_err());
     }
 
     #[test]

@@ -3120,7 +3120,7 @@ HostDetails,
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify XFCE installation: {error}"))?;
                             if !report.has_xfce_session() {
-                                return Err("APT finished, but the scan did not find the XFCE session entry.".into());
+                                return Err("The package command finished, but the scan did not find the XFCE session entry.".into());
                             }
                         } else if intent == Intent::ConfigureSession {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))

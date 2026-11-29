@@ -81,15 +81,22 @@ pub(in crate::remote_desktop) fn references(
         })
 }
 
-pub(super) fn apt_xfce_package(report: &ServiceInventoryReport) -> Option<&'static str> {
-    if report.package_manager.as_deref() != Some("apt") || resolve(report) != Release::Listed {
+pub(super) fn xfce_package(report: &ServiceInventoryReport) -> Option<&'static str> {
+    if resolve(report) != Release::Listed {
         return None;
     }
     let id = report.os_id.as_deref()?;
+    let manager = report.package_manager.as_deref()?;
     registry()?
         .targets
         .iter()
-        .find(|target| target.id == id && matches!(target.family, Family::Debian))?
+        .find(|target| {
+            target.id == id
+                && matches!(
+                    (&target.family, manager),
+                    (Family::Debian, "apt") | (Family::Alpine, "apk")
+                )
+        })?
         .xfce_package
         .as_deref()
 }
@@ -129,9 +136,9 @@ fn parse_registry(input: &str) -> Option<Registry> {
                     .as_bytes()
                     .first()
                     .is_some_and(u8::is_ascii_lowercase)
-                    || !package.bytes().all(|b| {
-                        b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b)
-                    })
+                    || !package
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b))
             })
         {
             return None;
@@ -142,8 +149,10 @@ fn parse_registry(input: &str) -> Option<Registry> {
     for target in &registry.targets {
         if (target.apt_servers && !matches!(target.family, Family::Debian))
             || target.xfce_package.as_deref().is_some_and(|package| {
-                !matches!(target.family, Family::Debian)
-                    || !matches!(package, "xfce4" | "kali-desktop-xfce")
+                !matches!(
+                    (&target.family, package),
+                    (Family::Debian, "xfce4" | "kali-desktop-xfce") | (Family::Alpine, "xfce4")
+                )
             })
             || target.name.trim().is_empty()
             || target.manual_note.trim().is_empty()

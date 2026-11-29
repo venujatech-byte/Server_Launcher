@@ -41,7 +41,7 @@ an audio channel in the viewer. [xrdp PulseAudio modules](https://github.com/neu
 
 ## Backward compatibility
 
-Rust keeps `ssh_hosts` and all existing keys; new protocol fields must remain serde-defaulted. A read-only inspection of the Python editions found that their current persistence writers serialize only their own server list (`{"servers": ...}` or a legacy list). If one of those editions rewrites the same file, it can drop Rust-only `ssh_hosts` and protocol settings. Python files are out of scope here; users should not edit the same config file from those editions until their persistence behavior is changed separately.
+Rust keeps `ssh_hosts` and all existing keys; new protocol fields must remain serde-defaulted. Static inspection confirms the Python persistence writers do not preserve Rust-only configuration: `server_launcher.py:144–148`, `server_launcher_tui.py:240–244`, and `server_launcher_linux.py:245–249` write only `{"servers": ...}`; the Windows edition (`server_launcher_windows/server_launcher_windows.py:2361–2386,2461–2480`) expects and writes a legacy top-level list. Rust stores `ssh_hosts` and remote desktop settings in its top-level object (`server_launcher_rust/src/config.rs:288–297`) and per-host RDP/VNC profiles (`:103–106`). Editing and saving a shared file in a Python edition can therefore erase these fields; the Windows edition may also fail to load the Rust object before saving its own list. Python files are out of scope here; do not edit and save the same config file from those editions until their persistence behavior is changed separately. This finding is Static only; no Python code was run and no config was rewritten.
 
 ## Sources checked
 

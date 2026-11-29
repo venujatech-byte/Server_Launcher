@@ -62,6 +62,8 @@ disclose which assertions actually ran.
 
 ## Scope and shipping gates
 
+**Out of scope / safety note (T3):** Do not edit the Python editions in this roadmap. Static inspection confirms their writers do not preserve Rust's `ssh_hosts`, per-host RDP/VNC profiles, or `remote_desktop` settings; the Windows edition also expects a legacy top-level list. Until a separate Python change is approved and verified with a round-trip fixture, users must not save the Rust `servers.json` from a Python edition. This is a known data-loss risk, not an approved implementation item.
+
 User direction is to keep the file-transfer prompts, retain and diagnose RDP
 audio, identify Windows during the first SSH scan, and support manual guidance
 for every detected Linux distribution. Exact distro profiles may automate

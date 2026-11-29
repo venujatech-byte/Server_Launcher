@@ -47,16 +47,23 @@ fn linux_package_profile(
 ) -> Option<(Option<&'static str>, &'static str, &'static str)> {
     Some(match (os_id, manager) {
         ("amzn", "dnf") => (None, "tigervnc-server", "sudo dnf install"),
-        ("ubuntu" | "debian" | "kali", "apt") => (Some("xrdp"), "tigervnc-standalone-server", "sudo apt-get install"),
+        ("ubuntu" | "debian" | "kali", "apt") => (
+            Some("xrdp"),
+            "tigervnc-standalone-server",
+            "sudo apt-get install",
+        ),
         ("ol", "dnf") => (Some("xrdp"), "tigervnc-server", "sudo dnf install"),
         ("ol", "yum") => (None, "tigervnc-server", "sudo yum install"),
         ("fedora", "dnf") => (Some("xrdp"), "tigervnc-x11-server", "sudo dnf install"),
-        ("rocky" | "almalinux" | "rhel" | "centos", "dnf") =>
-            (Some("xrdp"), "tigervnc-server", "sudo dnf install"),
-        ("rocky" | "almalinux" | "rhel" | "centos", "yum") =>
-            (Some("xrdp"), "tigervnc-server", "sudo yum install"),
-        ("opensuse-tumbleweed" | "opensuse-leap" | "opensuse" | "sles", "zypper") =>
-            (Some("xrdp"), "xorg-x11-Xvnc", "sudo zypper install"),
+        ("rocky" | "almalinux" | "rhel" | "centos", "dnf") => {
+            (Some("xrdp"), "tigervnc-server", "sudo dnf install")
+        }
+        ("rocky" | "almalinux" | "rhel" | "centos", "yum") => {
+            (Some("xrdp"), "tigervnc-server", "sudo yum install")
+        }
+        ("opensuse-tumbleweed" | "opensuse-leap" | "opensuse" | "sles", "zypper") => {
+            (Some("xrdp"), "xorg-x11-Xvnc", "sudo zypper install")
+        }
         ("arch", "pacman") => (None, "tigervnc", "sudo pacman -S"),
         ("alpine", "apk") => (Some("xrdp"), "tigervnc", "sudo apk add"),
         _ => return None,
@@ -85,8 +92,12 @@ pub(crate) fn instructions(
         && port == 5901
     {
         instructions.note.push_str(" For display :1, back up /etc/tigervnc/vncserver.users and add :1=YOUR_USER only if the display is unassigned. Use a regular desktop account. As that user, set session=xfce and localhost in ~/.config/tigervnc/config after checking that /usr/share/xsessions/xfce.desktop exists. Review the mandatory settings in /etc/tigervnc/vncserver-config-mandatory and any systemd overrides before starting. Run vncpasswd as the desktop user. Then start vncserver@:1.service and verify every listener on port 5901 is loopback before connecting through SSH. For removal, save open work and stop and disable vncserver@:1.service and any active xvnc.socket before reviewing package removal.");
-        instructions.start.push("sudo systemctl start vncserver@:1.service".into());
-        instructions.verify.insert(0, "systemctl status vncserver@:1.service --no-pager".into());
+        instructions
+            .start
+            .push("sudo systemctl start vncserver@:1.service".into());
+        instructions
+            .verify
+            .insert(0, "systemctl status vncserver@:1.service --no-pager".into());
     }
     if protocol == DesktopProtocol::Vnc
         && report.os_id.as_deref() == Some("amzn")
@@ -94,11 +105,15 @@ pub(crate) fn instructions(
     {
         instructions.note.push_str(" Amazon's GNOME desktop recipe requires AL2023.7 or later. Follow the AWS GNOME guide and install the Desktop DNF group before configuring TigerVNC. Preserve existing display assignments in /etc/tigervnc/vncserver.users. Set session=gnome and localhost in the documented TigerVNC configuration, review overrides, and set the password as the regular desktop user. Verify loopback binding and connect through SSH. See https://docs.aws.amazon.com/linux/al2023/ug/vnc-configuration-al2023.html.");
         if report.init_system == Some(InitSystem::Systemd) && port == 5901 {
-            instructions.verify.insert(0, "systemctl status vncserver@:1.service --no-pager".into());
+            instructions
+                .verify
+                .insert(0, "systemctl status vncserver@:1.service --no-pager".into());
         }
     }
     if protocol == DesktopProtocol::Vnc && report.os_id.as_deref() == Some("alpine") {
-        instructions.verify.insert(0, "rc-service vncserver status".into());
+        instructions
+            .verify
+            .insert(0, "rc-service vncserver status".into());
         instructions.note.push_str(" The tigervnc-openrc package provides /etc/init.d/vncserver and /etc/conf.d/vncserver. Review its settings and verify loopback binding before starting the service. Before removal, save session work and stop and disable each configured instance. Review sudo apk --simulate del tigervnc tigervnc-openrc and proceed with sudo apk del tigervnc tigervnc-openrc only if all listed removals are intended.");
     }
     if resolve(report) == Release::Listed
@@ -111,7 +126,8 @@ pub(crate) fn instructions(
         instructions.note.push_str(" The packaged XRDP key path resolves to the distribution's default ssl-cert key, but the xrdp account is outside the ssl-cert group. If xrdp.ini uses this key and local policy permits granting access to ssl-cert keys, run sudo adduser xrdp ssl-cert. Restart XRDP after saving session work, then verify TLS through the SSH tunnel.");
         instructions.verify.push("id -nG xrdp".into());
     }
-    if protocol == DesktopProtocol::Rdp && linux_packages(report).is_some()
+    if protocol == DesktopProtocol::Rdp
+        && linux_packages(report).is_some()
         && report.rdp.configured_loopback != Some(true)
     {
         instructions.note.push_str(" Before installing or updating xrdp, use your distribution's service-start controls so the package cannot start an unconfigured listener. Review the installed xrdp.ini examples and configure a single IPv4 loopback listener (for example port=tcp://127.0.0.1:3389 in [Globals] where supported). Review service overrides, confirm the actual listener, and connect through the SSH tunnel.");
@@ -119,8 +135,10 @@ pub(crate) fn instructions(
     if protocol == DesktopProtocol::Rdp && report.xrdp_audio_installed == Some(true) {
         instructions.note.push_str(" To test playback, enable audio in the RDP client, sign out of the remote desktop, then start a new login through the SSH tunnel. Select the xrdp output in the remote sound settings and play a known audio file. Confirm that it can be heard on the client.");
     }
-    if protocol == DesktopProtocol::Rdp && report.rdp.installed == Some(true)
-        && report.os_id.as_deref() != Some("windows") && report.audio_stack.is_none()
+    if protocol == DesktopProtocol::Rdp
+        && report.rdp.installed == Some(true)
+        && report.os_id.as_deref() != Some("windows")
+        && report.audio_stack.is_none()
     {
         instructions.note.push_str(" For audio, run pactl info inside the intended remote desktop session and check Server Name before choosing a PipeWire or PulseAudio module from the release's repositories. Setup could not identify an active sound server for the SSH account.");
     }
@@ -145,22 +163,33 @@ fn legacy_instructions(
         });
     }
     if os_id == Some("windows") {
+        let mut verify_openssh = vec![
+            "Get-WindowsCapability -Online -Name OpenSSH.Server* | Select-Object Name, State"
+                .into(),
+            "Get-Service sshd -ErrorAction SilentlyContinue".into(),
+        ];
         return Some(match protocol {
             DesktopProtocol::Rdp => ManualInstructions {
                 install: vec![],
                 start: vec!["Start-Process ms-settings:remotedesktop".into()],
-                verify: vec![
+                verify: {
+                    verify_openssh.extend([
                     "Get-Service TermService".into(),
                     r#"Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication"#.into(),
                     format!("Get-NetTCPConnection -State Listen -LocalPort {port}"),
-                ],
-                note: "Use a Windows administrator console. Before enabling RDP, confirm access is restricted to the SSH tunnel and keep Network Level Authentication enabled. Group Policy can override local settings. Verify the effective access before connecting. Windows Home cannot host Microsoft Remote Desktop.".into(),
+                    ]);
+                    verify_openssh
+                },
+                note: "Setup requires OpenSSH Server (sshd) installed, running and reachable before it can scan this host. From an administrator PowerShell console, if the OpenSSH Server capability is absent, review and install it with Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0, then run Set-Service sshd -StartupType Automatic and Start-Service sshd. Verify Get-Service sshd and the SSH listener before reconnecting. Windows may create a firewall rule during capability installation. Review it under existing firewall policy. Server Launcher does not change firewall rules. Before enabling RDP, confirm access is restricted to the SSH tunnel and keep Network Level Authentication enabled. Group Policy can override local settings. Windows Home cannot host Microsoft Remote Desktop.".into(),
             },
             DesktopProtocol::Vnc => ManualInstructions {
                 install: vec![],
                 start: vec![],
-                verify: vec![format!("Get-NetTCPConnection -State Listen -LocalPort {port}")],
-                note: "Use your VNC vendor's Windows installer and service controls. Set a password in the vendor's configuration before starting its service.".into(),
+                verify: {
+                    verify_openssh.push(format!("Get-NetTCPConnection -State Listen -LocalPort {port}"));
+                    verify_openssh
+                },
+                note: "Setup requires OpenSSH Server (sshd) installed, running and reachable before it can scan this host. From an administrator PowerShell console, if the OpenSSH Server capability is absent, review and install it with Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0, then run Set-Service sshd -StartupType Automatic and Start-Service sshd. Verify Get-Service sshd and the SSH listener before reconnecting. Windows may create a firewall rule during capability installation. Review it under existing firewall policy. Server Launcher does not change firewall rules. Use your VNC vendor's Windows installer and service controls. Set a password in the vendor's configuration before starting its service.".into(),
             },
         });
     }
@@ -174,17 +203,24 @@ fn legacy_instructions(
             .find_map(|like| linux_package_profile(like, manager))
     });
     let inferred_from_os_like = exact_profile.is_none() && inferred_profile.is_some();
-    let Some((rdp_package, vnc_package, install_prefix)) = exact_profile.or(inferred_profile) else {
+    let Some((rdp_package, vnc_package, install_prefix)) = exact_profile.or(inferred_profile)
+    else {
         return Some(unsupported_linux_instructions(report));
     };
     let mut install = Vec::new();
     if manager == "apt" {
         install.push("sudo apt-get update".into());
     }
-    if let Some(packages) = (protocol == DesktopProtocol::Rdp).then(|| rpm_rdp_packages(report)).flatten() {
+    if let Some(packages) = (protocol == DesktopProtocol::Rdp)
+        .then(|| rpm_rdp_packages(report))
+        .flatten()
+    {
         install.push(format!("{install_prefix} {packages}"));
     } else if let Some(packages) = super::registry::apt_server_packages(report, protocol) {
-        install.push(format!("sudo apt-get --no-remove install {}", packages.join(" ")));
+        install.push(format!(
+            "sudo apt-get --no-remove install {}",
+            packages.join(" ")
+        ));
     } else if let Some(package) = match protocol {
         DesktopProtocol::Rdp => rdp_package,
         DesktopProtocol::Vnc => Some(vnc_package),
@@ -196,14 +232,26 @@ fn legacy_instructions(
         return Some(match protocol {
             DesktopProtocol::Rdp => {
                 let (start, status) = match report.init_system {
-                    Some(InitSystem::Systemd) => ("sudo systemctl start xrdp.service", "systemctl status xrdp.service"),
-                    Some(InitSystem::OpenRc) => ("sudo rc-service xrdp start", "rc-service xrdp status"),
+                    Some(InitSystem::Systemd) => (
+                        "sudo systemctl start xrdp.service",
+                        "systemctl status xrdp.service",
+                    ),
+                    Some(InitSystem::OpenRc) => {
+                        ("sudo rc-service xrdp start", "rc-service xrdp status")
+                    }
                     _ => ("", ""),
                 };
                 ManualInstructions {
                     install,
-                    start: (!start.is_empty()).then(|| start.into()).into_iter().collect(),
-                    verify: (!status.is_empty()).then(|| status.into()).into_iter().chain([listener]).collect(),
+                    start: (!start.is_empty())
+                        .then(|| start.into())
+                        .into_iter()
+                        .collect(),
+                    verify: (!status.is_empty())
+                        .then(|| status.into())
+                        .into_iter()
+                        .chain([listener])
+                        .collect(),
                     note: if inferred_from_os_like {
                         "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. Configure a desktop backend before starting xrdp.".into()
                     } else if os_id == Some("arch") {
@@ -215,7 +263,10 @@ fn legacy_instructions(
             }
             DesktopProtocol::Vnc => ManualInstructions {
                 install,
-                start: (manager != "zypper").then(|| "vncpasswd".into()).into_iter().collect(),
+                start: (manager != "zypper")
+                    .then(|| "vncpasswd".into())
+                    .into_iter()
+                    .collect(),
                 verify: vec![listener],
                 note: if inferred_from_os_like {
                     "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. Configure TigerVNC for the intended desktop user and bind it to loopback.".into()
@@ -305,6 +356,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn windows_manual_guides_explain_openssh_prerequisite_and_firewall_boundary() {
+        let mut report = profile("windows", "powershell", InitSystem::Scm);
+        report.os_version = Some("26200".into());
+        for protocol in [DesktopProtocol::Rdp, DesktopProtocol::Vnc] {
+            let manual = instructions(&report, protocol, 3389).unwrap();
+            assert!(manual.note.contains("OpenSSH Server (sshd)"));
+            assert!(manual.note.contains("Add-WindowsCapability"));
+            assert!(manual.note.contains("does not change firewall rules"));
+            assert!(manual
+                .verify
+                .iter()
+                .any(|command| command.contains("Get-Service sshd")));
+            assert!(manual
+                .verify
+                .iter()
+                .any(|command| command.contains("OpenSSH.Server")));
+        }
+    }
+
     fn profile(os: &str, manager: &str, init: InitSystem) -> ServiceInventoryReport {
         ServiceInventoryReport {
             os_id: Some(os.into()),
@@ -320,29 +391,76 @@ mod tests {
         report.os_version = Some("45".into());
         let guide = instructions(&report, DesktopProtocol::Vnc, 5901).unwrap();
         assert!(guide.note.contains("vncserver-config-mandatory"));
-        assert!(guide.start.iter().any(|command| command.contains("vncserver@:1.service")));
+        assert!(guide
+            .start
+            .iter()
+            .any(|command| command.contains("vncserver@:1.service")));
         for port in [5902, 5999] {
             let guide = instructions(&report, DesktopProtocol::Vnc, port).unwrap();
-            assert!(!guide.start.iter().any(|command| command.contains("vncserver@:1.service")));
+            assert!(!guide
+                .start
+                .iter()
+                .any(|command| command.contains("vncserver@:1.service")));
         }
         report.os_version = Some("43".into());
         let guide = instructions(&report, DesktopProtocol::Vnc, 5901).unwrap();
-        assert!(!guide.start.iter().any(|command| command.contains("vncserver@:1.service")));
+        assert!(!guide
+            .start
+            .iter()
+            .any(|command| command.contains("vncserver@:1.service")));
     }
 
     #[test]
     fn gives_verified_debian_family_commands_and_preserves_selected_vnc_port() {
-        let vnc = instructions(&profile("ubuntu", "apt", InitSystem::Systemd), DesktopProtocol::Vnc, 5901).unwrap();
-        assert!(vnc.install.iter().any(|command| command.contains("tigervnc-standalone-server")));
-        assert!(vnc.start.iter().any(|command| command.contains("-rfbport 5901")));
-        assert!(vnc.start.iter().any(|command| command.contains("-localhost yes")));
-        let display_two = instructions(&profile("ubuntu", "apt", InitSystem::Systemd), DesktopProtocol::Vnc, 5902).unwrap();
-        assert!(display_two.start.iter().any(|command| command.contains("vncserver :2")));
+        let vnc = instructions(
+            &profile("ubuntu", "apt", InitSystem::Systemd),
+            DesktopProtocol::Vnc,
+            5901,
+        )
+        .unwrap();
+        assert!(vnc
+            .install
+            .iter()
+            .any(|command| command.contains("tigervnc-standalone-server")));
+        assert!(vnc
+            .start
+            .iter()
+            .any(|command| command.contains("-rfbport 5901")));
+        assert!(vnc
+            .start
+            .iter()
+            .any(|command| command.contains("-localhost yes")));
+        let display_two = instructions(
+            &profile("ubuntu", "apt", InitSystem::Systemd),
+            DesktopProtocol::Vnc,
+            5902,
+        )
+        .unwrap();
+        assert!(display_two
+            .start
+            .iter()
+            .any(|command| command.contains("vncserver :2")));
 
-        let rdp = instructions(&profile("debian", "apt", InitSystem::Systemd), DesktopProtocol::Rdp, 3389).unwrap();
-        assert!(rdp.start.iter().any(|command| command.contains("xrdp.service")));
-        let custom_port = instructions(&profile("ubuntu", "apt", InitSystem::Systemd), DesktopProtocol::Rdp, 3390).unwrap();
-        assert!(custom_port.verify.iter().any(|command| command.contains(":3390")));
+        let rdp = instructions(
+            &profile("debian", "apt", InitSystem::Systemd),
+            DesktopProtocol::Rdp,
+            3389,
+        )
+        .unwrap();
+        assert!(rdp
+            .start
+            .iter()
+            .any(|command| command.contains("xrdp.service")));
+        let custom_port = instructions(
+            &profile("ubuntu", "apt", InitSystem::Systemd),
+            DesktopProtocol::Rdp,
+            3390,
+        )
+        .unwrap();
+        assert!(custom_port
+            .verify
+            .iter()
+            .any(|command| command.contains(":3390")));
     }
 
     #[test]
@@ -352,8 +470,16 @@ mod tests {
         assert_eq!(rdp.install, ["sudo apk add xrdp"]);
         assert_eq!(rdp.start, ["sudo rc-service xrdp start"]);
         let arch = profile("arch", "pacman", InitSystem::Systemd);
-        assert!(instructions(&arch, DesktopProtocol::Rdp, 3389).unwrap().install.is_empty());
-        assert_eq!(instructions(&arch, DesktopProtocol::Vnc, 5901).unwrap().install, ["sudo pacman -S tigervnc"]);
+        assert!(instructions(&arch, DesktopProtocol::Rdp, 3389)
+            .unwrap()
+            .install
+            .is_empty());
+        assert_eq!(
+            instructions(&arch, DesktopProtocol::Vnc, 5901)
+                .unwrap()
+                .install,
+            ["sudo pacman -S tigervnc"]
+        );
     }
 
     #[test]
@@ -366,11 +492,20 @@ mod tests {
         .unwrap();
         assert!(fedora.install.is_empty());
         assert!(fedora.note.contains("fedora"));
-        let unknown = instructions(&ServiceInventoryReport::default(), DesktopProtocol::Vnc, 5901)
-            .unwrap();
+        let unknown = instructions(
+            &ServiceInventoryReport::default(),
+            DesktopProtocol::Vnc,
+            5901,
+        )
+        .unwrap();
         assert!(unknown.install.is_empty());
         assert!(unknown.note.contains("unknown"));
-        assert!(instructions(&profile("ubuntu", "apt", InitSystem::Systemd), DesktopProtocol::Vnc, 0).is_none());
+        assert!(instructions(
+            &profile("ubuntu", "apt", InitSystem::Systemd),
+            DesktopProtocol::Vnc,
+            0
+        )
+        .is_none());
     }
 
     #[test]
@@ -378,7 +513,10 @@ mod tests {
         let mut mint = profile("linuxmint", "apt", InitSystem::Systemd);
         mint.os_like = Some("ubuntu debian".into());
         let manual = instructions(&mint, DesktopProtocol::Rdp, 3389).unwrap();
-        assert!(manual.install.iter().any(|command| command.contains("xrdp")));
+        assert!(manual
+            .install
+            .iter()
+            .any(|command| command.contains("xrdp")));
         assert!(manual.note.contains("ID_LIKE"));
         let vnc = instructions(&mint, DesktopProtocol::Vnc, 5901).unwrap();
         assert!(vnc

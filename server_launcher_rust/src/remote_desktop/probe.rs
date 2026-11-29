@@ -2628,6 +2628,7 @@ ManualSteps,
                 let host = action.host.clone();
                 let plan = action.plan.clone();
                 let protocol = action.protocol;
+                let intent = action.intent;
                 let distro = action.distro.clone();
                 let prior_unit_active = action.prior_unit_active;
                 let prior_unit_enabled = action.prior_unit_enabled;
@@ -2665,9 +2666,25 @@ ManualSteps,
                             ctx.request_repaint();
                         },
                     );
+                    let result = result.and_then(|completed| {
+                        if intent == Intent::Uninstall {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify package removal: {error}"))?;
+                            let service = report.service(protocol);
+                            if service.installed != Some(false)
+                                || !service.listeners.is_empty()
+                                || !service.displays.is_empty()
+                                || service.manual_process == Some(true)
+                                || service.unit_active == Some(true)
+                            {
+                                return Err("Removal could not be verified. A matching package, service or listener remains, or installation status is unknown.".into());
+                            }
+                        }
+                        Ok(completed)
+                    });
                     if !completed_steps.is_empty() {
                         let action_completed =
-                            result.is_ok() || completed_steps.len() == plan.steps.len();
+                            result.is_ok() || (intent != Intent::Uninstall && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,
                             protocol.label(),

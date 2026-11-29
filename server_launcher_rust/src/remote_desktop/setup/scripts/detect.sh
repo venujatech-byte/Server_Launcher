@@ -71,8 +71,14 @@ else
     field host package_manager unknown
 fi
 
+# dpkg retains configuration records after a non-purge removal.
+installed_deb_version() {
+    dpkg-query -W -f='${db:Status-Status} ${Version}\n' "$1" 2>/dev/null |
+        awk '$1 == "installed" { print $2; exit }'
+}
+
 if command -v dpkg-query >/dev/null 2>&1; then
-    rdp_version=$(dpkg-query -W -f='${Version}' xrdp 2>/dev/null || true)
+    rdp_version=$(installed_deb_version xrdp)
 elif command -v rpm >/dev/null 2>&1; then
     rdp_version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' xrdp 2>/dev/null || true)
 else
@@ -109,7 +115,8 @@ for binary in Xtigervnc tigervncserver vncserver Xvnc; do
     if command -v "$binary" >/dev/null 2>&1; then vnc_binary=1; break; fi
 done
 if command -v dpkg-query >/dev/null 2>&1; then
-    vnc_version=$(dpkg-query -W -f='${Version}' tigervnc-standalone-server 2>/dev/null || dpkg-query -W -f='${Version}' tigervnc-server 2>/dev/null || true)
+    vnc_version=$(installed_deb_version tigervnc-standalone-server)
+    [ -n "$vnc_version" ] || vnc_version=$(installed_deb_version tigervnc-server)
 elif command -v rpm >/dev/null 2>&1; then
     vnc_version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' tigervnc-server 2>/dev/null || true)
 else

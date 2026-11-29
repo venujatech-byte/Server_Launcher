@@ -100,13 +100,24 @@ pub(crate) fn build_plan(
         if report.package_manager.as_deref() != Some("apt") {
             return Err("Automated TigerVNC uninstall requires a detected APT package manager.");
         }
+        if report.vnc.installed != Some(true) {
+            return Err("TigerVNC installation is not confirmed. Scan again or use the manual steps.");
+        }
+        if report.vnc.manual_process != Some(false)
+            || !report.vnc.displays.is_empty()
+            || !report.vnc.listeners.is_empty()
+            || !(report.vnc.unit_present == Some(false)
+                || (report.vnc.unit_active == Some(false) && report.vnc.unit_enabled == Some(false)))
+        {
+            return Err("Stop TigerVNC sessions and stop and disable its service units before removing the package. Then scan again.");
+        }
         return Ok(ActionPlan {
             summary: "Uninstall TigerVNC",
             steps: vec![ActionStep {
                 id: "uninstall",
                 title: "Uninstall TigerVNC",
-                command: "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 purge -y tigervnc-standalone-server tigervnc-common && sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 autoremove -y",
-                effect: "Purges tigervnc-standalone-server and tigervnc-common packages.",
+                command: "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 remove -y tigervnc-standalone-server",
+                effect: "Removes the TigerVNC standalone server package and preserves its configuration.",
                 needs_root: true,
                 undo_note: "Reinstall with apt-get install tigervnc-standalone-server.",
             }],
@@ -324,6 +335,20 @@ mod tests {
             },
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn vnc_uninstall_removes_only_the_stopped_server_package() {
+        let mut report = verified_ubuntu();
+        report.vnc.installed = Some(true);
+        report.vnc.unit_present = Some(false);
+        report.vnc.manual_process = Some(false);
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).unwrap();
+        assert_eq!(plan.steps.len(), 1);
+        let command = super::super::exec::command_for_step(&plan.steps[0], false, false).unwrap();
+        assert!(command.ends_with("'remove' '-y' 'tigervnc-standalone-server'"));
+        report.vnc.manual_process = Some(true);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).is_err());
     }
 
     #[test]

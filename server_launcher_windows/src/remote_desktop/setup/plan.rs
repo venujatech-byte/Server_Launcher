@@ -2,7 +2,6 @@ use super::super::credentials::DesktopProtocol;
 use super::model::{InitSystem, ServiceInventoryReport};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // The approval UI and executor are the next implementation stage.
 pub(crate) enum Intent {
     Start,
     Stop,
@@ -11,13 +10,10 @@ pub(crate) enum Intent {
     InstallAudio,
     Update,
     Uninstall,
-    EnableAtBoot,
-    RestrictToLocalhost,
     RestoreState,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Plans are not shown until the approval dialog is wired.
 pub(crate) struct ActionStep {
     pub id: &'static str,
     pub title: &'static str,
@@ -28,14 +24,12 @@ pub(crate) struct ActionStep {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Plans are not shown until the approval dialog is wired.
 pub(crate) struct ActionPlan {
     pub summary: &'static str,
     pub steps: Vec<ActionStep>,
     pub warnings: Vec<String>,
 }
 
-#[allow(dead_code)] // No remote action may run before its approval flow exists.
 pub(crate) fn build_plan(
     report: &ServiceInventoryReport,
     protocol: DesktopProtocol,
@@ -245,15 +239,6 @@ pub(crate) fn build_plan(
                 "Restarts xrdp now; active remote desktop sessions may disconnect.",
             )],
         ),
-        Intent::EnableAtBoot => (
-            "Enable xrdp at boot",
-            &[(
-                "enable",
-                "Enable xrdp at boot",
-                "sudo systemctl enable xrdp.service",
-                "Enables xrdp for future boots; does not start it now.",
-            )],
-        ),
         Intent::Update => (
             "Update xrdp",
             &[
@@ -317,9 +302,6 @@ pub(crate) fn build_plan(
                 ),
             ],
         ),
-        Intent::RestrictToLocalhost => {
-            return Err("xrdp listen-address configuration is not verified; use the manual instructions.")
-        }
         Intent::InstallAudio => return Err("Use the xrdp audio planner."),
         Intent::RestoreState => return Err("Use the reviewed restore-state planner."),
     };
@@ -603,11 +585,6 @@ mod tests {
                 "Restart xrdp",
                 "sudo systemctl restart xrdp.service",
             ),
-            (
-                Intent::EnableAtBoot,
-                "Enable xrdp at boot",
-                "sudo systemctl enable xrdp.service",
-            ),
         ] {
             let plan = build_plan(&verified_ubuntu(), DesktopProtocol::Rdp, intent).unwrap();
             assert_eq!(plan.summary, summary);
@@ -631,12 +608,6 @@ mod tests {
         report.rdp.unit_present = Some(false);
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Start).is_err());
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Start).is_err());
-        assert!(build_plan(
-            &verified_ubuntu(),
-            DesktopProtocol::Rdp,
-            Intent::RestrictToLocalhost
-        )
-        .is_err());
     }
 
     #[test]

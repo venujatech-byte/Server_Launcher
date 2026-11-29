@@ -1346,9 +1346,8 @@ impl ServerDetection {
                                             auth_result.as_ref(),
                                             palette,
                                         );
-                                        if exposure_action == ExposureAction::LimitToLocalhost {
-                                            requested_intent =
-                                                Some(super::setup::plan::Intent::RestrictToLocalhost);
+                                        if exposure_action == ExposureAction::ManualSteps {
+                                            self.active_tab = ServiceTab::ManualSteps;
                                         }
                                     }
                                     ServiceTab::HostDetails => {
@@ -3163,7 +3162,7 @@ fn find_port_suggestion(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExposureAction {
     None,
-    LimitToLocalhost,
+    ManualSteps,
 }
 
 fn show_service_inventory(
@@ -3236,7 +3235,7 @@ fn readiness_status_colors_follow_every_theme() {
 fn is_destructive_intent(intent: Intent) -> bool {
     matches!(
         intent,
-        Intent::Stop | Intent::Uninstall | Intent::RestrictToLocalhost
+        Intent::Stop | Intent::Uninstall
     )
 }
 
@@ -3453,11 +3452,11 @@ fn show_exposure_warning(
     let frame_response = frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         let body = format!(
-            "Port {port} accepts connections from any machine on the network. Limit it to this machine and connect through the SSH tunnel."
+            "Port {port} accepts connections from other machines. Review the manual steps before changing exposure."
         );
         let button = |width: f32| {
             egui::Button::new(
-                egui::RichText::new("Limit to this machine")
+                egui::RichText::new("View manual steps")
                     .size(11.0)
                     .strong()
                     .color(p.warning),
@@ -3498,7 +3497,7 @@ fn show_exposure_warning(
                     },
                 );
                 if ui.add(button(button_width)).clicked() {
-                    action = ExposureAction::LimitToLocalhost;
+                    action = ExposureAction::ManualSteps;
                 }
             });
         } else {
@@ -3525,7 +3524,7 @@ fn show_exposure_warning(
                 ui.add_space(8.0);
                 let full_width = ui.available_width();
                 if ui.add(button(full_width)).clicked() {
-                    action = ExposureAction::LimitToLocalhost;
+                    action = ExposureAction::ManualSteps;
                 }
             });
         }
@@ -3539,7 +3538,7 @@ fn show_exposure_warning(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if card_response.clicked() {
-        action = ExposureAction::LimitToLocalhost;
+        action = ExposureAction::ManualSteps;
     }
     action
 }

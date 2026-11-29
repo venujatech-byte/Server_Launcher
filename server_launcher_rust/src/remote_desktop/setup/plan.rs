@@ -91,26 +91,29 @@ pub(crate) fn build_plan(
         if report.has_xfce_session() {
             return Err("An XFCE desktop session is already available.");
         }
-        if report.os_id.as_deref() == Some("fedora")
-            && super::registry::resolve(report) == super::registry::Release::Listed
-            && report.package_manager.as_deref() == Some("dnf")
-        {
-            let group = match report.fedora_xfce_group.as_deref() {
-                Some("xfce-desktop-environment") => "xfce-desktop-environment",
+        let dnf_program = match (report.os_id.as_deref(), report.package_manager.as_deref()) {
+            (Some("fedora"), Some("dnf")) => Some("dnf5"),
+            (Some("almalinux" | "rocky" | "centos" | "ol"), Some("dnf")) => Some("dnf"),
+            (Some("almalinux" | "rocky" | "centos" | "ol"), Some("yum")) => Some("yum"),
+            _ => None,
+        };
+        if let Some(program) = dnf_program.filter(|_| super::registry::resolve(report) == super::registry::Release::Listed) {
+            let group = match report.dnf_xfce_group.as_deref() {
+                Some("xfce-desktop-environment") if program == "dnf5" => "xfce-desktop-environment",
                 Some("xfce-desktop") => "xfce-desktop",
-                _ => return Err("The scan could not find an XFCE group in the DNF cache. See Manual steps."),
+                _ => return Err("The scan could not find an XFCE group in the package manager cache. See Manual steps."),
             };
             return Ok(ActionPlan {
-                summary: "Install Fedora XFCE desktop",
+                summary: "Install XFCE desktop",
                 steps: vec![ActionStep {
                     id: "install",
                     title: "Install the discovered XFCE group",
-                    command: format!("sudo dnf5 -y group install {group}").into(),
-                    effect: "Installs XFCE using the configured Fedora repositories.",
+                    command: format!("sudo {program} -y group install {group}").into(),
+                    effect: "Installs XFCE using the configured repositories.",
                     needs_root: true,
-                    undo_note: "Review DNF's transaction history before removing desktop packages.",
+                    undo_note: "Review the package manager transaction history before removing desktop packages.",
                 }],
-                warnings: vec!["Experimental. An XFCE environment install can require significant disk space.".into()],
+                warnings: vec!["Experimental. Installing the XFCE group can require significant disk space.".into()],
             });
         }
         let package = super::registry::xfce_package(report)
@@ -972,14 +975,28 @@ mod tests {
         report.os_version = Some("45".into());
         report.package_manager = Some("dnf".into());
         for group in ["xfce-desktop-environment", "xfce-desktop"] {
-            report.fedora_xfce_group = Some(group.into());
+            report.dnf_xfce_group = Some(group.into());
             let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).unwrap();
             assert_eq!(plan.steps[0].command, format!("sudo dnf5 -y group install {group}"));
         }
         for group in [None, Some("other-desktop"), Some("xfce-desktop; id")] {
-            report.fedora_xfce_group = group.map(str::to_owned);
+            report.dnf_xfce_group = group.map(str::to_owned);
             assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).is_err());
         }
+    }
+
+    #[test]
+    fn enterprise_desktop_requires_a_listed_release_and_discovered_group() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("rocky".into());
+        report.os_version = Some("9.6".into());
+        report.package_manager = Some("dnf".into());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).is_err());
+        report.dnf_xfce_group = Some("xfce-desktop".into());
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).unwrap();
+        assert_eq!(plan.steps[0].command, "sudo dnf -y group install xfce-desktop");
+        report.os_version = Some("10".into());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).is_err());
     }
 
     #[test]

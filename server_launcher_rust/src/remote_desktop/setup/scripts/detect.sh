@@ -96,16 +96,22 @@ case "$os_id:$package_manager" in
             ')
             field host enabled_extra_repositories "$extras"
         fi
+        if groups=$("$package_manager" --cacheonly group list --ids --hidden 2>/dev/null); then
+            group=$(printf '%s\n' "$groups" | awk '
+                $NF == "(xfce-desktop)" || $1 == "xfce-desktop" { print "xfce-desktop"; exit }
+            ')
+            if [ -n "$group" ]; then field host dnf_xfce_group "$group"; fi
+        fi
         ;;
 esac
 
 if [ "$os_id" = fedora ] && [ "$package_manager" = dnf ] && command -v dnf5 >/dev/null 2>&1; then
     if groups=$(dnf5 --cacheonly environment list xfce-desktop-environment 2>/dev/null) &&
        printf '%s\n' "$groups" | awk '$1 == "xfce-desktop-environment" { found=1 } END { exit !found }'; then
-        field host fedora_xfce_group xfce-desktop-environment
+        field host dnf_xfce_group xfce-desktop-environment
     elif groups=$(dnf5 --cacheonly group list --hidden xfce-desktop 2>/dev/null) &&
          printf '%s\n' "$groups" | awk '$1 == "xfce-desktop" { found=1 } END { exit !found }'; then
-        field host fedora_xfce_group xfce-desktop
+        field host dnf_xfce_group xfce-desktop
     fi
 fi
 

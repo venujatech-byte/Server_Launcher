@@ -3109,11 +3109,13 @@ HostDetails,
                         } else if intent == Intent::InstallEpelRelease {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify EPEL installation: {error}"))?;
-                            if report.epel_release_installed != Some(true)
-                                || !report.enabled_extra_repositories.as_deref()
-                                    .is_some_and(|repos| repos.split(", ").any(|id| id == "epel"))
+                            let requires_next = plan.steps.iter().any(|step| step.command.ends_with(" epel-next-release"));
+                            let enabled = |repo| report.enabled_extra_repositories.as_deref()
+                                .is_some_and(|repos| repos.split(", ").any(|id| id == repo));
+                            if report.epel_release_installed != Some(true) || !enabled("epel")
+                                || (requires_next && (report.epel_next_release_installed != Some(true) || !enabled("epel-next")))
                             {
-                                return Err("The scan did not confirm both the release package and enabled EPEL repository.".into());
+                                return Err("The scan did not confirm the requested release packages and enabled repositories.".into());
                             }
                         } else if intent == Intent::EnableBuilderRepository {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))

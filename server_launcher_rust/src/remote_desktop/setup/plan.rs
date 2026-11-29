@@ -95,22 +95,28 @@ pub(crate) fn build_plan(
             Some("9") => "crb",
             _ => return Err("Use the manual EPEL instructions for this release."),
         };
-        if !matches!(report.os_id.as_deref(), Some("almalinux" | "rocky"))
+        let centos = report.os_id.as_deref() == Some("centos");
+        if !matches!(report.os_id.as_deref(), Some("almalinux" | "rocky" | "centos"))
             || report.package_manager.as_deref() != Some("dnf")
             || report.epel_release_installed != Some(false)
+            || (centos && report.epel_next_release_installed != Some(false))
             || !report.enabled_extra_repositories.as_deref().is_some_and(|repos| {
                 let mut ids = repos.split(", ");
-                !ids.clone().any(|id| id == "epel") && ids.any(|id| id == builder)
+                !ids.clone().any(|id| id == "epel" || (centos && id == "epel-next")) && ids.any(|id| id == builder)
             })
         {
-            return Err("Requires a listed AlmaLinux or Rocky Linux host with its builder repository enabled and the EPEL release package absent.");
+            return Err("Requires a listed AlmaLinux, Rocky Linux or CentOS Stream host with its builder repository enabled and the EPEL release packages absent.");
         }
         return Ok(ActionPlan {
             summary: "Install the EPEL release package",
             steps: vec![ActionStep {
                 id: "install",
-                title: "Install epel-release from Extras",
-                command: Cow::Borrowed("sudo dnf -y --repo=extras --setopt=extras.gpgcheck=1 install epel-release"),
+                title: "Install EPEL release packages from Extras",
+                command: Cow::Borrowed(if centos {
+                    "sudo dnf -y --repo=extras-common --setopt=extras-common.gpgcheck=1 install epel-release epel-next-release"
+                } else {
+                    "sudo dnf -y --repo=extras --setopt=extras.gpgcheck=1 install epel-release"
+                }),
                 effect: "Installs the signed repository configuration for future EPEL package transactions.",
                 needs_root: true,
                 undo_note: "Review packages installed from EPEL before disabling its repository.",
@@ -1071,6 +1077,22 @@ mod tests {
         assert!(build_plan(&report, DesktopProtocol::Rdp, intent).unwrap().steps[0].command.contains("--repo=extras"));
         report.enabled_extra_repositories = Some("crb, epel".into());
         assert!(build_plan(&report, DesktopProtocol::Rdp, intent).is_err());
+    }
+
+    #[test]
+    fn centos_epel_install_uses_signed_extras_common_packages() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("centos".into());
+        report.os_version = Some("9".into());
+        report.os_pretty_name = Some("CentOS Stream 9".into());
+        report.package_manager = Some("dnf".into());
+        report.enabled_extra_repositories = Some("crb".into());
+        report.epel_release_installed = Some(false);
+        let intent = Intent::InstallEpelRelease;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, intent).is_err());
+        report.epel_next_release_installed = Some(false);
+        let plan = build_plan(&report, DesktopProtocol::Rdp, intent).unwrap();
+        assert_eq!(plan.steps[0].command, "sudo dnf -y --repo=extras-common --setopt=extras-common.gpgcheck=1 install epel-release epel-next-release");
     }
 
     #[test]

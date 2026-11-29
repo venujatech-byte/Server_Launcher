@@ -155,9 +155,9 @@ pub(crate) fn build_plan(
         }
         let command = match (report.audio_stack.as_deref(), report.xrdp_audio_candidate.as_deref()) {
             (Some("PipeWire"), Some("pipewire-module-xrdp")) =>
-                "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y pipewire-module-xrdp",
+                "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y pipewire-module-xrdp",
             (Some("PulseAudio"), Some("pulseaudio-module-xrdp")) =>
-                "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y pulseaudio-module-xrdp",
+                "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y pulseaudio-module-xrdp",
             _ => return Err("No supported audio module is available from the host's configured APT repositories."),
         };
         return Ok(ActionPlan {
@@ -191,7 +191,7 @@ pub(crate) fn build_plan(
                 ActionStep {
                     id: "upgrade",
                     title: "Upgrade TigerVNC",
-                    command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y --only-upgrade tigervnc-standalone-server"),
+                    command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y --only-upgrade tigervnc-standalone-server"),
                     effect: "Upgrades tigervnc-standalone-server to the latest available version.",
                     needs_root: true,
                     undo_note: "Package downgrade is not part of automatic undo.",
@@ -218,7 +218,7 @@ pub(crate) fn build_plan(
                 ActionStep {
                     id: "install",
                     title: "Install TigerVNC",
-                    command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y tigervnc-standalone-server"),
+                    command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y tigervnc-standalone-server tigervnc-tools dbus-x11"),
                     effect: "Installs tigervnc-standalone-server without prompts; does not set a VNC password or start a session.",
                     needs_root: true,
                     undo_note: "Package removal is not part of automatic undo.",
@@ -310,7 +310,7 @@ pub(crate) fn build_plan(
                 (
                     "upgrade",
                     "Upgrade xrdp",
-                    "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y --only-upgrade xrdp",
+                    "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y --only-upgrade xrdp",
                     "Upgrades xrdp to the latest available version; active sessions may disconnect.",
                 ),
             ],
@@ -328,8 +328,8 @@ pub(crate) fn build_plan(
                 (
                     "install",
                     "Install xrdp",
-                    "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y xrdp",
-                    "Installs xrdp and dependencies without prompts; waits up to 60 seconds for APT locks. Automatic undo does not remove packages.",
+                    "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y xrdp xorgxrdp dbus-x11",
+                    "Installs xrdp, its Xorg backend and D-Bus support without prompts; waits up to 60 seconds for APT locks. Automatic undo does not remove packages.",
                 ),
                 (
                     "start",
@@ -870,7 +870,7 @@ mod tests {
         let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).unwrap();
         assert_eq!(plan.steps.len(), 1);
         let command = super::super::exec::command_for_step(&plan.steps[0], false, false).unwrap();
-        assert!(command.ends_with("'apt-get' '-o' 'DPkg::Lock::Timeout=60' 'remove' '-y' 'tigervnc-standalone-server'"));
+        assert!(command.ends_with("'apt-get' '-o' 'DPkg::Lock::Timeout=60' '-o' 'APT::Get::AutomaticRemove=false' 'remove' '-y' 'tigervnc-standalone-server'"));
         report.vnc.manual_process = Some(true);
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).is_err());
     }
@@ -890,7 +890,7 @@ mod tests {
         );
         assert_eq!(
             plan.steps[1].command,
-            "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y xrdp"
+            "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y xrdp xorgxrdp dbus-x11"
         );
         assert_eq!(plan.steps[2].command, "sudo systemctl start xrdp.service");
         assert_eq!(plan.steps[3].command, "sudo systemctl enable xrdp.service");

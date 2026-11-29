@@ -344,12 +344,11 @@ if [ -n "$audio_package" ] && command -v dpkg-query >/dev/null 2>&1; then
     fi
 fi
 
-for session_dir in /usr/share/xsessions /usr/share/wayland-sessions; do
-    for session in "$session_dir"/*.desktop; do
-        [ -f "$session" ] || continue
-        session_name=${session##*/}
-        field host desktop_session "${session_name%.desktop}"
-    done
+# The installer provisions Xorg or Xvnc sessions.
+for session in /usr/share/xsessions/*.desktop; do
+    [ -f "$session" ] || continue
+    session_name=${session##*/}
+    field host desktop_session "${session_name%.desktop}"
 done
 
 case "${HOME:-}" in

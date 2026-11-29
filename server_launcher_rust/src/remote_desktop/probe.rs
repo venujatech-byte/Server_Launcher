@@ -491,7 +491,7 @@ fn show_setup_inventory(
                 ];
                 row(ui, "Extra repositories", "Unknown");
                 let xfce = report.has_xfce_session();
-                action_row(ui, "XFCE desktop", if xfce { "Session entry found" } else { "No XFCE session entry found" }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallDesktop)]);
+                action_row(ui, "XFCE desktop", if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallDesktop)]);
                 action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
                 action_row(ui, "RDP desktop session", file_status(report.rdp_session_file), DesktopProtocol::Rdp, &[("Install", plan::Intent::ConfigureSession)]);
                 action_row(ui, "TigerVNC server", service_status(&report.vnc), DesktopProtocol::Vnc, &package_actions);
@@ -2634,7 +2634,7 @@ HostDetails,
                         if !report.desktop_sessions.is_empty() {
                             host_detail_row(
                                 ui,
-                                "Available desktops",
+                                "Available X11 desktops",
                                 &report.desktop_sessions.join(", "),
                                 palette,
                                 None,
@@ -3130,7 +3130,7 @@ HostDetails,
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify XFCE installation: {error}"))?;
                             if !report.has_xfce_session() {
-                                return Err("The package command finished, but the scan did not find the XFCE session entry.".into());
+                                return Err("The package command finished, but the scan did not find an XFCE X11 session entry.".into());
                             }
                         } else if intent == Intent::ConfigureSession {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))

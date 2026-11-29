@@ -542,7 +542,7 @@ pub(crate) fn build_plan(
             report
                 .desktop_sessions
                 .is_empty()
-                .then_some("No desktop session was detected; a successful RDP login may show a blank screen."),
+                .then_some("No X11 desktop session was detected. A successful RDP login may show a blank screen."),
         ]
         .into_iter()
         .flatten()

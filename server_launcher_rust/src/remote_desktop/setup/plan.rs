@@ -66,6 +66,12 @@ pub(crate) fn build_plan(
     {
         return Err("xrdp packages can start the server. Confirm a loopback-only xrdp configuration first or use the manual instructions.");
     }
+    if protocol == DesktopProtocol::Rdp
+        && matches!(intent, Intent::Start | Intent::Restart)
+        && report.rdp.configured_loopback != Some(true)
+    {
+        return Err("Confirm a loopback-only xrdp configuration before starting the service.");
+    }
     if protocol == DesktopProtocol::Rdp && intent == Intent::Uninstall && !report.rdp.listener_scan_complete {
         return Err("The XRDP listener scan did not complete. Scan again before removing the package.");
     }
@@ -1361,6 +1367,17 @@ mod tests {
         assert!(plan.steps[0].command.ends_with("xrdp.service xrdp-sesman.service"));
         assert!(plan.steps[2].command.ends_with("remove -y xrdp"));
         assert!(plan.steps[2].command.contains("DPkg::Lock::Timeout=60"));
+    }
+
+    #[test]
+    fn xrdp_lifecycle_requires_loopback_before_starting() {
+        let mut report = verified_ubuntu();
+        for binding in [None, Some(false)] {
+            report.rdp.configured_loopback = binding;
+            assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Start).is_err());
+            assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Restart).is_err());
+            assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Stop).is_ok());
+        }
     }
 
     #[test]

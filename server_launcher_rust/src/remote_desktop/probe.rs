@@ -3067,7 +3067,10 @@ HostDetails,
                 std::thread::spawn(move || {
                     let mut completed_steps = Vec::new();
                     let mut completed_step_titles = Vec::new();
-                    let preflight = if intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository) {
+                    let verify_xrdp_start = protocol == DesktopProtocol::Rdp
+                        && os_id.as_deref() != Some("windows")
+                        && matches!(intent, Intent::Start | Intent::Restart);
+                    let preflight = if verify_xrdp_start || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
@@ -3181,13 +3184,13 @@ HostDetails,
                             if present != Some(true) {
                                 return Err("The scan could not confirm the desktop startup file.".into());
                             }
-                        } else if intent == Intent::InstallAndStart {
+                        } else if intent == Intent::InstallAndStart || verify_xrdp_start {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
-                                .map_err(|error| format!("Could not verify server installation: {error}"))?;
+                                .map_err(|error| format!("Could not verify the server after the action: {error}"))?;
                             if report.service(protocol).installed != Some(true) {
-                                return Err("The install command completed, but the scan could not confirm the server is installed.".into());
+                                return Err("The action completed, but the scan could not confirm the server is installed.".into());
                             }
-                            if protocol == DesktopProtocol::Rdp
+                            if intent == Intent::InstallAndStart && protocol == DesktopProtocol::Rdp
                                 && super::setup::manual::rpm_rdp_packages(&report).is_some()
                                 && !report.rpm_rdp_companions
                             {
@@ -3195,12 +3198,12 @@ HostDetails,
                             }
                             if protocol == DesktopProtocol::Rdp
                                 && (!report.rdp.listener_scan_complete
-                                    || ((plan.steps.iter().any(|step| step.id == "start")
+                                    || ((verify_xrdp_start || plan.steps.iter().any(|step| step.id == "start")
                                         || report.rdp.unit_active == Some(true)
                                         || !report.rdp.listeners.is_empty())
                                         && !report.rdp.has_configured_loopback_listener()))
                             {
-                                return Err("xrdp was installed, but the scan could not verify its listener state. Review the service and its bind address before connecting.".into());
+                                return Err("The XRDP action ran, but the scan could not verify its listener state. Review the service and its bind address before connecting.".into());
                             }
                             let loopback_port = match protocol {
                                 DesktopProtocol::Rdp if report.rdp.has_configured_loopback_listener() => report.rdp.configured_port,
@@ -3221,7 +3224,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease)
+                                || (!verify_xrdp_start && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,

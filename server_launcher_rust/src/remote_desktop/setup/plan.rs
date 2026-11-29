@@ -1000,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn leap_desktop_plan_checks_the_reviewed_release_and_pattern() {
+    fn suse_desktop_plan_checks_the_reviewed_release_and_pattern() {
         let mut report = verified_ubuntu();
         report.os_id = Some("opensuse-leap".into());
         report.os_version = Some("16.0".into());
@@ -1011,6 +1011,10 @@ mod tests {
         assert!(plan.steps.iter().all(|step| super::super::exec::command_for_step(step, false, false).is_ok()));
         report.os_version = Some("16.1".into());
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).is_err());
+        report.os_id = Some("opensuse-tumbleweed".into());
+        report.os_version = None;
+        let rolling_plan = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallDesktop).unwrap();
+        assert_eq!(rolling_plan, plan);
     }
 
     #[test]

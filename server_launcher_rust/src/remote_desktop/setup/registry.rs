@@ -94,7 +94,7 @@ pub(super) fn xfce_package(report: &ServiceInventoryReport) -> Option<&'static s
             target.id == id
                 && match (&target.family, manager) {
                     (Family::Debian, "apt") | (Family::Alpine, "apk") | (Family::Arch, "pacman") => true,
-                    (Family::Suse, "zypper") => id == "opensuse-leap" && report.os_version.as_deref() == Some("16.0"),
+                    (Family::Suse, "zypper") => id == "opensuse-tumbleweed" || (id == "opensuse-leap" && report.os_version.as_deref() == Some("16.0")),
                     _ => false,
                 }
         })?

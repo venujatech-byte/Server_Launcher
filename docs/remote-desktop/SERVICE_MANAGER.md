@@ -2,19 +2,31 @@
 
 ## Current boundary
 
-The current implementation performs a read-only SSH inventory scan and a client-side protocol handshake. It shows copyable manual instructions for documented Debian and Ubuntu hosts. For verified Debian/Ubuntu xrdp systemd units, the RDP tab offers a review dialog for install/start, start, stop, restart, and enable-at-boot. The Run button executes only the displayed fixed command plan on a background worker, then rescans. Approved APT update/install steps run with `DEBIAN_FRONTEND=noninteractive` and wait up to 60 seconds for APT locks; package steps have a five-minute command timeout. Sudo passwords are held in zeroizing memory for this operation and sent only on SSH stdin; password-required calls use `sudo -k -S` so they do not rely on or refresh sudo's timestamp cache. A passwordless `sudo -n` check avoids sending an entered password when the account does not need one. A rejected password can be re-entered up to three times before the flow stops. Passwords are redacted from captured command output before it reaches the UI. Other distributions, TigerVNC mutations, listener configuration edits, and firewall changes remain manual-only. The action dialog reports each command boundary and bounded output summaries; cancellation waits for the current command to finish. It does not yet show byte/percentage progress within a package command.
+The primary Rust client identifies the remote OS over SSH before running
+inventory. Linux and Windows produce bounded `SLD/1` records. The client
+reports service state, listener exposure, and protocol handshake separately.
+The review dialog runs fixed commands on a background worker and rescans after
+the action. APT package steps allow up to 60 seconds for APT locks and use a
+five-minute command deadline. Cancellation takes effect between steps.
 
-The inventory script emits bounded `SLD/1` tab-separated records. Raw output remains available in the UI for troubleshooting. The RDP and VNC views filter their protocol records independently; shared host facts are shown in both.
+| Host profile | Reviewed actions currently exposed | Manual steps |
+|---|---|---|
+| Debian/Ubuntu with systemd and APT | xrdp install/start, start, stop, restart, update, and removal. TigerVNC package install, update and removal. | TigerVNC password and unrecognized user-unit setup. |
+| Fedora/RHEL family or openSUSE/SLES with a recognized RPM package manager | Install and update the selected server package. Remove a stopped package after the scan confirms no matching activity. Start, stop and restart installed xrdp with detected systemd units. | Repository setup and per-user VNC configuration. |
+| Arch with Pacman | Install or remove the TigerVNC package. Control an existing xrdp installation if the scan confirms its systemd units. | Review the AUR xrdp package and handle full system upgrades manually. |
+| Alpine with APK | Install and update xrdp or TigerVNC. Start, stop and restart a detected xrdp OpenRC service. | Package removal and per-user VNC setup. |
+| Windows OpenSSH | Start, stop and restart supported installed services with an elevated SSH session. RDP must be enabled before starting it. | Enable RDP, configure access, install or update vendor packages, and set VNC passwords. Windows Home cannot host Microsoft RDP. |
+| Other or mismatched profiles | Inventory where the OS is recognized. | Follow the host's own service documentation. |
 
-## Documentation-verified package facts
+Automated package removal uses targeted commands and rescans before reporting
+success. TigerVNC must be stopped before automated removal and its configuration
+is preserved. The exposure warning opens **Manual Steps**.
 
-| Platform | RDP | VNC | Automation status |
-|---|---|---|---|
-| Debian/Ubuntu | Ubuntu publishes `xrdp`; its Noble package includes `xrdp.service` and `xrdp-sesman.service`. Upstream documents port 3389 and the `apt install xrdp` package. | Ubuntu publishes `tigervnc-standalone-server`; TigerVNC documents `-localhost`, `-rfbport`, and the default `5900 + display` mapping. | xrdp install/start and systemd controls are available through a reviewed plan for detected Debian/Ubuntu systemd hosts. TigerVNC remains manual-only because per-user service mapping and password setup are not yet verified by this app. |
-| Fedora/RHEL | Fedora publishes `xrdp`; upstream says non-Fedora RHEL derivatives need EPEL. | Fedora publishes `tigervnc-server`; unit and per-user mapping vary by release/configuration. | Manual instructions only for now. No EPEL enablement or package/service mutation is automated. |
-| Arch, openSUSE, other/unknown | Not verified for this feature. | Not verified for this feature. | Manual-only; no guessed package names or units. |
-
-Documentation does not equal runtime verification. No distro has yet been exercised by this application’s service manager. The UI must keep that distinction clear.
+For Linux xrdp, Host Details displays the detected host sound stack. **Install
+audio** appears when the matching APT module is available. The new remote
+desktop session loads the module after sign-out and login. Host sound-stack
+detection alone cannot establish session playback. VNC reports the absence of
+an audio channel in the viewer. [xrdp PulseAudio modules](https://github.com/neutrinolabs/pulseaudio-module-xrdp) · [xrdp PipeWire module](https://github.com/neutrinolabs/pipewire-module-xrdp)
 
 ## Security and execution decisions
 
@@ -44,11 +56,7 @@ Rust keeps `ssh_hosts` and all existing keys; new protocol fields must remain se
 
 ## Validation record
 
-- Parser fixtures cover the supplied 3389 listener without process metadata, a manual TigerVNC process on `:1`/5901, percent-escaped owner data, malformed/truncated records, duplicate singleton fields, IPv4/IPv6 wildcard binds, `*`, localhost, a specific address, multiple VNC displays, and unknown service state.
-- Manual command generation is limited to `ID=debian` and `ID=ubuntu`; unknown distributions receive no guessed package/service commands. RDP listener verification uses the selected profile port. The VNC start command includes localhost binding and the selected numeric port.
-- The service card presents a borderless tonal status card (hero + check strip), a first-scan placeholder, collapsible host-wide details in a pinned footer, protocol-filtered raw output, and manual commands with per-command and Copy all controls. A tonal exposure warning offers a "Limit to this machine" action. VNC session config uses labels above fields, a real switch, a bordered command well with ghost copy, and a separate VNC password card with 6–8 enforcement and rate-limited Test login. Buttons are tonal fills with no resting strokes; focus rings are the only strokes. These UI changes have been compile-checked but not visually tested.
-- Planner tests now cover the fixed command for each supported xrdp service intent. Fake-runner tests in `setup/exec.rs` cover event ordering, step failure, between-step cancellation, output redaction, and password absence from commands. Test targets have only been type-checked; unit tests were not executed.
-- The xrdp plan builder is limited to Debian/Ubuntu with systemd and both xrdp units detected. Restrict-to-localhost plans and all VNC service plans are rejected until their configuration/user-unit behavior is verified.
-- Listener inspection tries `ss`, then `netstat`, then `/proc/net/tcp*`; IPv6 fallback entries without a reliable address decode are explicitly classified as unknown exposure.
-- `cargo check --locked --all-targets` passed on the authorized SSH build PC after syncing the read-only inventory implementation.
-- Parser and manual-command unit tests were type-checked as targets but not executed. No live service install/start or distro runtime test was performed.
+- **Executed.** A designated Linux compile host synced commit `674a1ca` and passed `cargo check --locked --all-targets` for the primary Rust client.
+- **Executed.** Shell fixtures checked installed versus residual APT records, RPM missing-package errors, Pacman/APK version parsing, and xrdp audio package candidates. The encoded Windows inventory command was below the cmd.exe command limit.
+- **Static only.** Rust test targets compile. Fixtures cover malformed and truncated inventory, approved action command validation, partial completion, cancellation, and output redaction. Compile checking does not execute their assertions.
+- **Not executed.** Live Windows PowerShell inventory, package transactions and service actions in disposable targets, RDP audible playback, and the UI theme/DPI matrix. The separate Windows client was also excluded from the Linux compile result. Its Windows cross-check stopped at a missing target standard library.

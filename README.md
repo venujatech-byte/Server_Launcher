@@ -139,13 +139,20 @@ OS credential store through OpenSSH askpass and still need runtime validation.
 Protocol interoperation and performance still
 need testing against real servers on Windows, Linux X11, and Linux Wayland.
 
-The RDP and VNC tabs in **Edit Remote PC** also inspect the matching remote
-service over SSH. Scans are read-only and report installation, service state,
-listening ports, exposure, and protocol handshake separately. On Debian or
-Ubuntu hosts using systemd, the RDP tab can review and run fixed xrdp install,
-start, stop, restart, and enable-at-boot actions after explicit approval.
-TigerVNC changes, unsupported distributions, and listener/firewall changes
-remain manual-only; the app never opens firewall or cloud security-group ports.
+The RDP and VNC tabs in **Edit Remote PC** identify the remote OS over SSH,
+then use a Linux or Windows inventory. The scan shows package and service
+state, listeners, exposure, and protocol handshake separately. The primary Rust
+client offers reviewed actions based on the detected package manager, init
+system, or Windows service. Windows installation and RDP enablement use manual
+steps. Linux xrdp can offer a matching PipeWire or PulseAudio module from the
+configured APT repositories. Audio activates on a new xrdp desktop login.
+Classic VNC carries no audio. The app never changes firewall rules.
+
+The viewer shows **Upload copied file** for local clipboard file lists when
+clipboard sending is enabled. Clicking starts an SSH upload. **Download copied
+file** appears when the viewer receives a supported remote file offer. It opens
+a destination picker. Both depend on the server and clipboard capabilities.
+
 See [`docs/remote-desktop/SERVICE_MANAGER.md`](docs/remote-desktop/SERVICE_MANAGER.md)
 for the supported scope and verification limits.
 

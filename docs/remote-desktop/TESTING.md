@@ -236,4 +236,18 @@ local input.
 |---|---|---|---|---|---|
 | Debian / Ubuntu (systemd) | SSH tunnel | `xrdp.service` + `xrdp-sesman.service` | `Ready` after handshake | Pending runtime test | `compile-checked` / `docs-verified` |
 | Debian / Ubuntu (systemd) | SSH tunnel | `tigervncserver` (`:1`/5901) | `Running` (manual process) or `Ready` | Pending runtime test | `compile-checked` / `docs-verified` |
-| Fedora / RHEL / Arch / Unknown | SSH tunnel / Direct | Manual-only | `Limited detection` / `Unknown` + manual steps | Pending runtime test | `compile-checked` / `docs-verified` |
+| Fedora / Rocky / Alma / openSUSE | SSH tunnel / Direct | RPM package and detected systemd units | Correct profile, reviewed actions, and fresh state after the action | Pending disposable VM test | Not executed |
+| Arch / Alpine | SSH tunnel / Direct | Pacman or APK, OpenRC where present | Correct package and init status, with manual guidance for unsupported actions | Pending disposable VM test | Not executed |
+| Windows Home / Pro / Server | OpenSSH, cmd.exe and PowerShell shells | TermService and recognized installed VNC vendor | Correct edition, policy, port and service state. Reviewed actions require elevation | Pending disposable VM test | Not executed |
+| Unknown Linux or unsupported OS | SSH | Unrecognized profile | Clear unknown/unsupported result and manual guidance | Pending runtime test | Not executed |
+
+Test copied files in both directions. Confirm the top-center prompt is shown
+only for a supported offer, dismissal sends no bytes, and cancelling the
+download picker creates no file. Replace the offer with a second file list and
+test clipboard direction, view-only and reconnect. Check the destination and
+contents after explicitly approving a transfer.
+
+For audio, test Windows RDP as a client control and xrdp with each supported
+module installed and absent. Check status before negotiation, after formats are
+selected, and while playing a known sound. Confirm actual output independently
+of the viewer's sample-receipt indicator.

@@ -88,3 +88,11 @@ no desktop sessions started. Inventory reported xrdp installed at
 Alpine's xrdp package post-install emitted an `openssl: not found` warning
 in the minimal image. This fixture establishes package recognition. It
 does not establish that an xrdp login would succeed.
+
+**Executed** at product revision `d85115d`. A running TigerVNC 1.15.0
+session in disposable Alpine reported display `:7`, port `5997`, a manual
+process, and IPv4 and IPv6 loopback listeners. The pre-fix inventory missed the
+display because BusyBox ps lacks the options the script used. A separate Alpine
+fixture used a plain TCP listener and an xrdp configuration with port `3397`.
+Inventory correctly attributed that port to the RDP profile. These fixtures
+exercise inventory. They do not exercise the SSH transport or an RDP login.

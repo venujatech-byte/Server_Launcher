@@ -533,9 +533,8 @@ fn show_setup_inventory(
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(10.0);
                     ui.weak("Manual only · vendor installer");
-                    if ui.button("Manual install / removal").clicked() {
-                        open_manual = true;
-                    }
+                    open_manual |= ui.button("Install instructions").clicked();
+                    open_manual |= ui.button("Uninstall instructions").clicked();
                 });
                 detail(ui, report.vnc.version.as_deref(), report.vnc.windows_service.as_deref().unwrap_or("Unknown"));
                 row(ui, "RDP audio", "Native redirection");

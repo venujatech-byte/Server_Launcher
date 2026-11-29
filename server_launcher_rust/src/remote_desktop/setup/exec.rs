@@ -63,7 +63,11 @@ fn run_approved_plan_with(
         }
         report(ActionEvent::StepStarted { index: index + 1, total, title: step.title });
         let remote_command = command_for_step(step, is_root, password.is_some())?;
-        let timeout = if matches!(step.id, "package-index" | "install") { 300 } else { 45 };
+        let timeout = if matches!(step.id, "package-index" | "install" | "upgrade" | "uninstall") {
+            300
+        } else {
+            45
+        };
         let mut input = Zeroizing::new(Vec::new());
         if step.needs_root && !is_root {
             if let Some(password) = password.as_ref() {
@@ -346,6 +350,29 @@ mod tests {
                 "finish:2/2:Start xrdp:ok [redacted]",
             ]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn package_steps_outlast_the_apt_lock_wait() {
+        for id in ["package-index", "install", "upgrade", "uninstall"] {
+            let mut plan = sample_two_step_plan();
+            plan.steps.truncate(1);
+            plan.steps[0].id = id;
+            let completed = run_approved_plan_with(
+                true,
+                &plan,
+                None,
+                &AtomicBool::new(false),
+                |_| {},
+                |_, timeout, _| {
+                    assert!(timeout > Duration::from_secs(60));
+                    Ok(fake_output(0, b"", b""))
+                },
+            )
+            .unwrap();
+            assert_eq!(completed, 1);
+        }
     }
 
     #[cfg(unix)]

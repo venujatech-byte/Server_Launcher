@@ -19,9 +19,12 @@ Commits `8b31e51` and `284dc50` ensure confirmed missing services expose either
 a reviewed automatic install or an enabled route to OS-specific manual install
 steps; unscanned/unknown states do not show install controls, and VNC session
 controls wait until installation is detected.
-OpenRC runlevel output was inspected in a disposable Alpine container. The
-designated SSH PC passed `cargo check --locked --all-targets` through
-`284dc50` without warnings; this compiles but does not execute test targets.
+The current `detect.sh` was run end-to-end in an auto-removed Alpine 3.23
+OpenRC container: it reported a missing xrdp service as absent and a registered
+dummy stopped service as present, inactive and enabled. The dummy service was
+not started; package/action behavior remains unverified. The designated SSH PC
+passed `cargo check --locked --all-targets` after fetching `4f3cd2b` without
+warnings; this compiles but does not execute test targets.
 The Windows CI workflow history includes `46251030472` passing Linux and both Windows crate
 targets at `ffcd7f2`; workflow `46252669234` passed all three at `a0f16d9`.
 Workflow `46252870698` for `8fe0037` passed Linux and both Windows crate checks. The

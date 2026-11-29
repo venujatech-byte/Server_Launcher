@@ -58,13 +58,20 @@ fn run_approved_plan_with(
     mut run_step: impl FnMut(&str, Duration, &[u8]) -> std::io::Result<std::process::Output>,
 ) -> Result<usize, String> {
     let total = plan.steps.len();
+    let commands = plan
+        .steps
+        .iter()
+        .map(|step| {
+            command_for_step(step, is_root, password.is_some())
+                .map_err(|error| format!("{}: {error}", step.title))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut completed = 0;
-    for (index, step) in plan.steps.iter().enumerate() {
+    for (index, (step, remote_command)) in plan.steps.iter().zip(&commands).enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err(format!("Cancelled after {completed} completed step(s)."));
         }
         report(ActionEvent::StepStarted { index: index + 1, total, title: step.title });
-        let remote_command = command_for_step(step, is_root, password.is_some())?;
         let timeout = if matches!(step.id, "package-index" | "install" | "upgrade" | "uninstall") {
             300
         } else {
@@ -77,7 +84,7 @@ fn run_approved_plan_with(
                 input.push(b'\n');
             }
         }
-        let result = run_step(&remote_command, Duration::from_secs(timeout), &input)
+        let result = run_step(remote_command, Duration::from_secs(timeout), &input)
             .map_err(|error| format!("{} failed: {error}", step.title))?;
         input.zeroize();
         if !result.status.success() {
@@ -333,6 +340,23 @@ mod tests {
             ],
             warnings: vec![],
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_later_command_prevents_all_steps_from_running() {
+        let mut plan = sample_two_step_plan();
+        plan.steps[1].command = "sudo systemctl start xrdp.service && true".into();
+        let error = run_approved_plan_with(
+            true,
+            &plan,
+            None,
+            &AtomicBool::new(false),
+            |_| panic!("invalid plan emitted an action event"),
+            |_, _, _| panic!("invalid plan reached the runner"),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("Start xrdp:"));
     }
 
     #[cfg(unix)]

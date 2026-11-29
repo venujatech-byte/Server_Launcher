@@ -612,12 +612,15 @@ fn show_vnc_footer(
     });
     let can_manage = report.is_some() && !busy && !checking;
     let installed = report.is_some_and(|report| report.vnc.installed == Some(true));
+    let not_installed = report.is_some_and(|report| {
+        report.vnc.state() == super::setup::model::ServiceState::NotInstalled
+    });
     let enabled = can_manage && installed;
     let disabled_reason = if busy {
         "Wait for the current action to finish."
     } else if checking {
         "Unavailable while checking the service."
-    } else if report.is_some() && !installed {
+    } else if not_installed {
         "Install TigerVNC before starting a VNC session."
     } else {
         "Scan the service first."
@@ -685,18 +688,9 @@ fn show_vnc_footer(
             } else {
                 Vec::new()
             };
-            if !installed {
-                let install_error = report.and_then(|report| {
-                    super::setup::plan::build_plan(
-                        report,
-                        DesktopProtocol::Vnc,
-                        Intent::InstallAndStart,
-                    )
-                    .err()
-                });
-                if install_error.is_none() {
-                    maintenance.push(("Install", Intent::InstallAndStart, palette.accent, 16.0));
-                } else if can_manage && needs_manual_install(report, DesktopProtocol::Vnc) {
+            if not_installed {
+                if needs_manual_install(report, DesktopProtocol::Vnc) {
+                    if can_manage {
                     manual_install_button(
                         ui,
                         palette,
@@ -704,6 +698,9 @@ fn show_vnc_footer(
                         "No reviewed automatic install plan is available for this OS. Open the OS-specific manual install steps.",
                         requested_manual_install,
                     );
+                    }
+                } else {
+                    maintenance.push(("Install", Intent::InstallAndStart, palette.accent, 16.0));
                 }
             }
             for (label, intent, color, percent) in maintenance.into_iter().rev() {

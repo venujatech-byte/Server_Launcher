@@ -181,12 +181,13 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
 fi
 
 vnc_ports=:
-if command -v pgrep >/dev/null 2>&1 && command -v ps >/dev/null 2>&1; then
+if command -v pgrep >/dev/null 2>&1 && [ -d /proc ]; then
     vnc_found=0
     for binary in Xtigervnc Xvnc; do
         for pid in $(pgrep -x "$binary" 2>/dev/null || true); do
-            args=$(ps -p "$pid" -o args= 2>/dev/null || true)
-            user=$(ps -p "$pid" -o user= 2>/dev/null | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            vnc_found=1
+            args=$(tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null) || continue
+            user=$(stat -c '%U' "/proc/$pid" 2>/dev/null || true)
             display_number=$(printf '%s\n' "$args" | awk '{ for (i=1; i<=NF; i++) if ($i ~ /^:[0-9]+$/) { sub(/^:/, "", $i); print $i; exit } }')
             [ -n "$display_number" ] || continue
             case "$display_number" in ''|*[!0-9]*) continue ;; esac
@@ -197,7 +198,6 @@ if command -v pgrep >/dev/null 2>&1 && command -v ps >/dev/null 2>&1; then
             [ "$display_port" -gt 0 ] && [ "$display_port" -le 65535 ] || continue
             display ":$display_number" "$display_port" "$user"
             vnc_ports=$vnc_ports$display_port:
-            vnc_found=1
         done
     done
     if [ "$vnc_found" -eq 1 ]; then field vnc manual_process 1; else field vnc manual_process 0; fi

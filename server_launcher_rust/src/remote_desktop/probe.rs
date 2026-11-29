@@ -348,6 +348,61 @@ fn friendly_firewall_hint(hint: &str) -> (&str, Option<&str>) {
     }
 }
 
+fn show_setup_inventory(
+    ui: &mut egui::Ui,
+    report: &super::setup::model::ServiceInventoryReport,
+    palette: &crate::theme::ThemePalette,
+) -> bool {
+    use super::setup::{model::ServiceInventory, registry};
+    let service_status = |service: &ServiceInventory| match (service.installed, service.unit_active) {
+        (_, Some(true)) => "Running",
+        (Some(false), _) => "Not installed",
+        (Some(true), Some(false)) => "Stopped or disabled",
+        (Some(true), None) => "Installed",
+        _ => "Unknown",
+    };
+    let file_status = |present| match present {
+        Some(true) => "Startup file found for SSH user",
+        Some(false) => "No startup file found at standard paths",
+        None => "Unknown",
+    };
+    let windows = report.os_id.as_deref() == Some("windows");
+    card_frame(palette, 2, 12.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.strong(report.os_pretty_name.as_deref().or(report.os_id.as_deref()).unwrap_or("Unknown operating system"));
+            ui.weak(match registry::resolve(report) {
+                registry::Release::Listed => "Listed release · provisioning unverified",
+                registry::Release::Unsupported => "Unsupported or unlisted release",
+                registry::Release::Unknown => "Release could not be identified",
+            });
+            ui.add_space(8.0);
+            let mut row = |label, status| host_detail_row(ui, label, status, palette, None);
+            if windows {
+                row("OpenSSH Server", report.windows_sshd_state.as_deref().unwrap_or("Unknown"));
+                row("Remote Desktop", service_status(&report.rdp));
+                row("VNC server", service_status(&report.vnc));
+                row("RDP audio", "Native redirection");
+            } else {
+                row("Extra repositories", "Unknown");
+                let xfce = report.desktop_sessions.iter().any(|name| name.eq_ignore_ascii_case("xfce"));
+                row("XFCE desktop", if xfce { "Session entry found" } else { "No XFCE session entry found" });
+                row("xrdp server", service_status(&report.rdp));
+                row("RDP desktop session", file_status(report.rdp_session_file));
+                row("TigerVNC server", service_status(&report.vnc));
+                row("VNC desktop session", file_status(report.vnc_session_file));
+                row("RDP audio", match report.xrdp_audio_installed {
+                    Some(true) => "Module installed · playback unverified",
+                    Some(false) => "Module not installed",
+                    None => "Unknown",
+                });
+            }
+            ui.add_space(8.0);
+            ui.button("Manual steps").clicked()
+        })
+        .inner
+}
+
 fn host_detail_row(
     ui: &mut egui::Ui,
     label: &str,
@@ -928,6 +983,7 @@ enum ServiceTab {
     #[default]
     Status,
     HostDetails,
+    Setup,
     ManualSteps,
     RecentChanges,
 }
@@ -1289,6 +1345,7 @@ impl ServerDetection {
                                         let tabs: &[(&str, ServiceTab)] = &[
                                             ("Status", ServiceTab::Status),
                                             ("Host details", ServiceTab::HostDetails),
+                                            ("Setup", ServiceTab::Setup),
                                             ("Manual steps", ServiceTab::ManualSteps),
                                             ("Recent service changes", ServiceTab::RecentChanges),
                                         ];
@@ -1362,6 +1419,11 @@ impl ServerDetection {
                                             palette,
                                         );
                                         if exposure_action == ExposureAction::ManualSteps {
+                                            self.active_tab = ServiceTab::ManualSteps;
+                                        }
+                                    }
+                                    ServiceTab::Setup => {
+                                        if show_setup_inventory(ui, &report, palette) {
                                             self.active_tab = ServiceTab::ManualSteps;
                                         }
                                     }
@@ -2502,7 +2564,7 @@ ManualSteps,
                     }
                 });
             }
-            ServiceTab::Status | ServiceTab::RecentChanges => {}
+            ServiceTab::Status | ServiceTab::Setup | ServiceTab::RecentChanges => {}
         }
     }
 

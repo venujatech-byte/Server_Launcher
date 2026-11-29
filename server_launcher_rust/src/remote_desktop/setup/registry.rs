@@ -38,7 +38,7 @@ struct Target {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Release {
+pub(in crate::remote_desktop) enum Release {
     Listed,
     Unsupported,
     Unknown,
@@ -105,7 +105,7 @@ fn parse_registry(input: &str) -> Option<Registry> {
     Some(registry)
 }
 
-pub(super) fn resolve(report: &ServiceInventoryReport) -> Release {
+pub(in crate::remote_desktop) fn resolve(report: &ServiceInventoryReport) -> Release {
     let Some(id) = report.os_id.as_deref() else {
         return Release::Unknown;
     };

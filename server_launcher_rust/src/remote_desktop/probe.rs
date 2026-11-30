@@ -541,6 +541,7 @@ fn show_setup_inventory(
     host: &crate::config::SshRemoteHost,
     report: &super::setup::model::ServiceInventoryReport,
     palette: &crate::theme::ThemePalette,
+    protocol: DesktopProtocol,
     busy: bool,
     request_scan: &mut bool,
     requested_action: &mut Option<(DesktopProtocol, super::setup::plan::Intent)>,
@@ -670,39 +671,42 @@ fn show_setup_inventory(
                     ui.weak("Status only · must be available before scanning");
                     open_manual |= ui.button("Setup instructions").clicked();
                 });
-                action_row(ui, "Remote Desktop", match (report.windows_home_edition, report.rdp.connection_enabled) {
-                    (Some(true), _) => "This Windows edition cannot host RDP",
-                    (_, Some(false)) => "Connections disabled",
-                    _ => service_status(&report.rdp),
-                }, DesktopProtocol::Rdp, &[
-                    ("Disable", plan::Intent::DisableWindowsRdp),
-                ]);
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_space(10.0);
-                    ui.weak("Enable and start manually after confirming tunnel-only access");
-                    open_manual |= ui.button("Enable instructions").clicked();
-                });
-                detail(ui, report.rdp.version.as_deref(), "TermService");
-                row(ui, "Network Level Authentication", match report.windows_rdp_nla {
-                    Some(true) => "Enabled",
-                    Some(false) => "Disabled",
-                    None => "Unknown",
-                });
-                row(ui, "TermService startup", match report.rdp.unit_enabled {
-                    Some(true) => "Automatic",
-                    Some(false) => "Manual or disabled",
-                    None => "Unknown",
-                });
-                row(ui, "VNC server", service_status(&report.vnc));
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_space(10.0);
-                    ui.weak("Manual only · vendor installer");
-                    open_manual |= ui.button("Install instructions").clicked();
-                    open_manual |= ui.button("Uninstall instructions").clicked();
-                });
-                detail(ui, report.vnc.version.as_deref(), report.vnc.windows_service.as_deref().unwrap_or("Unknown"));
-                row(ui, "RDP audio", "Native redirection");
-                row(ui, "VNC audio", "Not supported over VNC");
+                if protocol == DesktopProtocol::Rdp {
+                    action_row(ui, "Remote Desktop", match (report.windows_home_edition, report.rdp.connection_enabled) {
+                        (Some(true), _) => "This Windows edition cannot host RDP",
+                        (_, Some(false)) => "Connections disabled",
+                        _ => service_status(&report.rdp),
+                    }, DesktopProtocol::Rdp, &[
+                        ("Disable", plan::Intent::DisableWindowsRdp),
+                    ]);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(10.0);
+                        ui.weak("Enable and start manually after confirming tunnel-only access");
+                        open_manual |= ui.button("Enable instructions").clicked();
+                    });
+                    detail(ui, report.rdp.version.as_deref(), "TermService");
+                    row(ui, "Network Level Authentication", match report.windows_rdp_nla {
+                        Some(true) => "Enabled",
+                        Some(false) => "Disabled",
+                        None => "Unknown",
+                    });
+                    row(ui, "TermService startup", match report.rdp.unit_enabled {
+                        Some(true) => "Automatic",
+                        Some(false) => "Manual or disabled",
+                        None => "Unknown",
+                    });
+                    row(ui, "RDP audio", "Native redirection");
+                }
+                if protocol == DesktopProtocol::Vnc {
+                    row(ui, "VNC server", service_status(&report.vnc));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(10.0);
+                        ui.weak("Manual only · vendor installer");
+                        open_manual |= ui.button("Install instructions").clicked();
+                        open_manual |= ui.button("Uninstall instructions").clicked();
+                    });
+                    detail(ui, report.vnc.version.as_deref(), report.vnc.windows_service.as_deref().unwrap_or("Unknown"));
+                }
             } else {
                 let package_actions = [
                     ("Install", plan::Intent::InstallAndStart),
@@ -722,143 +726,152 @@ fn show_setup_inventory(
                     .ok()
                     .flatten();
                 action_row(ui, "XFCE desktop", if owned_desktop.is_some() { "App-installed package recorded" } else if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &xfce_actions);
-                action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
-                detail(ui, report.rdp.version.as_deref(), match report.init_system {
-                    Some(super::setup::model::InitSystem::Systemd) => "xrdp.service",
-                    Some(super::setup::model::InitSystem::OpenRc) => "xrdp (OpenRC)",
-                    _ => "Unknown",
-                });
-                if report.init_system == Some(super::setup::model::InitSystem::Systemd) {
-                    row(
-                        ui,
-                        "XRDP session manager",
-                        match (
-                            report.xrdp_sesman_unit_present,
-                            report.xrdp_sesman_unit_active,
-                        ) {
-                            (Some(false), _) => "Unit not installed",
-                            (Some(true), Some(true)) => "Running",
-                            (Some(true), Some(false)) => "Stopped",
-                            _ => "Unknown",
-                        },
-                    );
-                }
-                if let Some(member) = report.xrdp_ssl_cert_member {
-                    action_row(ui, "XRDP default TLS key", if member { "ssl-cert member" } else { "ssl-cert membership missing" },
-                        DesktopProtocol::Rdp, &[("Grant key access", plan::Intent::GrantXrdpKeyAccess)]);
-                }
-                action_row(ui, "RDP desktop session", session_status(report.rdp_session_file, report.rdp_session_owned.as_ref()), DesktopProtocol::Rdp, &[("Install", plan::Intent::ConfigureSession), ("Uninstall", plan::Intent::RemoveSession)]);
-                action_row(ui, "TigerVNC server", service_status(&report.vnc), DesktopProtocol::Vnc, &package_actions);
-                detail(ui, report.vnc.version.as_deref(), match report.init_system {
-                    Some(super::setup::model::InitSystem::Systemd) => match report.os_id.as_deref() {
-                        Some("debian" | "ubuntu" | "kali") => "tigervncserver@:1.service",
-                        Some("fedora") => "vncserver@:1.service",
-                        Some("almalinux" | "rocky" | "centos" | "ol") => "vncserver@:1.service",
+                if protocol == DesktopProtocol::Rdp {
+                    action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
+                    detail(ui, report.rdp.version.as_deref(), match report.init_system {
+                        Some(super::setup::model::InitSystem::Systemd) => "xrdp.service",
+                        Some(super::setup::model::InitSystem::OpenRc) => "xrdp (OpenRC)",
                         _ => "Unknown",
-                    },
-                    Some(super::setup::model::InitSystem::OpenRc) => "vncserver (OpenRC)",
-                    _ => "Unknown",
-                });
-                let vnc_next_step = tiger_vnc_setup_step(report);
-                if let Some((label, intent)) = vnc_next_step {
-                    action_row(ui, "TigerVNC setup", "Next step", DesktopProtocol::Vnc, &[(label, intent)]);
-                }
-                action_row(ui, "VNC desktop session", session_status(report.vnc_session_file, report.vnc_session_owned.as_ref()), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession), ("Uninstall", plan::Intent::RemoveSession)]);
-                let alpine_vnc_service_profile = report.os_id.as_deref() == Some("alpine")
-                    && super::setup::plan::vnc_session_config_mode(report) == Some("rpm-xdg");
-                if report.vnc.installed == Some(true)
-                    && (report.init_system == Some(super::setup::model::InitSystem::Systemd)
-                        || alpine_vnc_service_profile)
-                {
-                    use super::setup::model::VncDisplayMapping;
-                    row(
-                        ui,
-                        if alpine_vnc_service_profile {
-                            "VNC OpenRC display :1"
-                        } else {
-                            "VNC service display :1"
-                        },
-                        match report.vnc_display_one_mapping {
-                            Some(VncDisplayMapping::Missing) => "Mapping file missing",
-                            Some(VncDisplayMapping::Unassigned) => "Unassigned",
-                            Some(VncDisplayMapping::SshUser) => "Assigned to SSH user",
-                            Some(VncDisplayMapping::OtherUser) => "Assigned to another user",
-                            Some(VncDisplayMapping::Ambiguous) => "Mapping needs review",
-                            Some(VncDisplayMapping::Invalid) => "Mapping contains invalid entries",
-                            None => "Mapping unavailable",
-                        },
-                    );
-                }
-                let vnc_systemd_profile = ((matches!(
-                    report.os_id.as_deref(),
-                    Some("debian" | "ubuntu")
-                ) && report.package_manager.as_deref() == Some("apt"))
-                    || (matches!(
-                        report.os_id.as_deref(),
-                        Some("fedora" | "almalinux" | "rocky" | "centos" | "ol")
-                    ) && matches!(report.package_manager.as_deref(), Some("dnf" | "yum"))))
-                    && report.init_system == Some(super::setup::model::InitSystem::Systemd)
-                    && registry::resolve(report) == registry::Release::Listed;
-                let alpine_vnc_profile = report.os_id.as_deref() == Some("alpine")
-                    && super::setup::plan::vnc_session_config_mode(report) == Some("rpm-xdg");
-                if vnc_systemd_profile || alpine_vnc_profile {
-                    use super::setup::model::{VncLocalhostConfig, VncPasswordFileStatus};
-                    if vnc_systemd_profile {
+                    });
+                    if report.init_system == Some(super::setup::model::InitSystem::Systemd) {
                         row(
                             ui,
-                            "TigerVNC :1 service template",
-                            match report.vnc_display_one_template_available {
-                                Some(true) => "Available",
-                                Some(false) => "Not installed",
-                                None => "Unknown",
-                            },
-                        );
-                        row(
-                            ui,
-                            "TigerVNC :1 service",
+                            "XRDP session manager",
                             match (
-                                report.vnc_display_one_unit_present,
-                                report.vnc_display_one_unit_active,
+                                report.xrdp_sesman_unit_present,
+                                report.xrdp_sesman_unit_active,
                             ) {
-                                (Some(false), _) => "Not installed",
+                                (Some(false), _) => "Unit not installed",
                                 (Some(true), Some(true)) => "Running",
                                 (Some(true), Some(false)) => "Stopped",
-                                (Some(true), None) | (None, _) => "Unknown",
+                                _ => "Unknown",
                             },
                         );
                     }
-                    action_row(
-                        ui,
-                        "VNC password file",
-                        match report.vnc_password_file_status {
-                            Some(VncPasswordFileStatus::Ready) => {
-                                "Present · owner-only permissions"
-                            }
-                            Some(VncPasswordFileStatus::Missing) => "Not set for this user",
-                            Some(VncPasswordFileStatus::Unsafe) => "Needs manual review",
-                            None => "Unknown",
-                        },
-                        DesktopProtocol::Vnc,
-                        &[("Set password", plan::Intent::SetVncPassword)],
-                    );
-                    row(
-                        ui,
-                        "VNC config localhost",
-                        match report.vnc_localhost_config {
-                            Some(VncLocalhostConfig::Confirmed) => "Confirmed",
-                            Some(VncLocalhostConfig::NotConfirmed) => "Not confirmed",
-                            Some(VncLocalhostConfig::Unknown) | None => "Unknown",
-                        },
-                    );
+                    if let Some(member) = report.xrdp_ssl_cert_member {
+                        action_row(ui, "XRDP default TLS key", if member { "ssl-cert member" } else { "ssl-cert membership missing" },
+                            DesktopProtocol::Rdp, &[("Grant key access", plan::Intent::GrantXrdpKeyAccess)]);
+                    }
+                    action_row(ui, "RDP desktop session", session_status(report.rdp_session_file, report.rdp_session_owned.as_ref()), DesktopProtocol::Rdp, &[("Install", plan::Intent::ConfigureSession), ("Uninstall", plan::Intent::RemoveSession)]);
                 }
-                action_row(ui, "RDP audio", match report.xrdp_audio_installed {
-                    Some(true) if report.xrdp_audio_files_present == Some(true) => "Module installed · playback unverified",
-                    Some(true) => "Package installed · module or startup files unconfirmed",
-                    Some(false) if report.audio_stack.is_none() => "Module missing · sound server unknown",
-                    Some(false) => "Module not installed",
-                    None => "Module status unconfirmed",
-                }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio), ("Uninstall", plan::Intent::RemoveAudio)]);
-                if report.vnc.installed == Some(true)
+                let vnc_next_step = (protocol == DesktopProtocol::Vnc)
+                    .then(|| tiger_vnc_setup_step(report))
+                    .flatten();
+                if protocol == DesktopProtocol::Vnc {
+                    action_row(ui, "TigerVNC server", service_status(&report.vnc), DesktopProtocol::Vnc, &package_actions);
+                    detail(ui, report.vnc.version.as_deref(), match report.init_system {
+                        Some(super::setup::model::InitSystem::Systemd) => match report.os_id.as_deref() {
+                            Some("debian" | "ubuntu" | "kali") => "tigervncserver@:1.service",
+                            Some("fedora") => "vncserver@:1.service",
+                            Some("almalinux" | "rocky" | "centos" | "ol") => "vncserver@:1.service",
+                            _ => "Unknown",
+                        },
+                        Some(super::setup::model::InitSystem::OpenRc) => "vncserver (OpenRC)",
+                        _ => "Unknown",
+                    });
+                    if let Some((label, intent)) = vnc_next_step {
+                        action_row(ui, "TigerVNC setup", "Next step", DesktopProtocol::Vnc, &[(label, intent)]);
+                    }
+                    action_row(ui, "VNC desktop session", session_status(report.vnc_session_file, report.vnc_session_owned.as_ref()), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession), ("Uninstall", plan::Intent::RemoveSession)]);
+                    let alpine_vnc_service_profile = report.os_id.as_deref() == Some("alpine")
+                        && super::setup::plan::vnc_session_config_mode(report) == Some("rpm-xdg");
+                    if report.vnc.installed == Some(true)
+                        && (report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                            || alpine_vnc_service_profile)
+                    {
+                        use super::setup::model::VncDisplayMapping;
+                        row(
+                            ui,
+                            if alpine_vnc_service_profile {
+                                "VNC OpenRC display :1"
+                            } else {
+                                "VNC service display :1"
+                            },
+                            match report.vnc_display_one_mapping {
+                                Some(VncDisplayMapping::Missing) => "Mapping file missing",
+                                Some(VncDisplayMapping::Unassigned) => "Unassigned",
+                                Some(VncDisplayMapping::SshUser) => "Assigned to SSH user",
+                                Some(VncDisplayMapping::OtherUser) => "Assigned to another user",
+                                Some(VncDisplayMapping::Ambiguous) => "Mapping needs review",
+                                Some(VncDisplayMapping::Invalid) => "Mapping contains invalid entries",
+                                None => "Mapping unavailable",
+                            },
+                        );
+                    }
+                    let vnc_systemd_profile = ((matches!(
+                        report.os_id.as_deref(),
+                        Some("debian" | "ubuntu")
+                    ) && report.package_manager.as_deref() == Some("apt"))
+                        || (matches!(
+                            report.os_id.as_deref(),
+                            Some("fedora" | "almalinux" | "rocky" | "centos" | "ol")
+                        ) && matches!(report.package_manager.as_deref(), Some("dnf" | "yum"))))
+                        && report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                        && registry::resolve(report) == registry::Release::Listed;
+                    let alpine_vnc_profile = report.os_id.as_deref() == Some("alpine")
+                        && super::setup::plan::vnc_session_config_mode(report) == Some("rpm-xdg");
+                    if vnc_systemd_profile || alpine_vnc_profile {
+                        use super::setup::model::{VncLocalhostConfig, VncPasswordFileStatus};
+                        if vnc_systemd_profile {
+                            row(
+                                ui,
+                                "TigerVNC :1 service template",
+                                match report.vnc_display_one_template_available {
+                                    Some(true) => "Available",
+                                    Some(false) => "Not installed",
+                                    None => "Unknown",
+                                },
+                            );
+                            row(
+                                ui,
+                                "TigerVNC :1 service",
+                                match (
+                                    report.vnc_display_one_unit_present,
+                                    report.vnc_display_one_unit_active,
+                                ) {
+                                    (Some(false), _) => "Not installed",
+                                    (Some(true), Some(true)) => "Running",
+                                    (Some(true), Some(false)) => "Stopped",
+                                    (Some(true), None) | (None, _) => "Unknown",
+                                },
+                            );
+                        }
+                        action_row(
+                            ui,
+                            "VNC password file",
+                            match report.vnc_password_file_status {
+                                Some(VncPasswordFileStatus::Ready) => {
+                                    "Present · owner-only permissions"
+                                }
+                                Some(VncPasswordFileStatus::Missing) => "Not set for this user",
+                                Some(VncPasswordFileStatus::Unsafe) => "Needs manual review",
+                                None => "Unknown",
+                            },
+                            DesktopProtocol::Vnc,
+                            &[("Set password", plan::Intent::SetVncPassword)],
+                        );
+                        row(
+                            ui,
+                            "VNC config localhost",
+                            match report.vnc_localhost_config {
+                                Some(VncLocalhostConfig::Confirmed) => "Confirmed",
+                                Some(VncLocalhostConfig::NotConfirmed) => "Not confirmed",
+                                Some(VncLocalhostConfig::Unknown) | None => "Unknown",
+                            },
+                        );
+                    }
+                }
+                if protocol == DesktopProtocol::Rdp {
+                    action_row(ui, "RDP audio", match report.xrdp_audio_installed {
+                        Some(true) if report.xrdp_audio_files_present == Some(true) => "Module installed · playback unverified",
+                        Some(true) => "Package installed · module or startup files unconfirmed",
+                        Some(false) if report.audio_stack.is_none() => "Module missing · sound server unknown",
+                        Some(false) => "Module not installed",
+                        None => "Module status unconfirmed",
+                    }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio), ("Uninstall", plan::Intent::RemoveAudio)]);
+                }
+                if protocol == DesktopProtocol::Vnc
+                    && report.vnc.installed == Some(true)
                     && report.vnc.unit_active != Some(true)
                     && report.vnc_display_one_unit_active != Some(true)
                     && vnc_next_step.is_none()
@@ -867,7 +880,8 @@ fn show_setup_inventory(
                     *manual_protocol = Some(DesktopProtocol::Vnc);
                     open_manual = true;
                 }
-                if report.rdp.installed == Some(true)
+                if protocol == DesktopProtocol::Rdp
+                    && report.rdp.installed == Some(true)
                     && report.xrdp_audio_installed != Some(true)
                     && plan::build_plan(report, DesktopProtocol::Rdp, plan::Intent::InstallAudio).is_err()
                 {
@@ -876,7 +890,6 @@ fn show_setup_inventory(
                         open_manual = true;
                     }
                 }
-                row(ui, "VNC audio", "Not supported over VNC");
             }
             open_manual |= manual_fallback_requested;
             ui.add_space(8.0);
@@ -885,6 +898,7 @@ fn show_setup_inventory(
                     *request_scan = true;
                 }
                 if ui.add(egui::Button::new("Manual steps").stroke(Stroke::NONE)).clicked() {
+                    *manual_protocol = Some(protocol);
                     open_manual = true;
                 }
             });
@@ -1370,8 +1384,7 @@ struct PendingAction {
 struct BulkSetupReview {
     host_id: String,
     uninstall: bool,
-    rdp: bool,
-    vnc: bool,
+    protocol: DesktopProtocol,
     audio: bool,
     remove_desktop: bool,
 }
@@ -1402,36 +1415,36 @@ impl BulkSetupReview {
                 ui.label("Review and approve one step at a time. Setup rescans after each action.");
                 let windows = report.os_id.as_deref() == Some("windows");
                 ui.horizontal_wrapped(|ui| {
-                    ui.checkbox(&mut self.rdp, "RDP stack");
-                    ui.checkbox(&mut self.vnc, "VNC stack");
-                    if !windows {
+                    if self.protocol == Rdp && !windows {
                         ui.checkbox(&mut self.audio, "RDP audio");
                     }
                     if self.uninstall && !windows {
                         ui.checkbox(&mut self.remove_desktop, "Review desktop removal");
                     }
                 });
+                let rdp = self.protocol == Rdp;
+                let vnc = self.protocol == Vnc;
                 let operations: &[(bool, &str, DesktopProtocol, Intent)] = if self.uninstall {
                     &[
-                        (self.vnc, "Stop TigerVNC", Vnc, Intent::Stop),
-                        (self.vnc && !windows, "Remove VNC session files", Vnc, Intent::RemoveSession),
-                        (self.vnc, "Remove TigerVNC", Vnc, Intent::Uninstall),
-                        (self.rdp && !windows, "Stop XRDP", Rdp, Intent::Stop),
+                        (vnc, "Stop TigerVNC", Vnc, Intent::Stop),
+                        (vnc && !windows, "Remove VNC session files", Vnc, Intent::RemoveSession),
+                        (vnc, "Remove TigerVNC", Vnc, Intent::Uninstall),
+                        (rdp && !windows, "Stop XRDP", Rdp, Intent::Stop),
                         (self.audio && !windows, "Remove RDP audio", Rdp, Intent::RemoveAudio),
-                        (self.rdp && !windows, "Remove RDP session files", Rdp, Intent::RemoveSession),
-                        (self.rdp, "Remove or disable RDP server", Rdp, if windows { Intent::DisableWindowsRdp } else { Intent::Uninstall }),
+                        (rdp && !windows, "Remove RDP session files", Rdp, Intent::RemoveSession),
+                        (rdp, "Remove or disable RDP server", Rdp, if windows { Intent::DisableWindowsRdp } else { Intent::Uninstall }),
                         (self.remove_desktop && !windows, "Remove app-installed XFCE", Rdp, Intent::RemoveDesktop),
                     ]
                 } else {
                     &[
-                        ((self.rdp || self.vnc) && !windows, "Install XFCE", Rdp, Intent::InstallDesktop),
-                        (self.rdp, "Install RDP server", Rdp, Intent::InstallAndStart),
-                        (self.rdp && !windows, "Configure RDP session", Rdp, Intent::ConfigureSession),
+                        (!windows, "Install XFCE", Rdp, Intent::InstallDesktop),
+                        (rdp, "Install RDP server", Rdp, Intent::InstallAndStart),
+                        (rdp && !windows, "Configure RDP session", Rdp, Intent::ConfigureSession),
                         (self.audio && !windows, "Install RDP audio", Rdp, Intent::InstallAudio),
-                        (self.vnc, "Install TigerVNC", Vnc, Intent::InstallAndStart),
-                        (self.vnc && !windows, "Configure VNC session", Vnc, Intent::ConfigureSession),
-                        (self.vnc && !windows, "Set VNC password", Vnc, Intent::SetVncPassword),
-                        (self.vnc && !windows, "Start TigerVNC", Vnc, Intent::Start),
+                        (vnc, "Install TigerVNC", Vnc, Intent::InstallAndStart),
+                        (vnc && !windows, "Configure VNC session", Vnc, Intent::ConfigureSession),
+                        (vnc && !windows, "Set VNC password", Vnc, Intent::SetVncPassword),
+                        (vnc && !windows, "Start TigerVNC", Vnc, Intent::Start),
                     ]
                 };
                 egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 180.0).clamp(120.0, 380.0)).show(ui, |ui| {
@@ -1977,15 +1990,14 @@ impl ServerDetection {
                                                     self.bulk_review = Some(BulkSetupReview {
                                                         host_id: host.id.clone(),
                                                         uninstall,
-                                                        rdp: true,
-                                                        vnc: true,
-                                                        audio: true,
+                                                        protocol,
+                                                        audio: protocol == DesktopProtocol::Rdp,
                                                         remove_desktop: false,
                                                     });
                                                 }
                                             }
                                         });
-                                        if self.bulk_review.as_ref().is_some_and(|review| review.host_id != host.id) {
+                                        if self.bulk_review.as_ref().is_some_and(|review| review.host_id != host.id || review.protocol != protocol) {
                                             self.bulk_review = None;
                                         }
                                         if !busy && !checking {
@@ -2000,6 +2012,7 @@ impl ServerDetection {
                                             host,
                                             &report,
                                             palette,
+                                            protocol,
                                             busy || checking || self.bulk_review.is_some(),
                                             &mut request_manual_scan,
                                             &mut requested_setup_action,

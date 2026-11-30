@@ -375,6 +375,11 @@ pub(crate) fn build_plan(
             }],
         });
     }
+    if protocol == DesktopProtocol::Vnc
+        && matches!(intent, Intent::Start | Intent::Stop | Intent::Restart)
+    {
+        return debian_vnc_lifecycle_plan(report, intent);
+    }
     let rdp_lifecycle = protocol == DesktopProtocol::Rdp
         && matches!(intent, Intent::Start | Intent::Stop | Intent::Restart);
     if !apt_systemd
@@ -515,7 +520,7 @@ pub(crate) fn build_plan(
         });
     }
     if protocol != DesktopProtocol::Rdp {
-        return Err("TigerVNC start/stop/restart/config actions remain manual until per-user service mapping and password setup are verified.");
+        return Err("Use manual TigerVNC instructions for this action and operating system.");
     }
     if matches!(intent, Intent::InstallAndStart | Intent::Update | Intent::Uninstall)
         && report.package_manager.as_deref() != Some("apt")
@@ -700,6 +705,111 @@ pub(crate) fn build_plan(
         .map(str::to_owned)
         .collect(),
     })
+}
+
+fn debian_vnc_lifecycle_plan(
+    report: &ServiceInventoryReport,
+    intent: Intent,
+) -> Result<ActionPlan, &'static str> {
+    let supported_release = matches!(report.os_id.as_deref(), Some("debian" | "ubuntu"))
+        && super::registry::resolve(report) == super::registry::Release::Listed;
+    if !supported_release
+        || report.package_manager.as_deref() != Some("apt")
+        || report.init_system != Some(InitSystem::Systemd)
+        || report.vnc.installed != Some(true)
+        || report.vnc_display_one_template_available != Some(true)
+        || report.vnc_display_one_unit_present != Some(true)
+        || !report.vnc.listener_scan_complete
+        || report.vnc_display_one_mapping != Some(super::model::VncDisplayMapping::SshUser)
+        || !matches!(report.uid, Some(uid) if uid != 0)
+    {
+        return Err("TigerVNC lifecycle requires a listed Debian or Ubuntu host and a confirmed display :1 unit mapped to the regular SSH user. Scan again or use the manual steps.");
+    }
+
+    if intent == Intent::Stop && report.vnc_display_one_unit_active == Some(true) {
+        return Ok(vnc_display_one_plan(
+            "stop",
+            "Stop TigerVNC display :1",
+            "Stops only the mapped SSH user's TigerVNC display :1.",
+        ));
+    }
+
+    let vnc_startup_ready = match (report.os_id.as_deref(), report.os_version.as_deref()) {
+        (Some("debian"), Some("12")) | (Some("ubuntu"), Some("22.04" | "24.04")) => {
+            report.vnc_xstartup_legacy
+        }
+        (Some("debian"), Some("13")) | (Some("ubuntu"), Some("26.04")) => {
+            report.vnc_xstartup_xdg
+        }
+        _ => false,
+    };
+    if report.vnc.manual_process != Some(false)
+        || report.vnc_password_file_status != Some(super::model::VncPasswordFileStatus::Ready)
+        || report.vnc_localhost_config != Some(super::model::VncLocalhostConfig::Confirmed)
+        || !vnc_startup_ready
+        || !report.has_xfce_session()
+    {
+        return Err("Starting TigerVNC requires a confirmed password file, XFCE startup, localhost configuration, and no unmanaged VNC process. Scan again or use the manual steps.");
+    }
+
+    let (verb, title, effect) = match intent {
+        Intent::Start
+            if report.vnc_display_one_unit_active == Some(false)
+                && report.vnc.displays.is_empty()
+                && !report
+                    .vnc
+                    .listeners
+                    .iter()
+                    .any(|listener| listener.port == 5901) =>
+        {
+            (
+                "start",
+                "Start TigerVNC display :1",
+                "Starts the mapped SSH user's TigerVNC display :1, which the scan confirmed is configured for localhost only.",
+            )
+        }
+        Intent::Restart
+            if report.vnc_display_one_unit_active == Some(true)
+                && report.vnc_localhost_config == Some(super::model::VncLocalhostConfig::Confirmed)
+                && report.vnc.exposure() == super::model::Exposure::LocalhostOnly =>
+        {
+            (
+                "restart",
+                "Restart TigerVNC display :1",
+                "Restarts only the mapped SSH user's TigerVNC display :1.",
+            )
+        }
+        Intent::Start => {
+            return Err("TigerVNC display :1 is already running, its port is occupied, or its status is unknown. Scan again before starting it.");
+        }
+        Intent::Stop | Intent::Restart => {
+            return Err("TigerVNC display :1 is not confirmed running on localhost. Scan again before this action.");
+        }
+        _ => return Err("Unsupported TigerVNC lifecycle action."),
+    };
+
+    Ok(vnc_display_one_plan(verb, title, effect))
+}
+
+fn vnc_display_one_plan(
+    verb: &'static str,
+    title: &'static str,
+    effect: &'static str,
+) -> ActionPlan {
+    ActionPlan {
+        summary: title,
+        steps: vec![ActionStep {
+            id: "vnc-display-one-service",
+            title,
+            command: Cow::Owned(format!("sudo systemctl {verb} tigervncserver@:1.service")),
+            effect,
+            needs_root: true,
+            undo_note: "Use the service manager to restore the previous display state. Restarting or stopping disconnects the active VNC session.",
+        }],
+        warnings: vec![
+            "Experimental. This controls only display :1 and relies on the installed Debian/Ubuntu TigerVNC unit. Stopping or restarting disconnects its VNC session; verify access through the SSH tunnel after starting.".into(),
+        ],
+    }
 }
 
 pub(super) fn windows_vnc_service(name: &str) -> Option<&'static str> {
@@ -1532,6 +1642,59 @@ mod tests {
         report.vnc.version = Some("1.16.2+dfsg-1".into());
         report.vnc_session_file = Some(true);
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
+    }
+
+    #[test]
+    fn apt_vnc_lifecycle_requires_a_confirmed_private_display_one() {
+        use super::super::model::{VncDisplayMapping, VncLocalhostConfig, VncPasswordFileStatus};
+
+        let mut report = verified_ubuntu();
+        report.uid = Some(1000);
+        report.desktop_sessions.push("xfce".into());
+        report.vnc.installed = Some(true);
+        report.vnc.listener_scan_complete = true;
+        report.vnc.manual_process = Some(false);
+        report.vnc_session_file = Some(true);
+        report.vnc_display_one_mapping = Some(VncDisplayMapping::SshUser);
+        report.vnc_display_one_template_available = Some(true);
+        report.vnc_display_one_unit_present = Some(true);
+        report.vnc_display_one_unit_active = Some(false);
+        report.vnc_password_file_status = Some(VncPasswordFileStatus::Ready);
+        report.vnc_localhost_config = Some(VncLocalhostConfig::Confirmed);
+        report.vnc_xstartup_legacy = true;
+
+        let start = build_plan(&report, DesktopProtocol::Vnc, Intent::Start).unwrap();
+        assert_eq!(
+            start.steps[0].command,
+            "sudo systemctl start tigervncserver@:1.service"
+        );
+        assert!(start.steps[0].needs_root);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Stop).is_err());
+
+        report.vnc_display_one_unit_active = Some(true);
+        report.vnc.listeners.push(super::super::model::Listener {
+            address: "127.0.0.1".into(),
+            port: 5901,
+            process: Some("Xtigervnc".into()),
+            pid: Some(1234),
+            owner: Some("ubuntu".into()),
+        });
+        for (intent, verb) in [(Intent::Stop, "stop"), (Intent::Restart, "restart")] {
+            let plan = build_plan(&report, DesktopProtocol::Vnc, intent).unwrap();
+            assert_eq!(
+                plan.steps[0].command,
+                format!("sudo systemctl {verb} tigervncserver@:1.service")
+            );
+        }
+
+        report.vnc_localhost_config = Some(VncLocalhostConfig::NotConfirmed);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Restart).is_err());
+        report.vnc_localhost_config = Some(VncLocalhostConfig::Confirmed);
+        report.vnc_display_one_mapping = Some(VncDisplayMapping::OtherUser);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Stop).is_err());
+        report.vnc_display_one_mapping = Some(VncDisplayMapping::SshUser);
+        report.os_version = Some("24.10".into());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Start).is_err());
     }
 
     #[test]

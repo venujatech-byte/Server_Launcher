@@ -91,12 +91,12 @@ rpm_rdp_selinux_available=unknown
 rpm_rdp_available=$(case "$package_manager" in
     dnf)
         if command -v dnf5 >/dev/null 2>&1; then
-            dnf5 --cacheonly repoquery --available --queryformat='%{name}' xrdp xorgxrdp xrdp-selinux tigervnc-server tigervnc-x11-server xorg-x11-Xvnc 2>/dev/null
+        dnf5 --cacheonly repoquery --available --queryformat='%{name}' xrdp xorgxrdp xrdp-selinux pipewire-module-xrdp pulseaudio-module-xrdp tigervnc-server tigervnc-x11-server xorg-x11-Xvnc 2>/dev/null
         else
-            dnf --cacheonly repoquery --available --qf '%{name}' xrdp xorgxrdp xrdp-selinux tigervnc-server tigervnc-x11-server xorg-x11-Xvnc 2>/dev/null
+            dnf --cacheonly repoquery --available --qf '%{name}' xrdp xorgxrdp xrdp-selinux pipewire-module-xrdp pulseaudio-module-xrdp tigervnc-server tigervnc-x11-server xorg-x11-Xvnc 2>/dev/null
         fi
         ;;
-    yum) yum --cacheonly repoquery --available --qf '%{name}' xrdp xorgxrdp xrdp-selinux tigervnc-server tigervnc-x11-server xorg-x11-Xvnc 2>/dev/null ;;
+    yum) yum --cacheonly repoquery --available --qf '%{name}' xrdp xorgxrdp xrdp-selinux pipewire-module-xrdp pulseaudio-module-xrdp tigervnc-server tigervnc-x11-server xorg-x11-Xvnc 2>/dev/null ;;
     *) false ;;
 esac)
 if [ "$?" -eq 0 ]; then
@@ -109,6 +109,11 @@ if [ "$?" -eq 0 ]; then
             if [ "$package" = xrdp-selinux ]; then rpm_rdp_selinux_available=1; fi
         elif [ "$package" = xrdp-selinux ]; then
             rpm_rdp_selinux_available=0
+        fi
+    done
+    for package in pipewire-module-xrdp pulseaudio-module-xrdp; do
+        if printf '%s\n' "$rpm_rdp_available" | awk -v package="$package" '$0 == package { found=1 } END { exit !found }'; then
+            field host rpm_rdp_available_package "$package"
         fi
     done
     for package in tigervnc-server tigervnc-x11-server xorg-x11-Xvnc; do
@@ -182,7 +187,7 @@ package_rows=$(
         manager == "apt" && $2 != "installed" { next }
         manager == "apk" && match($1, /-[0-9]/) { $2=substr($1, RSTART+1); $1=substr($1, 1, RSTART-1) }
         $1 == "tigervnc" && manager != "pacman" && manager != "apk" { next }
-        $1 ~ /^(epel-release|epel-next-release|oracle-epel-release-el[89]|xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|kali-desktop-xfce)$/ {
+        $1 ~ /^(epel-release|epel-next-release|oracle-epel-release-el[89]|xrdp|xorgxrdp|xrdp-selinux|pipewire-module-xrdp|pulseaudio-module-xrdp|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|kali-desktop-xfce)$/ {
             version = manager == "apt" ? $3 : $2
             if (version != "") print $1, version
         }
@@ -194,7 +199,7 @@ field host package_scan_complete "$package_scan_complete"
 if [ "$package_scan_complete" -eq 1 ]; then
     printf '%s\n' "$package_rows" | awk '
         $1 == "audio-state" && $3 == "installed" { print $2 "@" $4; next }
-        $1 ~ /^(xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|kali-desktop-xfce)$/ && $2 != "" { print $1 "@" $2 }
+        $1 ~ /^(xrdp|xorgxrdp|xrdp-selinux|pipewire-module-xrdp|pulseaudio-module-xrdp|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|kali-desktop-xfce)$/ && $2 != "" { print $1 "@" $2 }
     ' |
     while IFS= read -r package; do field host installed_package "$package"; done
 fi
@@ -507,6 +512,44 @@ if [ "$package_manager" = apt ] && [ "$package_scan_complete" -eq 1 ]; then
         if [ -n "$preferred_audio_package" ] && command -v apt-cache >/dev/null 2>&1 &&
             LC_ALL=C apt-cache policy "$preferred_audio_package" 2>/dev/null |
             awk '$1 == "Candidate:" && $2 != "(none)" { found=1 } END { exit !found }'; then
+            field host xrdp_audio_candidate "$preferred_audio_package"
+        fi
+    fi
+fi
+if { [ "$package_manager" = dnf ] || [ "$package_manager" = yum ]; } && [ "$package_scan_complete" -eq 1 ]; then
+    audio_package=
+    audio_packages_found=0
+    for module_package in pipewire-module-xrdp pulseaudio-module-xrdp; do
+        if printf '%s\n' "$package_rows" | awk -v package="$module_package" '$1 == package { found=1 } END { exit !found }'; then
+            audio_packages_found=$((audio_packages_found + 1))
+            if [ -z "$audio_package" ] || [ "$module_package" = "$preferred_audio_package" ]; then
+                audio_package=$module_package
+            fi
+        else
+            field host xrdp_audio_removed "$module_package"
+        fi
+    done
+    if [ "$audio_packages_found" -gt 0 ]; then
+        field host xrdp_audio_installed 1
+        if [ "$audio_packages_found" -eq 1 ] || [ "$audio_package" = "$preferred_audio_package" ]; then
+            field host xrdp_audio_package "$audio_package"
+            case "$audio_package" in
+                pipewire-module-xrdp) module=libpipewire-module-xrdp.so; launcher=pipewire-xrdp.desktop ;;
+                pulseaudio-module-xrdp) module=module-xrdp-sink.so; launcher=pulseaudio-xrdp.desktop ;;
+            esac
+            files=$(rpm -ql "$audio_package" 2>/dev/null)
+            module_path=$(printf '%s\n' "$files" | awk -F/ -v name="$module" '$NF == name && /^\// { print; exit }')
+            launcher_path=$(printf '%s\n' "$files" | awk -F/ -v name="$launcher" '$NF == name && /^\// { print; exit }')
+            if [ -n "$module_path" ] && [ -n "$launcher_path" ] && [ -f "$module_path" ] && [ -f "$launcher_path" ]; then
+                field host xrdp_audio_files_present 1
+            else
+                field host xrdp_audio_files_present 0
+            fi
+        fi
+    else
+        field host xrdp_audio_installed 0
+        if [ -n "$preferred_audio_package" ] &&
+            printf '%s\n' "$rpm_rdp_available" | awk -v package="$preferred_audio_package" '$0 == package { found=1 } END { exit !found }'; then
             field host xrdp_audio_candidate "$preferred_audio_package"
         fi
     fi

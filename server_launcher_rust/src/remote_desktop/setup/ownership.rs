@@ -383,6 +383,10 @@ mod tests {
             vec!["pipewire-module-xrdp"]
         );
         assert_eq!(
+            requested_packages("sudo dnf -y install pulseaudio-module-xrdp"),
+            vec!["pulseaudio-module-xrdp"]
+        );
+        assert_eq!(
             requested_packages("sudo pacman -S --needed extra/xfce4"),
             vec!["xfce4"]
         );

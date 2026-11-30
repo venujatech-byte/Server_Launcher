@@ -440,6 +440,8 @@ fn set_field(
                     "xrdp"
                         | "xorgxrdp"
                         | "xrdp-selinux"
+                        | "pipewire-module-xrdp"
+                        | "pulseaudio-module-xrdp"
                         | "tigervnc"
                         | "tigervnc-standalone-server"
                         | "tigervnc-tools"
@@ -542,7 +544,7 @@ fn set_field(
                 report.rpm_rdp_package_query_complete = Some(parse_bool(value)?)
             }
             "rpm_rdp_available_package" => {
-                if matches!(value, "xrdp" | "xorgxrdp" | "xrdp-selinux") {
+                if matches!(value, "xrdp" | "xorgxrdp" | "xrdp-selinux" | "pipewire-module-xrdp" | "pulseaudio-module-xrdp") {
                     report.rpm_rdp_available_packages.push(value.to_owned());
                 }
             }
@@ -699,13 +701,14 @@ mod tests {
             "SLD/1\tfield\thost\trpm_rdp_available_package\txrdp\n",
             "SLD/1\tfield\thost\trpm_rdp_available_package\txorgxrdp\n",
             "SLD/1\tfield\thost\trpm_rdp_available_package\txrdp-selinux\n",
+            "SLD/1\tfield\thost\trpm_rdp_available_package\tpulseaudio-module-xrdp\n",
             "SLD/1\tend\n",
         ))
         .unwrap();
         assert_eq!(report.rpm_rdp_package_query_complete, Some(true));
         assert_eq!(
             report.rpm_rdp_available_packages,
-            ["xrdp", "xorgxrdp", "xrdp-selinux"]
+            ["xrdp", "xorgxrdp", "xrdp-selinux", "pulseaudio-module-xrdp"]
         );
     }
 
@@ -721,6 +724,23 @@ mod tests {
         .unwrap();
         assert_eq!(report.rpm_vnc_package_query_complete, Some(true));
         assert_eq!(report.rpm_vnc_available_packages, ["tigervnc-server", "tigervnc-x11-server"]);
+    }
+
+    #[test]
+    fn parses_rpm_audio_module_scan_evidence() {
+        let report = parse_inventory(concat!(
+            "SLD/1\tbegin\n",
+            "SLD/1\tfield\thost\txrdp_audio_installed\t1\n",
+            "SLD/1\tfield\thost\txrdp_audio_package\tpipewire-module-xrdp\n",
+            "SLD/1\tfield\thost\txrdp_audio_files_present\t1\n",
+            "SLD/1\tfield\thost\txrdp_audio_removed\tpulseaudio-module-xrdp\n",
+            "SLD/1\tend\n",
+        ))
+        .unwrap();
+        assert_eq!(report.xrdp_audio_installed, Some(true));
+        assert_eq!(report.xrdp_audio_package.as_deref(), Some("pipewire-module-xrdp"));
+        assert_eq!(report.xrdp_audio_files_present, Some(true));
+        assert_eq!(report.xrdp_audio_removed, ["pulseaudio-module-xrdp"]);
     }
 
     #[test]

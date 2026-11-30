@@ -97,21 +97,43 @@ pub(crate) fn build_plan(
         let package = match report.xrdp_audio_package.as_deref() {
             Some(package @ ("pipewire-module-xrdp" | "pulseaudio-module-xrdp"))
                 if protocol == DesktopProtocol::Rdp
-                    && report.package_manager.as_deref() == Some("apt")
+                    && matches!(report.package_manager.as_deref(), Some("apt" | "dnf" | "yum"))
                     && report.xrdp_audio_installed == Some(true) => package,
-            _ => return Err("Scan again to identify the installed APT audio package."),
+            _ => return Err("Scan again to identify a single installed RDP audio package."),
         };
-        return Ok(ActionPlan {
-            summary: "Uninstall xrdp audio",
-            steps: vec![ActionStep {
+        let steps = if report.package_manager.as_deref() == Some("apt") {
+            vec![ActionStep {
                 id: "uninstall",
                 title: "Remove the selected xrdp audio package",
                 command: format!("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y {package}").into(),
                 effect: "Removes the selected audio package if APT confirms it is the only change.",
                 needs_root: true,
                 undo_note: "Reinstall the module from the same repository if needed.",
-            }],
-            warnings: vec!["This package may have been installed outside Server Launcher. Confirm that you want to remove it. New RDP sessions may have no audio.".into()],
+            }]
+        } else {
+            vec![
+                ActionStep {
+                    id: "rpm-removal-check",
+                    title: "Check single-package audio removal",
+                    command: format!("sudo rpm -e --test {package}").into(),
+                    effect: "Checks that RPM can remove only the selected audio module.",
+                    needs_root: true,
+                    undo_note: "The test transaction does not remove packages.",
+                },
+                ActionStep {
+                    id: "uninstall",
+                    title: "Remove the selected xrdp audio package",
+                    command: format!("sudo rpm -e {package}").into(),
+                    effect: "Removes only the selected audio module package.",
+                    needs_root: true,
+                    undo_note: "Reinstall the module from the same repository if needed.",
+                },
+            ]
+        };
+        return Ok(ActionPlan {
+            summary: "Uninstall xrdp audio",
+            steps,
+            warnings: vec![format!("The {package} package may have been installed outside Server Launcher. Confirm that you want to remove it. New RDP sessions may have no audio.")],
         });
     }
     if intent == Intent::GrantXrdpKeyAccess {
@@ -499,7 +521,7 @@ pub(crate) fn build_plan(
     {
         return linux_package_plan(report, protocol, intent);
     }
-    if !apt_systemd {
+    if !apt_systemd && intent != Intent::InstallAudio {
         if !rdp_lifecycle || super::manual::linux_packages(report).is_none() {
             return Err("Use the manual steps for this distribution and action.");
         }
@@ -513,24 +535,29 @@ pub(crate) fn build_plan(
     if intent == Intent::InstallAudio {
         if protocol != DesktopProtocol::Rdp
             || report.rdp.installed != Some(true)
-            || report.package_manager.as_deref() != Some("apt")
+            || !matches!(report.package_manager.as_deref(), Some("apt" | "dnf" | "yum"))
+            || report.init_system != Some(InitSystem::Systemd)
             || report.xrdp_audio_installed != Some(false)
         {
-            return Err("Audio installation requires a detected xrdp server and a matching APT audio module.");
+            return Err("Audio installation requires a detected xrdp server and an available matching audio module.");
         }
         let command = match (report.audio_stack.as_deref(), report.xrdp_audio_candidate.as_deref()) {
-            (Some("PipeWire"), Some("pipewire-module-xrdp")) =>
-                "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y pipewire-module-xrdp",
-            (Some("PulseAudio"), Some("pulseaudio-module-xrdp")) =>
-                "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y pulseaudio-module-xrdp",
-            _ => return Err("No supported audio module is available from the host's configured APT repositories."),
+            (Some("PipeWire"), Some("pipewire-module-xrdp")) => "pipewire-module-xrdp",
+            (Some("PulseAudio"), Some("pulseaudio-module-xrdp")) => "pulseaudio-module-xrdp",
+            _ => return Err("No supported audio module is available from the host's configured repositories."),
+        };
+        let command = match report.package_manager.as_deref() {
+            Some("apt") => Cow::Owned(format!("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y {command}")),
+            Some("dnf") => Cow::Owned(format!("sudo dnf -y install {command}")),
+            Some("yum") => Cow::Owned(format!("sudo yum -y install {command}")),
+            _ => return Err("Use the manual RDP audio instructions for this package manager."),
         };
         return Ok(ActionPlan {
             summary: "Install xrdp audio",
             steps: vec![ActionStep {
                 id: "install",
                 title: "Install the xrdp session audio module",
-                command: Cow::Borrowed(command),
+                command,
                 effect: "Installs the matching sound module. It loads in a new xrdp desktop login.",
                 needs_root: true,
                 undo_note: "Remove the audio module manually if it is no longer needed.",
@@ -2316,6 +2343,25 @@ mod tests {
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallAudio).is_err());
         report.xrdp_audio_installed = Some(true);
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAudio).is_err());
+    }
+
+    #[test]
+    fn rpm_audio_actions_use_only_the_detected_stack_candidate() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("rocky".into());
+        report.os_version = Some("9".into());
+        report.package_manager = Some("dnf".into());
+        report.audio_stack = Some("PulseAudio".into());
+        report.xrdp_audio_installed = Some(false);
+        report.xrdp_audio_candidate = Some("pulseaudio-module-xrdp".into());
+        let install = build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAudio).unwrap();
+        assert_eq!(install.steps[0].command, "sudo dnf -y install pulseaudio-module-xrdp");
+
+        report.xrdp_audio_installed = Some(true);
+        report.xrdp_audio_package = Some("pulseaudio-module-xrdp".into());
+        let remove = build_plan(&report, DesktopProtocol::Rdp, Intent::RemoveAudio).unwrap();
+        assert_eq!(remove.steps[0].command, "sudo rpm -e --test pulseaudio-module-xrdp");
+        assert_eq!(remove.steps[1].command, "sudo rpm -e pulseaudio-module-xrdp");
     }
 
     #[test]

@@ -876,6 +876,26 @@ pub(crate) fn build_plan(
             undo_note: "Review both services after the action.",
         });
     }
+    if intent == Intent::Stop {
+        if report.xrdp_sesman_unit_present == Some(true) {
+            steps.push(ActionStep {
+                id: "stop-sesman",
+                title: "Stop the XRDP session manager",
+                command: Cow::Borrowed("sudo systemctl stop xrdp-sesman.service"),
+                effect: "Stops the session manager after the RDP listener.",
+                needs_root: true,
+                undo_note: "Start XRDP to accept new desktop logins.",
+            });
+        }
+        steps.push(ActionStep {
+            id: "end-xrdp-sessions",
+            title: "End remaining XRDP desktop sessions",
+            command: Cow::Borrowed("sudo setup-end-xrdp-sessions"),
+            effect: "Ends active or disconnected logins that systemd identifies as XRDP sessions.",
+            needs_root: true,
+            undo_note: "Ended sessions cannot be restored. Users must sign in again.",
+        });
+    }
     if fresh_ubuntu_xrdp {
         steps.insert(2, ActionStep {
             id: "bind-xrdp",
@@ -890,6 +910,8 @@ pub(crate) fn build_plan(
         summary,
         steps,
         warnings: [
+            (intent == Intent::Stop)
+                .then_some("This signs out XRDP users. Unsaved work in their remote desktops may be lost."),
             (default_ubuntu_listener && matches!(intent, Intent::Start | Intent::Restart))
                 .then_some(XRDP_NETWORK_START_WARNING),
             (report.uid == Some(0))
@@ -2864,10 +2886,17 @@ mod tests {
         ] {
             let plan = build_plan(&verified_ubuntu(), DesktopProtocol::Rdp, intent).unwrap();
             assert_eq!(plan.summary, summary);
-            assert_eq!(plan.steps.len(), 1);
-            assert_eq!(plan.steps[0].command, command);
-            assert!(!plan.steps[0].effect.is_empty());
-            assert!(plan.steps[0].needs_root);
+            let service_step = plan.steps.iter().find(|step| step.command == command).unwrap();
+            assert!(!service_step.effect.is_empty());
+            assert!(service_step.needs_root);
+            if intent == Intent::Stop {
+                let commands: Vec<_> = plan.steps.iter().map(|step| step.command.as_ref()).collect();
+                assert_eq!(commands, [
+                    "sudo systemctl stop xrdp.service",
+                    "sudo systemctl stop xrdp-sesman.service",
+                    "sudo setup-end-xrdp-sessions",
+                ]);
+            }
         }
     }
 

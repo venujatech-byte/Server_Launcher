@@ -514,6 +514,10 @@ pub(crate) fn command_for_step(
             "$ErrorActionPreference='Stop'; {cmdlet} -Name '{name}'; (Get-Service -Name '{name}').WaitForStatus('{state}', [TimeSpan]::FromSeconds(25))"
         )));
     }
+    let end_xrdp_sessions = step.command == "sudo setup-end-xrdp-sessions";
+    if end_xrdp_sessions && !step.needs_root {
+        return Err("Ending XRDP sessions requires administrative access.".into());
+    }
     let guarded_bind = step.command == "sudo setup-bind-ubuntu-xrdp";
     let existing_bind = step.command == "sudo setup-bind-existing-ubuntu-xrdp";
     if (guarded_bind || existing_bind) && !step.needs_root {
@@ -536,7 +540,10 @@ pub(crate) fn command_for_step(
         .map(crate::remote::shell_quote)
         .collect::<Vec<_>>()
         .join(" ");
-    let quoted = if guarded_bind || existing_bind || guarded_install.is_some() {
+    let quoted = if end_xrdp_sessions {
+        let script = crate::remote::shell_quote(include_str!("scripts/end-xrdp-sessions.sh"));
+        format!("sh -c {script} setup-end-xrdp-sessions")
+    } else if guarded_bind || existing_bind || guarded_install.is_some() {
         let script = crate::remote::shell_quote(include_str!("scripts/fresh-ubuntu-xrdp.sh"));
         if guarded_bind {
             format!("sh -c {script} setup-fresh-ubuntu-xrdp bind")

@@ -3563,6 +3563,11 @@ HostDetails,
                             if let Some(reason) = service_stop_verification_failure(report.service(protocol)) {
                                 return Err(format!("Stop could not be verified: {reason}."));
                             }
+                            if plan.steps.iter().any(|step| step.id == "stop-sesman")
+                                && report.xrdp_sesman_unit_active != Some(false)
+                            {
+                                return Err("Stop could not be verified: the XRDP session manager is not confirmed stopped.".into());
+                            }
                         } else if intent == Intent::Uninstall {
                             let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify package removal: {error}"))?;

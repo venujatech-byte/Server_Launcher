@@ -630,13 +630,13 @@ fn show_setup_inventory(
                     None => "Unknown",
                 }, DesktopProtocol::Rdp, &[("Enable builder repo", plan::Intent::EnableBuilderRepository), ("Install EPEL", plan::Intent::InstallEpelRelease)]);
                 let xfce = report.has_xfce_session();
-                let mut xfce_actions = vec![("Install", plan::Intent::InstallDesktop)];
+                let mut xfce_actions = vec![
+                    ("Install", plan::Intent::InstallDesktop),
+                    ("Uninstall", plan::Intent::RemoveDesktop),
+                ];
                 let owned_desktop = super::setup::ownership::owned_desktop_package(host, report)
                     .ok()
                     .flatten();
-                if owned_desktop.is_some() {
-                    xfce_actions.push(("Uninstall", plan::Intent::RemoveDesktop));
-                }
                 action_row(ui, "XFCE desktop", if owned_desktop.is_some() { "App-installed package recorded" } else if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &xfce_actions);
                 action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
                 detail(ui, report.rdp.version.as_deref(), match report.init_system {

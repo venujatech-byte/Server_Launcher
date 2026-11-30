@@ -275,7 +275,12 @@ fn parse_registry(input: &str) -> Option<Registry> {
                 || !target
                     .releases
                     .iter()
-                    .all(|build| windows_builds.insert(build))
+                    .all(|build| {
+                        windows_builds.insert((
+                            build.clone(),
+                            target.name_contains.as_deref().unwrap_or_default().to_owned(),
+                        ))
+                    })
             {
                 return None;
             }
@@ -345,6 +350,7 @@ mod tests {
             format!(r#"{{"id":"arch","family":"arch","name":"Fixture","manual_note":"Fixture","rolling":true,"releases":["1"],{fields}}}"#),
             format!(r#"{{"id":"ubuntu","family":"debian","name":"Fixture","manual_note":"Fixture","releases":["24.04"],{fields}}},{{"id":"ubuntu","family":"debian","name":"Fixture","manual_note":"Fixture","releases":["26.04"],{fields}}}"#),
             format!(r#"{{"id":"windows","family":"windows","name":"Fixture","name_contains":"Windows Server","manual_note":"Fixture","releases":["26100"],{fields}}}"#),
+            format!(r#"{{"id":"windows","family":"windows","name":"Fixture","name_contains":"Windows Server","manual_note":"Fixture","releases":["26100"],{fields}}},{{"id":"windows","family":"windows","name":"Duplicate","name_contains":"Windows Server","manual_note":"Fixture","releases":["26100"],{fields}}}"#),
         ] {
             assert!(
                 parse_registry(&format!(r#"{{"schema_version":2,"apt":{{"rdp":["xrdp"],"vnc":["tigervnc-standalone-server"]}},"targets":[{targets}]}}"#))
@@ -368,7 +374,7 @@ mod tests {
             ("fedora", "45", "46"),
             ("opensuse-leap", "16.1", "16.2"),
             ("alpine", "3.24.4", "3.24.4_rc1"),
-            ("windows", "26300", "26100"),
+            ("windows", "26300", "26000"),
         ] {
             assert_eq!(
                 release(id, listed, "Windows (Professional)"),
@@ -392,6 +398,10 @@ mod tests {
         assert_eq!(release("arch", "", ""), Release::Listed);
         assert_eq!(
             release("windows", "26100", "Windows Server (ServerStandard)"),
+            Release::Listed
+        );
+        assert_eq!(
+            release("windows", "26100", "Windows 11 Pro (Professional)"),
             Release::Listed
         );
         assert_eq!(

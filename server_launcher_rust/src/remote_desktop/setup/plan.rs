@@ -23,6 +23,11 @@ pub(crate) enum Intent {
     RestoreState,
 }
 
+pub(crate) fn valid_vnc_password(password: &str) -> bool {
+    (6..=8).contains(&password.len())
+        && password.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+}
+
 impl Intent {
     pub(crate) fn changes_packages(self) -> bool {
         matches!(
@@ -1772,6 +1777,17 @@ mod tests {
         report.vnc_password_file_status = Some(VncPasswordFileStatus::Missing);
         report.uid = Some(0);
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).is_err());
+    }
+
+    #[test]
+    fn vnc_password_validation_matches_tigervnc_input_limits() {
+        assert!(!valid_vnc_password(""));
+        assert!(!valid_vnc_password("short"));
+        assert!(valid_vnc_password("123456"));
+        assert!(valid_vnc_password("12345678"));
+        assert!(!valid_vnc_password("123456789"));
+        assert!(!valid_vnc_password("abc\ndef"));
+        assert!(!valid_vnc_password("éééééé"));
     }
 
     #[test]

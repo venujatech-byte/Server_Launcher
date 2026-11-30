@@ -45,10 +45,7 @@ pub(crate) fn run_approved_plan(
     if needs_vnc_password != vnc_password.is_some() {
         return Err("The TigerVNC password input is missing or not expected for this plan.".into());
     }
-    if vnc_password.as_deref().is_some_and(|value| {
-        !(6..=8).contains(&value.len())
-            || !value.bytes().all(|byte| (b' '..=b'~').contains(&byte))
-    }) {
+    if vnc_password.as_deref().is_some_and(|value| !super::plan::valid_vnc_password(value)) {
         return Err("TigerVNC passwords must contain 6 to 8 printable ASCII characters.".into());
     }
     verify_apt_removal(&host, plan, password.as_deref().map(String::as_str), &mut report)?;

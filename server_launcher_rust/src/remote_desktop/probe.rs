@@ -457,11 +457,6 @@ fn append_setup_output(buffer: &mut String, text: &str) {
     }
 }
 
-fn valid_vnc_password(password: &str) -> bool {
-    (6..=8).contains(&password.len())
-        && password.bytes().all(|byte| (b' '..=b'~').contains(&byte))
-}
-
 fn show_setup_inventory(
     ui: &mut egui::Ui,
     report: &super::setup::model::ServiceInventoryReport,
@@ -3086,7 +3081,7 @@ HostDetails,
                     ui.add(egui::TextEdit::singleline(&mut *self.action_vnc_password_confirm)
                         .password(true).hint_text("Confirm VNC password…").desired_width(f32::INFINITY));
                     if !self.action_vnc_password.is_empty()
-                        && !valid_vnc_password(&self.action_vnc_password)
+                        && !super::setup::plan::valid_vnc_password(&self.action_vnc_password)
                     {
                         ui.colored_label(palette.danger, "Use 6–8 printable ASCII characters.");
                     } else if !self.action_vnc_password_confirm.is_empty()
@@ -3135,7 +3130,7 @@ HostDetails,
                                 && commands.iter().all(Result::is_ok)
                                 && (!action.needs_password || !self.action_password.is_empty())
                                 && (action.intent != Intent::SetVncPassword
-                                    || (valid_vnc_password(&self.action_vnc_password)
+                                    || (super::setup::plan::valid_vnc_password(&self.action_vnc_password)
                                         && self.action_vnc_password == self.action_vnc_password_confirm));
                             let run_fill = if destructive { palette.danger } else { palette.accent };
                             let run_text = if destructive { Color32::WHITE } else { palette.accent_text };

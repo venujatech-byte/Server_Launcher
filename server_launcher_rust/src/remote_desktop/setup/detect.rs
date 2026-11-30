@@ -5,6 +5,9 @@ use std::{process::Output, time::{Duration, Instant}};
 const WINDOWS_INVENTORY: &str = include_str!("scripts/detect.ps1");
 const WINDOWS_PROBE: &str = "if ([Environment]::OSVersion.Platform -eq 'Win32NT') { 'SLD-Windows' }";
 
+pub(crate) const SSH_SETUP_AUTH_GUIDANCE: &str =
+    "Service Manager scans require passwordless SSH. If this host uses only a password, configure an SSH key or agent.";
+
 const DETECTION_SCRIPT: &str = include_str!("scripts/detect.sh");
 
 pub(super) fn setup_ssh_host(
@@ -71,7 +74,7 @@ fn ssh(host: &crate::config::SshRemoteHost, remote: &str, timeout: Duration) -> 
     if output.status.code() == Some(255) {
         let detail = String::from_utf8_lossy(&output.stderr);
         if detail.contains("Permission denied") {
-            return Err("SSH setup authentication failed. Configure an SSH key or agent for this host and scan again.".into());
+            return Err(format!("SSH setup authentication failed. {SSH_SETUP_AUTH_GUIDANCE}"));
         }
         return Err(format!("SSH scan failed: {}", detail.trim()));
     }

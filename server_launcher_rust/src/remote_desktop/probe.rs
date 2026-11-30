@@ -1713,6 +1713,12 @@ impl ServerDetection {
                         });
                     });
                     ui.add_space(4.0);
+                    if host.key_path.trim().is_empty()
+                        && (!host.password.is_empty() || host.credential_ref.is_some())
+                    {
+                        ui.weak(super::setup::detect::SSH_SETUP_AUTH_GUIDANCE);
+                        ui.add_space(4.0);
+                    }
                     // Top tab bar: Status | Host details | Manual steps | Recent service changes.
                     egui::Frame::none()
                         .fill(tier_fill(palette, 1))

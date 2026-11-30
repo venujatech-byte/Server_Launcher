@@ -3255,7 +3255,8 @@ HostDetails,
         }
         if approve {
             if let Some(action) = self.action_review.as_ref() {
-                let host = action.host.clone();
+                let mut host = action.host.clone();
+                host.strict_host_key = true;
                 let plan = action.plan.clone();
                 let protocol = action.protocol;
                 let intent = action.intent;
@@ -3293,12 +3294,16 @@ HostDetails,
                     let verify_service_stop = intent == Intent::Stop;
                     let restore_exposure = intent == Intent::RestoreState
                         && plan.steps.iter().any(|step| matches!(step.id, "restore-start" | "restore-enable"));
+                    let mut ownership_before = None;
                     let preflight = if verify_xrdp_start || verify_vnc_start || verify_service_stop || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::SetVncPassword | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
                                 if report.os_id != os_id || report.os_version != os_version {
                                     return Err("The host OS release changed. Scan again and review a new plan.".into());
+                                }
+                                if intent == Intent::InstallAndStart {
+                                    ownership_before = Some(report.clone());
                                 }
                                 if restore_exposure {
                                     if report.init_system == Some(super::setup::model::InitSystem::Systemd)
@@ -3507,6 +3512,29 @@ HostDetails,
                         }
                         Ok(completed)
                     });
+                    if intent == Intent::InstallAndStart && completed_steps.iter().any(|step| step == "install") {
+                        let requested = plan.steps.iter()
+                            .filter(|step| step.id == "install")
+                            .flat_map(|step| super::setup::ownership::requested_packages(&step.command))
+                            .collect::<Vec<_>>();
+                        let ownership_result = ownership_before.as_ref()
+                            .ok_or_else(|| "The pre-install package scan was unavailable.".to_string())
+                            .and_then(|before| super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify package ownership after install: {error}"))
+                                .and_then(|after| super::setup::ownership::record_install(&host, before, &after, &requested)));
+                        match ownership_result {
+                            Ok(0) => {},
+                            Ok(count) => {
+                                let _ = sender.send(super::setup::exec::ActionEvent::Output(
+                                    format!("Recorded ownership for {count} newly installed remote desktop package(s).")));
+                            },
+                            Err(error) => {
+                                let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
+                                    format!("Install completed, but package ownership was not recorded: {error}. Review packages manually before uninstalling.")));
+                            }
+                        }
+                        ctx.request_repaint();
+                    }
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()

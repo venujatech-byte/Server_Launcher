@@ -116,6 +116,10 @@ pub(crate) fn recent_for_host(host: &SshRemoteHost) -> Result<Vec<HistoryRecord>
 }
 
 fn history_path() -> Result<PathBuf, String> {
+    Ok(state_directory()?.join("remote-service-history.json"))
+}
+
+pub(super) fn state_directory() -> Result<PathBuf, String> {
     #[cfg(target_os = "windows")]
     let root = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -149,7 +153,7 @@ fn history_path() -> Result<PathBuf, String> {
     let dir = root.join("Server Launcher").join("state");
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let dir = root.join("server-launcher");
-    Ok(dir.join("remote-service-history.json"))
+    Ok(dir)
 }
 
 fn append_to(path: &Path, record: HistoryRecord) -> Result<(), String> {

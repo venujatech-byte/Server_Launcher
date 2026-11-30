@@ -191,6 +191,8 @@ pub(crate) struct ServiceInventoryReport {
     pub sudo_available: Option<bool>,
     pub passwordless_sudo: Option<bool>,
     pub package_manager: Option<String>,
+    pub package_scan_complete: Option<bool>,
+    pub installed_packages: Vec<InstalledPackage>,
     pub enabled_extra_repositories: Option<String>,
     pub disabled_builder_repo: Option<String>,
     pub epel_release_installed: Option<bool>,
@@ -229,6 +231,12 @@ pub(crate) struct ServiceInventoryReport {
     pub rdp_handshake: Option<Result<String, String>>,
     pub vnc_handshake: Option<Result<String, String>>,
     pub raw_output: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct InstalledPackage {
+    pub name: String,
+    pub version: String,
 }
 
 impl ServiceInventoryReport {
@@ -333,7 +341,7 @@ pub(crate) fn parse_inventory(input: &str) -> Result<ServiceInventoryReport, Str
                     return Err("The remote service inventory contains an oversized value.".into());
                 }
                 let repeated = (scope == "host"
-                    && matches!(key, "desktop_session" | "firewall_hint" | "xrdp_audio_removed"))
+                    && matches!(key, "desktop_session" | "firewall_hint" | "xrdp_audio_removed" | "installed_package"))
                     || (scope == "vnc" && key == "display");
                 let unique_key = format!("{scope}.{key}");
                 if !repeated && !seen.insert(unique_key.clone()) {
@@ -418,6 +426,33 @@ fn set_field(
             "sudo_available" => report.sudo_available = Some(parse_bool(value)?),
             "passwordless_sudo" => report.passwordless_sudo = Some(parse_bool(value)?),
             "package_manager" => report.package_manager = nonempty(value),
+            "package_scan_complete" => report.package_scan_complete = Some(parse_bool(value)?),
+            "installed_package" => {
+                let (name, version) = value
+                    .split_once('@')
+                    .ok_or("The inventory contains an invalid installed package record.")?;
+                if !matches!(
+                    name,
+                    "xrdp"
+                        | "xorgxrdp"
+                        | "xrdp-selinux"
+                        | "tigervnc"
+                        | "tigervnc-standalone-server"
+                        | "tigervnc-tools"
+                        | "tigervnc-server"
+                        | "tigervnc-x11-server"
+                        | "tigervnc-openrc"
+                        | "xorg-x11-Xvnc"
+                        | "dbus-x11"
+                ) || version.is_empty()
+                {
+                    return Err("The inventory contains an unsupported installed package record.".into());
+                }
+                report.installed_packages.push(InstalledPackage {
+                    name: name.to_owned(),
+                    version: version.to_owned(),
+                });
+            }
             "enabled_extra_repositories" => report.enabled_extra_repositories = Some(value.to_owned()),
             "disabled_builder_repo" => report.disabled_builder_repo = nonempty(value),
             "epel_release_installed" => report.epel_release_installed = Some(parse_bool(value)?),

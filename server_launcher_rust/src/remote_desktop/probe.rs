@@ -3421,7 +3421,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!verify_xrdp_start && !verify_vnc_start && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
+                                || (!verify_xrdp_start && !verify_vnc_start && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,

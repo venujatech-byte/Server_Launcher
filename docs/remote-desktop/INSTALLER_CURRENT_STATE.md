@@ -31,7 +31,7 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 | Oracle Linux 8 / 9 | P | P (experimental XFCE discovery) | P (developer EPEL) | P (experimental `.Xclients`, runtime handoff checked) | P (AppStream) | P (version-aware config, mapping, password and :1 lifecycle; compile-checked, not VM-tested) | M | P | P |
 | openSUSE Leap / Tumbleweed | P | P (experimental on Leap 16.0 and Tumbleweed) | P | P (experimental `.xsession`, runtime handoff checked) | P | M (session lifecycle is manual-only) | M | P | P |
 | Arch rolling | P | P (experimental XFCE group) | M | M | P | M | M | P | P |
-| Alpine stable | P | M | P | P (experimental handoff-checked session file) | P | M | M | P | P |
+| Alpine 3.24 stable | P | P (experimental XFCE transaction preview) | P (xrdp + xrdp-openrc; experimental) | P (experimental handoff-checked session file) | P (TigerVNC + OpenRC package; experimental) | M (session/service setup remains manual) | M | P (manual, inventory-scoped APK simulation and removal guidance; not VM-tested) | P |
 | Amazon Linux 2023 | P | M (manual GNOME) | M | M | P (experimental) | P (manual) | M | P | P |
 | Kali rolling | P | P | P | P (experimental Xsession) | P | P (startup file only) | P | P | P |
 | Gentoo rolling | P | M | M | M | M | M | M | M | P |

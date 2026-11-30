@@ -86,6 +86,22 @@ pub(crate) fn instructions(
     instructions.note.push(' ');
     instructions.note.push_str(status);
     if protocol == DesktopProtocol::Vnc
+        && matches!(
+            report.os_id.as_deref(),
+            Some("opensuse-leap" | "opensuse-tumbleweed")
+        )
+        && resolve(report) == Release::Listed
+    {
+        instructions.start.clear();
+        instructions.verify = vec![
+            "systemctl list-unit-files '*vnc*' --no-pager".into(),
+            "systemctl status xvnc.socket --no-pager".into(),
+            "systemctl cat xvnc.socket".into(),
+            "ss -ltn".into(),
+        ];
+        instructions.note.push_str(" openSUSE VNC setup is manual because releases provide different session models: xvnc.socket can create one-time sessions, while persistent sessions are managed through the desktop VNC session manager. Inspect the installed unit and configuration before enabling either. Confirm the listener binds only to loopback and connect through the SSH tunnel; do not open firewall ports. These checks are read-only. See the openSUSE reference manual: https://doc.opensuse.org/documentation/leap/reference/single-html/book-reference/");
+    }
+    if protocol == DesktopProtocol::Vnc
         && report.os_id.as_deref() == Some("fedora")
         && report.init_system == Some(InitSystem::Systemd)
         && resolve(report) == Release::Listed
@@ -563,6 +579,23 @@ mod tests {
             assert!(guide.note.contains("~/.xsession"));
             assert!(guide.note.contains("installed scripts confirm"));
             assert!(guide.verify.iter().any(|command| command.contains("/usr/etc/X11/xdm/Xsession")));
+        }
+    }
+
+    #[test]
+    fn suse_vnc_manual_describes_release_specific_models_without_start_commands() {
+        for (id, version) in [("opensuse-leap", "16.0"), ("opensuse-tumbleweed", "2026")] {
+            let mut report = profile(id, "zypper", InitSystem::Systemd);
+            report.os_version = Some(version.into());
+            let guide = instructions(&report, DesktopProtocol::Vnc, 5901).unwrap();
+            assert!(guide.start.is_empty());
+            assert!(guide.note.contains("one-time sessions"));
+            assert!(guide.note.contains("persistent sessions"));
+            assert!(guide.note.contains("loopback"));
+            assert!(guide
+                .verify
+                .iter()
+                .any(|command| command.contains("systemctl cat xvnc.socket")));
         }
     }
 

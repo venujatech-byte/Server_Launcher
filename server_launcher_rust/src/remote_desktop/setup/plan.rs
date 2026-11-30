@@ -25,6 +25,22 @@ pub(crate) enum Intent {
     RestoreState,
 }
 
+impl Intent {
+    pub(crate) fn changes_packages(self) -> bool {
+        matches!(
+            self,
+            Self::InstallAndStart
+                | Self::InstallAudio
+                | Self::RemoveAudio
+                | Self::InstallDesktop
+                | Self::RemoveDesktop
+                | Self::InstallEpelRelease
+                | Self::Update
+                | Self::Uninstall
+        )
+    }
+}
+
 pub(crate) fn valid_vnc_password(password: &str) -> bool {
     (6..=8).contains(&password.len())
         && password.bytes().all(|byte| (b' '..=b'~').contains(&byte))

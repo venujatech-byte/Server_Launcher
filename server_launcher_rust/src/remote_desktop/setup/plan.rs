@@ -62,6 +62,9 @@ pub(crate) fn build_plan(
     if super::manual::unsupported_enterprise_linux(report) {
         return Err("Unsupported version. See the manual guidance for GNOME Remote Desktop.");
     }
+    if super::registry::protocol_manual_only(report, protocol) {
+        return Err("This protocol is manual only for the detected OS release. See the manual instructions.");
+    }
     if report.os_id.as_deref() == Some("windows") {
         return windows_service_plan(report, protocol, intent);
     }
@@ -1591,6 +1594,27 @@ mod tests {
         report.os_version = Some("3.24.4".into());
         report.init_system = Some(InitSystem::Systemd);
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ConfigureSession).is_err());
+    }
+
+    #[test]
+    fn manual_only_registry_protocols_never_produce_automated_actions() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("opensuse-leap".into());
+        report.os_version = Some("16.0".into());
+        report.package_manager = Some("zypper".into());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallAndStart)
+            .unwrap_err()
+            .contains("manual only"));
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Start)
+            .unwrap_err()
+            .contains("manual only"));
+
+        report.os_id = Some("arch".into());
+        report.os_version = None;
+        report.package_manager = Some("pacman".into());
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart)
+            .unwrap_err()
+            .contains("manual only"));
     }
 
     #[test]

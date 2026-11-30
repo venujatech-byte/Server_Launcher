@@ -177,6 +177,29 @@ pub(super) fn xfce_package(report: &ServiceInventoryReport) -> Option<&'static s
         .as_deref()
 }
 
+pub(super) fn protocol_manual_only(
+    report: &ServiceInventoryReport,
+    protocol: super::super::credentials::DesktopProtocol,
+) -> bool {
+    use super::super::credentials::DesktopProtocol;
+
+    if resolve(report) != Release::Listed {
+        return false;
+    }
+    let Some(id) = report.os_id.as_deref() else {
+        return false;
+    };
+    registry()
+        .and_then(|registry| registry.targets.iter().find(|target| target.id == id))
+        .is_some_and(|target| {
+            let support = match protocol {
+                DesktopProtocol::Rdp => &target.rdp_support,
+                DesktopProtocol::Vnc => &target.vnc_support,
+            };
+            support == "Manual only"
+        })
+}
+
 pub(super) fn apt_server_packages(
     report: &ServiceInventoryReport,
     protocol: super::super::credentials::DesktopProtocol,

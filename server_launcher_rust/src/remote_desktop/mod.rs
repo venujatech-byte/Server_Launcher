@@ -5,6 +5,7 @@ pub(crate) mod editor;
 pub(crate) mod framebuffer;
 pub(crate) mod input;
 pub(crate) mod keymap;
+mod os_logo;
 pub(crate) mod probe;
 pub(crate) mod profile;
 pub(crate) mod rdp;

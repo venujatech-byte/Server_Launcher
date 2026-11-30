@@ -620,7 +620,14 @@ fn show_setup_inventory(
                     .rounding(Rounding::same(12.0))
                     .inner_margin(egui::Margin::same(10.0))
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new(crate::lucide::TERMINAL).size(15.0).color(palette.accent));
+                        let logo = report.os_id.as_deref()
+                            .and_then(|id| super::os_logo::texture(ui.ctx(), id));
+                        if let Some(texture) = logo {
+                            let size = egui::Vec2::splat(23.0);
+                            ui.image((texture.id(), size));
+                        } else {
+                            ui.label(egui::RichText::new(crate::lucide::TERMINAL).size(15.0).color(palette.accent));
+                        }
                     });
                 ui.vertical(|ui| {
                     let os = report.os_pretty_name.as_deref().or(report.os_id.as_deref())

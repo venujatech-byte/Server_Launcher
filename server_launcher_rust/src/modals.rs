@@ -1887,7 +1887,7 @@ pub fn render_ssh_host_modal(
     let mut window_open = state.open;
     let mut is_open = state.open;
 
-    Window::new(RichText::new(title).size(17.0).strong())
+    Window::new(RichText::new(title).size(14.0).strong())
         .id(egui::Id::new("add_edit_ssh_host_modal_window"))
         .open(&mut window_open)
         .collapsible(false)
@@ -1958,9 +1958,9 @@ pub fn render_ssh_host_modal(
                             ] {
                                 let active = state.tab == tab;
                                 let label = if active {
-                                    RichText::new(label).size(12.0).strong().color(palette.accent_text)
+                                    RichText::new(label).size(11.0).strong().color(palette.accent_text)
                                 } else {
-                                    RichText::new(label).size(12.0).color(palette.text_secondary)
+                                    RichText::new(label).size(11.0).color(palette.text_secondary)
                                 };
                                 let response = ui.add(
                                     egui::Button::new(label)

@@ -107,7 +107,7 @@ pub(crate) fn card<R>(
     card_frame(palette)
         .show(ui, |ui| {
             ui.set_width(width - 32.0);
-            card_header(ui, icon, title, 12.0, None, palette);
+            card_header(ui, icon, title, 11.0, None, palette);
             ui.add_space(10.0);
             contents(ui)
         })
@@ -152,7 +152,7 @@ pub(crate) fn collapsible_card<R>(
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(header_rect), |ui| {
             // Non-obvious: collapsible headers were Button-styled before the
             // restyle, so keep them at 11.5 rather than the card-title 12.
-            card_header(ui, icon, title, 11.5, Some(*open), palette);
+            card_header(ui, icon, title, 11.0, Some(*open), palette);
         });
         let toggled = header_response.clicked()
             || (header_response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter)));
@@ -194,7 +194,7 @@ pub(crate) fn hint(ui: &mut Ui, palette: &ThemePalette, text: &str) {
 
 /// Muted one-line status used in service strips and port suggestions.
 pub(crate) fn status_line(ui: &mut Ui, palette: &ThemePalette, text: &str) {
-    ui.label(RichText::new(text).size(12.0).color(palette.text_muted));
+    ui.label(RichText::new(text).small().color(palette.text_muted));
 }
 
 /// 33px single-line input with 12px horizontal padding.
@@ -456,7 +456,7 @@ pub(crate) fn switch(
                 );
                 focus_ring(ui, palette, &switch_response, rect, 10.0);
                 ui.add_space(8.0);
-                ui.add(egui::Label::new(RichText::new(label).size(12.0).color(label_color)).wrap());
+                ui.add(egui::Label::new(RichText::new(label).color(label_color)).wrap());
                 switch_response
             },
         )
@@ -777,11 +777,13 @@ pub(crate) fn paint_overlay_scrollbar(
 pub(crate) fn apply_text_styles(ui: &mut Ui) {
     ui.style_mut()
         .text_styles
-        .insert(TextStyle::Body, egui::FontId::proportional(12.0));
+        .insert(TextStyle::Body, egui::FontId::proportional(11.0));
     ui.style_mut()
         .text_styles
-        .insert(TextStyle::Button, egui::FontId::proportional(11.5));
-    ui.style_mut().text_styles.remove(&TextStyle::Small);
+        .insert(TextStyle::Button, egui::FontId::proportional(10.5));
+    ui.style_mut()
+        .text_styles
+        .insert(TextStyle::Small, egui::FontId::proportional(10.0));
     ui.style_mut()
         .text_styles
         .insert(TextStyle::Monospace, egui::FontId::monospace(11.0));

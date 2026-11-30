@@ -620,12 +620,12 @@ fn show_setup_inventory(
                     .rounding(Rounding::same(12.0))
                     .inner_margin(egui::Margin::same(10.0))
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new(crate::lucide::TERMINAL).size(20.0).color(palette.accent));
+                        ui.label(egui::RichText::new(crate::lucide::TERMINAL).size(15.0).color(palette.accent));
                     });
                 ui.vertical(|ui| {
                     let os = report.os_pretty_name.as_deref().or(report.os_id.as_deref())
                         .unwrap_or("Unknown operating system");
-                    ui.label(egui::RichText::new(os).size(20.0).strong().color(palette.text_primary));
+                    ui.label(egui::RichText::new(os).size(14.0).strong().color(palette.text_primary));
                     ui.weak(match registry::resolve(report) {
                         registry::Release::Listed => "Listed release · provisioning unverified",
                         registry::Release::Unsupported => "Unsupported or unlisted release",
@@ -672,7 +672,7 @@ fn show_setup_inventory(
                 ui.add_space(7.0);
                 ui.columns(2, |columns| {
                     columns[0].horizontal(|ui| {
-                        ui.label(egui::RichText::new(glyph).size(16.0).color(palette.accent));
+                        ui.label(egui::RichText::new(glyph).size(13.0).color(palette.accent));
                         ui.add(egui::Label::new(egui::RichText::new(label).strong()).wrap());
                     });
                     let (marker, color) = match status {
@@ -1763,10 +1763,7 @@ impl ServerDetection {
                         }),
                 )
                 .show(ui.ctx(), |ui| {
-                    ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
-                    ui.style_mut().text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(11.5));
-                    ui.style_mut().text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(10.5));
-                    ui.style_mut().text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.0));
+                    kit::apply_text_styles(ui);
                     *ui.visuals_mut() = palette.egui_visuals();
                     // — compact custom title bar —
                     ui.horizontal(|ui| {

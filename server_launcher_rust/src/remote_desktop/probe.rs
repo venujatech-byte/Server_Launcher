@@ -213,15 +213,13 @@ fn modal_code_block(
     palette: &crate::theme::ThemePalette,
     copied: &mut Option<Instant>,
 ) {
-    let width = ui.available_width();
     egui::Frame::none()
         .fill(tier_fill(palette, 3))
         .rounding(Rounding::same(10.0))
         .stroke(Stroke::NONE)
         .inner_margin(egui::Margin::symmetric(12.0, 10.0))
         .show(ui, |ui| {
-            ui.set_width(width);
-            ui.horizontal_top(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let copy = dialog_button(ui, crate::lucide::COPY, "Copy", palette);
                 if copy.clicked() {
                     ui.ctx().copy_text(code.to_owned());
@@ -232,7 +230,7 @@ fn modal_code_block(
                     egui::vec2(ui.available_width().max(40.0), 0.0),
                     egui::Layout::left_to_right(egui::Align::Min),
                     |ui| {
-                        ui.set_width(ui.available_width());
+                        ui.label(egui::RichText::new(crate::lucide::TERMINAL).color(palette.accent));
                         egui::ScrollArea::horizontal()
                             .id_salt(id.with("scroll"))
                             .auto_shrink([false, true])
@@ -365,18 +363,22 @@ fn friendly_firewall_hint(hint: &str) -> (&str, Option<&str>) {
     }
 }
 
-fn show_setup_terminal(ui: &mut egui::Ui, id: egui::Id, output: &mut String, height: f32) {
+fn show_setup_terminal(ui: &mut egui::Ui, id: egui::Id, output: &mut String, height: f32, palette: &crate::theme::ThemePalette) {
     let follow_id = id.with("follow");
     let mut follow = ui.ctx().data(|data| data.get_temp::<bool>(follow_id)).unwrap_or(true);
     ui.horizontal_wrapped(|ui| {
         ui.strong("Action output");
         ui.checkbox(&mut follow, "Follow");
-        if ui.add_enabled(!output.is_empty(), egui::Button::new("Copy")).clicked() {
-            ui.ctx().copy_text(output.clone());
-        }
-        if ui.add_enabled(!output.is_empty(), egui::Button::new("Clear")).clicked() {
-            output.clear();
-        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_enabled_ui(!output.is_empty(), |ui| {
+                if kit::secondary_button(ui, format!("{}  Clear", crate::lucide::TRASH), palette).clicked() {
+                    output.clear();
+                }
+                if kit::secondary_button(ui, format!("{}  Copy", crate::lucide::COPY), palette).clicked() {
+                    ui.ctx().copy_text(output.clone());
+                }
+            });
+        });
     });
     ui.ctx().data_mut(|data| data.insert_temp(follow_id, follow));
     let lines: Vec<_> = output
@@ -384,7 +386,8 @@ fn show_setup_terminal(ui: &mut egui::Ui, id: egui::Id, output: &mut String, hei
         .map(|line| line.strip_suffix('\r').unwrap_or(line))
         .collect();
     egui::Frame::none()
-        .fill(ui.visuals().extreme_bg_color)
+        .fill(palette.bg_input)
+        .rounding(Rounding::same(10.0))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -1435,6 +1438,7 @@ pub(crate) struct ServerDetection {
     manual_protocol: Option<DesktopProtocol>,
     manual_reference: Option<usize>,
     action_status: String,
+    action_progress: Option<(usize, usize)>,
     action_logs: String,
     action_history_warning: Option<String>,
     action_result: Option<ActionResult>,
@@ -1567,8 +1571,10 @@ impl ServerDetection {
                     total,
                     title,
                 } => {
-                    self.action_status = format!("Step {index}/{total}: {title}");
-                    append_setup_output(&mut self.action_logs, &self.action_status);
+                    self.action_status = title.to_owned();
+                    self.action_progress = Some((index.saturating_sub(1), total));
+                    let time = chrono::Local::now().format("%H:%M:%S");
+                    append_setup_output(&mut self.action_logs, &format!("[{time}] Step {index}/{total}: {title}"));
                 }
                 super::setup::exec::ActionEvent::StepFinished {
                     index,
@@ -1576,7 +1582,12 @@ impl ServerDetection {
                     title,
                     output,
                 } => {
-                    self.action_status = format!("Completed {index}/{total}: {title}");
+                    self.action_progress = Some((index, total));
+                    self.action_status = if index == total {
+                        String::new()
+                    } else {
+                        format!("Completed: {title}")
+                    };
                     if !output.trim().is_empty() {
                         append_setup_output(&mut self.action_logs, &output);
                     }
@@ -3179,13 +3190,26 @@ HostDetails,
                     return;
                 };
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(action.plan.summary).size(13.0).strong());
+                    egui::Frame::none()
+                        .fill(palette.accent_subtle)
+                        .rounding(Rounding::same(9.0))
+                        .inner_margin(egui::Margin::same(8.0))
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(crate::lucide::MONITOR).size(18.0).color(palette.accent));
+                        });
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(action.plan.summary).size(15.0).strong());
+                        if let (Some(os), Some(version)) = (&action.os_id, &action.os_version) {
+                            ui.weak(format!("{os} {version}"));
+                        }
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if !running && dialog_button(ui, crate::lucide::X, "Close", palette).clicked() {
                             cancel = true;
                         }
                     });
                 });
+                ui.add_space(8.0);
 
                 if running || self.action_result.is_some() {
                     ui.add_space(8.0);
@@ -3209,22 +3233,35 @@ HostDetails,
                     } else {
                         ui.horizontal(|ui| {
                             ui.spinner();
-                            ui.label(egui::RichText::new(if self.action_status.is_empty() {
-                                "Running approved steps…"
-                            } else {
-                                self.action_status.as_str()
-                            }).small());
+                            ui.vertical(|ui| {
+                                if let Some((completed, total)) = self.action_progress {
+                                    if completed < total {
+                                        ui.strong(format!("Step {} of {total}", completed + 1));
+                                    } else {
+                                        ui.strong("Verifying action");
+                                    }
+                                } else {
+                                    ui.strong("Checking service state");
+                                }
+                                if !self.action_status.is_empty() {
+                                    ui.weak(self.action_status.as_str());
+                                }
+                            });
                         });
+                        if let Some((completed, total)) = self.action_progress.filter(|(_, total)| *total > 0) {
+                            ui.add(egui::ProgressBar::new(completed as f32 / total as f32)
+                                .fill(palette.accent));
+                        }
                     }
                     if let Some(warning) = &self.action_history_warning {
                         ui.colored_label(palette.warning, warning);
                     }
                     let output_height = (screen.height() - 170.0).clamp(90.0, 340.0);
-                    show_setup_terminal(ui, id.with("logs"), &mut self.action_logs, output_height);
+                    show_setup_terminal(ui, id.with("logs"), &mut self.action_logs, output_height, palette);
                     ui.add_space(6.0);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if running {
-                            if kit::secondary_button(ui, "Cancel after step", palette).clicked() {
+                            if kit::secondary_button(ui, format!("{}  Cancel after step", crate::lucide::SQUARE), palette).clicked() {
                                 cancel_after_step = true;
                             }
                         } else if kit::secondary_button(ui, "Close", palette).clicked() {
@@ -3241,11 +3278,6 @@ HostDetails,
                     );
                     ui.weak("Stop RDP only stops the listener. The host’s service dependencies can also stop the session manager.");
                 }
-                if let (Some(id), Some(version)) = (&action.os_id, &action.os_version) {
-                    ui.weak(format!("{id} {version}"));
-                }
-                ui.add_space(6.0);
-
                 let commands: Vec<Result<String, String>> = action
                     .plan
                     .steps
@@ -3279,33 +3311,19 @@ HostDetails,
                                 });
                             }
                         }
-                        let copy_label = if offer_rdp_stop_choices {
-                            "Copy commands including sign-out"
-                        } else {
-                            "Copy all commands"
-                        };
-                        if commands.iter().all(Result::is_ok) && ui.button(copy_label).clicked() {
-                            let text = commands.iter().filter_map(|command| command.as_deref().ok())
-                                .collect::<Vec<_>>().join("\n");
-                            ctx.copy_text(text);
-                        }
-                        ui.add_space(6.0);
                         for (idx, step) in action.plan.steps.iter().enumerate() {
                             card_frame(palette, 2, 10.0).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal_top(|ui| {
                                     let badge_color = if destructive { palette.danger } else { palette.accent };
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(format!("{:02}", idx + 1))
-                                                .monospace()
-                                                .small()
-                                                .strong()
-                                                .color(badge_color),
-                                        )
-                                        .selectable(false),
-                                    );
-                                    ui.add_space(6.0);
+                                    egui::Frame::none()
+                                        .fill(tonal_fill(palette.bg_card, badge_color, 22.0))
+                                        .rounding(Rounding::same(6.0))
+                                        .inner_margin(egui::Margin::symmetric(7.0, 4.0))
+                                        .show(ui, |ui| {
+                                            ui.label(egui::RichText::new(format!("{:02}", idx + 1))
+                                                .small().strong().color(badge_color));
+                                        });
                                     ui.label(
                                         egui::RichText::new(step.title)
                                             .strong()
@@ -3358,12 +3376,17 @@ HostDetails,
 
                 if !action.plan.warnings.is_empty() {
                     ui.add_space(6.0);
-                    for warning in &action.plan.warnings {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("⚠").color(palette.warning));
-                            ui.label(egui::RichText::new(warning.as_str()).small().color(palette.warning));
+                    egui::Frame::none()
+                        .fill(tonal_fill(palette.bg_card, palette.warning, 14.0))
+                        .rounding(Rounding::same(8.0))
+                        .inner_margin(egui::Margin::same(8.0))
+                        .show(ui, |ui| {
+                            for warning in &action.plan.warnings {
+                                ui.add(egui::Label::new(
+                                    egui::RichText::new(format!("⚠  {warning}")).small().color(palette.warning),
+                                ).wrap());
+                            }
                         });
-                    }
                 }
 
                 if action.intent == Intent::RemoveDesktop {
@@ -3391,11 +3414,8 @@ HostDetails,
                         .size(12.0),
                     );
                     ui.add_space(3.0);
-                    let password_resp = ui.add(
-                        egui::TextEdit::singleline(&mut *self.action_password)
-                            .password(true)
-                            .hint_text("Enter sudo password…")
-                            .desired_width(f32::INFINITY),
+                    let password_resp = kit::text_field(
+                        ui, &mut self.action_password, "Enter sudo password…", true, palette,
                     );
                     focus_lock(
                         &ctx,
@@ -3480,7 +3500,7 @@ HostDetails,
                     let run_btn = ui.add_enabled(
                         can_run,
                         egui::Button::new(
-                            egui::RichText::new(if destructive { "Run destructive action" } else { "Run" })
+                            egui::RichText::new(if destructive { "Run destructive action".to_owned() } else { format!("{}  Run", crate::lucide::PLAY) })
                                 .strong()
                                 .color(run_text),
                         )
@@ -3521,6 +3541,7 @@ HostDetails,
             self.action_result = None;
             self.action_history_warning = None;
             self.action_status.clear();
+            self.action_progress = None;
             self.action_logs.clear();
         }
         if approve {
@@ -3546,6 +3567,7 @@ HostDetails,
                 let (sender, receiver) = std::sync::mpsc::channel();
                 self.action_pending = Some(receiver);
                 self.action_status.clear();
+                self.action_progress = None;
                 self.action_logs.clear();
                 self.action_result = None;
                 self.action_history_warning = None;

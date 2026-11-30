@@ -360,35 +360,11 @@ where
         .scope(|ui| {
             apply_control_visuals(ui, fill, text_color);
             let width = ui.available_width();
-            let (rect, response) =
-                ui.allocate_exact_size(Vec2::new(width, FIELD_HEIGHT), Sense::click_and_drag());
-            ui.painter()
-                .rect_filled(rect, Rounding::same(CONTROL_RADIUS), fill);
-            let mut child = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(rect)
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            let response = ui.add_sized(
+                [width, FIELD_HEIGHT],
+                egui::DragValue::new(value).range(range).prefix(prefix),
             );
-            child.set_clip_rect(child.clip_rect().intersect(rect));
-            let value_text = format!("{prefix}{}", value.to_f64());
-            let galley = child.fonts(|fonts| {
-                fonts.layout_no_wrap(
-                    value_text,
-                    TextStyle::Body.resolve(child.style()),
-                    text_color,
-                )
-            });
-            child.painter().galley(
-                egui::pos2(rect.left() + 11.0, rect.center().y - galley.size().y / 2.0),
-                galley,
-                text_color,
-            );
-            if response.dragged() {
-                let delta = ui.input(|input| input.pointer.delta().x);
-                let next = ((*value).to_f64() + f64::from(delta)).round();
-                *value = T::from_f64(next.clamp(range.start().to_f64(), range.end().to_f64()));
-            }
-            focus_ring(ui, palette, &response, rect, CONTROL_RADIUS);
+            focus_ring(ui, palette, &response, response.rect, CONTROL_RADIUS);
             response
         })
         .inner;

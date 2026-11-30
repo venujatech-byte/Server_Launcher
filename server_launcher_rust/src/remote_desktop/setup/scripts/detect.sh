@@ -723,6 +723,63 @@ vnc_home_valid=0
 case "${HOME:-}" in
     /*) if [ -d "$HOME" ] && [ -x "$HOME" ] && [ ! -L "$HOME" ]; then vnc_home_valid=1; fi ;;
 esac
+if [ "$vnc_managed_profile" -eq 1 ] && [ "$vnc_home_valid" -eq 1 ] &&
+   [ -n "$uid" ] && [ "$uid" != 0 ] && [ -n "$vnc_password_path" ]; then
+    vnc_password_status=missing
+    vnc_password_parent=${vnc_password_path%/*}
+    vnc_password_parent_parent=${vnc_password_parent%/*}
+    if [ -L "${HOME:-}" ] || [ -L "$vnc_password_parent_parent" ] || [ -L "$vnc_password_parent" ] || [ -L "$vnc_password_path" ]; then
+        vnc_password_status=unsafe
+    elif [ -e "$vnc_password_path" ]; then
+        vnc_password_status=unsafe
+        if [ -f "$vnc_password_path" ] && [ -r "$vnc_password_path" ] &&
+           metadata=$(stat -c '%u %a %s' "$vnc_password_path" 2>/dev/null); then
+            file_owner=${metadata%% *}
+            metadata=${metadata#* }
+            file_mode=${metadata%% *}
+            file_size=${metadata#* }
+            case "$file_size" in
+                ''|*[!0-9]*) ;;
+                *)
+                    if [ "$file_owner" = "$uid" ] && [ "$file_size" -gt 0 ]; then
+                        case "$file_mode" in 400|600) vnc_password_status=ready ;; esac
+                    fi
+                    ;;
+            esac
+            case "$file_owner:$file_mode" in *[!0-9:]*) vnc_password_status=unsafe ;; esac
+        fi
+    fi
+    field host vnc_password_file_status "$vnc_password_status"
+fi
+
+read_vnc_localhost() {
+    awk -v allow_bare="${2:-0}" '
+        {
+            line=$0
+            sub(/^[[:space:]]*/, "", line)
+            sub(/[[:space:]]*#.*/, "", line)
+            normalized=tolower(line)
+            if (normalized ~ /^\$?localhost([[:space:]]*=|$)/) {
+                if (normalized !~ /=/) {
+                    if (allow_bare) state="yes"
+                    else invalid=1
+                    next
+                }
+                sub(/^[^=]*=[[:space:]]*/, "", line)
+                gsub(/[\";[:space:]]/, "", line)
+                value=tolower(line)
+                if (value == "yes" || value == "true" || value == "1") state="yes"
+                else if (value == "no" || value == "false" || value == "0") state="no"
+                else invalid=1
+            } else if (normalized ~ /^\$?localhost([[:space:]]|=)/ || index(normalized, "$localhost") > 0) invalid=1
+        }
+        END {
+            if (invalid) print "invalid"
+            else if (state != "") print state
+            else print "unset"
+        }
+    ' "$1" 2>/dev/null
+}
 
 if [ "$vnc_managed_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     vnc_template=tigervncserver@
@@ -765,37 +822,6 @@ if [ "$vnc_managed_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v 
         template_info=$template
     fi
 
-    # Only fixed status values leave this function; the password file is never opened or emitted.
-    if [ "$vnc_home_valid" -eq 1 ] && [ -n "$uid" ] && [ "$uid" != 0 ] && [ -n "$vnc_password_path" ]; then
-        vnc_password_status=missing
-        vnc_password_parent=${vnc_password_path%/*}
-        vnc_password_parent_parent=${vnc_password_parent%/*}
-        if [ -L "${HOME:-}" ] || [ -L "$vnc_password_parent_parent" ] || [ -L "$vnc_password_parent" ]; then
-            vnc_password_status=unsafe
-        elif [ -L "$vnc_password_path" ]; then
-            vnc_password_status=unsafe
-        elif [ -e "$vnc_password_path" ]; then
-            vnc_password_status=unsafe
-            if [ -f "$vnc_password_path" ] && [ -r "$vnc_password_path" ] &&
-               metadata=$(stat -c '%u %a %s' "$vnc_password_path" 2>/dev/null); then
-                file_owner=${metadata%% *}
-                metadata=${metadata#* }
-                file_mode=${metadata%% *}
-                file_size=${metadata#* }
-                case "$file_size" in
-                    ''|*[!0-9]*) ;;
-                    *)
-                        if [ "$file_owner" = "$uid" ] && [ "$file_size" -gt 0 ]; then
-                            case "$file_mode" in 400|600) vnc_password_status=ready ;; esac
-                        fi
-                        ;;
-                esac
-                case "$file_owner:$file_mode" in *[!0-9:]*) vnc_password_status=unsafe ;; esac
-            fi
-        fi
-        field host vnc_password_file_status "$vnc_password_status"
-    fi
-
     mapping_file=/etc/tigervnc/vncserver.users
     if [ -L "$mapping_file" ]; then
         field host vnc_display_one_mapping invalid
@@ -835,38 +861,6 @@ if [ "$vnc_managed_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v 
 
     vnc_effective_localhost=unset
     vnc_localhost_unknown=0
-    read_vnc_localhost() {
-        awk -v allow_bare="${2:-0}" '
-            {
-                line=$0
-                sub(/^[[:space:]]*/, "", line)
-                sub(/[[:space:]]*#.*/, "", line)
-                normalized=tolower(line)
-                if (normalized ~ /^\$?localhost([[:space:]]*=|$)/) {
-                    if (normalized !~ /=/) {
-                        if (allow_bare) state="yes"
-                        else invalid=1
-                        next
-                    }
-                    sub(/^[^=]*=[[:space:]]*/, "", line)
-                    gsub(/[";[:space:]]/, "", line)
-                    value=tolower(line)
-                    if (value == "yes" || value == "true" || value == "1") state="yes"
-                    else if (value == "no" || value == "false" || value == "0") state="no"
-                    else invalid=1
-                } else if (normalized ~ /^\$?localhost([[:space:]]|=)/) {
-                    invalid=1
-                } else if (index(normalized, "$localhost") > 0) {
-                    invalid=1
-                }
-            }
-            END {
-                if (invalid) print "invalid"
-                else if (state != "") print state
-                else print "unset"
-            }
-        ' "$1" 2>/dev/null
-    }
     for config in /etc/tigervnc/vncserver-config-defaults; do
         if [ -L "$config" ]; then
             vnc_localhost_unknown=1

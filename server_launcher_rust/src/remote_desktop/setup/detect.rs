@@ -128,4 +128,17 @@ mod tests {
             assert!(DETECTION_SCRIPT.contains(path));
         }
     }
+
+    #[test]
+    fn vnc_password_inventory_is_independent_of_systemd() {
+        let password_status = DETECTION_SCRIPT
+            .find("field host vnc_password_file_status \"$vnc_password_status\"")
+            .unwrap();
+        let systemd_vnc_inventory = DETECTION_SCRIPT
+            .find("if [ \"$vnc_managed_profile\" -eq 1 ] && [ -d /run/systemd/system ]")
+            .unwrap();
+        assert!(password_status < systemd_vnc_inventory);
+        assert!(DETECTION_SCRIPT.contains("alpine:3.24:apk)"));
+        assert!(DETECTION_SCRIPT.contains("vnc_password_path=${HOME:-}/.config/tigervnc/passwd"));
+    }
 }

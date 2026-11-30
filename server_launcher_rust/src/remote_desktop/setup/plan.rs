@@ -483,11 +483,10 @@ pub(crate) fn build_plan(
                 || rpm_ready)
             || report.vnc.installed != Some(true)
             || report.vnc_session_file != Some(true)
-            || report.vnc_localhost_config != Some(super::model::VncLocalhostConfig::Confirmed)
             || report.vnc_password_file_status != Some(super::model::VncPasswordFileStatus::Missing)
             || !matches!(report.uid, Some(uid) if uid >= 1000)
         {
-            return Err("Requires an installed TigerVNC server, configured localhost session, and a missing password file for a regular user on a listed Debian, Ubuntu, Fedora, Enterprise Linux, or Alpine 3.24 host with TigerVNC 1.16 or newer.");
+            return Err("Requires an installed TigerVNC server, managed session configuration, and a missing password file for a regular user on a listed Debian, Ubuntu, Fedora, Enterprise Linux, or Alpine 3.24 host with TigerVNC 1.16 or newer.");
         }
         let mode = if let Some(rpm_mode) = rpm_mode {
             if rpm_mode == "rpm-legacy" { "legacy" } else { "xdg" }
@@ -2194,7 +2193,7 @@ mod tests {
 
         report.vnc_session_file = Some(true);
         report.vnc_managed_session_config = true;
-        report.vnc_localhost_config = Some(VncLocalhostConfig::Confirmed);
+        report.vnc_localhost_config = Some(VncLocalhostConfig::Unknown);
         report.vnc_password_file_status = Some(VncPasswordFileStatus::Missing);
         let password = build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).unwrap();
         assert_eq!(password.steps[0].command, "setup-vnc-password xdg");
@@ -2252,14 +2251,14 @@ mod tests {
     }
 
     #[test]
-    fn vnc_password_plan_requires_a_missing_file_and_confirmed_session() {
+    fn vnc_password_plan_requires_a_missing_file_and_managed_session() {
         use super::super::model::{VncLocalhostConfig, VncPasswordFileStatus};
 
         let mut report = verified_ubuntu();
         report.uid = Some(1000);
         report.vnc.installed = Some(true);
         report.vnc_session_file = Some(true);
-        report.vnc_localhost_config = Some(VncLocalhostConfig::Confirmed);
+        report.vnc_localhost_config = Some(VncLocalhostConfig::Unknown);
         report.vnc_password_file_status = Some(VncPasswordFileStatus::Missing);
         for (id, version, mode) in [
             ("debian", "12", "legacy"),

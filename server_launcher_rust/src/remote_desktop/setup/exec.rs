@@ -286,6 +286,17 @@ pub(crate) fn command_for_step(
                 crate::remote::shell_quote(script)
             ));
         }
+        if let Some(mode) = step
+            .command
+            .strip_prefix("remove-rdp-xsession ")
+            .filter(|mode| matches!(*mode, "debian" | "el" | "suse" | "alpine"))
+        {
+            let script = include_str!("scripts/rdp-xsession.sh");
+            return Ok(format!(
+                "sh -c {} setup-rdp-xsession remove {mode}",
+                crate::remote::shell_quote(script)
+            ));
+        }
     }
     if !step.needs_root && !ssh_as_root {
         let mode = match step.command.as_ref() {
@@ -299,6 +310,13 @@ pub(crate) fn command_for_step(
         if let Some(mode) = mode {
             let script = include_str!("scripts/vnc-xstartup.sh");
             return Ok(format!("sh -c {} setup-vnc-xstartup {mode}", crate::remote::shell_quote(script)));
+        }
+        let mode = step.command.strip_prefix("remove-vnc-xstartup ").filter(|mode| {
+            matches!(*mode, "legacy" | "xdg" | "fedora" | "rpm-legacy" | "rpm-xdg")
+        });
+        if let Some(mode) = mode {
+            let script = include_str!("scripts/vnc-xstartup.sh");
+            return Ok(format!("sh -c {} setup-vnc-xstartup remove {mode}", crate::remote::shell_quote(script)));
         }
     }
     if step.command == "setup-vnc-display-one-mapping" {
@@ -453,6 +471,24 @@ mod tests {
             let command = command_for_step(&step, false, false).unwrap();
             assert!(command.ends_with(&format!(" setup-rdp-xsession {mode}")));
             assert!(command.contains(marker));
+        }
+    }
+
+    #[test]
+    fn owned_session_removal_dispatch_accepts_only_fixed_templates() {
+        for (command, marker) in [
+            ("remove-rdp-xsession alpine", "setup-rdp-xsession remove alpine"),
+            ("remove-vnc-xstartup rpm-xdg", "setup-vnc-xstartup remove rpm-xdg"),
+        ] {
+            let step = super::super::plan::ActionStep {
+                id: "remove-session",
+                title: "Remove unchanged session files",
+                command: command.into(),
+                effect: "Removes only unchanged owned session files.",
+                needs_root: false,
+                undo_note: "Recreate from manual instructions.",
+            };
+            assert!(command_for_step(&step, false, false).unwrap().ends_with(marker));
         }
     }
 

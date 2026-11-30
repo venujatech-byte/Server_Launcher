@@ -13,6 +13,7 @@ pub(crate) enum Intent {
     EnableWindowsRdp,
     DisableWindowsRdp,
     InstallDesktop,
+    RemoveSession,
     GrantXrdpKeyAccess,
     EnableBuilderRepository,
     InstallEpelRelease,
@@ -290,6 +291,38 @@ pub(crate) fn build_plan(
                 undo_note: "Review the package manager transaction history before removing desktop packages.",
             }],
             warnings: vec!["Experimental. A desktop install can require significant disk space. It does not start or configure a remote session.".into()],
+        });
+    }
+    if intent == Intent::RemoveSession {
+        if !matches!(report.uid, Some(uid) if uid >= 1000) {
+            return Err("Session-file removal requires the regular SSH user's account.");
+        }
+        let (summary, title, command) = match protocol {
+            DesktopProtocol::Rdp => match report.rdp_session_owned.as_deref() {
+                Some(mode @ ("debian" | "el" | "suse" | "alpine-xsession" | "alpine-xinitrc")) => {
+                    let command_mode = if mode.starts_with("alpine-") { "alpine" } else { mode };
+                    ("Remove owned XRDP session file", "Remove unchanged XRDP session file", format!("remove-rdp-xsession {command_mode}"))
+                }
+                _ => return Err("No unchanged Server Launcher-owned XRDP session file is recorded."),
+            },
+            DesktopProtocol::Vnc => match report.vnc_session_owned.as_deref() {
+                Some(mode @ ("legacy" | "xdg" | "fedora" | "rpm-legacy" | "rpm-xdg")) => {
+                    ("Remove owned TigerVNC session files", "Remove unchanged TigerVNC session files", format!("remove-vnc-xstartup {mode}"))
+                }
+                _ => return Err("No unchanged Server Launcher-owned TigerVNC session files are recorded."),
+            },
+        };
+        return Ok(ActionPlan {
+            summary,
+            steps: vec![ActionStep {
+                id: "remove-session",
+                title,
+                command: Cow::Owned(command),
+                effect: "Removes only session files with a matching Server Launcher ownership marker and exact generated contents. User-edited files are preserved.",
+                needs_root: false,
+                undo_note: "Review the installation instructions to recreate the session files if needed.",
+            }],
+            warnings: vec!["The removal script checks every recorded file before deleting any of them. A changed or missing file stops removal without deleting the others.".into()],
         });
     }
     if intent == Intent::ConfigureSession {
@@ -1810,6 +1843,23 @@ mod tests {
         report.rdp.configured_loopback = Some(true);
         let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).unwrap();
         assert!(plan.steps[1].command.ends_with("xrdp xorgxrdp dbus-x11"));
+    }
+
+    #[test]
+    fn session_removal_is_available_only_for_a_recorded_app_owned_template() {
+        let mut report = verified_ubuntu();
+        report.uid = Some(1000);
+        report.rdp_session_owned = Some("debian".into());
+        let rdp = build_plan(&report, DesktopProtocol::Rdp, Intent::RemoveSession).unwrap();
+        assert_eq!(rdp.steps[0].command, "remove-rdp-xsession debian");
+        report.rdp_session_owned = None;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::RemoveSession).is_err());
+
+        report.vnc_session_owned = Some("legacy".into());
+        let vnc = build_plan(&report, DesktopProtocol::Vnc, Intent::RemoveSession).unwrap();
+        assert_eq!(vnc.steps[0].command, "remove-vnc-xstartup legacy");
+        report.vnc_session_owned = None;
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::RemoveSession).is_err());
     }
 
     #[test]

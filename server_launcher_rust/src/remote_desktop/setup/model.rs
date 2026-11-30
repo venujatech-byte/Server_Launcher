@@ -208,8 +208,10 @@ pub(crate) struct ServiceInventoryReport {
     pub rpm_vnc_package_query_complete: Option<bool>,
     pub rpm_vnc_available_packages: Vec<String>,
     pub rdp_session_file: Option<bool>,
+    pub rdp_session_owned: Option<String>,
     pub xrdp_ssl_cert_member: Option<bool>,
     pub vnc_session_file: Option<bool>,
+    pub vnc_session_owned: Option<String>,
     pub vnc_display_one_mapping: Option<VncDisplayMapping>,
     pub vnc_display_one_template_available: Option<bool>,
     pub vnc_display_one_unit_present: Option<bool>,
@@ -465,6 +467,13 @@ fn set_field(
             "xrdp_sesman_unit_active" => report.xrdp_sesman_unit_active = Some(parse_bool(value)?),
             "xrdp_sesman_unit_enabled" => report.xrdp_sesman_unit_enabled = Some(parse_bool(value)?),
             "rdp_session_file" => report.rdp_session_file = Some(parse_bool(value)?),
+            "rdp_session_owned" => {
+                if matches!(value, "debian" | "el" | "suse" | "alpine-xsession" | "alpine-xinitrc") {
+                    report.rdp_session_owned = Some(value.to_owned());
+                } else {
+                    return Err("The inventory contains an unsupported RDP session ownership marker.".into());
+                }
+            }
             "xrdp_ssl_cert_member" => report.xrdp_ssl_cert_member = Some(parse_bool(value)?),
             "vnc_xstartup_xdg" => report.vnc_xstartup_xdg = parse_bool(value)?,
             "vnc_xstartup_legacy" => report.vnc_xstartup_legacy = parse_bool(value)?,
@@ -510,6 +519,13 @@ fn set_field(
                 });
             }
             "vnc_session_file" => report.vnc_session_file = Some(parse_bool(value)?),
+            "vnc_session_owned" => {
+                if matches!(value, "legacy" | "xdg" | "fedora" | "rpm-legacy" | "rpm-xdg") {
+                    report.vnc_session_owned = Some(value.to_owned());
+                } else {
+                    return Err("The inventory contains an unsupported VNC session ownership marker.".into());
+                }
+            }
             "audio_stack" => report.audio_stack = nonempty(value),
             "xrdp_audio_removed" => {
                 if matches!(value, "pipewire-module-xrdp" | "pulseaudio-module-xrdp") {
@@ -863,6 +879,25 @@ mod tests {
         assert!(report.vnc_xstartup_xdg);
         assert_eq!(report.vnc_display_one_mapping, Some(VncDisplayMapping::OtherUser));
         assert!(!report.vnc_xstartup_legacy);
+    }
+
+    #[test]
+    fn parses_only_known_session_ownership_marker_modes() {
+        let report = parse_inventory(concat!(
+            "SLD/1\tbegin\n",
+            "SLD/1\tfield\thost\trdp_session_owned\talpine-xinitrc\n",
+            "SLD/1\tfield\thost\tvnc_session_owned\trpm-xdg\n",
+            "SLD/1\tend\n",
+        ))
+        .unwrap();
+        assert_eq!(report.rdp_session_owned.as_deref(), Some("alpine-xinitrc"));
+        assert_eq!(report.vnc_session_owned.as_deref(), Some("rpm-xdg"));
+        assert!(parse_inventory(concat!(
+            "SLD/1\tbegin\n",
+            "SLD/1\tfield\thost\trdp_session_owned\t../session\n",
+            "SLD/1\tend\n",
+        ))
+        .is_err());
     }
 
     #[test]

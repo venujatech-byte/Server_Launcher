@@ -527,6 +527,24 @@ case "${HOME:-}" in
             else
                 field host rdp_session_file 0
             fi
+            rdp_owner_marker="$HOME/.server-launcher-rdp-session"
+            rdp_session_owned=
+            if [ -f "$rdp_owner_marker" ] && [ ! -L "$rdp_owner_marker" ]; then
+                marker_mode=$(head -c 16 "$rdp_owner_marker" 2>/dev/null || true)
+                owned_session=
+                case "$marker_mode" in
+                    debian) owned_session="$HOME/.xsession" ;;
+                    el) owned_session="$HOME/.Xclients" ;;
+                    suse) owned_session="$HOME/.xsession" ;;
+                    alpine-xsession) owned_session="$HOME/.xsession" ;;
+                    alpine-xinitrc) owned_session="$HOME/.xinitrc" ;;
+                    *) owned_session= ;;
+                esac
+                if [ -n "$owned_session" ] && [ -f "$owned_session" ] && [ ! -L "$owned_session" ]; then
+                    rdp_session_owned=$marker_mode
+                fi
+            fi
+            [ -z "$rdp_session_owned" ] || field host rdp_session_owned "$rdp_session_owned"
             vnc_session_file=0
             for startup in "$HOME/.config/tigervnc/xstartup" "$HOME/.config/tigervnc/Xtigervnc-session" \
                 "$HOME/.config/tigervnc/config.pl" "$HOME/.config/tigervnc/config" \
@@ -535,6 +553,26 @@ case "${HOME:-}" in
                 if [ -e "$startup" ] || [ -L "$startup" ]; then vnc_session_file=1; fi
             done
             field host vnc_session_file "$vnc_session_file"
+            vnc_owner_marker="$HOME/.server-launcher-vnc-session"
+            vnc_session_owned=
+            if [ -f "$vnc_owner_marker" ] && [ ! -L "$vnc_owner_marker" ]; then
+                marker_mode=$(head -c 16 "$vnc_owner_marker" 2>/dev/null || true)
+                owned_session=
+                owned_config=
+                case "$marker_mode" in
+                    legacy) owned_session="$HOME/.vnc/xstartup"; owned_config="$HOME/.vnc/tigervnc.conf" ;;
+                    xdg) owned_session="$HOME/.config/tigervnc/xstartup"; owned_config="$HOME/.config/tigervnc/config.pl" ;;
+                    fedora) owned_session="$HOME/.config/tigervnc/config"; owned_config="$owned_session" ;;
+                    rpm-legacy) owned_session="$HOME/.vnc/config"; owned_config="$owned_session" ;;
+                    rpm-xdg) owned_session="$HOME/.config/tigervnc/config"; owned_config="$owned_session" ;;
+                    *) owned_session=; owned_config= ;;
+                esac
+                if [ -n "$owned_session" ] && [ -f "$owned_session" ] && [ ! -L "$owned_session" ] &&
+                   [ -f "$owned_config" ] && [ ! -L "$owned_config" ]; then
+                    vnc_session_owned=$marker_mode
+                fi
+            fi
+            [ -z "$vnc_session_owned" ] || field host vnc_session_owned "$vnc_session_owned"
             for mode in xdg legacy; do
                 case "$mode" in
                     xdg) startup="$HOME/.config/tigervnc/xstartup" ;;

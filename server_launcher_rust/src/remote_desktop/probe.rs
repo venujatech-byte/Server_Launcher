@@ -478,6 +478,13 @@ fn show_setup_inventory(
         Some(false) => "No startup file found at standard paths",
         None => "Unknown",
     };
+    let session_status = |present, owned: Option<&String>| {
+        if owned.is_some() {
+            "Created by Server Launcher"
+        } else {
+            file_status(present)
+        }
+    };
     let windows = report.os_id.as_deref() == Some("windows");
     card_frame(palette, 2, 12.0)
         .show(ui, |ui| {
@@ -633,7 +640,7 @@ fn show_setup_inventory(
                     action_row(ui, "XRDP default TLS key", if member { "ssl-cert member" } else { "ssl-cert membership missing" },
                         DesktopProtocol::Rdp, &[("Grant key access", plan::Intent::GrantXrdpKeyAccess)]);
                 }
-                action_row(ui, "RDP desktop session", file_status(report.rdp_session_file), DesktopProtocol::Rdp, &[("Install", plan::Intent::ConfigureSession)]);
+                action_row(ui, "RDP desktop session", session_status(report.rdp_session_file, report.rdp_session_owned.as_ref()), DesktopProtocol::Rdp, &[("Install", plan::Intent::ConfigureSession), ("Uninstall", plan::Intent::RemoveSession)]);
                 action_row(ui, "TigerVNC server", service_status(&report.vnc), DesktopProtocol::Vnc, &package_actions);
                 detail(ui, report.vnc.version.as_deref(), match report.init_system {
                     Some(super::setup::model::InitSystem::Systemd) => match report.os_id.as_deref() {
@@ -645,7 +652,7 @@ fn show_setup_inventory(
                     Some(super::setup::model::InitSystem::OpenRc) => "vncserver (OpenRC)",
                     _ => "Unknown",
                 });
-                action_row(ui, "VNC desktop session", file_status(report.vnc_session_file), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession)]);
+                action_row(ui, "VNC desktop session", session_status(report.vnc_session_file, report.vnc_session_owned.as_ref()), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession), ("Uninstall", plan::Intent::RemoveSession)]);
                 if report.vnc.installed == Some(true) {
                     use super::setup::model::VncDisplayMapping;
                     row(ui, "VNC service display :1", match report.vnc_display_one_mapping {
@@ -3302,7 +3309,7 @@ HostDetails,
                     let restore_exposure = intent == Intent::RestoreState
                         && plan.steps.iter().any(|step| matches!(step.id, "restore-start" | "restore-enable"));
                     let mut ownership_before = None;
-                    let preflight = if verify_xrdp_start || verify_vnc_start || verify_service_stop || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::SetVncPassword | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
+                    let preflight = if verify_xrdp_start || verify_vnc_start || verify_service_stop || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
@@ -3451,6 +3458,16 @@ HostDetails,
                             if !report.has_xfce_session() {
                                 return Err("The package command finished, but the scan did not find an XFCE X11 session entry.".into());
                             }
+                        } else if intent == Intent::RemoveSession {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify session-file removal: {error}"))?;
+                            let still_owned = match protocol {
+                                DesktopProtocol::Rdp => report.rdp_session_owned.is_some(),
+                                DesktopProtocol::Vnc => report.vnc_session_owned.is_some(),
+                            };
+                            if still_owned {
+                                return Err("The ownership marker still exists after the removal action.".into());
+                            }
                         } else if intent == Intent::ConfigureSession {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify the desktop startup file: {error}"))?;
@@ -3553,7 +3570,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!verify_xrdp_start && !verify_vnc_start && !verify_service_stop && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
+                                || (!verify_xrdp_start && !verify_vnc_start && !verify_service_stop && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,

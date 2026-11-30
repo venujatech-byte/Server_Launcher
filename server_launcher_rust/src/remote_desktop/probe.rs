@@ -2041,11 +2041,28 @@ HostDetails,
                                     ui.visuals().error_fg_color,
                                     scan_error_hint(error).unwrap_or("Remote service scan failed."),
                                 );
-                                egui::CollapsingHeader::new("Scan error details")
-                                    .id_salt(("service_scan_error", protocol as u8))
+                                let (detail, output) = error.split_once(super::setup::detect::SCAN_OUTPUT_SEPARATOR)
+                                    .unwrap_or((error.as_str(), "SSH returned no output."));
+                                ui.add(egui::Label::new(detail).wrap());
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    ui.strong("SSH output");
+                                    if ui.button("Copy output").clicked() {
+                                        ui.ctx().copy_text(output.to_owned());
+                                    }
+                                });
+                                egui::Frame::none()
+                                    .fill(palette.bg_input)
+                                    .inner_margin(egui::Margin::same(8.0))
                                     .show(ui, |ui| {
-                                        let detail = error.chars().take(4096).collect::<String>();
-                                        ui.add(egui::Label::new(detail).wrap());
+                                        ui.set_width(ui.available_width());
+                                        egui::ScrollArea::both()
+                                            .id_salt(("service_scan_error_output", protocol as u8))
+                                            .max_height(220.0)
+                                            .auto_shrink([false, true])
+                                            .show(ui, |ui| {
+                                                ui.add(egui::Label::new(egui::RichText::new(output).monospace()).extend());
+                                            });
                                     });
                             }
                         }

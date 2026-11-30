@@ -10,6 +10,8 @@ pub(crate) const SSH_SETUP_AUTH_GUIDANCE: &str =
 
 pub(crate) const SERVICE_SCAN_TIMEOUT: Duration = Duration::from_secs(45);
 
+pub(crate) const SCAN_OUTPUT_SEPARATOR: &str = "\n\nSSH output\n";
+
 const DETECTION_SCRIPT: &str = include_str!("scripts/detect.sh");
 
 pub(super) fn setup_ssh_host(
@@ -43,21 +45,53 @@ pub(crate) fn scan(
     } else {
         let windows = step("Windows detection", &powershell(WINDOWS_PROBE), probe_limit)?;
         if !output_is(&windows, "SLD-Windows") {
-            return Err("Unsupported or unidentified SSH host OS. Check the remote desktop service using the host's system tools.".into());
+            return Err(with_scan_output(
+                "Unsupported or unidentified SSH host OS. Check the remote desktop service using the host's system tools.".into(),
+                &windows.stdout,
+                &windows.stderr,
+            ));
         }
         windows_inventory_command()
     };
     let output = step("Service inventory", &inventory, timeout)?;
     if !output.status.success() {
-        let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        return Err(if error.is_empty() {
-            format!("SSH inventory exited with status {:?}.", output.status.code())
-        } else {
-            format!("SSH inventory failed: {error}")
-        });
+        return Err(with_scan_output(
+            format!("SSH inventory exited with status {}.", output.status),
+            &output.stdout,
+            &output.stderr,
+        ));
     }
     let report = String::from_utf8_lossy(&output.stdout);
-    parse_inventory(&report)
+    parse_inventory(&report).map_err(|error| with_scan_output(error, &output.stdout, &output.stderr))
+}
+
+fn with_scan_output(mut error: String, stdout: &[u8], stderr: &[u8]) -> String {
+    error.push_str(SCAN_OUTPUT_SEPARATOR);
+    let mut captured = false;
+    for (name, bytes) in [("Standard output", stdout), ("Standard error", stderr)] {
+        let limit = 8192;
+        let tail = &bytes[bytes.len().saturating_sub(limit)..];
+        let text = String::from_utf8_lossy(tail);
+        let text: String = text.chars()
+            .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+            .collect();
+        if !text.trim().is_empty() {
+            if captured {
+                error.push_str("\n\n");
+            }
+            error.push_str(name);
+            if bytes.len() > limit {
+                error.push_str(" (tail)");
+            }
+            error.push('\n');
+            error.push_str(text.trim_end());
+            captured = true;
+        }
+    }
+    if !captured {
+        error.push_str("SSH returned no output.");
+    }
+    error
 }
 
 fn windows_inventory_command() -> String {
@@ -78,20 +112,26 @@ fn linux_inventory_command(host: &crate::config::SshRemoteHost) -> String {
 fn ssh(host: &crate::config::SshRemoteHost, remote: &str, timeout: Duration) -> Result<Output, String> {
     let connect_timeout = timeout.as_secs().clamp(1, 12);
     let command = crate::remote::build_ssh_command_with_connect_timeout(host, remote, connect_timeout);
-    let output = crate::remote::ssh_probe_output(command, timeout)
+    let mut partial = (Vec::new(), Vec::new());
+    let output = crate::remote::ssh_probe_output_with_diagnostics(command, timeout, &mut partial)
         .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::TimedOut {
+            let error = if error.kind() == std::io::ErrorKind::TimedOut {
                 format!("SSH scan timed out after {:.1} seconds.", timeout.as_secs_f64())
             } else {
                 format!("SSH scan failed: {error}")
-            }
+            };
+            with_scan_output(error, &partial.0, &partial.1)
         })?;
     if output.status.code() == Some(255) {
         let detail = String::from_utf8_lossy(&output.stderr);
         if detail.contains("Permission denied") {
-            return Err(format!("SSH setup authentication failed. {SSH_SETUP_AUTH_GUIDANCE}"));
+            return Err(with_scan_output(
+                format!("SSH setup authentication failed. {SSH_SETUP_AUTH_GUIDANCE}"),
+                &output.stdout,
+                &output.stderr,
+            ));
         }
-        return Err(format!("SSH scan failed: {}", detail.trim()));
+        return Err(with_scan_output("SSH scan failed.".into(), &output.stdout, &output.stderr));
     }
     Ok(output)
 }

@@ -210,7 +210,7 @@ pub(crate) fn uninstall_warning(
         if protocol == super::super::credentials::DesktopProtocol::Rdp {
             rdp
         } else {
-            vnc
+            Some(vnc)
         }
     });
     let Some(package) = package else {

@@ -1193,7 +1193,7 @@ fn show_service_footer(
             };
             let (fill, color) = match intent {
                 Intent::Start | Intent::Restart => (palette.accent, palette.accent_text),
-                Intent::Stop => (palette.bg_button, palette.text_primary),
+                Intent::Stop => (tonal_fill(Color32::BLACK, palette.danger, 78.0), Color32::WHITE),
                 _ => (palette.accent_subtle, palette.accent),
             };
             footer_button(
@@ -1301,9 +1301,9 @@ fn show_vnc_footer(
             let stop = ui.add_enabled(
                 enabled,
                 compact_tonal_button(
-                    "Stop VNC",
-                    tonal_fill(palette.bg_card, palette.danger, 14.0),
-                    palette.danger,
+                    "■  Stop VNC",
+                    tonal_fill(Color32::BLACK, palette.danger, 78.0),
+                    Color32::WHITE,
                 ),
             );
             if stop.clicked() {

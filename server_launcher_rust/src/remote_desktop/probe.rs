@@ -3212,9 +3212,11 @@ HostDetails,
                         && os_id.as_deref() != Some("windows")
                         && (matches!(intent, Intent::Start | Intent::Restart)
                             || plan.steps.iter().any(|step| step.id == "restore-start"));
+                    let verify_vnc_start = protocol == DesktopProtocol::Vnc
+                        && matches!(intent, Intent::Start | Intent::Restart);
                     let restore_exposure = intent == Intent::RestoreState
                         && plan.steps.iter().any(|step| matches!(step.id, "restore-start" | "restore-enable"));
-                    let preflight = if verify_xrdp_start || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::SetVncPassword | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
+                    let preflight = if verify_xrdp_start || verify_vnc_start || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::SetVncPassword | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
@@ -3373,11 +3375,14 @@ HostDetails,
                             if report.vnc_password_file_status != Some(super::setup::model::VncPasswordFileStatus::Ready) {
                                 return Err("The scan could not confirm a safe TigerVNC password file for this user.".into());
                             }
-                        } else if intent == Intent::InstallAndStart || verify_xrdp_start {
+                        } else if intent == Intent::InstallAndStart || verify_xrdp_start || verify_vnc_start {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify the server after the action: {error}"))?;
                             if report.service(protocol).installed != Some(true) {
                                 return Err("The action completed, but the scan could not confirm the server is installed.".into());
+                            }
+                            if verify_vnc_start && report.vnc.unit_active != Some(true) {
+                                return Err("TigerVNC start or restart finished, but the display unit is not confirmed active.".into());
                             }
                             if intent == Intent::InstallAndStart && protocol == DesktopProtocol::Rdp
                                 && super::setup::manual::rpm_rdp_packages(&report).is_some()
@@ -3394,9 +3399,12 @@ HostDetails,
                             {
                                 return Err("The XRDP action ran, but the scan could not verify its listener state. Review the service and its bind address before connecting.".into());
                             }
+                            if verify_vnc_start && setup_vnc_loopback_port(&report.vnc).is_none() {
+                                return Err("TigerVNC is not confirmed listening on a localhost-only VNC port. Review its service and binding before connecting.".into());
+                            }
                             let loopback_port = match protocol {
                                 DesktopProtocol::Rdp if report.rdp.has_configured_loopback_listener() => report.rdp.configured_port,
-                                DesktopProtocol::Vnc => setup_vnc_loopback_port(&report.vnc),
+                                DesktopProtocol::Vnc if verify_vnc_start => setup_vnc_loopback_port(&report.vnc),
                                 _ => None,
                             };
                             if let Some(port) = loopback_port {
@@ -3413,7 +3421,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!verify_xrdp_start && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
+                                || (!verify_xrdp_start && !verify_vnc_start && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,

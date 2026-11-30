@@ -103,6 +103,14 @@ mod tests {
     }
 
     #[test]
+    fn windows_vnc_scan_ignores_ui_helper_and_avoids_aggregated_running_state() {
+        assert!(!WINDOWS_INVENTORY.contains("vncserverui"));
+        assert!(WINDOWS_INVENTORY.contains("if ($vnc.Count -eq 1) {"));
+        assert!(WINDOWS_INVENTORY.contains("Flag vnc unit_active ($vnc[0].Status -eq 'Running')"));
+        assert!(!WINDOWS_INVENTORY.contains("$vnc.Status -contains 'Running'"));
+    }
+
+    #[test]
     fn listener_detection_keeps_read_only_fallbacks() {
         assert!(DETECTION_SCRIPT.contains("if command -v ss"));
         assert!(DETECTION_SCRIPT.contains("elif command -v netstat"));

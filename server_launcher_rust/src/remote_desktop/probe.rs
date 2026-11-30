@@ -533,6 +533,11 @@ fn show_setup_inventory(
                         (registry::Release::Listed, true) => "Experimental · not VM verified",
                         (registry::Release::Unsupported, _) => "Unsupported · manual only",
                         (registry::Release::Unknown, _) => "Support unknown · manual only",
+                        (registry::Release::Listed, false)
+                            if registry::protocol_manual_only(report, protocol) =>
+                        {
+                            "Manual only · see Manual steps"
+                        }
                         (registry::Release::Listed, false) => "Manual for current state",
                     };
                     ui.weak(support);

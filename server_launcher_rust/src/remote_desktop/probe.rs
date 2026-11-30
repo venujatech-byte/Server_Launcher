@@ -536,6 +536,27 @@ fn tiger_vnc_setup_step(
     .find(|(_, intent)| plan::build_plan(report, protocol, *intent).is_ok())
 }
 
+fn setup_button(
+    label: &str,
+    glyph: &str,
+    destructive: bool,
+    enabled: bool,
+    palette: &crate::theme::ThemePalette,
+) -> egui::Button<'static> {
+    let (fill, text) = if !enabled {
+        (palette.bg_subtle, palette.text_muted)
+    } else if destructive {
+        (palette.danger_subtle, palette.danger)
+    } else {
+        (palette.accent, palette.accent_text)
+    };
+    egui::Button::new(egui::RichText::new(format!("{glyph}  {label}")).strong().color(text))
+        .fill(fill)
+        .stroke(Stroke::NONE)
+        .rounding(Rounding::same(999.0))
+        .min_size(egui::vec2(0.0, 30.0))
+}
+
 fn show_setup_inventory(
     ui: &mut egui::Ui,
     host: &crate::config::SshRemoteHost,
@@ -572,12 +593,26 @@ fn show_setup_inventory(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let mut open_manual = false;
-            ui.strong(report.os_pretty_name.as_deref().or(report.os_id.as_deref()).unwrap_or("Unknown operating system"));
-            ui.weak(match registry::resolve(report) {
-                registry::Release::Listed => "Listed release · provisioning unverified",
-                registry::Release::Unsupported => "Unsupported or unlisted release",
-                registry::Release::Unknown => "Release could not be identified",
+            ui.horizontal(|ui| {
+                egui::Frame::none()
+                    .fill(palette.accent_subtle)
+                    .rounding(Rounding::same(12.0))
+                    .inner_margin(egui::Margin::same(10.0))
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new(crate::lucide::TERMINAL).size(20.0).color(palette.accent));
+                    });
+                ui.vertical(|ui| {
+                    let os = report.os_pretty_name.as_deref().or(report.os_id.as_deref())
+                        .unwrap_or("Unknown operating system");
+                    ui.label(egui::RichText::new(os).size(20.0).strong().color(palette.text_primary));
+                    ui.weak(match registry::resolve(report) {
+                        registry::Release::Listed => "Listed release · provisioning unverified",
+                        registry::Release::Unsupported => "Unsupported or unlisted release",
+                        registry::Release::Unknown => "Release could not be identified",
+                    });
+                });
             });
+            ui.add_space(4.0);
             let init = match report.init_system {
                 Some(super::setup::model::InitSystem::Systemd) => "systemd",
                 Some(super::setup::model::InitSystem::OpenRc) => "OpenRC",
@@ -603,8 +638,36 @@ fn show_setup_inventory(
                 report.os_version.as_deref().unwrap_or("version unknown"),
                 report.user.as_deref().unwrap_or("unknown")
             ));
-            ui.add_space(8.0);
-            let row = |ui: &mut egui::Ui, label, status| host_detail_row(ui, label, status, palette, None);
+            ui.add_space(12.0);
+            let row = |ui: &mut egui::Ui, label: &str, status: &str| {
+                let glyph = match label {
+                    "Extra repositories" => crate::lucide::LAYERS,
+                    "XFCE desktop" | "RDP desktop session" | "VNC desktop session" => crate::lucide::MONITOR,
+                    "XRDP default TLS key" | "VNC password file" => crate::lucide::KEY,
+                    "XRDP session manager" => crate::lucide::USERS,
+                    "RDP audio" => crate::lucide::VOLUME_2,
+                    _ => crate::lucide::SERVER,
+                };
+                ui.add_space(7.0);
+                ui.columns(2, |columns| {
+                    columns[0].horizontal(|ui| {
+                        ui.label(egui::RichText::new(glyph).size(16.0).color(palette.accent));
+                        ui.add(egui::Label::new(egui::RichText::new(label).strong()).wrap());
+                    });
+                    let (marker, color) = match status {
+                        "Running" | "Confirmed" | "Available" | "ssl-cert member"
+                        | "X11 session entry found" | "Present · owner-only permissions" =>
+                            (crate::lucide::CHECK, palette.success),
+                        "Stopped" | "Stopped or disabled" | "Not installed" | "Unassigned" =>
+                            (crate::lucide::CIRCLE_DOT, palette.warning),
+                        _ => (crate::lucide::INFO, palette.text_muted),
+                    };
+                    columns[1].horizontal(|ui| {
+                        ui.label(egui::RichText::new(marker).color(color));
+                        ui.add(egui::Label::new(egui::RichText::new(status).color(palette.text_secondary)).wrap());
+                    });
+                });
+            };
             let detail = |ui: &mut egui::Ui, version: Option<&str>, service: &str| {
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(10.0);
@@ -614,54 +677,51 @@ fn show_setup_inventory(
             let mut manual_fallback_requested = false;
             let mut action_row = |ui: &mut egui::Ui, label, status, protocol, actions: &[(&str, plan::Intent)]| {
                 row(ui, label, status);
-                let reviewed_action_available = actions
-                    .iter()
-                    .any(|(_, intent)| setup_action_plan(host, report, protocol, *intent).is_ok());
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_space(10.0);
-                    let support = match (registry::resolve(report), reviewed_action_available) {
-                        (registry::Release::Listed, true) => "Experimental · not VM verified",
-                        (registry::Release::Unsupported, _) => "Unsupported · manual only",
-                        (registry::Release::Unknown, _) => "Support unknown · manual only",
-                        (registry::Release::Listed, false)
-                            if registry::protocol_manual_only(report, protocol) =>
-                        {
-                            "Manual only · see Manual steps"
-                        }
-                        (registry::Release::Listed, false) => "Manual for current state",
-                    };
-                    ui.weak(support);
-                    for &(label, intent) in actions {
-                        let error = setup_action_plan(host, report, protocol, intent).err();
-                        let manual_guidance = error.is_some()
-                            && ((label == "Install"
-                                && setup_install_missing(report, protocol, intent))
-                                || (label == "Uninstall"
-                                    && setup_manual_uninstall_available(report, protocol, intent)));
-                        let button = ui.add_enabled(
-                            !busy && (error.is_none() || manual_guidance),
-                            egui::Button::new(label).stroke(Stroke::NONE),
-                        );
-                        let button = if busy {
-                            button.on_disabled_hover_text("Wait for the current scan or action to finish.")
-                        } else if let Some(error) = error {
-                            if manual_guidance {
-                                button.on_hover_text(format!("Automatic action unavailable: {error} Open Manual steps for the OS-specific commands."))
-                            } else {
-                                button.on_disabled_hover_text(error)
-                            }
-                        } else {
-                            button
-                        };
-                        if button.clicked() {
-                            if manual_guidance {
-                                manual_fallback_requested = true;
-                                *manual_protocol = Some(protocol);
-                            } else {
-                                *requested_action = Some((protocol, intent));
-                            }
-                        }
+                ui.columns(2, |columns| {
+                    if registry::protocol_manual_only(report, protocol) {
+                        columns[0].weak("Manual only");
                     }
+                    columns[1].horizontal_wrapped(|ui| {
+                        for &(label, intent) in actions {
+                            let error = setup_action_plan(host, report, protocol, intent).err();
+                            let manual_guidance = error.is_some()
+                                && ((label == "Install"
+                                    && setup_install_missing(report, protocol, intent))
+                                    || (label == "Uninstall"
+                                        && setup_manual_uninstall_available(report, protocol, intent)));
+                            let enabled = !busy && (error.is_none() || manual_guidance);
+                            let destructive = matches!(label, "Uninstall" | "Disable");
+                            let glyph = match label {
+                                "Uninstall" => crate::lucide::TRASH,
+                                "Install" | "Install EPEL" => crate::lucide::DOWNLOAD,
+                                "Grant key access" | "Set password" => crate::lucide::KEY,
+                                _ => crate::lucide::SETTINGS,
+                            };
+                            let button = ui.add_enabled(
+                                enabled,
+                                setup_button(label, glyph, destructive, enabled, palette),
+                            );
+                            let button = if busy {
+                                button.on_disabled_hover_text("Wait for the current scan or action to finish.")
+                            } else if let Some(error) = error {
+                                if manual_guidance {
+                                    button.on_hover_text(format!("Automatic action unavailable: {error} Open Manual steps for the OS-specific commands."))
+                                } else {
+                                    button.on_disabled_hover_text(error)
+                                }
+                            } else {
+                                button
+                            };
+                            if button.clicked() {
+                                if manual_guidance {
+                                    manual_fallback_requested = true;
+                                    *manual_protocol = Some(protocol);
+                                } else {
+                                    *requested_action = Some((protocol, intent));
+                                }
+                            }
+                        }
+                    });
                 });
             };
             if windows {
@@ -1991,7 +2051,9 @@ impl ServerDetection {
                                                 (false, "Review install all"),
                                                 (true, "Review uninstall all"),
                                             ] {
-                                                if ui.add_enabled(!busy && !checking, egui::Button::new(label).stroke(Stroke::NONE)).clicked() {
+                                                let enabled = !busy && !checking;
+                                                let icon = if uninstall { crate::lucide::TRASH } else { crate::lucide::LAYERS };
+                                                if ui.add_enabled(enabled, setup_button(label, icon, uninstall, enabled, palette)).clicked() {
                                                     self.bulk_review = Some(BulkSetupReview {
                                                         host_id: host.id.clone(),
                                                         uninstall,

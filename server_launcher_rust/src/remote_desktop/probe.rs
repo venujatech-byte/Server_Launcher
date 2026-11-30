@@ -576,6 +576,11 @@ fn show_setup_inventory(
                     Some(false) => "Disabled",
                     None => "Unknown",
                 });
+                row(ui, "TermService startup", match report.rdp.unit_enabled {
+                    Some(true) => "Automatic",
+                    Some(false) => "Manual or disabled",
+                    None => "Unknown",
+                });
                 row(ui, "VNC server", service_status(&report.vnc));
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(10.0);
@@ -3390,17 +3395,14 @@ HostDetails,
                         } else if intent == Intent::EnableWindowsRdp {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify Windows RDP enable: {error}"))?;
-                            if report.rdp.connection_enabled != Some(true)
-                                || report.rdp.unit_active != Some(true)
-                                || report.windows_rdp_nla != Some(true)
-                            {
-                                return Err("The scan did not confirm enabled RDP, a running TermService, and NLA.".into());
+                            if let Some(reason) = windows_rdp_verification_failure(&report, true) {
+                                return Err(reason.into());
                             }
                         } else if intent == Intent::DisableWindowsRdp {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify Windows RDP disable: {error}"))?;
-                            if report.rdp.connection_enabled != Some(false) || report.rdp.unit_active != Some(false) {
-                                return Err("The scan did not confirm disabled RDP connections and a stopped Windows service.".into());
+                            if let Some(reason) = windows_rdp_verification_failure(&report, false) {
+                                return Err(reason.into());
                             }
                         } else if intent == Intent::RemoveAudio {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
@@ -4001,6 +4003,25 @@ fn service_stop_verification_failure(
         Some(true) => Some("the service is still active"),
         None => Some("the service state is unknown"),
     }
+}
+
+fn windows_rdp_verification_failure(
+    report: &super::setup::model::ServiceInventoryReport,
+    enabled: bool,
+) -> Option<&'static str> {
+    if report.os_id.as_deref() != Some("windows")
+        || report.rdp.connection_enabled != Some(enabled)
+        || report.rdp.unit_active != Some(enabled)
+        || report.rdp.unit_enabled != Some(enabled)
+        || (enabled && report.windows_rdp_nla != Some(true))
+    {
+        return Some(if enabled {
+            "The scan did not confirm enabled RDP, automatic TermService startup, a running service, and NLA."
+        } else {
+            "The scan did not confirm disabled RDP connections, a stopped service, and disabled TermService startup."
+        });
+    }
+    None
 }
 
 fn removal_verification_failure(
@@ -5122,6 +5143,30 @@ mod tests {
             ..Default::default()
         }), Some("the service is still active"));
         assert_eq!(service_stop_verification_failure(&ServiceInventory::default()), Some("the service state is unknown"));
+    }
+
+    #[test]
+    fn windows_rdp_verification_requires_service_start_mode() {
+        let mut report = crate::remote_desktop::setup::model::ServiceInventoryReport {
+            os_id: Some("windows".into()),
+            windows_rdp_nla: Some(true),
+            ..Default::default()
+        };
+        report.rdp.connection_enabled = Some(true);
+        report.rdp.unit_active = Some(true);
+        report.rdp.unit_enabled = Some(true);
+        assert_eq!(windows_rdp_verification_failure(&report, true), None);
+
+        report.rdp.unit_enabled = Some(false);
+        assert!(windows_rdp_verification_failure(&report, true).is_some());
+        report.rdp.connection_enabled = Some(false);
+        report.rdp.unit_active = Some(false);
+        report.rdp.unit_enabled = Some(true);
+        assert!(windows_rdp_verification_failure(&report, false).is_some());
+        report.rdp.unit_enabled = Some(false);
+        assert_eq!(windows_rdp_verification_failure(&report, false), None);
+        report.windows_rdp_nla = Some(false);
+        assert_eq!(windows_rdp_verification_failure(&report, false), None);
     }
 
     #[test]

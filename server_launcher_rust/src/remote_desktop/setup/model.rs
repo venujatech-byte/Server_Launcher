@@ -598,7 +598,7 @@ fn nonempty(value: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = "banner from ssh\nSLD/1\tbegin\nSLD/1\tfield\thost\tos_id\tubuntu\nSLD/1\tfield\thost\tinit\tsystemd\nSLD/1\tfield\thost\tuser\troot\nSLD/1\tfield\thost\txrdp_sesman_unit_present\t0\nSLD/1\tfield\thost\txrdp_sesman_unit_active\t0\nSLD/1\tfield\thost\txrdp_sesman_unit_enabled\t0\nSLD/1\tfield\trdp\tinstalled\t1\nSLD/1\tfield\trdp\tunit_active\t1\nSLD/1\tlistener\trdp\t0.0.0.0\t3389\t-\t-\t-\nSLD/1\tfield\tvnc\tinstalled\t1\nSLD/1\tfield\tvnc\tmanual_process\t1\nSLD/1\tlistener\tvnc\t0.0.0.0\t5901\tXtigervnc\t26146\tubuntu\nSLD/1\tdisplay\tvnc\t:1\t5901\tubuntu\nSLD/1\tend\n";
+    const SAMPLE: &str = "banner from ssh\nSLD/1\tbegin\nSLD/1\tfield\thost\tos_id\tubuntu\nSLD/1\tfield\thost\tinit\tsystemd\nSLD/1\tfield\thost\tuser\troot\nSLD/1\tfield\thost\txrdp_sesman_unit_present\t0\nSLD/1\tfield\thost\txrdp_sesman_unit_active\t0\nSLD/1\tfield\thost\txrdp_sesman_unit_enabled\t0\nSLD/1\tfield\trdp\tinstalled\t1\nSLD/1\tfield\trdp\tunit_active\t1\nSLD/1\tfield\trdp\tunit_enabled\t1\nSLD/1\tlistener\trdp\t0.0.0.0\t3389\t-\t-\t-\nSLD/1\tfield\tvnc\tinstalled\t1\nSLD/1\tfield\tvnc\tmanual_process\t1\nSLD/1\tlistener\tvnc\t0.0.0.0\t5901\tXtigervnc\t26146\tubuntu\nSLD/1\tdisplay\tvnc\t:1\t5901\tubuntu\nSLD/1\tend\n";
 
     #[test]
     fn parses_rdp_without_process_and_manual_vnc_on_display_one_port() {
@@ -606,6 +606,7 @@ mod tests {
         assert_eq!(report.os_id.as_deref(), Some("ubuntu"));
         assert_eq!(report.init_system, Some(InitSystem::Systemd));
         assert_eq!(report.rdp.listeners[0].port, 3389);
+        assert_eq!(report.rdp.unit_enabled, Some(true));
         assert_eq!(report.xrdp_sesman_unit_present, Some(false));
         assert_eq!(report.xrdp_sesman_unit_active, Some(false));
         assert_eq!(report.xrdp_sesman_unit_enabled, Some(false));

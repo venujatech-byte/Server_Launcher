@@ -8,6 +8,7 @@ function Flag($scope, $key, $value) { Field $scope $key ([int][bool]$value) }
 $current = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
 $rdp = Get-Service TermService -ErrorAction SilentlyContinue
+$rdpService = Get-CimInstance Win32_Service -Filter "Name = 'TermService'" -ErrorAction SilentlyContinue
 $services = @(Get-Service)
 $sshd = $services | Where-Object Name -EQ 'sshd'
 $vnc = @($services | Where-Object Name -Match '^(tvnserver|uvnc_service|vncserver|winvnc|TigerVNC|vncserverui)(?:$|[-_])')
@@ -38,6 +39,8 @@ Field rdp configured_port $port
 Flag rdp installed ($rdp -and -not $home)
 Flag rdp unit_present $rdp
 Flag rdp unit_active ($rdp.Status -eq 'Running')
+if ($rdpService.StartMode -eq 'Auto') { Flag rdp unit_enabled $true }
+elseif ($rdpService.StartMode -in @('Manual', 'Disabled')) { Flag rdp unit_enabled $false }
 if ($null -ne $enabled) { Flag rdp connection_enabled (-not $home -and $enabled -eq 0) }
 Flag vnc installed $vnc.Count
 Flag vnc unit_present $vnc.Count

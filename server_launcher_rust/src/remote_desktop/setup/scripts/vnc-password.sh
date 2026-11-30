@@ -9,9 +9,16 @@ esac
 [ "$(id -u)" -ne 0 ] || { echo 'Use a regular SSH account.' >&2; exit 2; }
 user=$(id -un)
 home=${HOME-}
-account_home=$(getent passwd "$user" | cut -d: -f6)
+account=$(getent passwd "$user") || { echo 'The SSH account was not found.' >&2; exit 2; }
+account_uid=$(printf '%s\n' "$account" | cut -d: -f3)
+account_home=$(printf '%s\n' "$account" | cut -d: -f6)
+account_shell=$(printf '%s\n' "$account" | cut -d: -f7)
 case "$home" in /*) ;; *) echo 'Could not determine the SSH user home.' >&2; exit 2 ;; esac
 [ "$home" = "$account_home" ] || { echo 'The SSH home does not match the account database.' >&2; exit 2; }
+case "$account_uid" in ''|*[!0-9]*) echo 'The SSH account UID is invalid.' >&2; exit 2 ;; esac
+[ "$account_uid" = "$(id -u)" ] && [ "$account_uid" -ge 1000 ] || { echo 'Use a regular non-root account (UID 1000 or higher).'; exit 2; }
+case "$account_shell" in ''|*/nologin|*/false) echo 'The SSH account does not have a normal login shell.' >&2; exit 2 ;; esac
+case "$account_shell" in /*) [ -x "$account_shell" ] || { echo 'The SSH account login shell is unavailable.' >&2; exit 2; } ;; *) echo 'The SSH account login shell is invalid.' >&2; exit 2 ;; esac
 [ -d "$home" ] && [ ! -L "$home" ] || { echo 'The SSH user home is unsafe.' >&2; exit 2; }
 target=$home/$relative_dir/$relative_file
 dir=${target%/*}

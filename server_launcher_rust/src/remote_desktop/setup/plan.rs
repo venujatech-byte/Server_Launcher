@@ -418,7 +418,7 @@ pub(crate) fn build_plan(
             || report.vnc_session_file != Some(true)
             || report.vnc_localhost_config != Some(super::model::VncLocalhostConfig::Confirmed)
             || report.vnc_password_file_status != Some(super::model::VncPasswordFileStatus::Missing)
-            || !matches!(report.uid, Some(uid) if uid != 0)
+            || !matches!(report.uid, Some(uid) if uid >= 1000)
         {
             return Err("Requires an installed TigerVNC server, configured localhost session, and a missing password file for a regular user on a listed Debian or Ubuntu release.");
         }
@@ -1775,6 +1775,8 @@ mod tests {
         report.vnc_password_file_status = Some(VncPasswordFileStatus::Ready);
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).is_err());
         report.vnc_password_file_status = Some(VncPasswordFileStatus::Missing);
+        report.uid = Some(999);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).is_err());
         report.uid = Some(0);
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).is_err());
     }

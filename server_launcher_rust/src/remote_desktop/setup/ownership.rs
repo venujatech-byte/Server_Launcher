@@ -195,6 +195,8 @@ pub(crate) fn requested_packages(command: &str) -> Vec<String> {
                         | "tigervnc-server"
                         | "tigervnc-x11-server"
                         | "tigervnc-openrc"
+                        | "pipewire-module-xrdp"
+                        | "pulseaudio-module-xrdp"
                         | "xorg-x11-Xvnc"
                         | "dbus-x11"
                         | "xfce4"
@@ -331,6 +333,10 @@ mod tests {
         assert_eq!(
             requested_packages("sudo apt-get install -y xfce4 dbus-x11"),
             vec!["xfce4", "dbus-x11"]
+        );
+        assert_eq!(
+            requested_packages("sudo apt-get install -y pipewire-module-xrdp"),
+            vec!["pipewire-module-xrdp"]
         );
         assert_eq!(
             requested_packages("sudo pacman -S --needed extra/xfce4"),

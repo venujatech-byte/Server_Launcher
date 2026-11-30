@@ -3316,7 +3316,7 @@ HostDetails,
                                 if report.os_id != os_id || report.os_version != os_version {
                                     return Err("The host OS release changed. Scan again and review a new plan.".into());
                                 }
-                                if matches!(intent, Intent::InstallAndStart | Intent::InstallDesktop) {
+                                if matches!(intent, Intent::InstallAndStart | Intent::InstallDesktop | Intent::InstallAudio) {
                                     ownership_before = Some(report.clone());
                                 }
                                 if restore_exposure {
@@ -3442,6 +3442,12 @@ HostDetails,
                             if !expected.is_some_and(|package| report.xrdp_audio_removed.iter().any(|removed| removed == package)) {
                                 return Err("The scan could not confirm removal of the selected audio package.".into());
                             }
+                            if let Err(error) = super::setup::ownership::forget_absent(&host, &report) {
+                                let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
+                                    format!("Audio package removal was verified, but local ownership records could not be updated: {error}."),
+                                ));
+                                ctx.request_repaint();
+                            }
                         } else if intent == Intent::InstallAudio {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify xrdp audio installation: {error}"))?;
@@ -3542,7 +3548,7 @@ HostDetails,
                         }
                         Ok(completed)
                     });
-                    if matches!(intent, Intent::InstallAndStart | Intent::InstallDesktop)
+                    if matches!(intent, Intent::InstallAndStart | Intent::InstallDesktop | Intent::InstallAudio)
                         && completed_steps.iter().any(|step| step == "install")
                     {
                         let requested = plan.steps.iter()

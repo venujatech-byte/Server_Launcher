@@ -177,7 +177,7 @@ package_rows=$(
     awk -v manager="$package_manager" '
         $0 == "SLD-PACKAGES-OK" { print; next }
         manager == "apt" && $1 ~ /^(pipewire-module-xrdp|pulseaudio-module-xrdp)$/ {
-            print "audio-state", $1, $2; next
+            print "audio-state", $1, $2, $3; next
         }
         manager == "apt" && $2 != "installed" { next }
         manager == "apk" && match($1, /-[0-9]/) { $2=substr($1, RSTART+1); $1=substr($1, 1, RSTART-1) }
@@ -192,7 +192,10 @@ package_scan_complete=0
 case "$package_rows" in *SLD-PACKAGES-OK) package_scan_complete=1 ;; esac
 field host package_scan_complete "$package_scan_complete"
 if [ "$package_scan_complete" -eq 1 ]; then
-    printf '%s\n' "$package_rows" | awk '$1 ~ /^(xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|kali-desktop-xfce)$/ && $2 != "" { print $1 "@" $2 }' |
+    printf '%s\n' "$package_rows" | awk '
+        $1 == "audio-state" && $3 == "installed" { print $2 "@" $4; next }
+        $1 ~ /^(xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|kali-desktop-xfce)$/ && $2 != "" { print $1 "@" $2 }
+    ' |
     while IFS= read -r package; do field host installed_package "$package"; done
 fi
 if [ "$package_scan_complete" -eq 1 ]; then

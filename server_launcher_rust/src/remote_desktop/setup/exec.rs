@@ -24,6 +24,7 @@ pub(crate) fn run_approved_plan(
     host: &SshRemoteHost,
     plan: &ActionPlan,
     password: Option<Zeroizing<String>>,
+    vnc_password: Option<Zeroizing<String>>,
     cancel: &AtomicBool,
     mut report: impl FnMut(ActionEvent),
 ) -> Result<usize, String> {
@@ -40,18 +41,30 @@ pub(crate) fn run_approved_plan(
     } else {
         None
     };
+    let needs_vnc_password = plan.steps.iter().any(|step| step.id == "vnc-password");
+    if needs_vnc_password != vnc_password.is_some() {
+        return Err("The TigerVNC password input is missing or not expected for this plan.".into());
+    }
+    if vnc_password.as_deref().is_some_and(|value| {
+        !(6..=8).contains(&value.len())
+            || !value.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+    }) {
+        return Err("TigerVNC passwords must contain 6 to 8 printable ASCII characters.".into());
+    }
     verify_apt_removal(&host, plan, password.as_deref().map(String::as_str), &mut report)?;
     let report = std::cell::RefCell::new(report);
     let sudo_secret = password.clone();
+    let input_secret = vnc_password.clone().or_else(|| sudo_secret.clone());
     run_approved_plan_with(
         host.user == "root",
         plan,
         password,
+        vnc_password,
         cancel,
         |event| report.borrow_mut()(event),
         |remote_command, timeout, input| {
             let command = crate::remote::build_ssh_command(&host, remote_command);
-            output::run(command, timeout, input, sudo_secret.as_deref().map(String::as_str), |line| {
+            output::run(command, timeout, input, input_secret.as_deref().map(String::as_str), |line| {
                 report.borrow_mut()(ActionEvent::Output(line));
             })
         },
@@ -120,6 +133,7 @@ fn run_approved_plan_with(
     is_root: bool,
     plan: &ActionPlan,
     password: Option<Zeroizing<String>>,
+    vnc_password: Option<Zeroizing<String>>,
     cancel: &AtomicBool,
     mut report: impl FnMut(ActionEvent),
     mut run_step: impl FnMut(&str, Duration, &[u8]) -> std::io::Result<std::process::Output>,
@@ -145,7 +159,12 @@ fn run_approved_plan_with(
             45
         };
         let mut input = Zeroizing::new(Vec::new());
-        if step.needs_root && !is_root {
+        if step.id == "vnc-password" {
+            if let Some(password) = vnc_password.as_ref() {
+                input.extend_from_slice(password.as_bytes());
+                input.push(b'\n');
+            }
+        } else if step.needs_root && !is_root {
             if let Some(password) = password.as_ref() {
                 input.extend_from_slice(password.as_bytes());
                 input.push(b'\n');
@@ -162,10 +181,8 @@ fn run_approved_plan_with(
             } else {
                 stderr.trim()
             };
-            let detail = output_tail(
-                &redact_secret(detail, password.as_deref().map(String::as_str)),
-                8 * 1024,
-            );
+            let secret = if step.id == "vnc-password" { vnc_password.as_deref() } else { password.as_deref() };
+            let detail = output_tail(&redact_secret(detail, secret.map(String::as_str)), 8 * 1024);
             let exit = result
                 .status
                 .code()
@@ -182,10 +199,10 @@ fn run_approved_plan_with(
             index: index + 1,
             total,
             title: step.title,
-            output: output_tail(
-                &redact_secret(&output, password.as_deref().map(String::as_str)),
-                8 * 1024,
-            ),
+            output: {
+                let secret = if step.id == "vnc-password" { vnc_password.as_deref() } else { password.as_deref() };
+                output_tail(&redact_secret(&output, secret.map(String::as_str)), 8 * 1024)
+            },
         });
         if cancel.load(Ordering::Relaxed) {
             return Err(format!("Cancelled after {completed} completed step(s)."));
@@ -257,6 +274,10 @@ pub(crate) fn command_for_step(
     has_sudo_password: bool,
 ) -> Result<String, String> {
     if !step.needs_root && !ssh_as_root {
+        if let Some(mode) = step.command.strip_prefix("setup-vnc-password ").filter(|mode| matches!(*mode, "legacy" | "xdg")) {
+            let script = include_str!("scripts/vnc-password.sh");
+            return Ok(format!("sh -c {} setup-vnc-password {mode}", crate::remote::shell_quote(script)));
+        }
         if let Some(mode) = step
             .command
             .strip_prefix("setup-rdp-xsession ")
@@ -502,6 +523,7 @@ mod tests {
             true,
             &plan,
             None,
+            None,
             &AtomicBool::new(false),
             |_| panic!("invalid plan emitted an action event"),
             |_, _, _| panic!("invalid plan reached the runner"),
@@ -521,6 +543,7 @@ mod tests {
             false,
             &plan,
             Some(Zeroizing::new("hunter2".into())),
+            None,
             &cancel,
             |event| match event {
                 ActionEvent::StepStarted { index, total, title } => {
@@ -564,6 +587,7 @@ mod tests {
                 true,
                 &plan,
                 None,
+                None,
                 &AtomicBool::new(false),
                 |_| {},
                 |_, timeout, _| {
@@ -585,6 +609,7 @@ mod tests {
             false,
             &plan,
             Some(Zeroizing::new("hunter2".into())),
+            None,
             &cancel,
             |_| {},
             |_cmd, _timeout, _input| Ok(fake_output(1, b"", b"denied hunter2")),
@@ -598,6 +623,7 @@ mod tests {
             false,
             &plan,
             None,
+            None,
             &cancel_mid,
             |_| {},
             |_cmd, _timeout, _input| {
@@ -607,5 +633,41 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, "Cancelled after 1 completed step(s).");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn vnc_password_is_sent_only_on_stdin_and_redacted_from_output() {
+        let plan = ActionPlan {
+            summary: "Set VNC password",
+            steps: vec![super::super::plan::ActionStep {
+                id: "vnc-password",
+                title: "Create VNC password file",
+                command: "setup-vnc-password legacy".into(),
+                effect: "Writes TigerVNC's obfuscated password file.",
+                needs_root: false,
+                undo_note: "Remove it after stopping sessions.",
+            }],
+            warnings: vec![],
+        };
+        let mut output = String::new();
+        run_approved_plan_with(
+            false,
+            &plan,
+            None,
+            Some(Zeroizing::new("secret7".into())),
+            &AtomicBool::new(false),
+            |event| {
+                if let ActionEvent::StepFinished { output: text, .. } = event {
+                    output = text;
+                }
+            },
+            |command, _, input| {
+                assert!(!command.contains("secret7"));
+                assert_eq!(input, b"secret7\n");
+                Ok(fake_output(0, b"created with secret7", b""))
+            },
+        ).unwrap();
+        assert_eq!(output, "created with [redacted]");
     }
 }

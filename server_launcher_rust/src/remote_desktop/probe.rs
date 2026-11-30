@@ -457,6 +457,11 @@ fn append_setup_output(buffer: &mut String, text: &str) {
     }
 }
 
+fn valid_vnc_password(password: &str) -> bool {
+    (6..=8).contains(&password.len())
+        && password.bytes().all(|byte| (b' '..=b'~').contains(&byte))
+}
+
 fn show_setup_inventory(
     ui: &mut egui::Ui,
     report: &super::setup::model::ServiceInventoryReport,
@@ -662,7 +667,7 @@ fn show_setup_inventory(
                             (Some(true), None) | (None, _) => "Unknown",
                         },
                     );
-                    row(
+                    action_row(
                         ui,
                         "VNC password file",
                         match report.vnc_password_file_status {
@@ -673,6 +678,8 @@ fn show_setup_inventory(
                             Some(VncPasswordFileStatus::Unsafe) => "Needs manual review",
                             None => "Unknown",
                         },
+                        DesktopProtocol::Vnc,
+                        &[("Set password", plan::Intent::SetVncPassword)],
                     );
                     row(
                         ui,
@@ -1189,6 +1196,8 @@ pub(crate) struct ServerDetection {
     )>,
     action_review: Option<PendingAction>,
     action_password: zeroize::Zeroizing<String>,
+    action_vnc_password: zeroize::Zeroizing<String>,
+    action_vnc_password_confirm: zeroize::Zeroizing<String>,
     action_pending: Option<std::sync::mpsc::Receiver<super::setup::exec::ActionEvent>>,
     action_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     scan_window_open: bool,
@@ -1432,6 +1441,8 @@ impl ServerDetection {
                         self.start(action.host, action.key, timeout, ui.ctx().clone());
                     }
                     self.action_password.clear();
+                    self.action_vnc_password.clear();
+                    self.action_vnc_password_confirm.clear();
                 }
             }
         }
@@ -1860,6 +1871,8 @@ HostDetails,
             {
                 if let Ok(plan) = super::setup::plan::build_plan(report, protocol, intent) {
                     self.action_password.clear();
+                    self.action_vnc_password.clear();
+                    self.action_vnc_password_confirm.clear();
                     let plan_needs_sudo = plan.steps.iter().any(|step| step.needs_root);
                     self.action_review = Some(PendingAction {
                         host: host.clone(),
@@ -3065,6 +3078,24 @@ HostDetails,
                     );
                 }
 
+                if action.intent == Intent::SetVncPassword {
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new("TigerVNC uses the first eight password characters; enter 6–8 printable ASCII characters.").small());
+                    ui.add(egui::TextEdit::singleline(&mut *self.action_vnc_password)
+                        .password(true).hint_text("New VNC password…").desired_width(f32::INFINITY));
+                    ui.add(egui::TextEdit::singleline(&mut *self.action_vnc_password_confirm)
+                        .password(true).hint_text("Confirm VNC password…").desired_width(f32::INFINITY));
+                    if !self.action_vnc_password.is_empty()
+                        && !valid_vnc_password(&self.action_vnc_password)
+                    {
+                        ui.colored_label(palette.danger, "Use 6–8 printable ASCII characters.");
+                    } else if !self.action_vnc_password_confirm.is_empty()
+                        && self.action_vnc_password != self.action_vnc_password_confirm
+                    {
+                        ui.colored_label(palette.danger, "The passwords do not match.");
+                    }
+                }
+
                 if self.action_status.starts_with("Sudo password was rejected") {
                     ui.add_space(2.0);
                     ui.colored_label(palette.danger, &self.action_status);
@@ -3102,7 +3133,10 @@ HostDetails,
                             ui.add_space(8.0);
                             let can_run = action.sudo_available
                                 && commands.iter().all(Result::is_ok)
-                                && (!action.needs_password || !self.action_password.is_empty());
+                                && (!action.needs_password || !self.action_password.is_empty())
+                                && (action.intent != Intent::SetVncPassword
+                                    || (valid_vnc_password(&self.action_vnc_password)
+                                        && self.action_vnc_password == self.action_vnc_password_confirm));
                             let run_fill = if destructive { palette.danger } else { palette.accent };
                             let run_text = if destructive { Color32::WHITE } else { palette.accent_text };
                             let run_btn = ui.add_enabled(
@@ -3144,6 +3178,8 @@ HostDetails,
         }
         if cancel {
             self.action_password.clear();
+            self.action_vnc_password.clear();
+            self.action_vnc_password_confirm.clear();
             self.action_review = None;
         }
         if approve {
@@ -3162,6 +3198,9 @@ HostDetails,
                 } else {
                     None
                 };
+                let vnc_password = (intent == Intent::SetVncPassword)
+                    .then(|| std::mem::take(&mut self.action_vnc_password));
+                self.action_vnc_password_confirm.clear();
                 let (sender, receiver) = std::sync::mpsc::channel();
                 self.action_pending = Some(receiver);
                 self.action_status.clear();
@@ -3180,7 +3219,7 @@ HostDetails,
                             || plan.steps.iter().any(|step| step.id == "restore-start"));
                     let restore_exposure = intent == Intent::RestoreState
                         && plan.steps.iter().any(|step| matches!(step.id, "restore-start" | "restore-enable"));
-                    let preflight = if verify_xrdp_start || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
+                    let preflight = if verify_xrdp_start || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::SetVncPassword | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
@@ -3225,6 +3264,7 @@ HostDetails,
                             &host,
                             &plan,
                             password,
+                            vnc_password,
                             &cancel,
                             |event| {
                                 if let super::setup::exec::ActionEvent::StepFinished { index, .. } =
@@ -3331,6 +3371,12 @@ HostDetails,
                             };
                             if present != Some(true) {
                                 return Err("The scan could not confirm the desktop startup file.".into());
+                            }
+                        } else if intent == Intent::SetVncPassword {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify the TigerVNC password file: {error}"))?;
+                            if report.vnc_password_file_status != Some(super::setup::model::VncPasswordFileStatus::Ready) {
+                                return Err("The scan could not confirm a safe TigerVNC password file for this user.".into());
                             }
                         } else if intent == Intent::InstallAndStart || verify_xrdp_start {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))

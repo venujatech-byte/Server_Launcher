@@ -17,6 +17,7 @@ pub(crate) enum Intent {
     EnableBuilderRepository,
     InstallEpelRelease,
     ConfigureSession,
+    SetVncPassword,
     Update,
     Uninstall,
     RestoreState,
@@ -396,6 +397,42 @@ pub(crate) fn build_plan(
             } else {
                 "Experimental. Other X11 logins for this user may also use ~/.xsession.".into()
             }],
+        });
+    }
+    if intent == Intent::SetVncPassword {
+        let supported_release = matches!(
+            (report.os_id.as_deref(), report.os_version.as_deref()),
+            (Some("debian"), Some("12" | "13"))
+                | (Some("ubuntu"), Some("22.04" | "24.04" | "26.04"))
+        );
+        if protocol != DesktopProtocol::Vnc
+            || !supported_release
+            || !apt_systemd
+            || report.package_manager.as_deref() != Some("apt")
+            || report.vnc.installed != Some(true)
+            || report.vnc_session_file != Some(true)
+            || report.vnc_localhost_config != Some(super::model::VncLocalhostConfig::Confirmed)
+            || report.vnc_password_file_status != Some(super::model::VncPasswordFileStatus::Missing)
+            || !matches!(report.uid, Some(uid) if uid != 0)
+        {
+            return Err("Requires an installed TigerVNC server, configured localhost session, and a missing password file for a regular user on a listed Debian or Ubuntu release.");
+        }
+        let mode = match (report.os_id.as_deref(), report.os_version.as_deref()) {
+            (Some("debian"), Some("12")) | (Some("ubuntu"), Some("22.04" | "24.04")) => "legacy",
+            (Some("debian"), Some("13")) | (Some("ubuntu"), Some("26.04")) => "xdg",
+            _ => unreachable!(),
+        };
+        return Ok(ActionPlan {
+            summary: "Set the TigerVNC password",
+            steps: vec![ActionStep {
+                id: "vnc-password",
+                title: "Create the SSH user's TigerVNC password file",
+                command: format!("setup-vnc-password {mode}").into(),
+                effect: "Stores TigerVNC's obfuscated password output in the SSH user's private password file without replacing an existing file.",
+                needs_root: false,
+                undo_note: "Use the TigerVNC password tool to replace this credential; remove the password file only after stopping the user's sessions.",
+            }],
+            warnings: vec!["TigerVNC authentication uses at most eight password characters and its stored value is obfuscated, not encrypted. The password is sent only through SSH stdin and is never saved by Server Launcher.".into()],
         });
     }
     if protocol == DesktopProtocol::Vnc
@@ -1699,6 +1736,41 @@ mod tests {
         report.vnc_display_one_mapping = Some(super::super::model::VncDisplayMapping::OtherUser);
         report.vnc_display_one_template_available = Some(true);
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
+    }
+
+    #[test]
+    fn vnc_password_plan_is_limited_to_missing_files_on_supported_apt_hosts() {
+        use super::super::model::{VncLocalhostConfig, VncPasswordFileStatus};
+
+        let mut report = verified_ubuntu();
+        report.uid = Some(1000);
+        report.vnc.installed = Some(true);
+        report.vnc_session_file = Some(true);
+        report.vnc_localhost_config = Some(VncLocalhostConfig::Confirmed);
+        report.vnc_password_file_status = Some(VncPasswordFileStatus::Missing);
+        for (id, version, mode) in [
+            ("debian", "12", "legacy"),
+            ("debian", "13", "xdg"),
+            ("ubuntu", "22.04", "legacy"),
+            ("ubuntu", "24.04", "legacy"),
+            ("ubuntu", "26.04", "xdg"),
+        ] {
+            report.os_id = Some(id.into());
+            report.os_version = Some(version.into());
+            let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).unwrap();
+            assert_eq!(plan.steps[0].command, format!("setup-vnc-password {mode}"));
+            assert!(!plan.steps[0].needs_root);
+            assert!(super::super::exec::command_for_step(&plan.steps[0], false, false)
+                .unwrap().ends_with(&format!("setup-vnc-password {mode}")));
+        }
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::SetVncPassword).is_err());
+        report.os_id = Some("ubuntu".into());
+        report.os_version = Some("24.04".into());
+        report.vnc_password_file_status = Some(VncPasswordFileStatus::Ready);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).is_err());
+        report.vnc_password_file_status = Some(VncPasswordFileStatus::Missing);
+        report.uid = Some(0);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).is_err());
     }
 
     #[test]

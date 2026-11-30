@@ -1900,9 +1900,9 @@ pub fn render_ssh_host_modal(
     };
 
     let screen = ctx.screen_rect();
-    // Window's frame adds the 20px side margins around the content area.
-    let modal_w = 560.0_f32.min((screen.width() - 72.0).max(160.0));
-    let max_h = 500.0_f32.min((screen.height() - 60.0).max(200.0));
+    let side_margin = 16.0;
+    let modal_w = 470.0_f32.min((screen.width() - 2.0 * side_margin - 24.0).max(160.0));
+    let max_h = 440.0_f32.min((screen.height() - 60.0).max(200.0));
     let mut window_open = state.open;
     let mut is_open = state.open;
 
@@ -1930,7 +1930,7 @@ pub fn render_ssh_host_modal(
                     spread: 0.0,
                     color: Color32::from_black_alpha(120),
                 })
-                .inner_margin(egui::Margin::same(20.0)),
+                .inner_margin(egui::Margin::same(side_margin)),
         )
         .show(ctx, |ui| {
             *ui.visuals_mut() = palette.egui_visuals();
@@ -2031,11 +2031,11 @@ pub fn render_ssh_host_modal(
 
                 // Pinned content viewport: the only scrolling region.
                 let viewport_rect = egui::Rect::from_min_size(
-                    egui::pos2(ui.cursor().left() - 20.0, ui.cursor().top()),
-                    egui::vec2(column_width + 40.0, content_height),
+                    egui::pos2(ui.cursor().left() - side_margin, ui.cursor().top()),
+                    egui::vec2(column_width + 2.0 * side_margin, content_height),
                 );
                 let content_clip = ui.clip_rect();
-                ui.set_clip_rect(content_clip.expand2(egui::vec2(20.0, 0.0)));
+                ui.set_clip_rect(content_clip.expand2(egui::vec2(side_margin, 0.0)));
                 let mut scroll_ui = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(viewport_rect)
@@ -2058,11 +2058,11 @@ pub fn render_ssh_host_modal(
                     scroll = scroll.vertical_scroll_offset(0.0);
                 }
                 let output = scroll.show(&mut scroll_ui, |ui| {
-                            ui.set_width(column_width + 40.0);
-                            ui.set_min_width(column_width + 40.0);
-                            ui.set_max_width(column_width + 40.0);
+                            ui.set_width(column_width + 2.0 * side_margin);
+                            ui.set_min_width(column_width + 2.0 * side_margin);
+                            ui.set_max_width(column_width + 2.0 * side_margin);
                             ui.horizontal(|ui| {
-                                ui.add_space(20.0);
+                                ui.add_space(side_margin);
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(content_width, 0.0),
                                     egui::Layout::top_down(egui::Align::Min),

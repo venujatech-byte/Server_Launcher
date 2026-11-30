@@ -30,15 +30,6 @@ pub(crate) fn valid_vnc_password(password: &str) -> bool {
         && password.bytes().all(|byte| (b' '..=b'~').contains(&byte))
 }
 
-impl Intent {
-    pub(crate) fn changes_packages(self) -> bool {
-        matches!(
-            self,
-            Self::InstallAndStart | Self::InstallAudio | Self::RemoveAudio | Self::InstallDesktop | Self::RemoveDesktop | Self::InstallEpelRelease | Self::Update | Self::Uninstall
-        )
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ActionStep {
     pub id: &'static str,
@@ -70,8 +61,8 @@ pub(crate) fn build_plan(
     if report.os_id.as_deref() == Some("windows") {
         return windows_service_plan(report, protocol, intent);
     }
-    if intent.changes_packages() && super::registry::resolve(report) != super::registry::Release::Listed {
-        return Err("The installer could not match this OS release. See the manual instructions.");
+    if super::registry::resolve(report) != super::registry::Release::Listed {
+        return Err("This OS release is unsupported for automated actions. See the manual instructions.");
     }
     if intent == Intent::RemoveDesktop {
         return Err("Desktop removal requires a recorded app-owned package and an explicit confirmation.");
@@ -1046,6 +1037,9 @@ fn windows_service_plan(
     protocol: DesktopProtocol,
     intent: Intent,
 ) -> Result<ActionPlan, &'static str> {
+    if super::registry::resolve(report) != super::registry::Release::Listed {
+        return Err("This Windows release is unsupported for automated actions. See the manual instructions.");
+    }
     if intent == Intent::EnableWindowsRdp {
         if protocol != DesktopProtocol::Rdp
             || super::registry::resolve(report) != super::registry::Release::Listed
@@ -1577,12 +1571,18 @@ fn uninstall_warnings(report: &ServiceInventoryReport, protocol: DesktopProtocol
 }
 
 pub(crate) fn build_restore_plan(
+    report: &ServiceInventoryReport,
     prior_active: Option<bool>,
     prior_enabled: Option<bool>,
     current_active: Option<bool>,
     current_enabled: Option<bool>,
     configured_loopback: Option<bool>,
 ) -> Result<ActionPlan, &'static str> {
+    if super::registry::resolve(report) != super::registry::Release::Listed
+        || super::registry::protocol_manual_only(report, DesktopProtocol::Rdp)
+    {
+        return Err("This OS release is unsupported for automated actions. See the manual instructions.");
+    }
     let (Some(prior_active), Some(prior_enabled), Some(current_active), Some(current_enabled)) =
         (prior_active, prior_enabled, current_active, current_enabled)
     else {
@@ -1718,6 +1718,7 @@ mod tests {
         assert!(
             build_plan(&unlisted, DesktopProtocol::Rdp, Intent::InstallDesktop).is_err()
         );
+        assert!(build_plan(&unlisted, DesktopProtocol::Rdp, Intent::Stop).is_err());
     }
 
     #[test]
@@ -2462,15 +2463,16 @@ mod tests {
     }
 
     #[test]
-    fn package_actions_require_a_listed_release() {
+    fn linux_actions_require_a_listed_release() {
         let mut report = verified_ubuntu();
         for version in [None, Some("24.10")] {
             report.os_version = version.map(str::to_owned);
             for intent in [Intent::InstallAndStart, Intent::InstallAudio, Intent::Update, Intent::Uninstall] {
                 let error = build_plan(&report, DesktopProtocol::Rdp, intent).unwrap_err();
-                assert!(error.contains("could not match this OS release"));
+                assert!(error.contains("unsupported for automated actions"));
             }
-            assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Start).is_ok());
+            assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Start).is_err());
+            assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Stop).is_err());
         }
     }
 
@@ -2478,6 +2480,8 @@ mod tests {
     fn windows_service_actions_require_elevation_and_an_exact_vendor_service() {
         let mut report = verified_ubuntu();
         report.os_id = Some("windows".into());
+        report.os_version = Some("20348".into());
+        report.os_pretty_name = Some("Windows Server 2022 (ServerStandard)".into());
         report.rdp.connection_enabled = Some(true);
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Start).is_err());
         report.windows_admin = Some(true);
@@ -2492,6 +2496,8 @@ mod tests {
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Start).is_err());
         report.vnc.windows_service = Some("tvnserver".into());
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Stop).is_ok());
+        report.os_version = Some("99999".into());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Stop).is_err());
     }
 
     #[test]
@@ -2948,14 +2954,74 @@ mod tests {
 
     #[test]
     fn restore_plan_only_contains_fixed_changes_needed_for_known_prior_state() {
-        let plan = build_restore_plan(Some(false), Some(true), Some(true), Some(false), Some(true)).unwrap();
+        let report = verified_ubuntu();
+        let plan = build_restore_plan(
+            &report,
+            Some(false),
+            Some(true),
+            Some(true),
+            Some(false),
+            Some(true),
+        )
+        .unwrap();
         assert_eq!(plan.steps.len(), 2);
         assert_eq!(plan.steps[0].command, "sudo systemctl stop xrdp.service");
         assert_eq!(plan.steps[1].command, "sudo systemctl enable xrdp.service");
-        assert!(build_restore_plan(Some(true), Some(false), Some(false), Some(false), None).is_err());
-        assert!(build_restore_plan(Some(false), Some(true), Some(false), Some(false), Some(false)).is_err());
-        assert!(build_restore_plan(Some(false), Some(false), Some(true), Some(true), None).is_ok());
-        assert!(build_restore_plan(None, Some(true), Some(true), Some(false), Some(true)).is_err());
-        assert!(build_restore_plan(Some(true), Some(true), Some(true), Some(true), Some(true)).is_err());
+        assert!(build_restore_plan(
+            &report,
+            Some(true),
+            Some(false),
+            Some(false),
+            Some(false),
+            None,
+        )
+        .is_err());
+        assert!(build_restore_plan(
+            &report,
+            Some(false),
+            Some(true),
+            Some(false),
+            Some(false),
+            Some(false),
+        )
+        .is_err());
+        assert!(build_restore_plan(
+            &report,
+            Some(false),
+            Some(false),
+            Some(true),
+            Some(true),
+            None,
+        )
+        .is_ok());
+        assert!(build_restore_plan(
+            &report,
+            None,
+            Some(true),
+            Some(true),
+            Some(false),
+            Some(true),
+        )
+        .is_err());
+        assert!(build_restore_plan(
+            &report,
+            Some(true),
+            Some(true),
+            Some(true),
+            Some(true),
+            Some(true),
+        )
+        .is_err());
+        let mut unsupported = report.clone();
+        unsupported.os_version = Some("25.10".into());
+        assert!(build_restore_plan(
+            &unsupported,
+            Some(false),
+            Some(true),
+            Some(true),
+            Some(false),
+            Some(true)
+        )
+        .is_err());
     }
 }

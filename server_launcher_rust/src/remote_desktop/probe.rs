@@ -2099,6 +2099,7 @@ HostDetails,
                         && service.unit_present == Some(true)
                     {
                         if let Ok(plan) = super::setup::plan::build_restore_plan(
+                            report,
                             record.prior_unit_active,
                             record.prior_unit_enabled,
                             service.unit_active,
@@ -4751,6 +4752,7 @@ fn show_service_history(
                                     Some("Undo needs a known prior state and current systemd status.")
                                 } else {
                                     super::setup::plan::build_restore_plan(
+                                        report,
                                         record.prior_unit_active,
                                         record.prior_unit_enabled,
                                         service.unit_active,

@@ -3615,7 +3615,11 @@ HostDetails,
                                 .map_err(|error| format!("Could not verify package ownership after install: {error}"))
                                 .and_then(|after| super::setup::ownership::record_install(&host, before, &after, &requested)));
                         match ownership_result {
-                            Ok(0) => {},
+                            Ok(0) => {
+                                let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
+                                    "Install completed, but no newly installed requested packages were found in the inventory. Server Launcher did not record package ownership, so automatic uninstall may be unavailable; review the distro's package transaction before removing anything.".into(),
+                                ));
+                            },
                             Ok(count) => {
                                 let _ = sender.send(super::setup::exec::ActionEvent::Output(
                                     format!("Recorded ownership for {count} newly installed remote desktop package(s).")));

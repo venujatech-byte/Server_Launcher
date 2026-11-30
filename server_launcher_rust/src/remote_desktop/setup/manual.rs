@@ -100,6 +100,39 @@ pub(crate) fn instructions(
             .insert(0, "systemctl status vncserver@:1.service --no-pager".into());
     }
     if protocol == DesktopProtocol::Vnc
+        && matches!(
+            report.os_id.as_deref(),
+            Some("almalinux" | "rocky" | "centos" | "ol")
+        )
+        && matches!(report.package_manager.as_deref(), Some("dnf" | "yum"))
+        && report.init_system == Some(InitSystem::Systemd)
+        && resolve(report) == Release::Listed
+        && port == 5901
+    {
+        let user_config = report.vnc.version.as_deref().and_then(|version| {
+            let mut parts = version.split('.');
+            let major = parts.next()?.parse::<u32>().ok()?;
+            let minor = parts.next()?.parse::<u32>().ok()?;
+            Some(if major > 1 || (major == 1 && minor >= 14) {
+                "$HOME/.config/tigervnc/config"
+            } else {
+                "$HOME/.vnc/config"
+            })
+        });
+        instructions
+            .start
+            .push("sudo systemctl enable --now vncserver@:1.service".into());
+        instructions.verify.insert(
+            0,
+            "systemctl status vncserver@:1.service --no-pager".into(),
+        );
+        instructions.note.push_str(" For display :1, back up /etc/tigervnc/vncserver.users and map the regular desktop user only if :1 is unassigned. Set the VNC password as that user. Configure session=xfce and localhost in ");
+        instructions.note.push_str(user_config.unwrap_or(
+            "the TigerVNC user config path documented by the installed package (legacy ~/.vnc/config or XDG ~/.config/tigervnc/config)",
+        ));
+        instructions.note.push_str(" after checking that the XFCE session entry exists. Review /etc/tigervnc/vncserver-config-mandatory and `systemctl cat vncserver@.service`; do not start if either overrides localhost binding. Do not open firewall ports: connect through the SSH tunnel and verify the 5901 listener is loopback-only. On SELinux systems, inspect the created config and password file labels and resolve any AVC denial using the distribution guidance before retrying. To stop the session, use `sudo systemctl stop vncserver@:1.service`; review the package removal plan separately.");
+    }
+    if protocol == DesktopProtocol::Vnc
         && report.os_id.as_deref() == Some("amzn")
         && resolve(report) == Release::Listed
     {
@@ -455,6 +488,28 @@ mod tests {
             .start
             .iter()
             .any(|command| command.contains("vncserver@:1.service")));
+    }
+
+    #[test]
+    fn rhel_vnc_manual_uses_versioned_config_path_and_keeps_firewall_closed() {
+        let mut report = profile("rocky", "dnf", InitSystem::Systemd);
+        report.os_version = Some("9.6".into());
+        report.vnc.version = Some("1.13.1-4.el9".into());
+        let legacy = instructions(&report, DesktopProtocol::Vnc, 5901).unwrap();
+        assert!(legacy.note.contains("$HOME/.vnc/config"));
+        assert!(legacy.note.contains("do not open firewall ports"));
+        assert!(legacy
+            .start
+            .iter()
+            .any(|command| command.contains("vncserver@:1.service")));
+
+        report.vnc.version = Some("1.14.1-2.el9".into());
+        let xdg = instructions(&report, DesktopProtocol::Vnc, 5901).unwrap();
+        assert!(xdg.note.contains("$HOME/.config/tigervnc/config"));
+
+        report.vnc.version = None;
+        let unknown = instructions(&report, DesktopProtocol::Vnc, 5901).unwrap();
+        assert!(unknown.note.contains("path documented by the installed package"));
     }
 
     #[test]

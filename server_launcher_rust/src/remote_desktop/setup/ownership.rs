@@ -272,16 +272,11 @@ pub(crate) fn owned_component_companions(
     }) else {
         return Ok(Vec::new());
     };
-    let other_protocol_absent = match protocol {
-        DesktopProtocol::Rdp => report.vnc.installed == Some(false),
-        DesktopProtocol::Vnc => report.rdp.installed == Some(false),
-    };
     Ok(select_owned_companions(
         &candidates,
         primary,
         &record.packages,
         &report.installed_packages,
-        other_protocol_absent,
     ))
 }
 
@@ -290,12 +285,11 @@ fn select_owned_companions(
     primary: Option<&str>,
     owned: &[InstalledPackage],
     installed: &[InstalledPackage],
-    other_protocol_absent: bool,
 ) -> Vec<String> {
     candidates
         .iter()
         .filter(|package| Some(package.as_str()) != primary)
-        .filter(|package| package.as_str() != "dbus-x11" || other_protocol_absent)
+        .filter(|package| package.as_str() != "dbus-x11")
         .filter(|package| {
             installed
                 .iter()
@@ -543,14 +537,10 @@ mod tests {
         ];
         let installed = owned.clone();
         assert_eq!(
-            select_owned_companions(&candidates, Some("xrdp"), &owned, &installed, false),
+            select_owned_companions(&candidates, Some("xrdp"), &owned, &installed),
             ["xorgxrdp"]
         );
-        assert_eq!(
-            select_owned_companions(&candidates, Some("xrdp"), &owned, &installed, true),
-            ["xorgxrdp", "dbus-x11"]
-        );
-        assert!(select_owned_companions(&candidates, Some("xrdp"), &owned, &[], true).is_empty());
+        assert!(select_owned_companions(&candidates, Some("xrdp"), &owned, &[]).is_empty());
     }
 
     #[test]

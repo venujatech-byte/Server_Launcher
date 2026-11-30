@@ -3304,8 +3304,7 @@ HostDetails,
                         } else if intent == Intent::Uninstall {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify package removal: {error}"))?;
-                            let service = report.service(protocol);
-                            if let Some(reason) = removal_verification_failure(service) {
+                            if let Some(reason) = removal_verification_failure(&report, protocol) {
                                 return Err(format!("Removal could not be verified: {reason}"));
                             }
                         } else if intent == Intent::GrantXrdpKeyAccess {
@@ -3952,8 +3951,12 @@ fn service_stop_verification_failure(
 }
 
 fn removal_verification_failure(
-    service: &super::setup::model::ServiceInventory,
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
 ) -> Option<String> {
+    use super::setup::model::InitSystem;
+
+    let service = report.service(protocol);
     let mut reasons = Vec::new();
     match service.installed {
         Some(false) => {}
@@ -3986,6 +3989,16 @@ fn removal_verification_failure(
     }
     if service.unit_active == Some(true) {
         reasons.push("the service is still active".into());
+    }
+    if protocol == DesktopProtocol::Rdp && report.init_system == Some(InitSystem::Systemd) {
+        if service.unit_active.is_none() {
+            reasons.push("the xrdp service state is unknown".into());
+        }
+        match report.xrdp_sesman_unit_active {
+            Some(false) => {}
+            Some(true) => reasons.push("the xrdp session manager is still active".into()),
+            None => reasons.push("the xrdp session-manager state is unknown".into()),
+        }
     }
     (!reasons.is_empty()).then(|| reasons.join("; "))
 }
@@ -5800,29 +5813,66 @@ mod tests {
 
     #[test]
     fn removal_verification_names_remaining_package_and_listener() {
-        let removed = crate::remote_desktop::setup::model::ServiceInventory {
-            installed: Some(false),
-            listener_scan_complete: true,
-            ..Default::default()
+        use crate::remote_desktop::setup::model::{
+            InitSystem, ServiceInventory, ServiceInventoryReport,
         };
-        assert_eq!(removal_verification_failure(&removed), None);
-        assert!(removal_verification_failure(&crate::remote_desktop::setup::model::ServiceInventory {
-            listener_scan_complete: false,
-            ..removed
-        }).unwrap().contains("listener scan did not complete"));
 
-        let remaining = crate::remote_desktop::setup::model::ServiceInventory {
-            installed: None,
-            listeners: vec![crate::remote_desktop::setup::model::Listener {
-                address: "0.0.0.0".into(),
-                port: 3389,
-                process: Some("xrdp".into()),
-                pid: Some(456),
-                owner: Some("alice".into()),
-            }],
+        let removed = ServiceInventoryReport {
+            init_system: Some(InitSystem::Systemd),
+            xrdp_sesman_unit_active: Some(false),
+            rdp: ServiceInventory {
+                installed: Some(false),
+                listener_scan_complete: true,
+                unit_active: Some(false),
+                ..Default::default()
+            },
             ..Default::default()
         };
-        let failure = removal_verification_failure(&remaining).unwrap();
+        assert_eq!(removal_verification_failure(&removed, DesktopProtocol::Rdp), None);
+        assert!(removal_verification_failure(
+            &ServiceInventoryReport {
+                rdp: ServiceInventory {
+                    listener_scan_complete: false,
+                    ..removed.rdp.clone()
+                },
+                ..removed.clone()
+            },
+            DesktopProtocol::Rdp
+        )
+        .unwrap()
+        .contains("listener scan did not complete"));
+        let leftover_sesman = ServiceInventoryReport {
+            xrdp_sesman_unit_active: Some(true),
+            ..removed.clone()
+        };
+        assert!(removal_verification_failure(&leftover_sesman, DesktopProtocol::Rdp)
+            .unwrap()
+            .contains("session manager is still active"));
+        let unknown_sesman = ServiceInventoryReport {
+            xrdp_sesman_unit_active: None,
+            ..removed.clone()
+        };
+        assert!(removal_verification_failure(&unknown_sesman, DesktopProtocol::Rdp)
+            .unwrap()
+            .contains("session-manager state is unknown"));
+
+        let remaining = ServiceInventoryReport {
+            init_system: Some(InitSystem::Systemd),
+            xrdp_sesman_unit_active: Some(false),
+            rdp: ServiceInventory {
+                installed: None,
+                listeners: vec![crate::remote_desktop::setup::model::Listener {
+                    address: "0.0.0.0".into(),
+                    port: 3389,
+                    process: Some("xrdp".into()),
+                    pid: Some(456),
+                    owner: Some("alice".into()),
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let failure = removal_verification_failure(&remaining, DesktopProtocol::Rdp).unwrap();
         assert!(failure.contains("installation state is unknown"));
         assert!(failure.contains("xrdp still listens on 0.0.0.0:3389 (PID: 456, owner: alice)"));
     }

@@ -1442,6 +1442,8 @@ pub(crate) struct ServerDetection {
     action_logs: String,
     action_history_warning: Option<String>,
     action_result: Option<ActionResult>,
+    started_xrdp: Option<(String, u16, bool)>,
+    desktop_sign_in_error: Option<String>,
     action_port_update: Option<(String, String, DesktopProtocol, Instant, Option<u16>)>,
     active_tab: ServiceTab,
 }
@@ -1649,6 +1651,17 @@ impl ServerDetection {
                                     verified_loopback_port,
                                 ));
                             }
+                        }
+                        if result.is_ok() && action.protocol == DesktopProtocol::Rdp
+                            && action.intent == Intent::Start
+                            && action.os_id.as_deref() != Some("windows")
+                        {
+                            // A successful non-loopback start is restricted to Ubuntu's default port.
+                            self.started_xrdp = Some((
+                                action.key.clone(),
+                                verified_loopback_port.unwrap_or(3389),
+                                verified_loopback_port.is_some(),
+                            ));
                         }
                         // For destructive actions (Uninstall) or successful installs, clear the
                         // stale cached result immediately so the UI shows the scan placeholder
@@ -3253,6 +3266,9 @@ HostDetails,
                                 .fill(palette.accent));
                         }
                     }
+                    if let Some(error) = &self.desktop_sign_in_error {
+                        ui.colored_label(palette.warning, error);
+                    }
                     if let Some(warning) = &self.action_history_warning {
                         ui.colored_label(palette.warning, warning);
                     }
@@ -3539,6 +3555,7 @@ HostDetails,
             self.action_vnc_password_confirm.clear();
             self.action_review = None;
             self.action_result = None;
+            self.desktop_sign_in_error = None;
             self.action_history_warning = None;
             self.action_status.clear();
             self.action_progress = None;
@@ -3570,6 +3587,7 @@ HostDetails,
                 self.action_progress = None;
                 self.action_logs.clear();
                 self.action_result = None;
+                self.desktop_sign_in_error = None;
                 self.action_history_warning = None;
                 let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 self.action_cancel = Some(cancel.clone());
@@ -3965,6 +3983,19 @@ HostDetails,
             protocol,
             configured_port,
         )
+    }
+
+    pub(crate) fn take_started_xrdp(
+        &mut self,
+        host: &crate::config::SshRemoteHost,
+    ) -> Option<(u16, bool)> {
+        self.started_xrdp.take().and_then(|(key, port, loopback)| {
+            (key == detection_key(host)).then_some((port, loopback))
+        })
+    }
+
+    pub(crate) fn report_desktop_sign_in_error(&mut self, message: String) {
+        self.desktop_sign_in_error = Some(message);
     }
 
     pub(crate) fn take_action_port_update(

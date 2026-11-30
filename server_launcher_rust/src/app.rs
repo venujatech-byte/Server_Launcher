@@ -3709,6 +3709,33 @@ impl eframe::App for LauncherApp {
                     self.ssh_host_modal.open = true;
                 }
             }
+            ModalAction::ConnectStartedXrdp(target, port, loopback) => {
+                use crate::remote_desktop::credentials::{self, DesktopProtocol};
+                let protocol = DesktopProtocol::Rdp;
+                let saved_host = self.ssh_hosts.iter().find(|host| {
+                    host.id == target.id
+                        && host.host.trim() == target.host.trim()
+                        && host.port == target.port
+                        && host.user.trim() == target.user.trim()
+                        && host.rdp.as_ref().is_some_and(|profile| {
+                            profile.enabled && profile.port == port
+                                && profile.gateway.trim().is_empty()
+                                && (!loopback || profile.tunnel_via_ssh)
+                        })
+                });
+                let result = match saved_host {
+                    Some(host) if credentials::load(host, protocol).ok().flatten().is_some() => {
+                        self.desktop_sessions.open(&host.id, protocol, &self.config_path, self.theme.id_str(), ctx)
+                            .map_err(|error| format!("Could not open the RDP viewer: {error}"))
+                    }
+                    _ => Err(format!("Save an enabled RDP profile with a password and port {port}{}, then connect to sign in to the desktop.",
+                        if loopback { " and Tunnel via SSH enabled" } else { "" })),
+                };
+                if let Err(error) = result {
+                    self.ssh_host_modal.report_desktop_sign_in_error(error);
+                    ctx.request_repaint();
+                }
+            }
             ModalAction::DeleteSshHost(id) => {
                 self.ssh_host_modal.open = false;
                 self.delete_ssh_host(&id);

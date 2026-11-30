@@ -1025,6 +1025,7 @@ pub enum ModalAction {
         crate::remote_desktop::credentials::StagedCredentials,
     ),
     DeleteSshHost(String),
+    ConnectStartedXrdp(crate::config::SshRemoteHost, u16, bool),
     NotifyError(String),
     ExecutePaletteAction(PaletteAction),
     None,
@@ -1688,6 +1689,10 @@ impl SshHostModalState {
             rdp: self.rdp.clone(),
             vnc,
         }
+    }
+
+    pub(crate) fn report_desktop_sign_in_error(&mut self, message: String) {
+        self.server_detection.report_desktop_sign_in_error(message);
     }
 
     pub(crate) fn clear_desktop_passwords(&mut self) {
@@ -2417,6 +2422,13 @@ pub fn render_ssh_host_modal(
                                         config_path,
                                         palette,
                                     );
+                                    if let Some((port, loopback)) =
+                                        state.server_detection.take_started_xrdp(&detection_host)
+                                    {
+                                        let mut target = detection_host.clone();
+                                        target.password.clear();
+                                        action = ModalAction::ConnectStartedXrdp(target, port, loopback);
+                                    }
                                     let mut notices = Vec::new();
                                     if let Some((port, verified_tunnel)) = state
                                         .server_detection

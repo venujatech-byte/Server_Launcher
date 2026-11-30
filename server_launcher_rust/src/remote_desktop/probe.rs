@@ -886,7 +886,11 @@ fn show_setup_inventory(
                     .then(|| tiger_vnc_setup_step(report))
                     .flatten();
                 if protocol == DesktopProtocol::Vnc {
-                    action_row(ui, "TigerVNC server", vnc_setup_status(report), DesktopProtocol::Vnc, &package_actions);
+                    action_row(ui, "TigerVNC server", match report.vnc.installed {
+                        Some(true) => "Installed",
+                        Some(false) => "Not installed",
+                        None => "Unknown",
+                    }, DesktopProtocol::Vnc, &package_actions);
                     if let Some(version) = &report.vnc.version {
                         ui.weak(format!("Version: {version}"));
                     }
@@ -2424,6 +2428,7 @@ HostDetails,
         }
 
         let screen = ctx.screen_rect();
+        let width = (screen.width() - 40.0).clamp(220.0, 440.0);
         dialog_window(
             if self.vnc_session_dialog.as_ref().is_some_and(|dialog| dialog.restart) {
                 "Restart session"
@@ -2434,8 +2439,16 @@ HostDetails,
             palette,
             screen,
         )
+        // egui 0.29 places ComboBox popups on Foreground.
+        .order(Order::Foreground)
+        .default_width(width)
+        .min_width(width)
+        .max_width(width)
+        .frame(card_frame(palette, 1, 14.0))
         .show(&ctx, |ui| {
             apply_dialog_style(ui, palette);
+            kit::apply_text_styles(ui);
+            ui.set_width(width);
             let Some(dialog) = self.vnc_session_dialog.as_mut() else {
                 return;
             };
@@ -2443,95 +2456,51 @@ HostDetails,
                 ui.strong(if dialog.restart { "Restart session" } else { "Start a session" });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let close = dialog_button(ui, crate::lucide::X, "Close", palette);
-                    focus_lock(&ctx, &close, id.with("close_focus"), false);
+                    kit::focus_ring(ui, palette, &close, close.rect, 8.0);
                     if allow_cancel && close.clicked() {
                         cancel = true;
                     }
                 });
             });
-            ui.add_space(10.0);
             if dialog.prefill_note {
-                ui.label(
-                    egui::RichText::new("Resolution, color depth and network setting could not be read from the running process; defaults are prefilled.")
-                        .small()
-                        .color(palette.text_muted),
-                );
-                ui.add_space(6.0);
+                ui.weak("Could not read the running session settings. Defaults are shown.");
             }
-            let total = ui.available_width();
-            let display_w = (total * 0.28).clamp(96.0, 180.0);
-            let field_h = 38.0;
-            egui::Grid::new("vnc_session_form")
-                .num_columns(3)
-                .spacing(egui::vec2(12.0, 8.0))
-                .show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new("Display").small().color(palette.text_muted));
-                        ui.add_space(4.0);
-                        let mut disp_text = format!(":{}", dialog.display);
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut disp_text)
-                                .desired_width(display_w)
-                                .min_size(egui::vec2(display_w, field_h)),
-                        );
-                        if resp.changed() {
-                            if let Some(rest) = disp_text.strip_prefix(':') {
-                                if let Ok(value) = rest.parse::<u8>() {
-                                    dialog.display = value;
-                                }
-                            }
-                        }
-                    });
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new("Resolution").small().color(palette.text_muted));
-                        ui.add_space(4.0);
-                        egui::ComboBox::from_id_salt("vnc_session_resolution")
-                            .selected_text(VNC_RESOLUTIONS.get(dialog.resolution_idx).map_or("1920 × 1080", |(label, _)| *label))
-                            .width((total * 0.34).clamp(140.0, 220.0))
-                            .show_ui(ui, |ui| {
-                                for (index, (label, _)) in VNC_RESOLUTIONS.iter().enumerate() {
-                                    if ui.selectable_value(&mut dialog.resolution_idx, index, *label).changed()
-                                        && *label == "Custom…"
-                                        && dialog.custom_res.is_none()
-                                    {
-                                        dialog.custom_res = Some("1920x1080".to_owned());
-                                    }
-                                }
-                            });
-                    });
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new("Color depth").small().color(palette.text_muted));
-                        ui.add_space(4.0);
-                        egui::ComboBox::from_id_salt("vnc_session_depth")
-                            .selected_text(VNC_DEPTHS.get(dialog.depth_idx).map_or("24-bit", |(label, _)| *label))
-                            .width((total * 0.22).clamp(104.0, 160.0))
-                            .show_ui(ui, |ui| {
-                                for (index, (label, _)) in VNC_DEPTHS.iter().enumerate() {
-                                    ui.selectable_value(&mut dialog.depth_idx, index, *label);
-                                }
-                            });
-                    });
-                    ui.end_row();
+
+            let resolutions: Vec<_> = VNC_RESOLUTIONS
+                .iter()
+                .enumerate()
+                .map(|(index, &(label, _))| (index, label))
+                .collect();
+            let depths: Vec<_> = VNC_DEPTHS
+                .iter()
+                .enumerate()
+                .map(|(index, &(label, _))| (index, label))
+                .collect();
+            let custom_index = VNC_RESOLUTIONS.len() - 1;
+            ui.add_enabled_ui(allow_cancel, |ui| {
+                ui.columns(3, |columns| {
+                    kit::drag_field(
+                        &mut columns[0], palette, "Display", &mut dialog.display,
+                        1..=99, ":", false, None,
+                    );
+                    kit::select_field(
+                        &mut columns[1], palette, "Resolution", &mut dialog.resolution_idx,
+                        &resolutions, None,
+                    );
+                    kit::select_field(
+                        &mut columns[2], palette, "Color depth", &mut dialog.depth_idx,
+                        &depths, None,
+                    );
                 });
-            if VNC_RESOLUTIONS.get(dialog.resolution_idx).map_or(false, |(_, value)| *value == "custom") {
-                let mut custom = dialog.custom_res.clone().unwrap_or_default();
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut custom)
-                        .desired_width(total)
-                        .min_size(egui::vec2(total, field_h))
-                        .hint_text("1920x1080"),
-                );
-                if resp.changed() {
-                    dialog.custom_res = Some(custom);
+                if dialog.resolution_idx == custom_index {
+                    kit::field_label(ui, "Custom resolution", false, palette);
+                    kit::text_field(
+                        ui, dialog.custom_res.get_or_insert_with(|| "1920x1080".to_owned()),
+                        "1920x1080", false, palette,
+                    );
                 }
-            }
-            ui.add_space(10.0);
-            ui.label(
-                egui::RichText::new("VNC binds to localhost and is reached through the SSH tunnel.")
-                    .small()
-                    .color(palette.text_muted),
-            );
-            ui.add_space(10.0);
+            });
+            ui.weak("VNC listens on localhost through the SSH tunnel.");
             let command = vnc_session_command(dialog);
             if let Some(command) = &command {
                 modal_code_block(ui, &format!("$ {command}"), id.with("preview"), palette, &mut dialog.copied);
@@ -2553,29 +2522,29 @@ HostDetails,
                 ui.add_space(4.0);
                 ui.colored_label(palette.danger, error);
             }
-            ui.separator();
-            ui.add_space(8.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
-                focus_lock(&ctx, &cancel_btn, id.with("cancel_focus"), false);
-                if allow_cancel && cancel_btn.clicked() {
-                    cancel = true;
-                }
-                ui.add_space(8.0);
-                let run_label = if dialog.restart { "Restart VNC" } else { "Start VNC" };
-                let run_btn = ui.add_enabled(
-                    allow_cancel && command.is_some(),
-                    egui::Button::new(egui::RichText::new(run_label).strong().color(palette.accent_text))
-                        .fill(palette.accent)
-                        .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(8.0))
-                        .min_size(egui::vec2(112.0, 34.0)),
-                );
-                focus_lock(&ctx, &run_btn, id.with("run_focus"), !dialog.restart);
-                if run_btn.clicked() {
-                    run = true;
-                }
-            });
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 28.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let cancel_btn = ui.add_enabled(
+                        allow_cancel,
+                        compact_tonal_button("Cancel", palette.bg_button, palette.text_primary),
+                    );
+                    kit::focus_ring(ui, palette, &cancel_btn, cancel_btn.rect, 8.0);
+                    if allow_cancel && cancel_btn.clicked() {
+                        cancel = true;
+                    }
+                    let run_label = if dialog.restart { "Restart VNC" } else { "▶  Start VNC" };
+                    let run_btn = ui.add_enabled(
+                        allow_cancel && command.is_some(),
+                        compact_tonal_button(run_label, palette.accent, palette.accent_text),
+                    );
+                    kit::focus_ring(ui, palette, &run_btn, run_btn.rect, 8.0);
+                    if run_btn.clicked() {
+                        run = true;
+                    }
+                },
+            );
         });
         if cancel && allow_cancel {
             self.vnc_session_dialog = None;
@@ -5877,6 +5846,14 @@ mod tests {
         assert_eq!(
             vnc_session_command(&dialog).as_deref(),
             Some("vncserver :1 -localhost yes -geometry 1280x720 -depth 24")
+        );
+        dialog.resolution_idx = VNC_RESOLUTIONS
+            .iter()
+            .position(|&(_, resolution)| resolution == "1366x768")
+            .expect("1366×768 must be available as a preset");
+        assert_eq!(
+            vnc_session_command(&dialog).as_deref(),
+            Some("vncserver :1 -localhost yes -geometry 1366x768 -depth 24")
         );
         dialog.display = 0;
         assert!(vnc_session_command(&dialog).is_none());

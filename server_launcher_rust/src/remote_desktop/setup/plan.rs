@@ -487,7 +487,7 @@ pub(crate) fn build_plan(
             || report.vnc_password_file_status != Some(super::model::VncPasswordFileStatus::Missing)
             || !matches!(report.uid, Some(uid) if uid >= 1000)
         {
-            return Err("Requires an installed TigerVNC server, configured localhost session, and a missing password file for a regular user on a listed Debian, Ubuntu, Fedora or Enterprise Linux release.");
+            return Err("Requires an installed TigerVNC server, configured localhost session, and a missing password file for a regular user on a listed Debian, Ubuntu, Fedora, Enterprise Linux, or Alpine 3.24 host with TigerVNC 1.16 or newer.");
         }
         let mode = if let Some(rpm_mode) = rpm_mode {
             if rpm_mode == "rpm-legacy" { "legacy" } else { "xdg" }
@@ -2113,6 +2113,9 @@ mod tests {
 
         report.vnc.version = Some("1.15.0-r0".into());
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword)
+            .unwrap_err()
+            .contains("Alpine 3.24"));
         report.vnc.version = Some("1.16.2-r0".into());
         report.os_version = Some("3.25.0".into());
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());

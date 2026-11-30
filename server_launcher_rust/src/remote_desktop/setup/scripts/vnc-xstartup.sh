@@ -5,7 +5,7 @@ case "${HOME:-}" in
     *) echo 'The desktop account has no absolute home directory.' >&2; exit 1 ;;
 esac
 case "$1" in
-    fedora) command -v vncserver >/dev/null ;;
+    fedora|rpm-legacy|rpm-xdg) command -v vncserver >/dev/null ;;
     *) command -v tigervncserver >/dev/null ;;
 esac
 command -v startxfce4 >/dev/null
@@ -47,6 +47,18 @@ case "$1" in
         startup_file="$directory/config"
         config_contents=$(printf '%s\n' 'session=xfce' 'localhost')
         ;;
+    rpm-legacy)
+        directory="$HOME/.vnc"
+        config_file="$directory/config"
+        startup_file="$config_file"
+        config_contents=$(printf '%s\n' 'session=xfce' 'localhost')
+        ;;
+    rpm-xdg)
+        directory="$HOME/.config/tigervnc"
+        config_file="$directory/config"
+        startup_file="$config_file"
+        config_contents=$(printf '%s\n' 'session=xfce' 'localhost')
+        ;;
     *) exit 1 ;;
 esac
 umask 077
@@ -65,23 +77,29 @@ cleanup() {
     [ -z "${config_temp:-}" ] || rm -f -- "$config_temp"
     [ -z "${temp:-}" ] || rm -f -- "$temp"
 }
-if [ "$1" != fedora ]; then
+case "$1" in
+    fedora|rpm-legacy|rpm-xdg) ;;
+    *)
     config_temp=$(mktemp "$directory/.server-launcher-vnc-config.XXXXXX")
     trap cleanup EXIT
     printf '%s\n' "$config_contents" > "$config_temp"
     config_created=1
     ln -T -- "$config_temp" "$config_file"
-fi
+    ;;
+esac
 temp=$(mktemp "$directory/.server-launcher-vnc.XXXXXX")
 trap cleanup EXIT
-if [ "$1" = fedora ]; then
+case "$1" in
+    fedora|rpm-legacy|rpm-xdg)
     printf '%s\n' "$config_contents" > "$temp"
-    ln -T -- "$temp" "$directory/config"
+    ln -T -- "$temp" "$config_file"
     printf '%s\n' 'Created TigerVNC user configuration. Review system overrides before starting the service.'
-else
+    ;;
+    *)
     printf '%s\n' '#!/bin/sh' 'unset SESSION_MANAGER DBUS_SESSION_BUS_ADDRESS' 'exec startxfce4' > "$temp"
     chmod 755 "$temp"
     ln -T -- "$temp" "$directory/xstartup"
     config_created=0
     printf '%s\n' 'Created TigerVNC localhost config and XFCE xstartup. Verify with a new session through SSH.'
-fi
+    ;;
+esac

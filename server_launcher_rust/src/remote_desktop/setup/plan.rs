@@ -291,12 +291,11 @@ pub(crate) fn build_plan(
     }
     if intent == Intent::ConfigureSession {
         if protocol == DesktopProtocol::Vnc {
-            let fedora = report.os_id.as_deref() == Some("fedora")
-                && super::registry::resolve(report) == super::registry::Release::Listed
-                && report.init_system == Some(InitSystem::Systemd)
-                && report.package_manager.as_deref() == Some("dnf");
+            let rpm_mode = rpm_vnc_session_mode(report);
             let (command, title) = match (report.os_id.as_deref(), report.os_version.as_deref()) {
-                (Some("fedora"), _) if fedora => ("setup-vnc-xstartup fedora", "Create ~/.config/tigervnc/config"),
+                (Some("fedora"), _) if rpm_mode == Some("fedora") => ("setup-vnc-xstartup fedora", "Create ~/.config/tigervnc/config"),
+                (_, _) if rpm_mode == Some("rpm-legacy") => ("setup-vnc-xstartup rpm-legacy", "Create ~/.vnc/config"),
+                (_, _) if rpm_mode == Some("rpm-xdg") => ("setup-vnc-xstartup rpm-xdg", "Create ~/.config/tigervnc/config"),
                 (Some("debian"), Some("12")) | (Some("ubuntu"), Some("22.04" | "24.04")) => ("setup-vnc-xstartup legacy", "Create ~/.vnc/xstartup"),
                 (Some("debian"), Some("13")) | (Some("ubuntu"), Some("26.04")) => ("setup-vnc-xstartup xdg", "Create ~/.config/tigervnc/xstartup"),
                 (Some("kali"), _) if report.vnc.version.as_deref() == Some("1.16.2+dfsg-1") => {
@@ -304,7 +303,7 @@ pub(crate) fn build_plan(
                 }
                 _ => return Err("Use manual instructions for this TigerVNC startup path."),
             };
-            if !(apt_systemd || fedora) || report.vnc.installed != Some(true)
+            if !(apt_systemd || rpm_mode.is_some()) || report.vnc.installed != Some(true)
                 || !matches!(report.uid, Some(uid) if uid >= 1000)
                 || report.vnc_session_file != Some(false)
                 || !report.has_xfce_session()
@@ -315,7 +314,7 @@ pub(crate) fn build_plan(
                 id: "vnc-xstartup",
                 title,
                 command: Cow::Borrowed(command),
-                effect: if fedora {
+                effect: if rpm_mode.is_some() {
                     "Creates a new TigerVNC user configuration requesting XFCE and localhost."
                 } else {
                     "Creates a version-specific TigerVNC config requesting localhost and an executable XFCE startup file for the SSH user."
@@ -324,7 +323,7 @@ pub(crate) fn build_plan(
                 undo_note: "Review the generated TigerVNC config and startup file, then remove only files still matching the generated contents.",
             }];
             let mut warnings = vec!["Experimental. Review mandatory settings and service overrides before starting TigerVNC. Verify the next session through the SSH tunnel.".into()];
-            if matches!(report.os_id.as_deref(), Some("debian" | "ubuntu" | "fedora")) {
+            if matches!(report.os_id.as_deref(), Some("debian" | "ubuntu")) || rpm_mode.is_some() {
                 match report.vnc_display_one_mapping {
                     Some(super::model::VncDisplayMapping::SshUser) => {}
                     Some(super::model::VncDisplayMapping::Missing)
@@ -410,26 +409,23 @@ pub(crate) fn build_plan(
             (Some("debian"), Some("12" | "13"))
                 | (Some("ubuntu"), Some("22.04" | "24.04" | "26.04"))
         );
-        let fedora = report.os_id.as_deref() == Some("fedora")
-            && super::registry::resolve(report) == super::registry::Release::Listed
-            && report.package_manager.as_deref() == Some("dnf")
-            && report.init_system == Some(InitSystem::Systemd)
-            && report.vnc_fedora_config;
+        let rpm_mode = rpm_vnc_session_mode(report);
+        let rpm_ready = rpm_mode.is_some() && report.vnc_rpm_config;
         if protocol != DesktopProtocol::Vnc
             || !((apt_release
                 && apt_systemd
                 && report.package_manager.as_deref() == Some("apt"))
-                || fedora)
+                || rpm_ready)
             || report.vnc.installed != Some(true)
             || report.vnc_session_file != Some(true)
             || report.vnc_localhost_config != Some(super::model::VncLocalhostConfig::Confirmed)
             || report.vnc_password_file_status != Some(super::model::VncPasswordFileStatus::Missing)
             || !matches!(report.uid, Some(uid) if uid >= 1000)
         {
-            return Err("Requires an installed TigerVNC server, configured localhost session, and a missing password file for a regular user on a listed Debian, Ubuntu or Fedora release.");
+            return Err("Requires an installed TigerVNC server, configured localhost session, and a missing password file for a regular user on a listed Debian, Ubuntu, Fedora or Enterprise Linux release.");
         }
-        let mode = if fedora {
-            "xdg"
+        let mode = if let Some(rpm_mode) = rpm_mode {
+            if rpm_mode == "rpm-legacy" { "legacy" } else { "xdg" }
         } else {
             match (report.os_id.as_deref(), report.os_version.as_deref()) {
                 (Some("debian"), Some("12"))
@@ -752,6 +748,36 @@ pub(crate) fn build_plan(
     })
 }
 
+fn rpm_vnc_session_mode(report: &ServiceInventoryReport) -> Option<&'static str> {
+    if super::registry::resolve(report) != super::registry::Release::Listed
+        || report.init_system != Some(InitSystem::Systemd)
+    {
+        return None;
+    }
+    if report.os_id.as_deref() == Some("fedora")
+        && report.package_manager.as_deref() == Some("dnf")
+    {
+        return Some("fedora");
+    }
+    if !matches!(
+        report.os_id.as_deref(),
+        Some("almalinux" | "rocky" | "centos" | "ol")
+    ) || !matches!(report.package_manager.as_deref(), Some("dnf" | "yum"))
+    {
+        return None;
+    }
+    let mut version = report.vnc.version.as_deref()?.split(|character: char| {
+        !character.is_ascii_digit()
+    });
+    let major = version.find(|part| !part.is_empty())?.parse::<u32>().ok()?;
+    let minor = version.find(|part| !part.is_empty())?.parse::<u32>().ok()?;
+    Some(if major > 1 || (major == 1 && minor >= 14) {
+        "rpm-xdg"
+    } else {
+        "rpm-legacy"
+    })
+}
+
 fn systemd_vnc_lifecycle_plan(
     report: &ServiceInventoryReport,
     intent: Intent,
@@ -759,10 +785,8 @@ fn systemd_vnc_lifecycle_plan(
     let debian_ubuntu = matches!(report.os_id.as_deref(), Some("debian" | "ubuntu"))
         && super::registry::resolve(report) == super::registry::Release::Listed
         && report.package_manager.as_deref() == Some("apt");
-    let fedora = report.os_id.as_deref() == Some("fedora")
-        && super::registry::resolve(report) == super::registry::Release::Listed
-        && report.package_manager.as_deref() == Some("dnf");
-    if !(debian_ubuntu || fedora)
+    let rpm_mode = rpm_vnc_session_mode(report);
+    if !(debian_ubuntu || rpm_mode.is_some())
         || report.init_system != Some(InitSystem::Systemd)
         || report.vnc.installed != Some(true)
         || report.vnc_display_one_template_available != Some(true)
@@ -771,12 +795,12 @@ fn systemd_vnc_lifecycle_plan(
         || report.vnc_display_one_mapping != Some(super::model::VncDisplayMapping::SshUser)
         || !matches!(report.uid, Some(uid) if uid >= 1000)
     {
-        return Err("TigerVNC lifecycle requires a listed Debian, Ubuntu or Fedora host and a confirmed display :1 unit mapped to the regular SSH user. Scan again or use the manual steps.");
+        return Err("TigerVNC lifecycle requires a listed supported Linux host and a confirmed display :1 unit mapped to the regular SSH user. Scan again or use the manual steps.");
     }
 
     if intent == Intent::Stop && report.vnc_display_one_unit_active == Some(true) {
         return Ok(vnc_display_one_plan(
-            if fedora {
+            if rpm_mode.is_some() {
                 "vncserver@:1.service"
             } else {
                 "tigervncserver@:1.service"
@@ -787,8 +811,8 @@ fn systemd_vnc_lifecycle_plan(
         ));
     }
 
-    let vnc_startup_ready = if fedora {
-        report.vnc_fedora_config
+    let vnc_startup_ready = if rpm_mode.is_some() {
+        report.vnc_rpm_config
     } else {
         match (report.os_id.as_deref(), report.os_version.as_deref()) {
             (Some("debian"), Some("12")) | (Some("ubuntu"), Some("22.04" | "24.04")) => {
@@ -846,7 +870,7 @@ fn systemd_vnc_lifecycle_plan(
     };
 
     Ok(vnc_display_one_plan(
-        if fedora {
+        if rpm_mode.is_some() {
             "vncserver@:1.service"
         } else {
             "tigervncserver@:1.service"
@@ -1841,6 +1865,16 @@ mod tests {
         let fedora_plan = build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).unwrap();
         assert_eq!(fedora_plan.steps[0].id, "vnc-display-one-mapping");
         assert_eq!(fedora_plan.steps[1].command, "setup-vnc-xstartup fedora");
+
+        report.os_id = Some("rocky".into());
+        report.os_version = Some("9.6".into());
+        report.vnc.version = Some("1.14.1-2.el9".into());
+        let rocky_plan = build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).unwrap();
+        assert_eq!(rocky_plan.steps[0].command, "setup-vnc-display-one-mapping");
+        assert_eq!(rocky_plan.steps[1].command, "setup-vnc-xstartup rpm-xdg");
+        assert!(super::super::exec::command_for_step(&rocky_plan.steps[1], false, false)
+            .unwrap()
+            .contains("setup-vnc-xstartup rpm-xdg"));
     }
 
     #[test]
@@ -1872,12 +1906,25 @@ mod tests {
         report.os_version = Some("45".into());
         report.package_manager = Some("dnf".into());
         report.init_system = Some(InitSystem::Systemd);
-        report.vnc_fedora_config = true;
+        report.vnc_rpm_config = true;
         let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).unwrap();
         assert_eq!(plan.steps[0].command, "setup-vnc-password xdg");
-        report.vnc_fedora_config = false;
+        report.os_id = Some("rocky".into());
+        report.os_version = Some("9.6".into());
+        report.package_manager = Some("dnf".into());
+        report.vnc.version = Some("1.14.1-2.el9".into());
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).unwrap();
+        assert_eq!(plan.steps[0].command, "setup-vnc-password xdg");
+        report.vnc.version = Some("1.13.1-4.el9".into());
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).unwrap();
+        assert_eq!(plan.steps[0].command, "setup-vnc-password legacy");
+        report.vnc.version = Some("1.14.1-2.el9".into());
+        report.os_id = Some("fedora".into());
+        report.os_version = Some("45".into());
+        report.package_manager = Some("dnf".into());
+        report.vnc_rpm_config = false;
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).is_err());
-        report.vnc_fedora_config = true;
+        report.vnc_rpm_config = true;
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::SetVncPassword).is_err());
         report.os_id = Some("ubuntu".into());
         report.os_version = Some("24.04".into());
@@ -1973,7 +2020,7 @@ mod tests {
         report.vnc.listener_scan_complete = true;
         report.vnc.manual_process = Some(false);
         report.vnc_session_file = Some(true);
-        report.vnc_fedora_config = true;
+        report.vnc_rpm_config = true;
         report.vnc_display_one_mapping = Some(VncDisplayMapping::SshUser);
         report.vnc_display_one_template_available = Some(true);
         report.vnc_display_one_unit_present = Some(true);
@@ -1994,6 +2041,50 @@ mod tests {
         let stop = build_plan(&report, DesktopProtocol::Vnc, Intent::Stop).unwrap();
         assert_eq!(stop.steps[0].command, "sudo systemctl stop vncserver@:1.service");
         report.vnc_display_one_mapping = Some(VncDisplayMapping::OtherUser);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Stop).is_err());
+    }
+
+    #[test]
+    fn enterprise_linux_vnc_lifecycle_selects_versioned_config_and_requires_all_gates() {
+        use super::super::model::{VncDisplayMapping, VncLocalhostConfig, VncPasswordFileStatus};
+
+        let mut report = verified_ubuntu();
+        report.os_id = Some("rocky".into());
+        report.os_version = Some("9.6".into());
+        report.package_manager = Some("dnf".into());
+        report.init_system = Some(InitSystem::Systemd);
+        report.uid = Some(1000);
+        report.vnc.version = Some("1.14.1-2.el9".into());
+        report.vnc.installed = Some(true);
+        report.vnc.listener_scan_complete = true;
+        report.vnc.manual_process = Some(false);
+        report.vnc_session_file = Some(true);
+        report.vnc_rpm_config = true;
+        report.vnc_display_one_mapping = Some(VncDisplayMapping::SshUser);
+        report.vnc_display_one_template_available = Some(true);
+        report.vnc_display_one_unit_present = Some(true);
+        report.vnc_display_one_unit_active = Some(false);
+        report.vnc_password_file_status = Some(VncPasswordFileStatus::Ready);
+        report.vnc_localhost_config = Some(VncLocalhostConfig::Confirmed);
+        report.desktop_sessions.push("xfce".into());
+
+        let start = build_plan(&report, DesktopProtocol::Vnc, Intent::Start).unwrap();
+        assert_eq!(start.steps[0].command, "sudo systemctl start vncserver@:1.service");
+        report.vnc_display_one_unit_active = Some(true);
+        report.vnc.listeners.push(super::super::model::Listener {
+            address: "127.0.0.1".into(),
+            port: 5901,
+            process: Some("Xtigervnc".into()),
+            pid: Some(1234),
+            owner: Some("rocky".into()),
+        });
+        let stop = build_plan(&report, DesktopProtocol::Vnc, Intent::Stop).unwrap();
+        assert_eq!(stop.steps[0].command, "sudo systemctl stop vncserver@:1.service");
+
+        report.vnc_rpm_config = false;
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Restart).is_err());
+        report.vnc_rpm_config = true;
+        report.vnc.version = Some("unknown".into());
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Stop).is_err());
     }
 

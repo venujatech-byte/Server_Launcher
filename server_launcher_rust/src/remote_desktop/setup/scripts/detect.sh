@@ -493,14 +493,6 @@ case "${HOME:-}" in
                 "$HOME/.vnc/tigervnc.conf" "$HOME/.vnc/config"; do
                 if [ -e "$startup" ] || [ -L "$startup" ]; then vnc_session_file=1; fi
             done
-            if [ "$os_id" = fedora ]; then
-                config="$HOME/.config/tigervnc/config"
-                if [ -e "$config" ] || [ -L "$config" ]; then vnc_session_file=1; fi
-                if [ -f "$config" ] && [ ! -L "$config" ] &&
-                   printf '%s\n' 'session=xfce' 'localhost' | cmp -s - "$config"; then
-                    field host vnc_fedora_config 1
-                fi
-            fi
             field host vnc_session_file "$vnc_session_file"
             for mode in xdg legacy; do
                 case "$mode" in
@@ -539,7 +531,33 @@ case "$os_id:$os_version:$package_manager" in
         vnc_password_path=${HOME:-}/.config/tigervnc/passwd
         vnc_user_config=${HOME:-}/.config/tigervnc/config
         ;;
+    almalinux:8:dnf|almalinux:9:dnf|rocky:8:dnf|rocky:9:dnf|centos:9:dnf|ol:8:dnf|ol:9:dnf|almalinux:8:yum|almalinux:9:yum|rocky:8:yum|rocky:9:yum|centos:9:yum|ol:8:yum|ol:9:yum)
+        vnc_version_major=${vnc_version%%.*}
+        vnc_version_minor=${vnc_version#*.}
+        vnc_version_minor=${vnc_version_minor%%.*}
+        case "$vnc_version_major:$vnc_version_minor" in
+            *[!0-9:]*|:*|*:) ;;
+            *)
+                vnc_managed_profile=1
+                vnc_allow_bare_localhost=1
+                if [ "$vnc_version_major" -gt 1 ] ||
+                   { [ "$vnc_version_major" -eq 1 ] && [ "$vnc_version_minor" -ge 14 ]; }; then
+                    vnc_xdg_profile=1
+                    vnc_password_path=${HOME:-}/.config/tigervnc/passwd
+                    vnc_user_config=${HOME:-}/.config/tigervnc/config
+                else
+                    vnc_password_path=${HOME:-}/.vnc/passwd
+                    vnc_user_config=${HOME:-}/.vnc/config
+                fi
+                ;;
+        esac
+        ;;
 esac
+if [ "$vnc_managed_profile" -eq 1 ] && [ -n "$vnc_user_config" ] &&
+   [ -f "$vnc_user_config" ] && [ ! -L "$vnc_user_config" ] &&
+   printf '%s\n' 'session=xfce' 'localhost' | cmp -s - "$vnc_user_config"; then
+    field host vnc_rpm_config 1
+fi
 vnc_home_valid=0
 case "${HOME:-}" in
     /*) if [ -d "$HOME" ] && [ -x "$HOME" ] && [ ! -L "$HOME" ]; then vnc_home_valid=1; fi ;;
@@ -550,7 +568,7 @@ if [ "$vnc_managed_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v 
     vnc_unit=tigervncserver@:1.service
     vnc_template_path_a=/lib/systemd/system/tigervncserver@.service
     vnc_template_path_b=/usr/lib/systemd/system/tigervncserver@.service
-    if [ "$os_id" = fedora ]; then
+    if ! { [ "$os_id" = debian ] || [ "$os_id" = ubuntu ]; }; then
         vnc_template=vncserver@
         vnc_unit=vncserver@:1.service
         vnc_template_path_a=/lib/systemd/system/vncserver@.service

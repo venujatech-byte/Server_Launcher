@@ -292,6 +292,8 @@ pub(crate) fn command_for_step(
             "setup-vnc-xstartup legacy" => Some("legacy"),
             "setup-vnc-xstartup xdg" => Some("xdg"),
             "setup-vnc-xstartup fedora" => Some("fedora"),
+            "setup-vnc-xstartup rpm-legacy" => Some("rpm-legacy"),
+            "setup-vnc-xstartup rpm-xdg" => Some("rpm-xdg"),
             _ => None,
         };
         if let Some(mode) = mode {

@@ -650,10 +650,12 @@ fn show_setup_inventory(
                         None => "Mapping unavailable",
                     });
                 }
-                if (matches!(report.os_id.as_deref(), Some("debian" | "ubuntu"))
-                    && report.package_manager.as_deref() == Some("apt")
-                    || (report.os_id.as_deref() == Some("fedora")
-                        && report.package_manager.as_deref() == Some("dnf")))
+                if ((matches!(report.os_id.as_deref(), Some("debian" | "ubuntu"))
+                    && report.package_manager.as_deref() == Some("apt"))
+                    || (matches!(
+                        report.os_id.as_deref(),
+                        Some("fedora" | "almalinux" | "rocky" | "centos" | "ol")
+                    ) && matches!(report.package_manager.as_deref(), Some("dnf" | "yum"))))
                     && report.init_system == Some(super::setup::model::InitSystem::Systemd)
                     && registry::resolve(report) == registry::Release::Listed
                 {
@@ -3386,7 +3388,9 @@ HostDetails,
                                 DesktopProtocol::Vnc => Some(plan.steps.iter().any(|step| match step.command.as_ref() {
                                     "setup-vnc-xstartup xdg" => report.vnc_xstartup_xdg,
                                     "setup-vnc-xstartup legacy" => report.vnc_xstartup_legacy,
-                                    "setup-vnc-xstartup fedora" => report.vnc_fedora_config,
+                                    "setup-vnc-xstartup fedora"
+                                    | "setup-vnc-xstartup rpm-legacy"
+                                    | "setup-vnc-xstartup rpm-xdg" => report.vnc_rpm_config,
                                     _ => false,
                                 })),
                             };

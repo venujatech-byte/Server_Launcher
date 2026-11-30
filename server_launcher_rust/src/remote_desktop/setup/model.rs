@@ -438,6 +438,7 @@ fn set_field(
                 if !matches!(
                     name,
                     "xrdp"
+                        | "xrdp-openrc"
                         | "xorgxrdp"
                         | "xrdp-selinux"
                         | "pipewire-module-xrdp"
@@ -748,6 +749,7 @@ mod tests {
         let report = parse_inventory(concat!(
             "SLD/1\tbegin\n",
             "SLD/1\tfield\thost\tpackage_scan_complete\t1\n",
+            "SLD/1\tfield\thost\tinstalled_package\txrdp-openrc@0.10.4-r0\n",
             "SLD/1\tfield\thost\tinstalled_package\txfce4@4.20.0\n",
             "SLD/1\tfield\thost\tinstalled_package\tdbus-x11@1.16.2\n",
             "SLD/1\tfield\thost\tinstalled_package\tpipewire-module-xrdp@0.4.0\n",
@@ -758,6 +760,7 @@ mod tests {
         assert_eq!(
             report.installed_packages,
             [
+                InstalledPackage { name: "xrdp-openrc".into(), version: "0.10.4-r0".into() },
                 InstalledPackage { name: "xfce4".into(), version: "4.20.0".into() },
                 InstalledPackage { name: "dbus-x11".into(), version: "1.16.2".into() },
                 InstalledPackage { name: "pipewire-module-xrdp".into(), version: "0.4.0".into() },

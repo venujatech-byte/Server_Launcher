@@ -231,6 +231,7 @@ pub(crate) fn requested_packages(command: &str) -> Vec<String> {
                 && matches!(
                     package,
                     "xrdp"
+                        | "xrdp-openrc"
                         | "xorgxrdp"
                         | "xrdp-selinux"
                         | "tigervnc"
@@ -385,6 +386,10 @@ mod tests {
         assert_eq!(
             requested_packages("sudo dnf -y install pulseaudio-module-xrdp"),
             vec!["pulseaudio-module-xrdp"]
+        );
+        assert_eq!(
+            requested_packages("sudo apk add xrdp xrdp-openrc"),
+            vec!["xrdp", "xrdp-openrc"]
         );
         assert_eq!(
             requested_packages("sudo pacman -S --needed extra/xfce4"),

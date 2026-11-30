@@ -42,5 +42,5 @@ trap 'rm -f -- "$tmp"' EXIT HUP INT TERM
 chmod 600 "$tmp"
 vncpasswd -f > "$tmp"
 [ -s "$tmp" ] || { echo 'TigerVNC did not create a password value.' >&2; exit 4; }
-ln -- "$tmp" "$target" || { echo 'Could not publish the password file; an existing file was left unchanged.' >&2; exit 3; }
+ln -T -- "$tmp" "$target" || { echo 'Could not publish the password file; an existing path was left unchanged.' >&2; exit 3; }
 echo 'TigerVNC password file created with owner-only permissions.'

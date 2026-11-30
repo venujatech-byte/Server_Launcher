@@ -3704,7 +3704,7 @@ HostDetails,
                         && plan.steps.iter().any(|step| matches!(step.id, "restore-start" | "restore-enable"));
                     let mut ownership_before = None;
                     let preflight = if verify_xrdp_start || verify_vnc_start || verify_service_stop || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
-                        super::setup::detect::scan(&host, Duration::from_secs(20))
+                        super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
                                 if report.os_id != os_id || report.os_version != os_version {
@@ -3758,13 +3758,13 @@ HostDetails,
                     let mut verified_loopback_port = None;
                     let result = result.and_then(|completed| {
                         if verify_service_stop {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify service stop: {error}"))?;
                             if let Some(reason) = service_stop_verification_failure(report.service(protocol)) {
                                 return Err(format!("Stop could not be verified: {reason}."));
                             }
                         } else if intent == Intent::Uninstall {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify package removal: {error}"))?;
                             if let Some(reason) = removal_verification_failure(&report, protocol) {
                                 return Err(format!("Removal could not be verified: {reason}"));
@@ -3779,13 +3779,13 @@ HostDetails,
                                 ctx.request_repaint();
                             }
                         } else if intent == Intent::GrantXrdpKeyAccess {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify XRDP key access: {error}"))?;
                             if report.xrdp_ssl_cert_member != Some(true) {
                                 return Err("The scan did not confirm XRDP membership in ssl-cert for the packaged key.".into());
                             }
                         } else if intent == Intent::InstallEpelRelease {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify EPEL installation: {error}"))?;
                             let requires_next = plan.steps.iter().any(|step| step.command.ends_with(" epel-next-release"));
                             let enabled = |repo| report.enabled_extra_repositories.as_deref()
@@ -3799,7 +3799,7 @@ HostDetails,
                                 return Err("The scan did not confirm the requested release packages and enabled repositories.".into());
                             }
                         } else if intent == Intent::EnableBuilderRepository {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify repository enablement: {error}"))?;
                             let expected = plan.steps.first().and_then(|step| step.command.split_whitespace().last());
                             if !expected.is_some_and(|repo| report.enabled_extra_repositories.as_deref()
@@ -3808,13 +3808,13 @@ HostDetails,
                                 return Err("The scan did not confirm that the selected repository is enabled.".into());
                             }
                         } else if intent == Intent::DisableWindowsRdp {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify Windows RDP disable: {error}"))?;
                             if let Some(reason) = windows_rdp_disable_verification_failure(&report) {
                                 return Err(reason.into());
                             }
                         } else if intent == Intent::RemoveAudio {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify xrdp audio removal: {error}"))?;
                             let expected = plan.steps.iter().find(|step| step.id == "uninstall")
                                 .and_then(|step| step.command.split_whitespace().last());
@@ -3830,7 +3830,7 @@ HostDetails,
                                 ctx.request_repaint();
                             }
                         } else if intent == Intent::RemoveDesktop {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify XFCE package removal: {error}"))?;
                             let expected = plan.steps.iter().find(|step| step.id == "uninstall")
                                 .and_then(|step| step.command.split_whitespace().last());
@@ -3848,7 +3848,7 @@ HostDetails,
                                 ctx.request_repaint();
                             }
                         } else if intent == Intent::InstallAudio {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify xrdp audio installation: {error}"))?;
                             let expected = plan.steps.iter().find(|step| step.id == "install")
                                 .and_then(|step| step.command.split_whitespace().last());
@@ -3858,13 +3858,13 @@ HostDetails,
                                 return Err("The scan could not confirm the selected audio package, playback module, and startup entry.".into());
                             }
                         } else if intent == Intent::InstallDesktop {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify XFCE installation: {error}"))?;
                             if !report.has_xfce_session() {
                                 return Err("The package command finished, but the scan did not find an XFCE X11 session entry.".into());
                             }
                         } else if intent == Intent::RemoveSession {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify session-file removal: {error}"))?;
                             if let Some(reason) =
                                 session_removal_verification_failure(&report, protocol)
@@ -3874,7 +3874,7 @@ HostDetails,
                                 ));
                             }
                         } else if intent == Intent::ConfigureSession {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify the desktop startup file: {error}"))?;
                             let present = match protocol {
                                 DesktopProtocol::Rdp => report.rdp_session_file,
@@ -3891,13 +3891,13 @@ HostDetails,
                                 return Err("The scan could not confirm the desktop startup file.".into());
                             }
                         } else if intent == Intent::SetVncPassword {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify the TigerVNC password file: {error}"))?;
                             if report.vnc_password_file_status != Some(super::setup::model::VncPasswordFileStatus::Ready) {
                                 return Err("The scan could not confirm a safe TigerVNC password file for this user.".into());
                             }
                         } else if intent == Intent::InstallAndStart || verify_xrdp_start || verify_vnc_start {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify the server after the action: {error}"))?;
                             if report.service(protocol).installed != Some(true) {
                                 return Err("The action completed, but the scan could not confirm the server is installed.".into());
@@ -3963,7 +3963,7 @@ HostDetails,
                         };
                         let ownership_result = ownership_before.as_ref()
                             .ok_or_else(|| "The pre-install package scan was unavailable.".to_string())
-                            .and_then(|before| super::setup::detect::scan(&host, Duration::from_secs(20))
+                            .and_then(|before| super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify package ownership after install: {error}"))
                                 .and_then(|after| super::setup::ownership::record_install(&host, before, &after, &requested, component)));
                         match ownership_result {
@@ -4276,7 +4276,8 @@ fn detection_key(host: &crate::config::SshRemoteHost) -> String {
 }
 
 fn detect_servers(host: &crate::config::SshRemoteHost, timeout: Duration) -> DetectionResult {
-    let mut report = super::setup::detect::scan(host, timeout)?;
+    let scan_timeout = timeout.max(super::setup::detect::SERVICE_SCAN_TIMEOUT);
+    let mut report = super::setup::detect::scan(host, scan_timeout)?;
     if let Some(profile) = host.rdp.as_ref().filter(|profile| profile.enabled) {
         if let Some(port) = detected_port(&report.rdp, DesktopProtocol::Rdp, profile.port) {
             let mut ssh_host = host.clone();

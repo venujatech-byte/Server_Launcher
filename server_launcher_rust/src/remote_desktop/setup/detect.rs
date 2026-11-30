@@ -8,6 +8,8 @@ const WINDOWS_PROBE: &str = "if ([Environment]::OSVersion.Platform -eq 'Win32NT'
 pub(crate) const SSH_SETUP_AUTH_GUIDANCE: &str =
     "Service Manager scans require passwordless SSH. If this host uses only a password, configure an SSH key or agent.";
 
+pub(crate) const SERVICE_SCAN_TIMEOUT: Duration = Duration::from_secs(45);
+
 const DETECTION_SCRIPT: &str = include_str!("scripts/detect.sh");
 
 pub(super) fn setup_ssh_host(
@@ -27,25 +29,25 @@ pub(crate) fn scan(
 ) -> Result<ServiceInventoryReport, String> {
     let host = setup_ssh_host(host);
     let started = Instant::now();
-    let step = |remote: &str, limit: Duration| {
+    let step = |stage: &str, remote: &str, limit: Duration| {
         let remaining = timeout.saturating_sub(started.elapsed()).min(limit);
         if remaining.is_zero() {
             return Err("SSH scan timed out before inventory was completed.".into());
         }
-        ssh(&host, remote, remaining)
+        ssh(&host, remote, remaining).map_err(|error| format!("{stage}: {error}"))
     };
-    let probe_limit = Duration::from_secs(5);
-    let kernel = step("uname -s", probe_limit)?;
+    let probe_limit = Duration::from_secs(15);
+    let kernel = step("OS detection", "uname -s", probe_limit)?;
     let inventory = if output_is(&kernel, "Linux") {
         linux_inventory_command(&host)
     } else {
-        let windows = step(&powershell(WINDOWS_PROBE), probe_limit)?;
+        let windows = step("Windows detection", &powershell(WINDOWS_PROBE), probe_limit)?;
         if !output_is(&windows, "SLD-Windows") {
             return Err("Unsupported or unidentified SSH host OS. Check the remote desktop service using the host's system tools.".into());
         }
         windows_inventory_command()
     };
-    let output = step(&inventory, timeout)?;
+    let output = step("Service inventory", &inventory, timeout)?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(if error.is_empty() {
@@ -74,9 +76,16 @@ fn linux_inventory_command(host: &crate::config::SshRemoteHost) -> String {
 }
 
 fn ssh(host: &crate::config::SshRemoteHost, remote: &str, timeout: Duration) -> Result<Output, String> {
-    let command = crate::remote::build_ssh_command(host, remote);
+    let connect_timeout = timeout.as_secs().clamp(1, 12);
+    let command = crate::remote::build_ssh_command_with_connect_timeout(host, remote, connect_timeout);
     let output = crate::remote::ssh_probe_output(command, timeout)
-        .map_err(|error| format!("SSH scan failed: {error}"))?;
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                format!("SSH scan timed out after {:.1} seconds.", timeout.as_secs_f64())
+            } else {
+                format!("SSH scan failed: {error}")
+            }
+        })?;
     if output.status.code() == Some(255) {
         let detail = String::from_utf8_lossy(&output.stderr);
         if detail.contains("Permission denied") {

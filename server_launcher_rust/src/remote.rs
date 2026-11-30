@@ -299,6 +299,14 @@ pub(crate) fn build_scp_command(host: &SshRemoteHost) -> Command {
 }
 
 pub fn build_ssh_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {
+    build_ssh_command_with_connect_timeout(host, remote_cmd, 5)
+}
+
+pub(crate) fn build_ssh_command_with_connect_timeout(
+    host: &SshRemoteHost,
+    remote_cmd: &str,
+    connect_timeout_seconds: u64,
+) -> Command {
     let has_password = !host.password.trim().is_empty();
     let mut cmd;
 
@@ -313,7 +321,7 @@ pub fn build_ssh_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {
         }
     }
 
-    cmd.args(ssh_policy_args(host)).arg("-o").arg("ConnectTimeout=5")
+    cmd.args(ssh_policy_args(host)).arg("-o").arg(format!("ConnectTimeout={connect_timeout_seconds}"))
         .arg("-o").arg("ServerAliveInterval=15")
         .arg("-o").arg("ServerAliveCountMax=2")
         .arg("-p").arg(host.port.to_string());

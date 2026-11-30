@@ -596,6 +596,25 @@ mod tests {
         )
         .is_err());
         assert!(check_apk_removal(&approved, ["OK: 100 MiB in 50 packages"]).is_err());
+        let observed = [
+            "(1/7) Purging apk-tools (3.0.9-r0)",
+            "(2/7) Purging ca-certificates-bundle (20261020-r0)",
+            "(3/7) Purging libapk (3.0.9-r0)",
+            "(4/7) Purging ssl_client (1.37.0-r30)",
+            "(5/7) Purging zlib (1.3.2-r1)",
+            "(6/7) Purging libssl3 (3.5.9-r0)",
+            "(7/7) Purging libcrypto3 (3.5.9-r0)",
+        ];
+        assert!(check_apk_removal(&["apk-tools".into()], observed).is_err());
+        assert!(check_apk_removal(
+            &observed
+                .iter()
+                .filter_map(|line| line.split_ascii_whitespace().nth(2))
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+            observed
+        )
+        .is_ok());
         assert_eq!(
             apk_removal_packages("sudo apk --no-network del tigervnc tigervnc-openrc").unwrap(),
             ["tigervnc", "tigervnc-openrc"]

@@ -365,19 +365,16 @@ fn friendly_firewall_hint(hint: &str) -> (&str, Option<&str>) {
     }
 }
 
-fn show_setup_terminal(ui: &mut egui::Ui, id: egui::Id, output: &mut String) {
-    if output.is_empty() {
-        return;
-    }
+fn show_setup_terminal(ui: &mut egui::Ui, id: egui::Id, output: &mut String, height: f32) {
     let follow_id = id.with("follow");
     let mut follow = ui.ctx().data(|data| data.get_temp::<bool>(follow_id)).unwrap_or(true);
     ui.horizontal_wrapped(|ui| {
         ui.strong("Action output");
-        ui.checkbox(&mut follow, "Follow output");
-        if ui.button("Copy").clicked() {
+        ui.checkbox(&mut follow, "Follow");
+        if ui.add_enabled(!output.is_empty(), egui::Button::new("Copy")).clicked() {
             ui.ctx().copy_text(output.clone());
         }
-        if ui.button("Clear").clicked() {
+        if ui.add_enabled(!output.is_empty(), egui::Button::new("Clear")).clicked() {
             output.clear();
         }
     });
@@ -390,10 +387,12 @@ fn show_setup_terminal(ui: &mut egui::Ui, id: egui::Id, output: &mut String) {
         .fill(ui.visuals().extreme_bg_color)
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
             egui::ScrollArea::both()
                 .id_salt(id)
-                .max_height(150.0)
+                .max_height(height)
+                .auto_shrink([false, false])
                 .stick_to_bottom(follow)
                 .show_rows(ui, row_height, lines.len(), |ui, range| {
                     for line in &lines[range] {
@@ -1437,8 +1436,8 @@ pub(crate) struct ServerDetection {
     manual_reference: Option<usize>,
     action_status: String,
     action_logs: String,
-    action_history_warning: Option<(String, DesktopProtocol, String)>,
-    action_result: Option<(String, DesktopProtocol, ActionResult)>,
+    action_history_warning: Option<String>,
+    action_result: Option<ActionResult>,
     action_port_update: Option<(String, String, DesktopProtocol, Instant, Option<u16>)>,
     active_tab: ServiceTab,
 }
@@ -1586,10 +1585,7 @@ impl ServerDetection {
                     append_setup_output(&mut self.action_logs, &output);
                 }
                 super::setup::exec::ActionEvent::HistoryWarning(warning) => {
-                    if let Some(action) = &self.action_review {
-                        self.action_history_warning =
-                            Some((action.key.clone(), action.protocol, warning));
-                    }
+                    self.action_history_warning = Some(warning);
                 }
                 super::setup::exec::ActionEvent::Finished {
                     result,
@@ -1616,7 +1612,7 @@ impl ServerDetection {
                                 action.password_attempts
                             );
                         }
-                    } else if let Some(action) = self.action_review.take() {
+                    } else if let Some(action) = self.action_review.as_ref() {
                         let result = if rejected {
                             Err("Three sudo password attempts failed. Use the manual instructions or verify the account's sudo access.".into())
                         } else {
@@ -1663,8 +1659,8 @@ impl ServerDetection {
                             Ok(_) => append_setup_output(&mut self.action_logs, "Done"),
                             Err(error) => append_setup_output(&mut self.action_logs, error),
                         }
-                        self.action_result = Some((action.key.clone(), action.protocol, result));
-                        self.start(action.host, action.key, timeout, ui.ctx().clone());
+                        self.action_result = Some(result);
+                        self.start(action.host.clone(), action.key.clone(), timeout, ui.ctx().clone());
                     }
                     self.action_password.clear();
                     self.action_vnc_password.clear();
@@ -2243,62 +2239,6 @@ HostDetails,
             }
         }
 
-        if let Some((result_key, result_protocol, result)) = &self.action_result {
-            if result_key == &key && (*result_protocol == protocol || self.active_tab == ServiceTab::Setup) {
-                match result {
-                    Ok(count) => {
-                        ui.colored_label(
-                            ui.visuals().hyperlink_color,
-                            format!(
-                                "Action completed ({count} step(s)); checking the service again…"
-                            ),
-                        );
-                    }
-                    Err(error) => {
-                        let cancelled = error.starts_with("Cancelled");
-                        if cancelled {
-                            ui.colored_label(
-                                ui.visuals().warn_fg_color,
-                                format!("Remote action cancelled: {error}"),
-                            );
-                        } else {
-                            ui.colored_label(
-                                ui.visuals().error_fg_color,
-                                format!(
-                                    "Remote action failed. {}",
-                                    action_error_hint(error).unwrap_or(
-                                        "Review the remote output for the cause and next step."
-                                    )
-                                ),
-                            );
-                            egui::CollapsingHeader::new("Remote error details")
-                                .id_salt(("service_action_error", protocol as u8))
-                                .show(ui, |ui| {
-                                    let detail = error.chars().take(4096).collect::<String>();
-                                    ui.add(egui::Label::new(detail).wrap());
-                                });
-                        }
-                    }
-                }
-            }
-        }
-        if self.action_pending.is_none()
-            && self.action_result.as_ref().is_some_and(|(result_key, result_protocol, _)| {
-                result_key == &key && (*result_protocol == protocol || self.active_tab == ServiceTab::Setup)
-            })
-        {
-            egui::CollapsingHeader::new("Last setup action output")
-                .id_salt(("last_setup_output", &key))
-                .show(ui, |ui| show_setup_terminal(ui, egui::Id::new(("completed_setup_logs", &key)), &mut self.action_logs));
-        }
-        if let Some((warning_key, warning_protocol, warning)) = &self.action_history_warning {
-            if warning_key == &key && *warning_protocol == protocol {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    format!("Action ran, but local change history was not saved: {warning}"),
-                );
-            }
-        }
         self.show_action_review(ui, &key, palette);
         self.show_vnc_session_dialog(ui, palette);
         self.show_vnc_stop_review(ui, palette);
@@ -3205,34 +3145,79 @@ HostDetails,
             cancel = true;
         }
         subdialog_backdrop(&ctx, id, palette, &mut cancel, !running);
-        dialog_window("Review remote service action", id.with("window"), palette, ctx.screen_rect())
+        let screen = ctx.screen_rect();
+        let width = (screen.width() - 56.0).clamp(220.0, 510.0);
+        dialog_window("Review remote service action", id.with("window"), palette, screen)
+            .min_width(width)
+            .max_width(width)
+            .frame(card_frame(palette, 1, 14.0))
             .show(&ctx, |ui| {
                 apply_dialog_style(ui, palette);
+                kit::apply_text_styles(ui);
+                ui.set_width(width);
                 let Some(action) = self.action_review.as_ref().filter(|action| action.key == key) else {
                     return;
                 };
                 ui.horizontal(|ui| {
-                    ui.strong("Service action review");
+                    ui.label(egui::RichText::new(action.plan.summary).size(13.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let close = dialog_button(ui, crate::lucide::X, "Close", palette);
-                        focus_lock(&ctx, &close, id.with("close_focus"), false);
-                        if !running && close.clicked() {
+                        if !running && dialog_button(ui, crate::lucide::X, "Close", palette).clicked() {
                             cancel = true;
                         }
                     });
                 });
-                ui.add_space(10.0);
 
-                ui.label(egui::RichText::new(action.plan.summary).size(15.0).strong());
-                if let (Some(id), Some(version)) = (&action.os_id, &action.os_version) {
-                    ui.weak(format!("Detected release: {id} {version}"));
+                if running || self.action_result.is_some() {
+                    ui.add_space(8.0);
+                    if let Some(result) = &self.action_result {
+                        match result {
+                            Ok(_) => {
+                                ui.colored_label(palette.success, "Action completed");
+                            }
+                            Err(error) => {
+                                let (status, color) = if error.starts_with("Cancelled") {
+                                    ("Action cancelled", palette.warning)
+                                } else {
+                                    ("Action failed", palette.danger)
+                                };
+                                ui.colored_label(color, status);
+                                if let Some(hint) = action_error_hint(error) {
+                                    ui.label(egui::RichText::new(hint).small());
+                                }
+                            }
+                        }
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(egui::RichText::new(if self.action_status.is_empty() {
+                                "Running approved steps…"
+                            } else {
+                                self.action_status.as_str()
+                            }).small());
+                        });
+                    }
+                    if let Some(warning) = &self.action_history_warning {
+                        ui.colored_label(palette.warning, warning);
+                    }
+                    let output_height = (screen.height() - 170.0).clamp(90.0, 340.0);
+                    show_setup_terminal(ui, id.with("logs"), &mut self.action_logs, output_height);
+                    ui.add_space(6.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if running {
+                            if kit::secondary_button(ui, "Cancel after step", palette).clicked() {
+                                cancel_after_step = true;
+                            }
+                        } else if kit::secondary_button(ui, "Close", palette).clicked() {
+                            cancel = true;
+                        }
+                    });
+                    return;
                 }
-                ui.label(
-                    egui::RichText::new("Review the commands below. Nothing runs until you click Run.")
-                        .small()
-                        .weak(),
-                );
-                ui.add_space(8.0);
+
+                if let (Some(id), Some(version)) = (&action.os_id, &action.os_version) {
+                    ui.weak(format!("{id} {version}"));
+                }
+                ui.add_space(6.0);
 
                 let commands: Vec<Result<String, String>> = action
                     .plan
@@ -3248,7 +3233,7 @@ HostDetails,
                     .collect();
                 egui::ScrollArea::vertical()
                     .id_salt(id.with("steps"))
-                    .max_height(300.0)
+                    .max_height((screen.height() * 0.40).clamp(90.0, 220.0))
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         if let Some((_, Ok(report), _)) =
@@ -3313,6 +3298,11 @@ HostDetails,
                                     });
                                 }
                                 match &commands[idx] {
+                                    Ok(command) if command.contains('\n') => {
+                                        ui.collapsing("View command", |ui| {
+                                            modal_code_block(ui, command, id.with(("command", idx)), palette, &mut review_copied);
+                                        });
+                                    }
                                     Ok(command) => modal_code_block(
                                         ui,
                                         command,
@@ -3349,9 +3339,7 @@ HostDetails,
                     );
                 }
 
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(4.0);
+                ui.add_space(6.0);
 
                 // — sudo / password section —
                 if !action.sudo_available {
@@ -3411,62 +3399,37 @@ HostDetails,
                     ui.colored_label(palette.danger, &self.action_status);
                 }
 
-                if running {
-                    show_setup_terminal(ui, id.with("logs"), &mut self.action_logs);
-                }
-                ui.separator();
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if running {
-                        ui.spinner();
-                        ui.label(
-                            egui::RichText::new(if self.action_status.is_empty() {
-                                "Running approved steps…"
-                            } else {
-                                self.action_status.as_str()
-                            })
-                            .small()
-                            .color(palette.text_secondary),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let cancel_btn = dialog_button(ui, "Cancel after step", "Cancel after step", palette);
-                            if cancel_btn.clicked() {
-                                cancel_after_step = true;
-                            }
-                        });
-                    } else {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
-                            if cancel_btn.clicked() {
-                                cancel = true;
-                            }
-                            ui.add_space(8.0);
-                            let can_run = action.sudo_available
-                                && commands.iter().all(Result::is_ok)
-                                && (action.intent != Intent::RemoveDesktop || remove_desktop_confirmed)
-                                && (!action.needs_password || !self.action_password.is_empty())
-                                && (action.intent != Intent::SetVncPassword
-                                    || (super::setup::plan::valid_vnc_password(&self.action_vnc_password)
-                                        && self.action_vnc_password == self.action_vnc_password_confirm));
-                            let run_fill = if destructive { palette.danger } else { palette.accent };
-                            let run_text = if destructive { Color32::WHITE } else { palette.accent_text };
-                            let run_btn = ui.add_enabled(
-                                can_run,
-                                egui::Button::new(
-                                    egui::RichText::new(if destructive { "Run destructive action" } else { "Run" })
-                                        .strong()
-                                        .color(run_text),
-                                )
-                                .fill(run_fill)
-                                .stroke(Stroke::NONE)
-                                .rounding(Rounding::same(8.0))
-                                .min_size(egui::vec2(130.0, 34.0)),
-                            );
-                            focus_lock(&ctx, &run_btn, id.with("run_focus"), focus_once);
-                            if run_btn.clicked() {
-                                approve = true;
-                            }
-                        });
+                ui.add_space(7.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
+                    if cancel_btn.clicked() {
+                        cancel = true;
+                    }
+                    ui.add_space(8.0);
+                    let can_run = action.sudo_available
+                        && commands.iter().all(Result::is_ok)
+                        && (action.intent != Intent::RemoveDesktop || remove_desktop_confirmed)
+                        && (!action.needs_password || !self.action_password.is_empty())
+                        && (action.intent != Intent::SetVncPassword
+                            || (super::setup::plan::valid_vnc_password(&self.action_vnc_password)
+                                && self.action_vnc_password == self.action_vnc_password_confirm));
+                    let run_fill = if destructive { palette.danger } else { palette.accent };
+                    let run_text = if destructive { Color32::WHITE } else { palette.accent_text };
+                    let run_btn = ui.add_enabled(
+                        can_run,
+                        egui::Button::new(
+                            egui::RichText::new(if destructive { "Run destructive action" } else { "Run" })
+                                .strong()
+                                .color(run_text),
+                        )
+                        .fill(run_fill)
+                        .stroke(Stroke::NONE)
+                        .rounding(Rounding::same(8.0))
+                        .min_size(egui::vec2(130.0, 34.0)),
+                    );
+                    focus_lock(&ctx, &run_btn, id.with("run_focus"), focus_once);
+                    if run_btn.clicked() {
+                        approve = true;
                     }
                 });
             });
@@ -3493,6 +3456,10 @@ HostDetails,
             self.action_vnc_password.clear();
             self.action_vnc_password_confirm.clear();
             self.action_review = None;
+            self.action_result = None;
+            self.action_history_warning = None;
+            self.action_status.clear();
+            self.action_logs.clear();
         }
         if approve {
             if let Some(action) = self.action_review.as_ref() {

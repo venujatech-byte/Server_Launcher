@@ -656,6 +656,24 @@ case "$os_id:$os_version:$package_manager" in
         vnc_password_path=${HOME:-}/.config/tigervnc/passwd
         vnc_user_config=${HOME:-}/.config/tigervnc/config
         ;;
+    arch:*:pacman)
+        vnc_version_major=${vnc_version%%.*}
+        vnc_version_rest=${vnc_version#*.}
+        vnc_version_minor=${vnc_version_rest%%.*}
+        case "$vnc_version_major:$vnc_version_minor" in
+            *[!0-9:]*|:*|*:) ;;
+            *)
+                if [ "$vnc_version_major" -gt 1 ] ||
+                   { [ "$vnc_version_major" -eq 1 ] && [ "$vnc_version_minor" -ge 14 ]; }; then
+                    vnc_managed_profile=1
+                    vnc_xdg_profile=1
+                    vnc_allow_bare_localhost=1
+                    vnc_password_path=${HOME:-}/.config/tigervnc/passwd
+                    vnc_user_config=${HOME:-}/.config/tigervnc/config
+                fi
+                ;;
+        esac
+        ;;
     alpine:3.24:apk)
         vnc_version_major=${vnc_version%%.*}
         vnc_version_rest=${vnc_version#*.}

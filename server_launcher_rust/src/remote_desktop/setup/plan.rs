@@ -387,7 +387,7 @@ pub(crate) fn build_plan(
             let mut warnings = vec!["Experimental. Review mandatory settings and service overrides before starting TigerVNC. Verify the next session through the SSH tunnel.".into()];
             if matches!(
                 report.os_id.as_deref(),
-                Some("debian" | "ubuntu" | "fedora" | "almalinux" | "rocky" | "centos" | "ol")
+                Some("debian" | "ubuntu" | "fedora" | "almalinux" | "rocky" | "centos" | "ol" | "arch")
             ) {
                 match report.vnc_display_one_mapping {
                     Some(super::model::VncDisplayMapping::SshUser) => {}
@@ -881,6 +881,16 @@ pub(in crate::remote_desktop) fn vnc_session_config_mode(
         && report.package_manager.as_deref() == Some("dnf")
     {
         return Some("fedora");
+    }
+    if report.os_id.as_deref() == Some("arch")
+        && report.package_manager.as_deref() == Some("pacman")
+    {
+        let mut version = report.vnc.version.as_deref()?.split(|character: char| {
+            !character.is_ascii_digit()
+        });
+        let major = version.find(|part| !part.is_empty())?.parse::<u32>().ok()?;
+        let minor = version.find(|part| !part.is_empty())?.parse::<u32>().ok()?;
+        return (major > 1 || (major == 1 && minor >= 14)).then_some("rpm-xdg");
     }
     if !matches!(
         report.os_id.as_deref(),
@@ -2195,6 +2205,48 @@ mod tests {
             .contains("Alpine 3.24"));
         report.vnc.version = Some("1.16.2-r0".into());
         report.os_version = Some("3.25.0".into());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
+    }
+
+    #[test]
+    fn arch_vnc_session_uses_detected_xdg_config_and_packaged_unit() {
+        use super::super::model::{VncDisplayMapping, VncLocalhostConfig, VncPasswordFileStatus};
+
+        let mut report = verified_ubuntu();
+        report.os_id = Some("arch".into());
+        report.os_version = None;
+        report.package_manager = Some("pacman".into());
+        report.init_system = Some(InitSystem::Systemd);
+        report.vnc.version = Some("1.16.2-6".into());
+        report.vnc.installed = Some(true);
+        report.vnc.listener_scan_complete = true;
+        report.vnc.manual_process = Some(false);
+        report.vnc_session_file = Some(false);
+        report.uid = Some(1000);
+        report.desktop_sessions.push("xfce".into());
+        report.vnc_display_one_mapping = Some(VncDisplayMapping::Missing);
+        report.vnc_display_one_template_available = Some(true);
+        report.vnc_display_one_unit_present = Some(true);
+        report.vnc_display_one_unit_active = Some(false);
+
+        let configure = build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).unwrap();
+        assert_eq!(configure.steps[0].command, "setup-vnc-display-one-mapping");
+        assert_eq!(configure.steps[1].command, "setup-vnc-xstartup rpm-xdg");
+        assert!(configure.warnings[0].contains("Experimental"));
+
+        report.vnc_session_file = Some(true);
+        report.vnc_managed_session_config = true;
+        report.vnc_localhost_config = Some(VncLocalhostConfig::Confirmed);
+        report.vnc_password_file_status = Some(VncPasswordFileStatus::Missing);
+        let password = build_plan(&report, DesktopProtocol::Vnc, Intent::SetVncPassword).unwrap();
+        assert_eq!(password.steps[0].command, "setup-vnc-password xdg");
+
+        report.vnc_password_file_status = Some(VncPasswordFileStatus::Ready);
+        report.vnc_display_one_mapping = Some(VncDisplayMapping::SshUser);
+        let start = build_plan(&report, DesktopProtocol::Vnc, Intent::Start).unwrap();
+        assert_eq!(start.steps[0].command, "sudo systemctl start vncserver@:1.service");
+
+        report.vnc.version = Some("1.13.2-1".into());
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
     }
 

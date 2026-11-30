@@ -1552,7 +1552,8 @@ impl ServerDetection {
         timeout: Duration,
         config_path: &std::path::Path,
         palette: &crate::theme::ThemePalette,
-    ) {
+    ) -> bool {
+        let mut open_desktop = false;
         let key = detection_key(host);
         if !self
             .history_cache
@@ -2118,6 +2119,22 @@ HostDetails,
                             &mut requested_manual_install,
                         );
                     }
+                    let label = match protocol {
+                        DesktopProtocol::Rdp => "Open RDP",
+                        DesktopProtocol::Vnc => "Open VNC",
+                    };
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        open_desktop = ui.add_enabled(
+                            !busy && !checking,
+                            compact_tonal_button(label, palette.accent, palette.accent_text),
+                        ).clicked();
+                        if self.action_review.is_none() {
+                            if let Some(error) = &self.desktop_sign_in_error {
+                                ui.colored_label(palette.warning, error);
+                            }
+                        }
+                    });
                 });
             self.scan_window_open = open;
         }
@@ -2284,6 +2301,7 @@ HostDetails,
         self.show_vnc_session_dialog(ui, palette);
         self.show_vnc_stop_review(ui, palette);
         self.show_vnc_login_dialog(ui, palette);
+        open_desktop
     }
 
     fn show_vnc_session_dialog(&mut self, ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
@@ -3994,8 +4012,16 @@ HostDetails,
         })
     }
 
-    pub(crate) fn report_desktop_sign_in_error(&mut self, message: String) {
-        self.desktop_sign_in_error = Some(message);
+    pub(crate) fn report_desktop_sign_in_error(&mut self, message: Option<String>) {
+        self.desktop_sign_in_error = message;
+    }
+
+    pub(crate) fn desktop_sign_in_error(&self) -> Option<&str> {
+        if self.scan_window_open || self.action_review.is_some() {
+            None
+        } else {
+            self.desktop_sign_in_error.as_deref()
+        }
     }
 
     pub(crate) fn take_action_port_update(

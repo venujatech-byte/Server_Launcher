@@ -1025,7 +1025,11 @@ pub enum ModalAction {
         crate::remote_desktop::credentials::StagedCredentials,
     ),
     DeleteSshHost(String),
-    ConnectStartedXrdp(crate::config::SshRemoteHost, u16, bool),
+    OpenSavedDesktop {
+        target: crate::config::SshRemoteHost,
+        protocol: crate::remote_desktop::credentials::DesktopProtocol,
+        verified_listener: Option<(u16, bool)>,
+    },
     NotifyError(String),
     ExecutePaletteAction(PaletteAction),
     None,
@@ -1691,7 +1695,17 @@ impl SshHostModalState {
         }
     }
 
-    pub(crate) fn report_desktop_sign_in_error(&mut self, message: String) {
+    fn open_saved_desktop(
+        &self,
+        protocol: crate::remote_desktop::credentials::DesktopProtocol,
+        verified_listener: Option<(u16, bool)>,
+    ) -> ModalAction {
+        let mut target = self.remote_detection_host();
+        target.password.clear();
+        ModalAction::OpenSavedDesktop { target, protocol, verified_listener }
+    }
+
+    pub(crate) fn report_desktop_sign_in_error(&mut self, message: Option<String>) {
         self.server_detection.report_desktop_sign_in_error(message);
     }
 
@@ -2414,7 +2428,7 @@ pub fn render_ssh_host_modal(
                                     let timeout = std::time::Duration::from_secs(u64::from(
                                         timeout_seconds.clamp(5, 120),
                                     ));
-                                    state.server_detection.show(
+                                    let open_desktop = state.server_detection.show(
                                         ui,
                                         &detection_host,
                                         protocol,
@@ -2425,9 +2439,9 @@ pub fn render_ssh_host_modal(
                                     if let Some((port, loopback)) =
                                         state.server_detection.take_started_xrdp(&detection_host)
                                     {
-                                        let mut target = detection_host.clone();
-                                        target.password.clear();
-                                        action = ModalAction::ConnectStartedXrdp(target, port, loopback);
+                                        action = state.open_saved_desktop(protocol, Some((port, loopback)));
+                                    } else if open_desktop {
+                                        action = state.open_saved_desktop(protocol, None);
                                     }
                                     let mut notices = Vec::new();
                                     if let Some((port, verified_tunnel)) = state
@@ -2626,7 +2640,7 @@ pub fn render_ssh_host_modal(
                                     let timeout = std::time::Duration::from_secs(u64::from(
                                         timeout_seconds.clamp(5, 120),
                                     ));
-                                    state.server_detection.show(
+                                    let open_desktop = state.server_detection.show(
                                         ui,
                                         &detection_host,
                                         protocol,
@@ -2634,6 +2648,9 @@ pub fn render_ssh_host_modal(
                                         config_path,
                                         palette,
                                     );
+                                    if open_desktop {
+                                        action = state.open_saved_desktop(protocol, None);
+                                    }
                                     let mut notices = Vec::new();
                                     if let Some((port, verified_tunnel)) = state
                                         .server_detection
@@ -2934,6 +2951,8 @@ pub fn render_ssh_host_modal(
                 ui.vertical(|ui| {
                     if let Some(error) = validation_error {
                         ui.label(RichText::new(error).size(12.0).color(palette.danger));
+                    } else if let Some(error) = state.server_detection.desktop_sign_in_error() {
+                        ui.label(RichText::new(error).small().color(palette.warning));
                     } else {
                         ui.allocate_space(egui::vec2(ui.available_width(), 14.0));
                     }
@@ -2950,6 +2969,21 @@ pub fn render_ssh_host_modal(
                             if delete_response.clicked() {
                                 action = ModalAction::DeleteSshHost(id_to_del);
                                 state.open = false;
+                            }
+                            let desktop = match state.tab {
+                                RemotePcTab::Rdp => Some((crate::remote_desktop::credentials::DesktopProtocol::Rdp, "Open RDP")),
+                                RemotePcTab::Vnc => Some((crate::remote_desktop::credentials::DesktopProtocol::Vnc, "Open VNC")),
+                                _ => None,
+                            };
+                            if let Some((protocol, label)) = desktop {
+                                ui.add_enabled_ui(!saving && !parent_locked, |ui| {
+                                    if kit::secondary_button(ui, label, palette)
+                                        .on_hover_text("Open the saved connection profile")
+                                        .clicked()
+                                    {
+                                        action = state.open_saved_desktop(protocol, None);
+                                    }
+                                });
                             }
                         }
                     }

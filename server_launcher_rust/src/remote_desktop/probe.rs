@@ -819,27 +819,6 @@ fn show_setup_inventory(
                     .flatten();
                 action_row(ui, "XFCE desktop", if owned_desktop.is_some() { "App-installed package recorded" } else if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &xfce_actions);
                 if protocol == DesktopProtocol::Rdp {
-                    action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
-                    detail(ui, report.rdp.version.as_deref(), match report.init_system {
-                        Some(super::setup::model::InitSystem::Systemd) => "xrdp.service",
-                        Some(super::setup::model::InitSystem::OpenRc) => "xrdp (OpenRC)",
-                        _ => "Unknown",
-                    });
-                    if report.init_system == Some(super::setup::model::InitSystem::Systemd) {
-                        row(
-                            ui,
-                            "XRDP session manager",
-                            match (
-                                report.xrdp_sesman_unit_present,
-                                report.xrdp_sesman_unit_active,
-                            ) {
-                                (Some(false), _) => "Unit not installed",
-                                (Some(true), Some(true)) => "Running",
-                                (Some(true), Some(false)) => "Stopped",
-                                _ => "Unknown",
-                            },
-                        );
-                    }
                     if let Some(member) = report.xrdp_ssl_cert_member {
                         action_row(ui, "XRDP default TLS key", if member { "ssl-cert member" } else { "ssl-cert membership missing" },
                             DesktopProtocol::Rdp, &[("Grant key access", plan::Intent::GrantXrdpKeyAccess)]);
@@ -905,6 +884,27 @@ fn show_setup_inventory(
                         Some(false) => "Module not installed",
                         None => "Module status unconfirmed",
                     }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio), ("Uninstall", plan::Intent::RemoveAudio)]);
+                    action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
+                    detail(ui, report.rdp.version.as_deref(), match report.init_system {
+                        Some(super::setup::model::InitSystem::Systemd) => "xrdp.service",
+                        Some(super::setup::model::InitSystem::OpenRc) => "xrdp (OpenRC)",
+                        _ => "Unknown",
+                    });
+                    if report.init_system == Some(super::setup::model::InitSystem::Systemd) {
+                        row(
+                            ui,
+                            "XRDP session manager",
+                            match (
+                                report.xrdp_sesman_unit_present,
+                                report.xrdp_sesman_unit_active,
+                            ) {
+                                (Some(false), _) => "Unit not installed",
+                                (Some(true), Some(true)) => "Running",
+                                (Some(true), Some(false)) => "Stopped",
+                                _ => "Unknown",
+                            },
+                        );
+                    }
                 }
                 if protocol == DesktopProtocol::Vnc
                     && report.vnc.installed == Some(true)

@@ -514,6 +514,28 @@ fn setup_manual_uninstall_available(
         && report.service(protocol).installed == Some(true)
 }
 
+fn tiger_vnc_setup_step(
+    report: &super::setup::model::ServiceInventoryReport,
+) -> Option<(&'static str, Intent)> {
+    use super::setup::plan;
+    let protocol = DesktopProtocol::Vnc;
+    if report.vnc.installed != Some(true)
+        || report.vnc.unit_active == Some(true)
+        || report.vnc_display_one_unit_active == Some(true)
+    {
+        return None;
+    }
+
+    [
+        ("Start TigerVNC", Intent::Start),
+        ("Configure the VNC desktop session", Intent::ConfigureSession),
+        ("Set the VNC password", Intent::SetVncPassword),
+        ("Install XFCE", Intent::InstallDesktop),
+    ]
+    .into_iter()
+    .find(|(_, intent)| plan::build_plan(report, protocol, *intent).is_ok())
+}
+
 fn show_setup_inventory(
     ui: &mut egui::Ui,
     host: &crate::config::SshRemoteHost,
@@ -522,6 +544,7 @@ fn show_setup_inventory(
     busy: bool,
     request_scan: &mut bool,
     requested_action: &mut Option<(DesktopProtocol, super::setup::plan::Intent)>,
+    manual_protocol: &mut Option<DesktopProtocol>,
 ) -> bool {
     use super::setup::{model::ServiceInventory, plan, registry};
     let service_status = |service: &ServiceInventory| match (service.installed, service.unit_active) {
@@ -632,6 +655,7 @@ fn show_setup_inventory(
                         if button.clicked() {
                             if manual_guidance {
                                 manual_fallback_requested = true;
+                                *manual_protocol = Some(protocol);
                             } else {
                                 *requested_action = Some((protocol, intent));
                             }
@@ -735,6 +759,10 @@ fn show_setup_inventory(
                     Some(super::setup::model::InitSystem::OpenRc) => "vncserver (OpenRC)",
                     _ => "Unknown",
                 });
+                let vnc_next_step = tiger_vnc_setup_step(report);
+                if let Some((label, intent)) = vnc_next_step {
+                    action_row(ui, "TigerVNC setup", "Next step", DesktopProtocol::Vnc, &[(label, intent)]);
+                }
                 action_row(ui, "VNC desktop session", session_status(report.vnc_session_file, report.vnc_session_owned.as_ref()), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession), ("Uninstall", plan::Intent::RemoveSession)]);
                 let alpine_vnc_service_profile = report.os_id.as_deref() == Some("alpine")
                     && super::setup::plan::vnc_session_config_mode(report) == Some("rpm-xdg");
@@ -830,11 +858,23 @@ fn show_setup_inventory(
                     Some(false) => "Module not installed",
                     None => "Module status unconfirmed",
                 }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio), ("Uninstall", plan::Intent::RemoveAudio)]);
+                if report.vnc.installed == Some(true)
+                    && report.vnc.unit_active != Some(true)
+                    && report.vnc_display_one_unit_active != Some(true)
+                    && vnc_next_step.is_none()
+                    && ui.button("TigerVNC setup instructions").clicked()
+                {
+                    *manual_protocol = Some(DesktopProtocol::Vnc);
+                    open_manual = true;
+                }
                 if report.rdp.installed == Some(true)
                     && report.xrdp_audio_installed != Some(true)
                     && plan::build_plan(report, DesktopProtocol::Rdp, plan::Intent::InstallAudio).is_err()
                 {
-                    open_manual |= ui.button("RDP audio instructions").clicked();
+                    if ui.button("RDP audio instructions").clicked() {
+                        *manual_protocol = Some(DesktopProtocol::Rdp);
+                        open_manual = true;
+                    }
                 }
                 row(ui, "VNC audio", "Not supported over VNC");
             }
@@ -1574,6 +1614,12 @@ impl ServerDetection {
                         ) {
                             self.last = None;
                         }
+                        if result.is_ok()
+                            && action.protocol == DesktopProtocol::Vnc
+                            && action.intent == Intent::InstallAndStart
+                        {
+                            self.active_tab = ServiceTab::Setup;
+                        }
                         match &result {
                             Ok(_) => append_setup_output(&mut self.action_logs, "Done"),
                             Err(error) => append_setup_output(&mut self.action_logs, error),
@@ -1832,6 +1878,7 @@ impl ServerDetection {
                                             busy || checking,
                                             &mut request_manual_scan,
                                             &mut requested_setup_action,
+                                            &mut self.manual_protocol,
                                         ) {
                                             self.active_tab = ServiceTab::ManualSteps;
                                         }
@@ -5367,6 +5414,30 @@ impl ProbeControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_tigervnc_suggests_setting_a_missing_password() {
+        use super::super::setup::model::{InitSystem, ServiceInventoryReport, VncPasswordFileStatus};
+
+        let mut report = ServiceInventoryReport {
+            os_id: Some("ubuntu".into()),
+            os_version: Some("24.04".into()),
+            package_manager: Some("apt".into()),
+            init_system: Some(InitSystem::Systemd),
+            uid: Some(1000),
+            vnc_session_file: Some(true),
+            vnc_password_file_status: Some(VncPasswordFileStatus::Missing),
+            ..Default::default()
+        };
+        assert_eq!(tiger_vnc_setup_step(&report), None);
+        report.vnc.installed = Some(true);
+        assert_eq!(
+            tiger_vnc_setup_step(&report).map(|(_, intent)| intent),
+            Some(Intent::SetVncPassword)
+        );
+        report.vnc_display_one_unit_active = Some(true);
+        assert_eq!(tiger_vnc_setup_step(&report), None);
+    }
 
     #[test]
     fn missing_components_keep_a_manual_install_route_but_unknown_states_do_not() {

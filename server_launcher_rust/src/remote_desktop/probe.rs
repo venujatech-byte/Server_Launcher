@@ -565,6 +565,7 @@ fn show_setup_inventory(
                     ui.weak(format!("Version: {} · Service: {service}", version.unwrap_or("Unknown")));
                 });
             };
+            let mut manual_fallback_requested = false;
             let mut action_row = |ui: &mut egui::Ui, label, status, protocol, actions: &[(&str, plan::Intent)]| {
                 row(ui, label, status);
                 let reviewed_action_available = actions
@@ -606,7 +607,7 @@ fn show_setup_inventory(
                         };
                         if button.clicked() {
                             if manual_install {
-                                open_manual = true;
+                                manual_fallback_requested = true;
                             } else {
                                 *requested_action = Some((protocol, intent));
                             }
@@ -785,6 +786,7 @@ fn show_setup_inventory(
                 }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio), ("Uninstall", plan::Intent::RemoveAudio)]);
                 row(ui, "VNC audio", "Not supported over VNC");
             }
+            open_manual |= manual_fallback_requested;
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(!busy, egui::Button::new("Scan again").stroke(Stroke::NONE)).clicked() {

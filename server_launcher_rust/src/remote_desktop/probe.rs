@@ -604,6 +604,21 @@ fn show_setup_inventory(
                     Some(super::setup::model::InitSystem::OpenRc) => "xrdp (OpenRC)",
                     _ => "Unknown",
                 });
+                if report.init_system == Some(super::setup::model::InitSystem::Systemd) {
+                    row(
+                        ui,
+                        "XRDP session manager",
+                        match (
+                            report.xrdp_sesman_unit_present,
+                            report.xrdp_sesman_unit_active,
+                        ) {
+                            (Some(false), _) => "Unit not installed",
+                            (Some(true), Some(true)) => "Running",
+                            (Some(true), Some(false)) => "Stopped",
+                            _ => "Unknown",
+                        },
+                    );
+                }
                 if let Some(member) = report.xrdp_ssl_cert_member {
                     action_row(ui, "XRDP default TLS key", if member { "ssl-cert member" } else { "ssl-cert membership missing" },
                         DesktopProtocol::Rdp, &[("Grant key access", plan::Intent::GrantXrdpKeyAccess)]);

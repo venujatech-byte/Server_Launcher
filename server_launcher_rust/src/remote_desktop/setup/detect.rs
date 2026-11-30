@@ -110,6 +110,14 @@ mod tests {
     }
 
     #[test]
+    fn xrdp_inventory_reports_the_optional_session_manager_unit_separately() {
+        assert!(DETECTION_SCRIPT.contains("field host xrdp_sesman_unit_present"));
+        assert!(DETECTION_SCRIPT.contains("field host xrdp_sesman_unit_active"));
+        assert!(DETECTION_SCRIPT.contains("field host xrdp_sesman_unit_enabled"));
+        assert!(DETECTION_SCRIPT.contains("systemctl show -p LoadState -p ActiveState -p UnitFileState xrdp-sesman.service"));
+    }
+
+    #[test]
     fn vnc_setup_preflight_counts_release_specific_user_config_files() {
         for path in [
             "$HOME/.vnc/tigervnc.conf",

@@ -692,39 +692,7 @@ pub(crate) fn build_plan(
     }
 
     if intent == Intent::Uninstall {
-        if report.rdp.unit_present.is_none()
-            || report.rdp.unit_active.is_none()
-            || report.rdp.unit_enabled.is_none()
-            || report.rdp.manual_process == Some(true)
-        {
-            return Err("Could not confirm xrdp process and service state. Rescan and review active sessions before removing the package.");
-        }
-        if report.rdp.unit_active == Some(false) && !report.rdp.listeners.is_empty() {
-            return Err("xrdp is stopped but a matching listener remains. Review the process owner and PID before removing the package.");
-        }
-        let mut steps = Vec::new();
-        if report.rdp.unit_present == Some(true) {
-            steps.extend([
-                ActionStep {
-                    id: "stop",
-                    title: "Stop xrdp",
-                    command: Cow::Borrowed("sudo systemctl stop xrdp.service xrdp-sesman.service"),
-                    effect: "Stops xrdp and its session manager. Active sessions may disconnect.",
-                    needs_root: true,
-                    undo_note: "Start xrdp again if needed.",
-                },
-                ActionStep {
-                    id: "disable",
-                    title: "Disable xrdp at boot",
-                    command: Cow::Borrowed("sudo systemctl disable xrdp.service"),
-                    effect: "Disables xrdp before removing the package.",
-                    needs_root: true,
-                    undo_note: "Enable xrdp again if needed.",
-                },
-            ]);
-        } else if report.rdp.unit_active != Some(false) || report.rdp.unit_enabled != Some(false) {
-            return Err("The xrdp units are missing but their service state is not confirmed stopped and disabled.");
-        }
+        let mut steps = xrdp_systemd_uninstall_steps(report)?;
         steps.push(ActionStep {
             id: "uninstall",
             title: "Uninstall xrdp",
@@ -993,6 +961,111 @@ fn alpine_install_plan(summary: &'static str, packages: &str) -> ActionPlan {
     }
 }
 
+fn xrdp_systemd_uninstall_steps(
+    report: &ServiceInventoryReport,
+) -> Result<Vec<ActionStep>, &'static str> {
+    let rdp = &report.rdp;
+    let sesman = (
+        report.xrdp_sesman_unit_present,
+        report.xrdp_sesman_unit_active,
+        report.xrdp_sesman_unit_enabled,
+    );
+    if rdp.unit_present.is_none()
+        || rdp.unit_active.is_none()
+        || rdp.unit_enabled.is_none()
+        || sesman.0.is_none()
+        || sesman.1.is_none()
+        || sesman.2.is_none()
+        || rdp.manual_process == Some(true)
+        || (rdp.unit_active == Some(false) && !rdp.listeners.is_empty())
+        || (sesman.1 == Some(false) && !rdp.listeners.is_empty())
+    {
+        return Err("Could not confirm xrdp and session-manager process and service state. Rescan and review active sessions before removing the package.");
+    }
+    let units = [
+        (
+            "xrdp.service",
+            rdp.unit_present,
+            rdp.unit_active,
+            rdp.unit_enabled,
+        ),
+        (
+            "xrdp-sesman.service",
+            sesman.0,
+            sesman.1,
+            sesman.2,
+        ),
+    ];
+    let mut steps = Vec::new();
+    for (unit, present, active, enabled) in units {
+        if present == Some(false) && (active != Some(false) || enabled != Some(false)) {
+            return Err(
+                "A missing xrdp unit has an unknown or inconsistent state. Rescan before uninstalling.",
+            );
+        }
+        if present == Some(true) && (active.is_none() || enabled.is_none()) {
+            return Err(
+                "Could not confirm an installed xrdp unit state. Rescan before uninstalling.",
+            );
+        }
+        if active == Some(true) {
+            steps.push(ActionStep {
+                id: if unit == "xrdp.service" {
+                    "stop-xrdp"
+                } else {
+                    "stop-sesman"
+                },
+                title: if unit == "xrdp.service" {
+                    "Stop xrdp"
+                } else {
+                    "Stop xrdp session manager"
+                },
+                command: format!("sudo systemctl stop {unit}").into(),
+                effect: if unit == "xrdp.service" {
+                    "Stops the RDP listener. Active sessions may disconnect."
+                } else {
+                    "Stops xrdp session processes. Active sessions may disconnect."
+                },
+                needs_root: true,
+                undo_note: if unit == "xrdp.service" {
+                    "Start xrdp again if needed."
+                } else {
+                    "Start the xrdp session manager again if needed."
+                },
+            });
+        }
+    }
+    for (unit, present, _, enabled) in units {
+        if present == Some(true) && enabled == Some(true) {
+            steps.push(ActionStep {
+                id: if unit == "xrdp.service" {
+                    "disable-xrdp"
+                } else {
+                    "disable-sesman"
+                },
+                title: if unit == "xrdp.service" {
+                    "Disable xrdp at boot"
+                } else {
+                    "Disable xrdp session manager at boot"
+                },
+                command: format!("sudo systemctl disable {unit}").into(),
+                effect: if unit == "xrdp.service" {
+                    "Disables the RDP listener before package removal."
+                } else {
+                    "Disables the session manager before package removal."
+                },
+                needs_root: true,
+                undo_note: if unit == "xrdp.service" {
+                    "Enable xrdp again if needed."
+                } else {
+                    "Enable the xrdp session manager again if needed."
+                },
+            });
+        }
+    }
+    Ok(steps)
+}
+
 fn linux_package_plan(
     report: &ServiceInventoryReport,
     protocol: DesktopProtocol,
@@ -1049,13 +1122,8 @@ fn linux_package_plan(
         }
         if protocol == DesktopProtocol::Rdp
             && report.init_system == Some(InitSystem::Systemd)
-            && (service.unit_present.is_none()
-                || service.unit_active.is_none()
-                || service.unit_enabled.is_none()
-                || service.manual_process == Some(true)
-                || (service.unit_active == Some(false) && !service.listeners.is_empty()))
         {
-            return Err("Could not confirm xrdp process and service state. Review active sessions before removing the package.");
+            xrdp_systemd_uninstall_steps(report)?;
         }
         if protocol == DesktopProtocol::Rdp
             && report.init_system == Some(InitSystem::OpenRc)
@@ -1116,26 +1184,8 @@ fn linux_package_plan(
     if intent == Intent::Uninstall
         && protocol == DesktopProtocol::Rdp
         && report.init_system == Some(InitSystem::Systemd)
-        && service.unit_present == Some(true)
     {
-        steps.extend([
-            ActionStep {
-                id: "stop",
-                title: "Stop xrdp",
-                command: Cow::Borrowed("sudo systemctl stop xrdp.service xrdp-sesman.service"),
-                effect: "Stops xrdp and its session manager. Active sessions may disconnect.",
-                needs_root: true,
-                undo_note: "Start xrdp again if needed.",
-            },
-            ActionStep {
-                id: "disable",
-                title: "Disable xrdp at boot",
-                command: Cow::Borrowed("sudo systemctl disable xrdp.service"),
-                effect: "Disables xrdp before removing the package.",
-                needs_root: true,
-                undo_note: "Enable xrdp again if needed.",
-            },
-        ]);
+        steps.extend(xrdp_systemd_uninstall_steps(report)?);
     }
     if intent == Intent::Uninstall
         && protocol == DesktopProtocol::Rdp
@@ -1314,11 +1364,15 @@ mod tests {
                 installed: Some(true),
                 listener_scan_complete: true,
                 configured_loopback: Some(true),
+                manual_process: Some(false),
                 unit_present: Some(true),
                 unit_active: Some(false),
                 unit_enabled: Some(false),
                 ..Default::default()
             },
+            xrdp_sesman_unit_present: Some(true),
+            xrdp_sesman_unit_active: Some(false),
+            xrdp_sesman_unit_enabled: Some(false),
             ..Default::default()
         }
     }
@@ -1928,12 +1982,42 @@ mod tests {
 
     #[test]
     fn xrdp_uninstall_stops_and_disables_before_removing() {
-        let plan = build_plan(&verified_ubuntu(), DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
-        assert_eq!(plan.steps.iter().map(|step| step.id).collect::<Vec<_>>(),
-            ["stop", "disable", "uninstall"]);
-        assert!(plan.steps[0].command.ends_with("xrdp.service xrdp-sesman.service"));
-        assert!(plan.steps[2].command.ends_with("remove -y xrdp"));
-        assert!(plan.steps[2].command.contains("DPkg::Lock::Timeout=60"));
+        let mut report = verified_ubuntu();
+        report.rdp.unit_active = Some(true);
+        report.rdp.unit_enabled = Some(true);
+        report.xrdp_sesman_unit_active = Some(true);
+        report.xrdp_sesman_unit_enabled = Some(true);
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
+        assert_eq!(
+            plan.steps.iter().map(|step| step.id).collect::<Vec<_>>(),
+            [
+                "stop-xrdp",
+                "stop-sesman",
+                "disable-xrdp",
+                "disable-sesman",
+                "uninstall"
+            ]
+        );
+        assert_eq!(plan.steps[0].command, "sudo systemctl stop xrdp.service");
+        assert_eq!(plan.steps[1].command, "sudo systemctl stop xrdp-sesman.service");
+        assert!(plan.steps[4].command.ends_with("remove -y xrdp"));
+        assert!(plan.steps[4].command.contains("DPkg::Lock::Timeout=60"));
+    }
+
+    #[test]
+    fn xrdp_uninstall_skips_absent_sesman_and_rejects_unknown_sesman_state() {
+        let mut report = verified_ubuntu();
+        report.xrdp_sesman_unit_present = Some(false);
+        report.xrdp_sesman_unit_active = Some(false);
+        report.xrdp_sesman_unit_enabled = Some(false);
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
+        assert_eq!(
+            plan.steps.iter().map(|step| step.id).collect::<Vec<_>>(),
+            ["uninstall"]
+        );
+
+        report.xrdp_sesman_unit_present = None;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).is_err());
     }
 
     #[test]
@@ -1965,6 +2049,9 @@ mod tests {
     fn xrdp_package_can_be_removed_when_its_systemd_units_are_missing() {
         let mut report = verified_ubuntu();
         report.rdp.unit_present = Some(false);
+        report.xrdp_sesman_unit_present = Some(false);
+        report.xrdp_sesman_unit_active = Some(false);
+        report.xrdp_sesman_unit_enabled = Some(false);
         let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
         assert_eq!(plan.steps.iter().map(|step| step.id).collect::<Vec<_>>(), ["uninstall"]);
 
@@ -2123,6 +2210,7 @@ mod tests {
         assert_eq!(service.steps[0].command, "sudo systemctl restart xrdp.service");
         report.rdp.unit_active = Some(true);
         report.rdp.unit_enabled = Some(true);
+        report.xrdp_sesman_unit_active = Some(true);
         report.rdp.listeners.push(super::super::model::Listener {
             address: "0.0.0.0".into(),
             port: 3389,
@@ -2135,8 +2223,18 @@ mod tests {
         report.rdp.unit_active = Some(false);
         report.rdp.unit_enabled = Some(false);
         report.rdp.listeners.clear();
+        report.xrdp_sesman_unit_active = Some(true);
+        report.xrdp_sesman_unit_enabled = Some(true);
         let remove = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
-        assert_eq!(remove.steps.iter().map(|step| step.id).collect::<Vec<_>>(), ["rpm-removal-check", "stop", "disable", "uninstall"]);
+        assert_eq!(
+            remove.steps.iter().map(|step| step.id).collect::<Vec<_>>(),
+            [
+                "rpm-removal-check",
+                "stop-sesman",
+                "disable-sesman",
+                "uninstall"
+            ]
+        );
         assert_eq!(remove.steps[3].command, "sudo rpm -e xrdp");
         assert!(super::super::exec::command_for_step(&remove.steps[0], false, false).is_ok());
 

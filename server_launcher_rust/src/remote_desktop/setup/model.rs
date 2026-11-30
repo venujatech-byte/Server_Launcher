@@ -195,6 +195,9 @@ pub(crate) struct ServiceInventoryReport {
     pub disabled_builder_repo: Option<String>,
     pub epel_release_installed: Option<bool>,
     pub epel_next_release_installed: Option<bool>,
+    pub xrdp_sesman_unit_present: Option<bool>,
+    pub xrdp_sesman_unit_active: Option<bool>,
+    pub xrdp_sesman_unit_enabled: Option<bool>,
     pub desktop_sessions: Vec<String>,
     pub dnf_xfce_group: Option<String>,
     pub rpm_rdp_companions: bool,
@@ -417,6 +420,9 @@ fn set_field(
             "disabled_builder_repo" => report.disabled_builder_repo = nonempty(value),
             "epel_release_installed" => report.epel_release_installed = Some(parse_bool(value)?),
             "epel_next_release_installed" => report.epel_next_release_installed = Some(parse_bool(value)?),
+            "xrdp_sesman_unit_present" => report.xrdp_sesman_unit_present = Some(parse_bool(value)?),
+            "xrdp_sesman_unit_active" => report.xrdp_sesman_unit_active = Some(parse_bool(value)?),
+            "xrdp_sesman_unit_enabled" => report.xrdp_sesman_unit_enabled = Some(parse_bool(value)?),
             "rdp_session_file" => report.rdp_session_file = Some(parse_bool(value)?),
             "xrdp_ssl_cert_member" => report.xrdp_ssl_cert_member = Some(parse_bool(value)?),
             "vnc_xstartup_xdg" => report.vnc_xstartup_xdg = parse_bool(value)?,
@@ -592,7 +598,7 @@ fn nonempty(value: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = "banner from ssh\nSLD/1\tbegin\nSLD/1\tfield\thost\tos_id\tubuntu\nSLD/1\tfield\thost\tinit\tsystemd\nSLD/1\tfield\thost\tuser\troot\nSLD/1\tfield\trdp\tinstalled\t1\nSLD/1\tfield\trdp\tunit_active\t1\nSLD/1\tlistener\trdp\t0.0.0.0\t3389\t-\t-\t-\nSLD/1\tfield\tvnc\tinstalled\t1\nSLD/1\tfield\tvnc\tmanual_process\t1\nSLD/1\tlistener\tvnc\t0.0.0.0\t5901\tXtigervnc\t26146\tubuntu\nSLD/1\tdisplay\tvnc\t:1\t5901\tubuntu\nSLD/1\tend\n";
+    const SAMPLE: &str = "banner from ssh\nSLD/1\tbegin\nSLD/1\tfield\thost\tos_id\tubuntu\nSLD/1\tfield\thost\tinit\tsystemd\nSLD/1\tfield\thost\tuser\troot\nSLD/1\tfield\thost\txrdp_sesman_unit_present\t0\nSLD/1\tfield\thost\txrdp_sesman_unit_active\t0\nSLD/1\tfield\thost\txrdp_sesman_unit_enabled\t0\nSLD/1\tfield\trdp\tinstalled\t1\nSLD/1\tfield\trdp\tunit_active\t1\nSLD/1\tlistener\trdp\t0.0.0.0\t3389\t-\t-\t-\nSLD/1\tfield\tvnc\tinstalled\t1\nSLD/1\tfield\tvnc\tmanual_process\t1\nSLD/1\tlistener\tvnc\t0.0.0.0\t5901\tXtigervnc\t26146\tubuntu\nSLD/1\tdisplay\tvnc\t:1\t5901\tubuntu\nSLD/1\tend\n";
 
     #[test]
     fn parses_rdp_without_process_and_manual_vnc_on_display_one_port() {
@@ -600,6 +606,9 @@ mod tests {
         assert_eq!(report.os_id.as_deref(), Some("ubuntu"));
         assert_eq!(report.init_system, Some(InitSystem::Systemd));
         assert_eq!(report.rdp.listeners[0].port, 3389);
+        assert_eq!(report.xrdp_sesman_unit_present, Some(false));
+        assert_eq!(report.xrdp_sesman_unit_active, Some(false));
+        assert_eq!(report.xrdp_sesman_unit_enabled, Some(false));
         assert_eq!(report.rdp.listeners[0].process, None);
         assert_eq!(report.vnc.listeners[0].port, 5901);
         assert_eq!(report.vnc.listeners[0].process.as_deref(), Some("Xtigervnc"));

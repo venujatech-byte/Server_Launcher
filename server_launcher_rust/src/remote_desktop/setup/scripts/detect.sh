@@ -200,39 +200,58 @@ if [ "$package_scan_complete" -eq 1 ] &&
     field host rpm_rdp_companions 1
 fi
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    if frontend=$(systemctl show -p LoadState -p ActiveState -p UnitFileState xrdp.service 2>/dev/null) &&
-       backend=$(systemctl show -p LoadState -p ActiveState xrdp-sesman.service 2>/dev/null); then
+    frontend_state=unknown
+    if frontend=$(systemctl show -p LoadState -p ActiveState -p UnitFileState xrdp.service 2>/dev/null); then
         frontend_load=$(printf '%s\n' "$frontend" | sed -n 's/^LoadState=//p')
-        backend_load=$(printf '%s\n' "$backend" | sed -n 's/^LoadState=//p')
-        case "$frontend_load:$backend_load" in
-            not-found:not-found)
+        case "$frontend_load" in
+            not-found)
                 field rdp unit_present 0
                 field rdp unit_active 0
                 field rdp unit_enabled 0
                 ;;
-            loaded:loaded)
+            loaded)
                 field rdp unit_present 1
                 frontend_state=$(printf '%s\n' "$frontend" | sed -n 's/^ActiveState=//p')
-                backend_state=$(printf '%s\n' "$backend" | sed -n 's/^ActiveState=//p')
-                case "$frontend_state:$backend_state" in
-                    active:active) field rdp unit_active 1 ;;
-                    inactive:inactive|failed:failed|failed:inactive|inactive:failed) field rdp unit_active 0 ;;
+                case "$frontend_state" in
+                    active) field rdp unit_active 1 ;;
+                    inactive|failed) field rdp unit_active 0 ;;
                 esac
                 unit_file_state=$(printf '%s\n' "$frontend" | sed -n 's/^UnitFileState=//p')
                 case "$unit_file_state" in
                     enabled|enabled-runtime) field rdp unit_enabled 1 ;;
                     disabled|static|masked|masked-runtime) field rdp unit_enabled 0 ;;
                 esac
-                case "$frontend_state:$backend_state" in
-                    failed:*|*:failed)
-                        field rdp unit_failed 1
-                        if command -v journalctl >/dev/null 2>&1; then
-                            journalctl -u xrdp.service -u xrdp-sesman.service -n 20 --no-pager 2>/dev/null | sed 's/^/# RDP log /'
-                        fi
-                        ;;
-                esac
                 ;;
         esac
+        if backend=$(systemctl show -p LoadState -p ActiveState -p UnitFileState xrdp-sesman.service 2>/dev/null); then
+            backend_load=$(printf '%s\n' "$backend" | sed -n 's/^LoadState=//p')
+            case "$backend_load" in
+                loaded) field host xrdp_sesman_unit_present 1 ;;
+                not-found)
+                    field host xrdp_sesman_unit_present 0
+                    field host xrdp_sesman_unit_active 0
+                    field host xrdp_sesman_unit_enabled 0
+                    ;;
+            esac
+            backend_state=$(printf '%s\n' "$backend" | sed -n 's/^ActiveState=//p')
+            case "$backend_state" in
+                active) field host xrdp_sesman_unit_active 1 ;;
+                inactive|failed) field host xrdp_sesman_unit_active 0 ;;
+            esac
+            backend_file_state=$(printf '%s\n' "$backend" | sed -n 's/^UnitFileState=//p')
+            case "$backend_file_state" in
+                enabled|enabled-runtime) field host xrdp_sesman_unit_enabled 1 ;;
+                disabled|static|masked|masked-runtime) field host xrdp_sesman_unit_enabled 0 ;;
+            esac
+            case "$frontend_state:$backend_state" in
+                failed:*|*:failed)
+                    field rdp unit_failed 1
+                    if command -v journalctl >/dev/null 2>&1; then
+                        journalctl -u xrdp.service -u xrdp-sesman.service -n 20 --no-pager 2>/dev/null | sed 's/^/# RDP log /'
+                    fi
+                    ;;
+            esac
+        fi
     fi
 elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
     if rc-service -e xrdp >/dev/null 2>&1; then

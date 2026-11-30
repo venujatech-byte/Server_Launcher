@@ -1627,6 +1627,7 @@ impl ServerDetection {
                                 action.intent,
                                 super::setup::plan::Intent::Start
                                     | super::setup::plan::Intent::Restart
+                                    | super::setup::plan::Intent::RestrictXrdp
                                     | super::setup::plan::Intent::InstallAndStart
                             )
                         {
@@ -1896,12 +1897,13 @@ impl ServerDetection {
                                             &report,
                                             protocol,
                                             host.vnc.as_ref().map_or(0, |profile| profile.port),
-                                            &mut request_manual_scan,
+                                            busy || checking,
                                             auth_result.as_ref(),
                                             palette,
                                         );
                                         match exposure_action {
                                             ExposureAction::Setup => self.active_tab = ServiceTab::Setup,
+                                            ExposureAction::Fix => requested_setup_action = Some((protocol, Intent::RestrictXrdp)),
                                             ExposureAction::ManualSteps => {
                                                 self.manual_protocol = Some(protocol);
                                                 self.active_tab = ServiceTab::ManualSteps;
@@ -3526,7 +3528,7 @@ HostDetails,
                     let mut completed_step_titles = Vec::new();
                     let verify_xrdp_start = protocol == DesktopProtocol::Rdp
                         && os_id.as_deref() != Some("windows")
-                        && (matches!(intent, Intent::Start | Intent::Restart)
+                        && (matches!(intent, Intent::Start | Intent::Restart | Intent::RestrictXrdp)
                             || plan.steps.iter().any(|step| step.id == "restore-start"));
                     let verify_vnc_start = protocol == DesktopProtocol::Vnc
                         && matches!(intent, Intent::Start | Intent::Restart);
@@ -3750,12 +3752,23 @@ HostDetails,
                             {
                                 return Err("The scan could not confirm the Xorg backend and XRDP SELinux policy packages.".into());
                             }
+                            if plan.steps.iter().any(|step| step.id == "sesman")
+                                && report.xrdp_sesman_unit_active != Some(true)
+                            {
+                                return Err("The scan could not confirm that xrdp-sesman is running.".into());
+                            }
+                            let existing_network_listener = matches!(intent, Intent::Start | Intent::Restart)
+                                && plan.warnings.iter().any(|warning| warning == super::setup::plan::XRDP_NETWORK_START_WARNING)
+                                && report.rdp.listener_scan_complete
+                                && report.rdp.unit_active == Some(true)
+                                && report.rdp.listeners.iter().any(|listener| listener.port == 3389);
                             if protocol == DesktopProtocol::Rdp
                                 && (!report.rdp.listener_scan_complete
                                     || ((verify_xrdp_start || plan.steps.iter().any(|step| step.id == "start")
                                         || report.rdp.unit_active == Some(true)
                                         || !report.rdp.listeners.is_empty())
-                                        && !report.rdp.has_configured_loopback_listener()))
+                                        && !report.rdp.has_configured_loopback_listener()
+                                        && !existing_network_listener))
                             {
                                 return Err("The XRDP action ran, but the scan could not verify its listener state. Review the service and its bind address before connecting.".into());
                             }
@@ -4229,6 +4242,7 @@ fn find_port_suggestion(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExposureAction {
     None,
+    Fix,
     Setup,
     ManualSteps,
 }
@@ -4238,12 +4252,11 @@ fn show_service_inventory(
     report: &super::setup::model::ServiceInventoryReport,
     protocol: DesktopProtocol,
     configured_port: u16,
-    request_manual_scan: &mut bool,
+    busy: bool,
     auth_result: Option<&Result<String, String>>,
     p: &crate::theme::ThemePalette,
 ) -> ExposureAction {
     let _ = configured_port;
-    let _ = request_manual_scan;
     let service = report.service(protocol);
     let handshake = report.handshake(protocol);
 
@@ -4264,7 +4277,7 @@ fn show_service_inventory(
 
     let mut action = ExposureAction::None;
     if service.exposure() == super::setup::model::Exposure::AllInterfaces {
-        action = show_exposure_warning(ui, report, protocol, p);
+        action = show_exposure_warning(ui, report, protocol, busy, p);
     }
     if report.os_id.as_deref() != Some("windows") {
         let packages = super::setup::registry::status_packages(report, protocol);
@@ -4336,7 +4349,7 @@ fn readiness_status_colors_follow_every_theme() {
 fn is_destructive_intent(intent: Intent) -> bool {
     matches!(
         intent,
-        Intent::Stop | Intent::Uninstall | Intent::RemoveAudio | Intent::RemoveDesktop | Intent::DisableWindowsRdp
+        Intent::Stop | Intent::RestrictXrdp | Intent::Uninstall | Intent::RemoveAudio | Intent::RemoveDesktop | Intent::DisableWindowsRdp
     )
 }
 
@@ -4645,6 +4658,7 @@ fn show_exposure_warning(
     ui: &mut egui::Ui,
     report: &super::setup::model::ServiceInventoryReport,
     protocol: DesktopProtocol,
+    busy: bool,
     p: &crate::theme::ThemePalette,
 ) -> ExposureAction {
     let port = match protocol {
@@ -4664,20 +4678,22 @@ fn show_exposure_warning(
             .unwrap_or(5900),
     };
 
+    let fix = (protocol == DesktopProtocol::Rdp)
+        .then(|| super::setup::plan::build_plan(report, protocol, Intent::RestrictXrdp));
     let mut action = ExposureAction::None;
     let frame = egui::Frame::none()
         .fill(tonal_fill(p.bg_card, p.warning, 18.0))
         .rounding(Rounding::same(10.0))
         .stroke(Stroke::NONE)
         .inner_margin(egui::Margin::symmetric(14.0, 10.0));
-    let frame_response = frame.show(ui, |ui| {
+    frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         let body = format!(
-            "Port {port} accepts connections from other machines. Review the manual steps before changing exposure."
+            "Port {port} accepts connections from other machines. Restrict the listener to localhost to use SSH tunnel access."
         );
         let button = |width: f32| {
             egui::Button::new(
-                egui::RichText::new("View manual steps")
+                egui::RichText::new("Fix")
                     .size(11.0)
                     .strong()
                     .color(p.warning),
@@ -4717,8 +4733,16 @@ fn show_exposure_warning(
                         );
                     },
                 );
-                if ui.add(button(button_width)).clicked() {
-                    action = ExposureAction::ManualSteps;
+                if let Some(fix) = &fix {
+                    let response = ui.add_enabled(!busy && fix.is_ok(), button(button_width));
+                    let response = if let Err(reason) = fix {
+                        response.on_disabled_hover_text(*reason)
+                    } else {
+                        response
+                    };
+                    if response.clicked() {
+                        action = ExposureAction::Fix;
+                    }
                 }
             });
         } else {
@@ -4744,24 +4768,20 @@ fn show_exposure_warning(
                 );
                 ui.add_space(8.0);
                 let full_width = ui.available_width();
-                if ui.add(button(full_width)).clicked() {
-                    action = ExposureAction::ManualSteps;
+                if let Some(fix) = &fix {
+                    let response = ui.add_enabled(!busy && fix.is_ok(), button(full_width));
+                    let response = if let Err(reason) = fix {
+                        response.on_disabled_hover_text(*reason)
+                    } else {
+                        response
+                    };
+                    if response.clicked() {
+                        action = ExposureAction::Fix;
+                    }
                 }
             });
         }
     });
-    let card_response = ui.interact(
-        frame_response.response.rect,
-        egui::Id::new(("service_exposure_warning", protocol as u8)),
-        egui::Sense::click(),
-    );
-    if card_response.hovered() {
-        ui.ctx()
-            .set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if card_response.clicked() {
-        action = ExposureAction::ManualSteps;
-    }
     action
 }
 

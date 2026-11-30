@@ -2,11 +2,15 @@ use std::borrow::Cow;
 use super::model::{InitSystem, ServiceInventoryReport};
 use super::super::credentials::DesktopProtocol;
 
+pub(crate) const XRDP_NETWORK_START_WARNING: &str =
+    "This starts XRDP with its existing network listener. Use Fix in Status to restrict access to the SSH tunnel.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Intent {
     Start,
     Stop,
     Restart,
+    RestrictXrdp,
     InstallAndStart,
     InstallAudio,
     RemoveAudio,
@@ -102,8 +106,7 @@ pub(crate) fn build_plan(
     {
         return Err("xrdp packages can start the server. Confirm a loopback-only xrdp configuration first or use the manual instructions.");
     }
-    let bind_before_start = protocol == DesktopProtocol::Rdp
-        && matches!(intent, Intent::Start | Intent::Restart)
+    let default_ubuntu_listener = protocol == DesktopProtocol::Rdp
         && report.os_id.as_deref() == Some("ubuntu")
         && report.package_manager.as_deref() == Some("apt")
         && report.init_system == Some(InitSystem::Systemd)
@@ -112,9 +115,40 @@ pub(crate) fn build_plan(
     if protocol == DesktopProtocol::Rdp
         && matches!(intent, Intent::Start | Intent::Restart)
         && report.rdp.configured_loopback != Some(true)
-        && !bind_before_start
+        && !default_ubuntu_listener
     {
         return Err("Confirm a loopback-only xrdp configuration before starting the service.");
+    }
+    if intent == Intent::RestrictXrdp {
+        if !default_ubuntu_listener
+            || report.rdp.installed != Some(true)
+            || report.rdp.unit_present != Some(true)
+            || report.rdp.unit_active != Some(true)
+        {
+            return Err("Automatic restriction requires a running Ubuntu XRDP service with the default port setting.");
+        }
+        return Ok(ActionPlan {
+            summary: "Limit XRDP to localhost",
+            steps: vec![
+                ActionStep {
+                    id: "bind-xrdp",
+                    title: "Limit XRDP to localhost",
+                    command: Cow::Borrowed("sudo setup-bind-existing-ubuntu-xrdp"),
+                    effect: "Backs up xrdp.ini and changes the default port setting to 127.0.0.1:3389.",
+                    needs_root: true,
+                    undo_note: "The previous configuration is saved as xrdp.ini.server-launcher-before-loopback.",
+                },
+                ActionStep {
+                    id: "restart",
+                    title: "Restart XRDP to apply the listener change",
+                    command: Cow::Borrowed("sudo systemctl restart xrdp.service"),
+                    effect: "Applies the loopback configuration.",
+                    needs_root: true,
+                    undo_note: "Reconnect through the SSH tunnel.",
+                },
+            ],
+            warnings: vec!["This may disconnect active RDP sessions. Connect through the SSH tunnel after the change.".into()],
+        });
     }
     if protocol == DesktopProtocol::Rdp && intent == Intent::Uninstall && !report.rdp.listener_scan_complete {
         return Err("The XRDP listener scan did not complete. Scan again before removing the package.");
@@ -771,6 +805,7 @@ pub(crate) fn build_plan(
                 ),
             ],
         ),
+        Intent::RestrictXrdp => return Err("Use the XRDP listener planner."),
         Intent::RestoreState => return Err("Use the reviewed restore-state planner."),
         Intent::InstallAudio | Intent::RemoveAudio => return Err("Use the xrdp audio planner."),
         Intent::ConfigureSession | Intent::RemoveSession => return Err("Use the session planner."),
@@ -824,14 +859,21 @@ pub(crate) fn build_plan(
             },
         })
         .collect();
-    if bind_before_start {
+    if matches!(intent, Intent::Start | Intent::Restart)
+        && report.xrdp_sesman_unit_present == Some(true)
+    {
+        let restart = intent == Intent::Restart;
         steps.insert(0, ActionStep {
-            id: "bind-xrdp",
-            title: "Limit XRDP to localhost before starting",
-            command: Cow::Borrowed("sudo setup-bind-existing-ubuntu-xrdp"),
-            effect: "Backs up xrdp.ini and changes the default port setting to 127.0.0.1:3389. Connect through the SSH tunnel after this change.",
+            id: "sesman",
+            title: if restart { "Restart the XRDP session manager" } else { "Start the XRDP session manager" },
+            command: Cow::Borrowed(if restart {
+                "sudo systemctl restart xrdp-sesman.service"
+            } else {
+                "sudo systemctl start xrdp-sesman.service"
+            }),
+            effect: "Manages the session manager before the XRDP daemon.",
             needs_root: true,
-            undo_note: "The previous configuration is saved as xrdp.ini.server-launcher-before-loopback.",
+            undo_note: "Review both services after the action.",
         });
     }
     if fresh_ubuntu_xrdp {
@@ -848,6 +890,8 @@ pub(crate) fn build_plan(
         summary,
         steps,
         warnings: [
+            (default_ubuntu_listener && matches!(intent, Intent::Start | Intent::Restart))
+                .then_some(XRDP_NETWORK_START_WARNING),
             (report.uid == Some(0))
                 .then_some("SSH is connected as root; commands do not need sudo in that session."),
             report
@@ -2634,17 +2678,20 @@ mod tests {
     }
 
     #[test]
-    fn ubuntu_xrdp_recovery_binds_default_port_before_service_start() {
+    fn ubuntu_xrdp_service_actions_and_listener_fix_are_separate() {
         let mut report = verified_ubuntu();
         report.rdp.configured_loopback = Some(false);
         report.rdp.configured_port = Some(3389);
+        report.xrdp_sesman_unit_present = Some(true);
         for (intent, action) in [(Intent::Start, "start"), (Intent::Restart, "restart")] {
             let plan = build_plan(&report, DesktopProtocol::Rdp, intent).unwrap();
-            assert_eq!(plan.steps[0].command, "sudo setup-bind-existing-ubuntu-xrdp");
+            assert_eq!(plan.steps[0].command, format!("sudo systemctl {action} xrdp-sesman.service"));
             assert_eq!(plan.steps[1].id, action);
         }
-        report.rdp.configured_port = Some(3390);
-        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Start).is_err());
+        report.rdp.unit_active = Some(true);
+        let fix = build_plan(&report, DesktopProtocol::Rdp, Intent::RestrictXrdp).unwrap();
+        assert_eq!(fix.steps[0].command, "sudo setup-bind-existing-ubuntu-xrdp");
+        assert_eq!(fix.steps[1].id, "restart");
     }
 
     #[test]

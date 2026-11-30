@@ -1367,6 +1367,92 @@ struct PendingAction {
     prior_unit_enabled: Option<bool>,
 }
 
+struct BulkSetupReview {
+    uninstall: bool,
+    rdp: bool,
+    vnc: bool,
+    audio: bool,
+    remove_desktop: bool,
+}
+
+impl BulkSetupReview {
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        host: &crate::config::SshRemoteHost,
+        report: &super::setup::model::ServiceInventoryReport,
+        palette: &crate::theme::ThemePalette,
+    ) -> bool {
+        use DesktopProtocol::{Rdp, Vnc};
+        let title = if self.uninstall { "Review uninstall all" } else { "Review install all" };
+        let ctx = ui.ctx().clone();
+        let mut close = false;
+        dialog_window(title, egui::Id::new(("bulk_setup", &host.id)), palette, ctx.screen_rect())
+            .show(&ctx, |ui| {
+                apply_dialog_style(ui, palette);
+                ui.horizontal(|ui| {
+                    ui.strong(title);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close = dialog_button(ui, crate::lucide::X, "Close", palette).clicked();
+                    });
+                });
+                close |= ui.input(|input| input.key_pressed(egui::Key::Escape));
+                ui.label("Preview only. Run each available action from Setup and rescan before proceeding.");
+                let windows = report.os_id.as_deref() == Some("windows");
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut self.rdp, "RDP stack");
+                    ui.checkbox(&mut self.vnc, "VNC stack");
+                    if !windows {
+                        ui.checkbox(&mut self.audio, "RDP audio");
+                    }
+                    if self.uninstall && !windows {
+                        ui.checkbox(&mut self.remove_desktop, "Review desktop removal");
+                    }
+                });
+                let operations: &[(bool, &str, DesktopProtocol, Intent)] = if self.uninstall {
+                    &[
+                        (self.vnc, "Stop TigerVNC", Vnc, Intent::Stop),
+                        (self.vnc && !windows, "Remove VNC session files", Vnc, Intent::RemoveSession),
+                        (self.vnc, "Remove TigerVNC", Vnc, Intent::Uninstall),
+                        (self.audio && !windows, "Remove RDP audio", Rdp, Intent::RemoveAudio),
+                        (self.rdp && !windows, "Remove RDP session files", Rdp, Intent::RemoveSession),
+                        (self.rdp, "Remove or disable RDP server", Rdp, if windows { Intent::DisableWindowsRdp } else { Intent::Uninstall }),
+                        (self.remove_desktop && !windows, "Remove app-installed XFCE", Rdp, Intent::RemoveDesktop),
+
+                    ]
+                } else {
+                    &[
+                        ((self.rdp || self.vnc) && !windows, "Install XFCE", Rdp, Intent::InstallDesktop),
+                        (self.rdp, "Install RDP server", Rdp, Intent::InstallAndStart),
+                        (self.rdp && !windows, "Configure RDP session", Rdp, Intent::ConfigureSession),
+                        (self.audio && !windows, "Install RDP audio", Rdp, Intent::InstallAudio),
+                        (self.vnc, "Install TigerVNC", Vnc, Intent::InstallAndStart),
+                        (self.vnc && !windows, "Configure VNC session", Vnc, Intent::ConfigureSession),
+                        (self.vnc && !windows, "Set VNC password", Vnc, Intent::SetVncPassword),
+                        (self.vnc && !windows, "Start TigerVNC", Vnc, Intent::Start),
+                    ]
+                };
+                egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 180.0).clamp(120.0, 380.0)).show(ui, |ui| {
+                    for &(_, label, protocol, intent) in operations.iter().filter(|entry| entry.0) {
+                        ui.strong(label);
+                        match setup_action_plan(host, report, protocol, intent) {
+                            Ok(plan) => {
+                                for step in plan.steps {
+                                    ui.label(step.title);
+                                }
+                            }
+                            Err(reason) => {
+                                ui.weak(reason);
+                            }
+                        }
+                        ui.add_space(8.0);
+                    }
+                });
+            });
+        !close
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ServerDetection {
     pending: Option<(String, std::sync::mpsc::Receiver<DetectionResult>)>,
@@ -1376,6 +1462,7 @@ pub(crate) struct ServerDetection {
         Result<Vec<super::setup::history::HistoryRecord>, String>,
     )>,
     action_review: Option<PendingAction>,
+    bulk_review: Option<BulkSetupReview>,
     action_password: zeroize::Zeroizing<String>,
     action_vnc_password: zeroize::Zeroizing<String>,
     action_vnc_password_confirm: zeroize::Zeroizing<String>,
@@ -1870,6 +1957,27 @@ impl ServerDetection {
                                         }
                                     }
                                     ServiceTab::Setup => {
+                                        ui.horizontal_wrapped(|ui| {
+                                            for (uninstall, label) in [
+                                                (false, "Review install all"),
+                                                (true, "Review uninstall all"),
+                                            ] {
+                                                if ui.add_enabled(!busy && !checking, egui::Button::new(label).stroke(Stroke::NONE)).clicked() {
+                                                    self.bulk_review = Some(BulkSetupReview {
+                                                        uninstall,
+                                                        rdp: true,
+                                                        vnc: true,
+                                                        audio: true,
+                                                        remove_desktop: false,
+                                                    });
+                                                }
+                                            }
+                                        });
+                                        if let Some(review) = &mut self.bulk_review {
+                                            if !review.show(ui, host, &report, palette) {
+                                                self.bulk_review = None;
+                                            }
+                                        }
                                         if show_setup_inventory(
                                             ui,
                                             host,

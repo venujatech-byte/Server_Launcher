@@ -26,6 +26,18 @@ pub(super) fn linux_packages(
         return None;
     }
     let manager = report.package_manager.as_deref()?;
+    let prefix = match manager {
+        "apt" => "sudo apt-get install",
+        "dnf" => "sudo dnf install",
+        "yum" => "sudo yum install",
+        "zypper" => "sudo zypper install",
+        "pacman" => "sudo pacman -S",
+        "apk" => "sudo apk add",
+        _ => return linux_package_profile(report.os_id.as_deref()?, manager),
+    };
+    if let Some((rdp, vnc)) = super::registry::linux_packages(report) {
+        return Some((rdp, vnc, prefix));
+    }
     linux_package_profile(report.os_id.as_deref()?, manager)
 }
 
@@ -412,13 +424,16 @@ fn unsupported_linux_instructions(report: &ServiceInventoryReport) -> ManualInst
         .unwrap_or("unknown Linux distribution");
     let os_id = report.os_id.as_deref().unwrap_or("unknown");
     let package_manager = report.package_manager.as_deref().unwrap_or("unknown");
+    let note = super::registry::manual_note(report)
+        .map(|note| format!("{note} No reviewed automatic package profile is available for this release.",))
+        .unwrap_or_else(|| format!(
+            "No reviewed package profile is available for {os_name} (ID {os_id}, package manager {package_manager}). Follow this distribution's xrdp or TigerVNC documentation; the app will not guess package or service commands. Rescan after making the change."
+        ));
     ManualInstructions {
         install: Vec::new(),
         start: Vec::new(),
         verify: Vec::new(),
-        note: format!(
-            "No reviewed package profile is available for {os_name} (ID {os_id}, package manager {package_manager}). Follow this distribution's xrdp or TigerVNC documentation; the app will not guess package or service commands. Rescan after making the change."
-        ),
+        note,
     }
 }
 
@@ -695,6 +710,19 @@ mod tests {
             0
         )
         .is_none());
+    }
+
+    #[test]
+    fn gentoo_manual_guide_uses_its_registry_recipe_note() {
+        let guide = instructions(
+            &profile("gentoo", "emerge", InitSystem::Systemd),
+            DesktopProtocol::Vnc,
+            5901,
+        )
+        .unwrap();
+        assert!(guide.note.contains("Portage"));
+        assert!(guide.note.contains("TigerVNC USE flags"));
+        assert!(guide.note.contains("Manual only"));
     }
 
     #[test]

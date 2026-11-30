@@ -47,6 +47,9 @@ struct Target {
     rdp_support: String,
     vnc_support: String,
     xfce_package: Option<String>,
+    rdp_package: Option<String>,
+    vnc_package: Option<String>,
+    rdp_yum_package: Option<String>,
     #[serde(default)]
     apt_servers: bool,
     #[serde(default)]
@@ -177,6 +180,46 @@ pub(super) fn xfce_package(report: &ServiceInventoryReport) -> Option<&'static s
         .as_deref()
 }
 
+pub(super) fn linux_packages(
+    report: &ServiceInventoryReport,
+) -> Option<(Option<&'static str>, &'static str)> {
+    if resolve(report) != Release::Listed {
+        return None;
+    }
+    let id = report.os_id.as_deref()?;
+    let manager = report.package_manager.as_deref()?;
+    let target = registry()?.targets.iter().find(|target| {
+        target.id == id
+            && match (&target.family, manager) {
+                (Family::Debian, "apt")
+                | (Family::Rhel, "dnf" | "yum")
+                | (Family::Fedora, "dnf")
+                | (Family::Suse, "zypper")
+                | (Family::Arch, "pacman")
+                | (Family::Alpine, "apk") => true,
+                _ => false,
+            }
+    })?;
+    let rdp_package = if manager == "yum" && matches!(&target.family, Family::Rhel) {
+        target.rdp_yum_package.as_deref()
+    } else {
+        target.rdp_package.as_deref()
+    };
+    Some((rdp_package, target.vnc_package.as_deref()?))
+}
+
+pub(super) fn manual_note(report: &ServiceInventoryReport) -> Option<&'static str> {
+    if resolve(report) != Release::Listed {
+        return None;
+    }
+    let id = report.os_id.as_deref()?;
+    registry()?
+        .targets
+        .iter()
+        .find(|target| target.id == id)
+        .map(|target| target.manual_note.as_str())
+}
+
 pub(in crate::remote_desktop) fn protocol_manual_only(
     report: &ServiceInventoryReport,
     protocol: super::super::credentials::DesktopProtocol,
@@ -247,6 +290,22 @@ fn parse_registry(input: &str) -> Option<Registry> {
     let mut windows_builds = HashSet::new();
     for target in &registry.targets {
         if (target.apt_servers && !matches!(target.family, Family::Debian))
+            || (target.rdp_yum_package.is_some() && !matches!(target.family, Family::Rhel))
+            || [&target.rdp_package, &target.vnc_package]
+                .into_iter()
+                .flatten()
+                .any(|package| {
+                    package.is_empty()
+                        || !package
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b"+._-".contains(&byte))
+                })
+            || target.rdp_yum_package.as_deref().is_some_and(|package| {
+                package.is_empty()
+                    || !package
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"+._-".contains(&byte))
+            })
             || target.xfce_package.as_deref().is_some_and(|package| {
                 !matches!(
                     (&target.family, package),
@@ -408,6 +467,108 @@ mod tests {
                 Release::Unsupported
             );
         }
+    }
+
+    #[test]
+    fn listed_linux_package_names_come_from_the_registry() {
+        use super::super::model::InitSystem;
+
+        let fixtures = [
+            (
+                "ubuntu",
+                Some("24.04"),
+                "apt",
+                "Ubuntu",
+                Some("xrdp"),
+                "tigervnc-standalone-server",
+            ),
+            (
+                "debian",
+                Some("13"),
+                "apt",
+                "Debian",
+                Some("xrdp"),
+                "tigervnc-standalone-server",
+            ),
+            (
+                "fedora",
+                Some("45"),
+                "dnf",
+                "Fedora",
+                Some("xrdp"),
+                "tigervnc-x11-server",
+            ),
+            (
+                "opensuse-leap",
+                Some("16.0"),
+                "zypper",
+                "openSUSE Leap",
+                Some("xrdp"),
+                "xorg-x11-Xvnc",
+            ),
+            ("arch", None, "pacman", "Arch Linux", None, "tigervnc"),
+            (
+                "alpine",
+                Some("3.24.4"),
+                "apk",
+                "Alpine Linux",
+                Some("xrdp"),
+                "tigervnc",
+            ),
+            (
+                "ol",
+                Some("8.10"),
+                "yum",
+                "Oracle Linux",
+                None,
+                "tigervnc-server",
+            ),
+        ];
+        for (id, version, manager, pretty, expected_rdp, expected_vnc) in fixtures {
+            let report = ServiceInventoryReport {
+                os_id: Some(id.into()),
+                os_version: version.map(str::to_owned),
+                os_pretty_name: Some(pretty.into()),
+                package_manager: Some(manager.into()),
+                init_system: Some(InitSystem::Systemd),
+                ..Default::default()
+            };
+            assert_eq!(
+                linux_packages(&report),
+                Some((expected_rdp, expected_vnc)),
+                "{id}"
+            );
+        }
+
+        let mut unsupported = ServiceInventoryReport {
+            os_id: Some("ubuntu".into()),
+            os_version: Some("24.10".into()),
+            package_manager: Some("apt".into()),
+            ..Default::default()
+        };
+        assert_eq!(linux_packages(&unsupported), None);
+        unsupported.os_version = Some("24.04".into());
+        unsupported.package_manager = Some("dnf".into());
+        assert_eq!(linux_packages(&unsupported), None);
+    }
+
+    #[test]
+    fn gentoo_registry_keeps_its_manual_recipe_note() {
+        let report = ServiceInventoryReport {
+            os_id: Some("gentoo".into()),
+            package_manager: Some("emerge".into()),
+            ..Default::default()
+        };
+        let note = manual_note(&report).unwrap();
+        assert!(note.contains("Portage"));
+        assert!(note.contains("TigerVNC USE flags"));
+    }
+
+    #[test]
+    fn registry_rejects_unsafe_package_names() {
+        let input = include_str!("installer_registry.json")
+            .replace("\"vnc_package\":\"tigervnc\"", "\"vnc_package\":\"tigervnc;id\"");
+        assert!(parse_registry(&input).is_none());
     }
 
     #[test]

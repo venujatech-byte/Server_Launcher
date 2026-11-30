@@ -1368,6 +1368,7 @@ struct PendingAction {
 }
 
 struct BulkSetupReview {
+    host_id: String,
     uninstall: bool,
     rdp: bool,
     vnc: bool,
@@ -1382,6 +1383,7 @@ impl BulkSetupReview {
         host: &crate::config::SshRemoteHost,
         report: &super::setup::model::ServiceInventoryReport,
         palette: &crate::theme::ThemePalette,
+        requested_action: &mut Option<(DesktopProtocol, Intent)>,
     ) -> bool {
         use DesktopProtocol::{Rdp, Vnc};
         let title = if self.uninstall { "Review uninstall all" } else { "Review install all" };
@@ -1397,7 +1399,7 @@ impl BulkSetupReview {
                     });
                 });
                 close |= ui.input(|input| input.key_pressed(egui::Key::Escape));
-                ui.label("Preview only. Run each available action from Setup and rescan before proceeding.");
+                ui.label("Review and approve one step at a time. Setup rescans after each action.");
                 let windows = report.os_id.as_deref() == Some("windows");
                 ui.horizontal_wrapped(|ui| {
                     ui.checkbox(&mut self.rdp, "RDP stack");
@@ -1414,11 +1416,11 @@ impl BulkSetupReview {
                         (self.vnc, "Stop TigerVNC", Vnc, Intent::Stop),
                         (self.vnc && !windows, "Remove VNC session files", Vnc, Intent::RemoveSession),
                         (self.vnc, "Remove TigerVNC", Vnc, Intent::Uninstall),
+                        (self.rdp && !windows, "Stop XRDP", Rdp, Intent::Stop),
                         (self.audio && !windows, "Remove RDP audio", Rdp, Intent::RemoveAudio),
                         (self.rdp && !windows, "Remove RDP session files", Rdp, Intent::RemoveSession),
                         (self.rdp, "Remove or disable RDP server", Rdp, if windows { Intent::DisableWindowsRdp } else { Intent::Uninstall }),
                         (self.remove_desktop && !windows, "Remove app-installed XFCE", Rdp, Intent::RemoveDesktop),
-
                     ]
                 } else {
                     &[
@@ -1439,6 +1441,15 @@ impl BulkSetupReview {
                             Ok(plan) => {
                                 for step in plan.steps {
                                     ui.label(step.title);
+                                }
+                                if ui
+                                    .add_enabled(
+                                        !close && requested_action.is_none(),
+                                        egui::Button::new("Review action").stroke(Stroke::NONE),
+                                    )
+                                    .clicked()
+                                {
+                                    *requested_action = Some((protocol, intent));
                                 }
                             }
                             Err(reason) => {
@@ -1964,6 +1975,7 @@ impl ServerDetection {
                                             ] {
                                                 if ui.add_enabled(!busy && !checking, egui::Button::new(label).stroke(Stroke::NONE)).clicked() {
                                                     self.bulk_review = Some(BulkSetupReview {
+                                                        host_id: host.id.clone(),
                                                         uninstall,
                                                         rdp: true,
                                                         vnc: true,
@@ -1973,9 +1985,14 @@ impl ServerDetection {
                                                 }
                                             }
                                         });
-                                        if let Some(review) = &mut self.bulk_review {
-                                            if !review.show(ui, host, &report, palette) {
-                                                self.bulk_review = None;
+                                        if self.bulk_review.as_ref().is_some_and(|review| review.host_id != host.id) {
+                                            self.bulk_review = None;
+                                        }
+                                        if !busy && !checking {
+                                            if let Some(review) = &mut self.bulk_review {
+                                                if !review.show(ui, host, &report, palette, &mut requested_setup_action) {
+                                                    self.bulk_review = None;
+                                                }
                                             }
                                         }
                                         if show_setup_inventory(
@@ -1983,7 +2000,7 @@ impl ServerDetection {
                                             host,
                                             &report,
                                             palette,
-                                            busy || checking,
+                                            busy || checking || self.bulk_review.is_some(),
                                             &mut request_manual_scan,
                                             &mut requested_setup_action,
                                             &mut self.manual_protocol,

@@ -306,7 +306,7 @@ fn legacy_instructions(
         install.push("sudo apt-get update".into());
     }
     if let Some(packages) = (protocol == DesktopProtocol::Rdp)
-        .then(|| rpm_rdp_packages(report))
+        .then(|| super::registry::rpm_rdp_install_packages(report))
         .flatten()
     {
         install.push(format!("{install_prefix} {packages}"));
@@ -346,7 +346,11 @@ fn legacy_instructions(
                         .into_iter()
                         .chain([listener])
                         .collect(),
-                    note: if inferred_from_os_like {
+                    note: if rpm_rdp_packages(report).is_some()
+                        && super::registry::rpm_rdp_install_packages(report).is_none()
+                    {
+                        "Setup could not confirm the XRDP packages in the local DNF/YUM cache. Refresh package metadata and scan again; for manual installation, check xrdp, xorgxrdp and xrdp-selinux availability before installing. Configure a desktop backend before starting xrdp.".into()
+                    } else if inferred_from_os_like {
                         "Package names are suggested from this distribution's ID_LIKE family. Confirm they exist in the configured repositories before copying. Configure a desktop backend before starting xrdp.".into()
                     } else if os_id == Some("arch") {
                         "Review the Arch User Repository xrdp package before installing it. Configure a desktop backend before starting xrdp.".into()

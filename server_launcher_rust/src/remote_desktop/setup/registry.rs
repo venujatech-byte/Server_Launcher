@@ -41,6 +41,8 @@ struct Target {
     xfce_package: Option<String>,
     rdp_package: Option<String>,
     rdp_install_packages: Option<String>,
+    #[serde(default)]
+    rdp_optional_packages: Vec<String>,
     vnc_package: Option<String>,
     rdp_yum_package: Option<String>,
     #[serde(default)]
@@ -220,6 +222,37 @@ pub(super) fn rpm_rdp_packages(report: &ServiceInventoryReport) -> Option<&'stat
         .as_deref()
 }
 
+pub(super) fn rpm_rdp_install_packages(report: &ServiceInventoryReport) -> Option<String> {
+    rpm_rdp_packages(report)?;
+    let id = report.os_id.as_deref()?;
+    let target = registry()?
+        .targets
+        .iter()
+        .find(|target| target.id == id)?;
+    if report.rpm_rdp_package_query_complete != Some(true) {
+        return None;
+    }
+    let available = &report.rpm_rdp_available_packages;
+    let packages = target.rdp_install_packages.as_deref()?;
+    let selected = packages
+        .split_ascii_whitespace()
+        .filter(|package| available.iter().any(|candidate| candidate == package))
+        .collect::<Vec<_>>();
+    if selected.first().copied() != target.rdp_package.as_deref()
+        || target
+            .rdp_install_packages
+            .as_deref()?
+            .split_ascii_whitespace()
+            .any(|package| {
+                !target.rdp_optional_packages.iter().any(|optional| optional == package)
+                    && !available.iter().any(|candidate| candidate == package)
+            })
+    {
+        return None;
+    }
+    Some(selected.join(" "))
+}
+
 pub(super) fn manual_note(report: &ServiceInventoryReport) -> Option<&'static str> {
     if resolve(report) != Release::Listed {
         return None;
@@ -278,7 +311,7 @@ pub(super) fn apt_server_packages(
 
 fn parse_registry(input: &str) -> Option<Registry> {
     let registry: Registry = serde_json::from_str(input).ok()?;
-    if registry.schema_version != 4 || registry.targets.is_empty() {
+    if registry.schema_version != 5 || registry.targets.is_empty() {
         return None;
     }
     let mut ids = HashSet::new();
@@ -318,6 +351,11 @@ fn parse_registry(input: &str) -> Option<Registry> {
                         packages.split_ascii_whitespace().next()
                             != target.rdp_package.as_deref()
                     }))
+            || (is_rpm_rdp_target
+                && !target
+                    .rdp_optional_packages
+                    .iter()
+                    .any(|package| package == "xrdp-selinux"))
             || target.rdp_install_packages.as_deref().is_some_and(|packages| {
                 !matches!(target.family, Family::Rhel | Family::Fedora)
                     || packages.split_ascii_whitespace().any(|package| {
@@ -326,6 +364,13 @@ fn parse_registry(input: &str) -> Option<Registry> {
                                 .bytes()
                                 .all(|byte| byte.is_ascii_alphanumeric() || b"+._-".contains(&byte))
                     })
+            })
+            || target.rdp_optional_packages.iter().any(|optional| {
+                !target.rdp_install_packages.as_deref().is_some_and(|packages| {
+                    packages.split_ascii_whitespace().any(|package| package == optional)
+                }) || !optional
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"+._-".contains(&byte))
             })
             || (target.rdp_yum_package.is_some() && !matches!(target.family, Family::Rhel))
             || (!matches!(target.family, Family::Windows)
@@ -478,7 +523,7 @@ mod tests {
             format!(r#"{{"id":"windows","family":"windows","name":"Fixture","name_contains":"Windows Server","manual_note":"Fixture","releases":["26100"],{fields}}},{{"id":"windows","family":"windows","name":"Duplicate","name_contains":"Windows Server","manual_note":"Fixture","releases":["26100"],{fields}}}"#),
         ] {
             assert!(
-                parse_registry(&format!(r#"{{"schema_version":4,"targets":[{targets}]}}"#))
+                parse_registry(&format!(r#"{{"schema_version":5,"targets":[{targets}]}}"#))
                     .is_none()
             );
         }
@@ -661,6 +706,37 @@ mod tests {
     }
 
     #[test]
+    fn rpm_install_uses_only_packages_confirmed_by_the_cache_query() {
+        let mut report = ServiceInventoryReport {
+            os_id: Some("fedora".into()),
+            os_version: Some("45".into()),
+            os_pretty_name: Some("Fedora".into()),
+            package_manager: Some("dnf".into()),
+            rpm_rdp_package_query_complete: Some(true),
+            rpm_rdp_available_packages: vec![
+                "xrdp".into(),
+                "xorgxrdp".into(),
+                "xrdp-selinux".into(),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            rpm_rdp_install_packages(&report).as_deref(),
+            Some("xrdp xorgxrdp xrdp-selinux")
+        );
+
+        report.rpm_rdp_available_packages.pop();
+        assert_eq!(
+            rpm_rdp_install_packages(&report).as_deref(),
+            Some("xrdp xorgxrdp")
+        );
+        report.rpm_rdp_available_packages.pop();
+        assert_eq!(rpm_rdp_install_packages(&report), None);
+        report.rpm_rdp_package_query_complete = None;
+        assert_eq!(rpm_rdp_install_packages(&report), None);
+    }
+
+    #[test]
     fn gentoo_registry_keeps_its_manual_recipe_note() {
         let report = ServiceInventoryReport {
             os_id: Some("gentoo".into()),
@@ -684,6 +760,9 @@ mod tests {
         assert!(parse_registry(&input).is_none());
         let input = include_str!("installer_registry.json")
             .replace(",\"rdp_install_packages\":\"xrdp xorgxrdp xrdp-selinux\"", "");
+        assert!(parse_registry(&input).is_none());
+        let input = include_str!("installer_registry.json")
+            .replace(",\"rdp_optional_packages\":[\"xrdp-selinux\"]", "");
         assert!(parse_registry(&input).is_none());
     }
 

@@ -201,6 +201,8 @@ pub(crate) struct ServiceInventoryReport {
     pub desktop_sessions: Vec<String>,
     pub dnf_xfce_group: Option<String>,
     pub rpm_rdp_companions: bool,
+    pub rpm_rdp_package_query_complete: Option<bool>,
+    pub rpm_rdp_available_packages: Vec<String>,
     pub rdp_session_file: Option<bool>,
     pub xrdp_ssl_cert_member: Option<bool>,
     pub vnc_session_file: Option<bool>,
@@ -481,6 +483,14 @@ fn set_field(
             "xrdp_audio_candidate" => report.xrdp_audio_candidate = nonempty(value),
             "dnf_xfce_group" => report.dnf_xfce_group = nonempty(value),
             "rpm_rdp_companions" => report.rpm_rdp_companions = parse_bool(value)?,
+            "rpm_rdp_package_query_complete" => {
+                report.rpm_rdp_package_query_complete = Some(parse_bool(value)?)
+            }
+            "rpm_rdp_available_package" => {
+                if matches!(value, "xrdp" | "xorgxrdp" | "xrdp-selinux") {
+                    report.rpm_rdp_available_packages.push(value.to_owned());
+                }
+            }
             "desktop_session" => {
                 if !value.is_empty() {
                     report.desktop_sessions.push(value.to_owned());
@@ -616,6 +626,24 @@ mod tests {
         assert_eq!(report.vnc.manual_process, Some(true));
         assert_eq!(report.vnc.displays[0].display, ":1");
         assert_eq!(report.vnc.displays[0].port, 5901);
+    }
+
+    #[test]
+    fn parses_cache_only_rpm_package_availability_evidence() {
+        let report = parse_inventory(concat!(
+            "SLD/1\tbegin\n",
+            "SLD/1\tfield\thost\trpm_rdp_package_query_complete\t1\n",
+            "SLD/1\tfield\thost\trpm_rdp_available_package\txrdp\n",
+            "SLD/1\tfield\thost\trpm_rdp_available_package\txorgxrdp\n",
+            "SLD/1\tfield\thost\trpm_rdp_available_package\txrdp-selinux\n",
+            "SLD/1\tend\n",
+        ))
+        .unwrap();
+        assert_eq!(report.rpm_rdp_package_query_complete, Some(true));
+        assert_eq!(
+            report.rpm_rdp_available_packages,
+            ["xrdp", "xorgxrdp", "xrdp-selinux"]
+        );
     }
 
     #[test]

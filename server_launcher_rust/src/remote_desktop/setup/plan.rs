@@ -1273,10 +1273,15 @@ fn linux_package_plan(
             });
         }
     }
-    let packages = if protocol == DesktopProtocol::Rdp && intent == Intent::InstallAndStart {
-        super::manual::rpm_rdp_packages(report).unwrap_or(package)
+    let packages = if protocol == DesktopProtocol::Rdp
+        && intent == Intent::InstallAndStart
+        && super::registry::rpm_rdp_packages(report).is_some()
+    {
+        super::registry::rpm_rdp_install_packages(report).ok_or(
+            "A cache-only repository scan could not confirm the required XRDP packages. Refresh the package metadata and scan again.",
+        )?
     } else {
-        package
+        package.to_owned()
     };
     steps.push(ActionStep {
         id,
@@ -2321,6 +2326,22 @@ mod tests {
     }
 
     #[test]
+    fn rpm_xrdp_install_requires_repository_evidence_and_omits_unavailable_optional_selinux() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("fedora".into());
+        report.os_version = Some("45".into());
+        report.os_pretty_name = Some("Fedora".into());
+        report.package_manager = Some("dnf".into());
+        report.rdp.installed = Some(false);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).is_err());
+
+        report.rpm_rdp_package_query_complete = Some(true);
+        report.rpm_rdp_available_packages = vec!["xrdp".into(), "xorgxrdp".into()];
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).unwrap();
+        assert_eq!(plan.steps.last().unwrap().command, "sudo dnf -y install xrdp xorgxrdp");
+    }
+
+    #[test]
     fn builds_only_the_fixed_command_for_each_supported_service_intent() {
         for (intent, summary, command) in [
             (Intent::Start, "Start xrdp", "sudo systemctl start xrdp.service"),
@@ -2371,6 +2392,14 @@ mod tests {
                 package_manager: Some(manager.into()),
                 ..Default::default()
             };
+            if protocol == Rdp && matches!(manager, "dnf" | "yum") {
+                report.rpm_rdp_package_query_complete = Some(true);
+                report.rpm_rdp_available_packages = vec![
+                    "xrdp".into(),
+                    "xorgxrdp".into(),
+                    "xrdp-selinux".into(),
+                ];
+            }
             let stopped = super::super::model::ServiceInventory {
                 installed: Some(false),
                 configured_loopback: Some(true),

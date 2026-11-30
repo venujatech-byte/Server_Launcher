@@ -86,6 +86,32 @@ case "$os_family" in
 esac
 field host package_manager "$package_manager"
 
+rpm_rdp_package_query_complete=0
+rpm_rdp_selinux_available=unknown
+rpm_rdp_available=$(case "$package_manager" in
+    dnf)
+        if command -v dnf5 >/dev/null 2>&1; then
+            dnf5 --cacheonly repoquery --available --queryformat='%{name}' xrdp xorgxrdp xrdp-selinux 2>/dev/null
+        else
+            dnf --cacheonly repoquery --available --qf '%{name}' xrdp xorgxrdp xrdp-selinux 2>/dev/null
+        fi
+        ;;
+    yum) yum --cacheonly repoquery --available --qf '%{name}' xrdp xorgxrdp xrdp-selinux 2>/dev/null ;;
+    *) false ;;
+esac)
+if [ "$?" -eq 0 ]; then
+    rpm_rdp_package_query_complete=1
+    field host rpm_rdp_package_query_complete 1
+    for package in xrdp xorgxrdp xrdp-selinux; do
+        if printf '%s\n' "$rpm_rdp_available" | awk -v package="$package" '$0 == package { found=1 } END { exit !found }'; then
+            field host rpm_rdp_available_package "$package"
+            if [ "$package" = xrdp-selinux ]; then rpm_rdp_selinux_available=1; fi
+        elif [ "$package" = xrdp-selinux ]; then
+            rpm_rdp_selinux_available=0
+        fi
+    done
+fi
+
 case "$os_id:$package_manager" in
     almalinux:dnf|rocky:dnf|centos:dnf|ol:dnf|rhel:dnf|almalinux:yum|rocky:yum|centos:yum|ol:yum|rhel:yum)
         if repositories=$("$package_manager" --cacheonly repolist --enabled 2>/dev/null); then
@@ -197,6 +223,10 @@ fi
 field rdp version "$rdp_version"
 if [ "$package_scan_complete" -eq 1 ] &&
    printf '%s\n' "$package_rows" | awk '$1 == "xorgxrdp" { backend=1 } $1 == "xrdp-selinux" { policy=1 } END { exit !(backend && policy) }'; then
+    field host rpm_rdp_companions 1
+elif [ "$package_scan_complete" -eq 1 ] && [ "$rpm_rdp_package_query_complete" -eq 1 ] &&
+     [ "$rpm_rdp_selinux_available" = 0 ] &&
+     printf '%s\n' "$package_rows" | awk '$1 == "xorgxrdp" { found=1 } END { exit !found }'; then
     field host rpm_rdp_companions 1
 fi
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then

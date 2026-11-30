@@ -515,7 +515,8 @@ pub(crate) fn command_for_step(
         )));
     }
     let guarded_bind = step.command == "sudo setup-bind-ubuntu-xrdp";
-    if guarded_bind && !step.needs_root {
+    let existing_bind = step.command == "sudo setup-bind-existing-ubuntu-xrdp";
+    if (guarded_bind || existing_bind) && !step.needs_root {
         return Err("Configuring XRDP loopback requires administrative access.".into());
     }
     let guarded_install = step.command.strip_prefix("sudo setup-fresh-ubuntu-xrdp ");
@@ -535,10 +536,12 @@ pub(crate) fn command_for_step(
         .map(crate::remote::shell_quote)
         .collect::<Vec<_>>()
         .join(" ");
-    let quoted = if guarded_bind || guarded_install.is_some() {
+    let quoted = if guarded_bind || existing_bind || guarded_install.is_some() {
         let script = crate::remote::shell_quote(include_str!("scripts/fresh-ubuntu-xrdp.sh"));
         if guarded_bind {
             format!("sh -c {script} setup-fresh-ubuntu-xrdp bind")
+        } else if existing_bind {
+            format!("sh -c {script} setup-fresh-ubuntu-xrdp bind-existing")
         } else {
             format!("sh -c {script} setup-fresh-ubuntu-xrdp install {quoted}")
         }

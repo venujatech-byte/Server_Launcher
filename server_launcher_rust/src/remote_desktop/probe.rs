@@ -994,6 +994,10 @@ fn footer_actions(
                 ("Stop", Intent::Stop, true),
             ]
         }
+        InstalledStopped if protocol == DesktopProtocol::Rdp => vec![
+            ("Start", Intent::Start, true),
+            ("Restart", Intent::Restart, true),
+        ],
         InstalledStopped => vec![("Start", Intent::Start, true)],
         Failed => vec![
             ("Start", Intent::Start, true),
@@ -6223,7 +6227,7 @@ mod tests {
         );
         assert_eq!(
             labels(ServiceState::InstalledStopped),
-            vec![("Start", true)]
+            vec![("Start", true), ("Restart", true)]
         );
         assert_eq!(
             labels(ServiceState::Failed),

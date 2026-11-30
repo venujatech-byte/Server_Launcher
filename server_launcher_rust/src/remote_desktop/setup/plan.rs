@@ -102,9 +102,17 @@ pub(crate) fn build_plan(
     {
         return Err("xrdp packages can start the server. Confirm a loopback-only xrdp configuration first or use the manual instructions.");
     }
+    let bind_before_start = protocol == DesktopProtocol::Rdp
+        && matches!(intent, Intent::Start | Intent::Restart)
+        && report.os_id.as_deref() == Some("ubuntu")
+        && report.package_manager.as_deref() == Some("apt")
+        && report.init_system == Some(InitSystem::Systemd)
+        && report.rdp.configured_loopback == Some(false)
+        && report.rdp.configured_port == Some(3389);
     if protocol == DesktopProtocol::Rdp
         && matches!(intent, Intent::Start | Intent::Restart)
         && report.rdp.configured_loopback != Some(true)
+        && !bind_before_start
     {
         return Err("Confirm a loopback-only xrdp configuration before starting the service.");
     }
@@ -816,6 +824,16 @@ pub(crate) fn build_plan(
             },
         })
         .collect();
+    if bind_before_start {
+        steps.insert(0, ActionStep {
+            id: "bind-xrdp",
+            title: "Limit XRDP to localhost before starting",
+            command: Cow::Borrowed("sudo setup-bind-existing-ubuntu-xrdp"),
+            effect: "Backs up xrdp.ini and changes the default port setting to 127.0.0.1:3389. Connect through the SSH tunnel after this change.",
+            needs_root: true,
+            undo_note: "The previous configuration is saved as xrdp.ini.server-launcher-before-loopback.",
+        });
+    }
     if fresh_ubuntu_xrdp {
         steps.insert(2, ActionStep {
             id: "bind-xrdp",
@@ -2613,6 +2631,20 @@ mod tests {
             assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Restart).is_err());
             assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Stop).is_ok());
         }
+    }
+
+    #[test]
+    fn ubuntu_xrdp_recovery_binds_default_port_before_service_start() {
+        let mut report = verified_ubuntu();
+        report.rdp.configured_loopback = Some(false);
+        report.rdp.configured_port = Some(3389);
+        for (intent, action) in [(Intent::Start, "start"), (Intent::Restart, "restart")] {
+            let plan = build_plan(&report, DesktopProtocol::Rdp, intent).unwrap();
+            assert_eq!(plan.steps[0].command, "sudo setup-bind-existing-ubuntu-xrdp");
+            assert_eq!(plan.steps[1].id, action);
+        }
+        report.rdp.configured_port = Some(3390);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Start).is_err());
     }
 
     #[test]

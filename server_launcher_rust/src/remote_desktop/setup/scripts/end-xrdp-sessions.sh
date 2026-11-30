@@ -5,7 +5,7 @@ xrdp_sessions() {
     listing=$(loginctl --no-pager --no-legend list-sessions) || return 1
     while read -r session rest; do
         case "$session" in ''|*[!a-zA-Z0-9]*) continue ;; esac
-        if ! service=$(loginctl --no-pager --property=Service --value show-session "$session"); then
+        if ! properties=$(loginctl --no-pager -p Service -p State -p Scope show-session "$session"); then
             # A user may sign out while the session list is being checked.
             current=$(loginctl --no-pager --no-legend list-sessions) || return 1
             if printf '%s\n' "$current" | awk -v id="$session" '$1 == id { found = 1 } END { exit !found }'; then
@@ -13,7 +13,20 @@ xrdp_sessions() {
             fi
             continue
         fi
-        if [ "$service" = xrdp-sesman ]; then
+        service=$(printf '%s\n' "$properties" | sed -n 's/^Service=//p')
+        [ "$service" = xrdp-sesman ] || continue
+        state=$(printf '%s\n' "$properties" | sed -n 's/^State=//p')
+        scope=$(printf '%s\n' "$properties" | sed -n 's/^Scope=//p')
+        scope_state=unknown
+        if [ "$state" = closing ] && [ "$scope" = "session-$session.scope" ]; then
+            scope_state=$(systemctl show --property=ActiveState --value "$scope" 2>/dev/null) || scope_state=unknown
+            case "$scope_state" in
+                inactive|failed) continue ;;
+            esac
+        fi
+        if [ "${1:-}" = status ]; then
+            printf '%s (session: %s, scope: %s)\n' "$session" "${state:-unknown}" "${scope_state:-unknown}"
+        else
             printf '%s\n' "$session"
         fi
     done <<ROWS
@@ -30,13 +43,16 @@ for session in $sessions; do
     fi
 done
 
-for attempt in 1 2 3 4 5; do
-    remaining=$(xrdp_sessions)
+# logind can keep the record after the session scope stops.
+attempt=0
+while [ "$attempt" -lt 20 ]; do
+    remaining=$(xrdp_sessions status)
     if [ -z "$remaining" ]; then
-        printf '%s\n' 'No XRDP desktop sessions remain in systemd-logind.'
+        printf '%s\n' 'No running XRDP desktop sessions remain in systemd-logind.'
         exit 0
     fi
-    sleep 1
+    attempt=$((attempt + 1))
+    [ "$attempt" -eq 20 ] || sleep 1
 done
-printf 'XRDP desktop sessions still present: %s\n' "$remaining" >&2
+printf 'Could not confirm these XRDP desktop sessions stopped:\n%s\n' "$remaining" >&2
 exit 1

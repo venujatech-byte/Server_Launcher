@@ -662,7 +662,10 @@ mod tests {
             let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
             assert!(guide.note.contains("~/.xsession"));
             assert!(guide.note.contains("installed scripts confirm"));
-            assert!(guide.verify.iter().any(|command| command.contains("/usr/etc/X11/xdm/Xsession")));
+            assert!(guide
+                .verify
+                .iter()
+                .any(|command| command.contains("/usr/etc/X11/xdm/Xsession")));
         }
     }
 
@@ -742,7 +745,10 @@ mod tests {
         let rdp = instructions(&alpine, DesktopProtocol::Rdp, 3389).unwrap();
         assert!(rdp.install[0].contains("--simulate add xrdp xrdp-openrc"));
         assert!(rdp.install[1].contains("add xrdp xrdp-openrc"));
-        assert!(rdp.install.iter().all(|command| command.contains("/v3.24/")));
+        assert!(rdp
+            .install
+            .iter()
+            .all(|command| command.contains("/v3.24/")));
         assert_eq!(rdp.start, ["sudo rc-service xrdp start"]);
         let vnc = instructions(&alpine, DesktopProtocol::Vnc, 5901).unwrap();
         assert!(vnc
@@ -751,7 +757,9 @@ mod tests {
             .any(|command| command == "vncserver :1 -localhost yes -geometry 1920x1080 -depth 24"));
         assert!(vnc.note.contains("do not run both methods for display :1"));
         assert!(vnc.note.contains("VNC_USER/VNC_GROUP to root"));
-        assert!(vnc.note.contains("regular desktop user's name and primary group"));
+        assert!(vnc
+            .note
+            .contains("regular desktop user's name and primary group"));
         let arch = profile("arch", "pacman", InitSystem::Systemd);
         assert!(instructions(&arch, DesktopProtocol::Rdp, 3389)
             .unwrap()

@@ -730,6 +730,7 @@ mod tests {
             "SLD/1\tfield\thost\tpackage_scan_complete\t1\n",
             "SLD/1\tfield\thost\tinstalled_package\txfce4@4.20.0\n",
             "SLD/1\tfield\thost\tinstalled_package\tdbus-x11@1.16.2\n",
+            "SLD/1\tfield\thost\tinstalled_package\tpipewire-module-xrdp@0.4.0\n",
             "SLD/1\tend\n",
         ))
         .unwrap();
@@ -739,6 +740,7 @@ mod tests {
             [
                 InstalledPackage { name: "xfce4".into(), version: "4.20.0".into() },
                 InstalledPackage { name: "dbus-x11".into(), version: "1.16.2".into() },
+                InstalledPackage { name: "pipewire-module-xrdp".into(), version: "0.4.0".into() },
             ]
         );
     }

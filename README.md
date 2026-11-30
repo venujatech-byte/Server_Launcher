@@ -149,6 +149,8 @@ actions that preserve NLA and leave firewall rules unchanged. Windows VNC
 installation remains manual. A confirmed not-installed state shows **Install** for reviewed automatic
 profiles or **Install manually** for OS-specific guidance when automation is
 not available; VNC session actions appear after installation is detected.
+On listed Debian and Ubuntu releases, the Setup view can also configure a
+missing TigerVNC password for a regular SSH user without saving the secret.
 Linux xrdp can offer a matching PipeWire or PulseAudio module from the
 configured APT repositories. Audio activates on a new xrdp desktop login.
 Classic VNC carries no audio. The app never changes firewall rules.

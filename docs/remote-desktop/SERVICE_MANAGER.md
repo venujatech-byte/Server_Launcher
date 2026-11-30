@@ -11,7 +11,7 @@ five-minute command deadline. Cancellation takes effect between steps.
 
 | Host profile | Reviewed actions currently exposed | Manual steps |
 |---|---|---|
-| Debian/Ubuntu with systemd and APT | xrdp install/start, start, stop, restart, update, and removal. TigerVNC package install, update and removal; create the SSH user's XFCE startup and a missing display `:1` mapping; control that display when the scan confirms its unit, safe password metadata, session, and localhost configuration. | TigerVNC password setup, existing mapping edits, binding, and unrecognized unit setup. |
+| Debian/Ubuntu with systemd and APT | xrdp install/start, start, stop, restart, update, and removal. TigerVNC package install, update and removal; create the SSH user's XFCE startup and a missing display `:1` mapping; set a missing VNC password for the regular SSH user; control display `:1` when the scan confirms its unit, password metadata, session, and localhost configuration. Start/restart require a post-action tunnel handshake. | Existing mapping edits, binding, and unrecognized unit setup. Other distros still need manual password setup. |
 | Fedora/RHEL family or openSUSE/SLES with a recognized RPM package manager | Install and update the selected server package. Remove a stopped package after the scan confirms no matching activity. Start, stop and restart installed xrdp with detected systemd units. | Repository setup and per-user VNC configuration. |
 | Arch with Pacman | Install or remove the TigerVNC package. Control an existing xrdp installation if the scan confirms its systemd units. | Review the AUR xrdp package and handle full system upgrades manually. |
 | Alpine with APK/OpenRC | Install and update xrdp or TigerVNC. Remove xrdp after OpenRC state is confirmed; start, stop and restart a detected xrdp service. | TigerVNC removal and per-user VNC setup. |
@@ -41,7 +41,7 @@ an audio channel in the viewer. [xrdp PulseAudio modules](https://github.com/neu
 
 - Scans are read-only and start only when the RDP/VNC editor is shown or the user requests a rescan; results are cached briefly.
 - The existing application has a session-level remote sudo password cache. Service actions do not reuse it. The review dialog uses an operation-scoped password with up to three attempts; cancellation is available between plan steps only.
-- Do not start TigerVNC without a password. Do not place a VNC password in argv, shell history, logs, or `servers.json`.
+- Do not start TigerVNC without a password. The Debian/Ubuntu setup action passes a confirmed password on stdin and does not save it in app state, argv, shell history, logs, or `servers.json`.
 - Never alter host firewalls or cloud security groups. Prefer a verified loopback listener and SSH tunnel; do not claim a listener is private when evidence is incomplete.
 - The legacy per-user VNC session dialog always passes `-localhost yes`; it no longer offers a public-listener toggle. Display values are limited to `:1`–`:99`, and custom geometry is validated before it is interpolated into the SSH command.
 - Do not edit xrdp listen-address configuration until the installed version’s syntax and a backup/restore path are verified.

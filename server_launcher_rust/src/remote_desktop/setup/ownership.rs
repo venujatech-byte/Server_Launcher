@@ -172,6 +172,50 @@ pub(crate) fn forget_absent(
     Ok(removed)
 }
 
+pub(crate) fn owned_desktop_package(
+    host: &SshRemoteHost,
+    report: &ServiceInventoryReport,
+) -> Result<Option<String>, String> {
+    let Some(package) = super::registry::xfce_package(report) else {
+        return Ok(None);
+    };
+    if report.package_scan_complete != Some(true)
+        || !report.installed_packages.iter().any(|installed| installed.name == package)
+    {
+        return Ok(None);
+    }
+    let path = ownership_path()?;
+    let _guard = OWNERSHIP_LOCK
+        .lock()
+        .map_err(|_| "Local package ownership data is unavailable.".to_string())?;
+    let file = match fs::metadata(&path) {
+        Ok(metadata) if metadata.len() <= MAX_FILE_BYTES => serde_json::from_slice::<OwnershipFile>(
+            &fs::read(&path)
+                .map_err(|error| format!("Could not read local package ownership data: {error}"))?,
+        )
+        .map_err(|error| format!("Could not read local package ownership data: {error}"))?,
+        Ok(_) => return Err("Local package ownership data exceeds its safety limit.".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Could not read local package ownership data: {error}")),
+    };
+    if file.version != 1 {
+        return Err("Local package ownership data uses an unsupported version.".into());
+    }
+    Ok(file
+        .hosts
+        .iter()
+        .find(|entry| {
+            entry.host_id == host.id
+                && entry.host == host.host
+                && entry.ssh_port == host.port
+                && entry.ssh_user == host.user
+                && Some(entry.os_id.as_str()) == report.os_id.as_deref()
+                && Some(entry.os_version.as_str()) == report.os_version.as_deref()
+        })
+        .filter(|entry| entry.packages.iter().any(|owned| owned.name == package))
+        .map(|_| package.to_owned()))
+}
+
 pub(crate) fn requested_packages(command: &str) -> Vec<String> {
     // shortcut: group/pattern expansion has no explicit package list; track it after adding transaction inventory.
     let mut after_install = false;

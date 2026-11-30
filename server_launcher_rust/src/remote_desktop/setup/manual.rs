@@ -99,7 +99,12 @@ pub(crate) fn instructions(
         if let Some(packages) = super::registry::apk_server_packages(report, protocol) {
             let installed_packages = packages
                 .iter()
-                .filter(|package| report.installed_packages.iter().any(|installed| &installed.name == *package))
+                .filter(|package| {
+                    report
+                        .installed_packages
+                        .iter()
+                        .any(|installed| &installed.name == *package)
+                })
                 .cloned()
                 .collect::<Vec<_>>();
             let packages = packages.join(" ");
@@ -177,10 +182,9 @@ pub(crate) fn instructions(
         instructions
             .start
             .push("sudo systemctl enable --now vncserver@:1.service".into());
-        instructions.verify.insert(
-            0,
-            "systemctl status vncserver@:1.service --no-pager".into(),
-        );
+        instructions
+            .verify
+            .insert(0, "systemctl status vncserver@:1.service --no-pager".into());
         instructions.note.push_str(" For display :1, back up /etc/tigervnc/vncserver.users and map the regular desktop user only if :1 is unassigned. Set the VNC password as that user. Configure session=xfce and localhost in ");
         instructions.note.push_str(user_config.unwrap_or(
             "the TigerVNC user config path documented by the installed package (legacy ~/.vnc/config or XDG ~/.config/tigervnc/config)",
@@ -202,7 +206,9 @@ pub(crate) fn instructions(
         instructions
             .verify
             .insert(0, "rc-service vncserver status".into());
-        instructions.start.push("vncserver :1 -localhost yes -geometry 1920x1080 -depth 24".into());
+        instructions
+            .start
+            .push("vncserver :1 -localhost yes -geometry 1920x1080 -depth 24".into());
         instructions.verify.insert(1, "vncserver -list".into());
         instructions.note.push_str(" The tigervnc-openrc package provides /etc/init.d/vncserver and /etc/conf.d/vncserver. Its init script runs `/usr/bin/vncserver $VNC_DISPLAY` as `$VNC_USER:$VNC_GROUP`; the packaged conf defaults VNC_DISPLAY to :1 and VNC_USER/VNC_GROUP to root. Before using the service, edit the conf as an administrator to select the regular desktop user's name and primary group, confirm the display is :1, and review the init script and effective localhost setting. The app does not change this root-owned service configuration. The manual fallback starts a per-user server directly, so do not run both methods for display :1. The generated user config requests session=xfce and localhost. Confirm `xfce.desktop` exists under /usr/share/xsessions, set a password as the regular desktop user, and verify that the listener binds only to loopback before connecting through SSH. Before removal, save session work, stop active instances and remove the service from runlevels only if enabled. The generated uninstall commands use only installed packages from the VNC registry set; inspect APK's simulation and stop if it proposes removing anything beyond this component or anything you still need.");
     }
@@ -217,18 +223,28 @@ pub(crate) fn instructions(
         && report.init_system == Some(InitSystem::Systemd)
     {
         instructions.verify.insert(0, "grep -F '/etc/X11/xinit/Xsession' /etc/xrdp/startwm.sh && grep -F '$HOME/.Xclients' /etc/X11/xinit/Xsession".into());
-        instructions.verify.insert(1, "test -x \"$HOME/.Xclients\"".into());
+        instructions
+            .verify
+            .insert(1, "test -x \"$HOME/.Xclients\"".into());
         instructions.note.push_str(" Fedora and RHEL-family xrdp startwm scripts can use /etc/X11/xinit/Xsession. Where the installed Xsession contains the ~/.Xclients handoff, create an executable ~/.Xclients for XFCE only after confirming ~/.xsession, ~/.Xsession and ~/.Xclients do not already exist. Create it as the regular desktop user with a shebang and `exec xfce4-session`, mode 700. This file can also affect other X11 logins for the user. Then sign in through the SSH tunnel and verify XFCE starts. Setup checks the installed handoff before offering this action.");
     }
     if protocol == DesktopProtocol::Rdp
-        && matches!(report.os_id.as_deref(), Some("opensuse-leap" | "opensuse-tumbleweed"))
+        && matches!(
+            report.os_id.as_deref(),
+            Some("opensuse-leap" | "opensuse-tumbleweed")
+        )
         && report.package_manager.as_deref() == Some("zypper")
         && report.init_system == Some(InitSystem::Systemd)
         && resolve(report) == Release::Listed
     {
-        instructions.verify.insert(0, "grep -E '/etc/X11/xdm/Xsession|/usr/etc/X11/xdm/Xsession' /etc/xrdp/startwm.sh".into());
+        instructions.verify.insert(
+            0,
+            "grep -E '/etc/X11/xdm/Xsession|/usr/etc/X11/xdm/Xsession' /etc/xrdp/startwm.sh".into(),
+        );
         instructions.verify.insert(1, "grep -F '$HOME/.xsession' /etc/X11/xdm/Xsession 2>/dev/null || grep -F '$HOME/.xsession' /usr/etc/X11/xdm/Xsession 2>/dev/null".into());
-        instructions.verify.insert(2, "test -x \"$HOME/.xsession\"".into());
+        instructions
+            .verify
+            .insert(2, "test -x \"$HOME/.xsession\"".into());
         instructions.note.push_str(" On listed openSUSE releases, the upstream xrdp startwm script can source either /etc/X11/xdm/Xsession or /usr/etc/X11/xdm/Xsession. Verify the installed handler contains the user's ~/.xsession handoff before creating an executable ~/.xsession with `exec xfce4-session`, mode 700. Review and preserve any existing ~/.xsession, ~/.Xsession or ~/.Xclients first. This can affect other X11 logins for the user. Setup refuses to create the file unless the installed scripts confirm the handoff.");
     }
     if protocol == DesktopProtocol::Rdp
@@ -237,9 +253,10 @@ pub(crate) fn instructions(
         && report.init_system == Some(InitSystem::OpenRc)
         && resolve(report) == Release::Listed
     {
-        instructions
-            .verify
-            .insert(0, "grep -F '/etc/X11/xinit/xinitrc' /etc/xrdp/startwm.sh".into());
+        instructions.verify.insert(
+            0,
+            "grep -F '/etc/X11/xinit/xinitrc' /etc/xrdp/startwm.sh".into(),
+        );
         instructions.verify.insert(
             1,
             "grep -E '\\$HOME/\\.(xsession|xinitrc)|~/\\.(xsession|xinitrc)' /etc/X11/xinit/xinitrc"
@@ -581,7 +598,9 @@ mod tests {
 
         report.vnc.version = None;
         let unknown = instructions(&report, DesktopProtocol::Vnc, 5901).unwrap();
-        assert!(unknown.note.contains("path documented by the installed package"));
+        assert!(unknown
+            .note
+            .contains("path documented by the installed package"));
     }
 
     #[test]
@@ -601,7 +620,10 @@ mod tests {
             let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
             assert!(guide.note.contains("~/.Xclients"), "{id} {version}");
             assert!(guide.note.contains("exec xfce4-session"));
-            assert!(guide.verify.iter().any(|command| command.contains("$HOME/.Xclients")));
+            assert!(guide
+                .verify
+                .iter()
+                .any(|command| command.contains("$HOME/.Xclients")));
         }
 
         let mut unsupported = profile("rocky", "dnf", InitSystem::Systemd);

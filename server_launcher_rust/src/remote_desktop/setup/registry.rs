@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn os_reference_entries_cover_every_registry_release_and_generate_both_guides() {
-        use super::super::credentials::DesktopProtocol;
+        use super::super::super::credentials::DesktopProtocol;
 
         let references = references();
         assert!(references.iter().any(|entry| entry.label == "Rocky Linux · 8"));

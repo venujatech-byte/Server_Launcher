@@ -43,6 +43,7 @@ an audio channel in the viewer. [xrdp PulseAudio modules](https://github.com/neu
 - The existing application has a session-level remote sudo password cache. Service actions do not reuse it. The review dialog uses an operation-scoped password with up to three attempts; cancellation is available between plan steps only.
 - Do not start TigerVNC without a password. Do not place a VNC password in argv, shell history, logs, or `servers.json`.
 - Never alter host firewalls or cloud security groups. Prefer a verified loopback listener and SSH tunnel; do not claim a listener is private when evidence is incomplete.
+- The legacy per-user VNC session dialog always passes `-localhost yes`; it no longer offers a public-listener toggle. Display values are limited to `:1`–`:99`, and custom geometry is validated before it is interpolated into the SSH command.
 - Do not edit xrdp listen-address configuration until the installed version’s syntax and a backup/restore path are verified.
 - Do not kill a manual VNC process unless a later action flow explicitly confirms its PID and owner.
 

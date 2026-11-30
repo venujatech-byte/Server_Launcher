@@ -258,30 +258,47 @@ fn modal_code_block(
         });
 }
 
-fn vnc_session_command(dialog: &VncSessionDialog) -> String {
+fn valid_vnc_geometry(value: &str) -> bool {
+    let Some((width, height)) = value.split_once('x') else {
+        return false;
+    };
+    if value.matches('x').count() != 1
+        || width.is_empty()
+        || height.is_empty()
+        || !width.bytes().all(|byte| byte.is_ascii_digit())
+        || !height.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return false;
+    }
+    matches!(
+        (width.parse::<u16>(), height.parse::<u16>()),
+        (Ok(width), Ok(height))
+            if (640..=8192).contains(&width) && (480..=8192).contains(&height)
+    )
+}
+
+fn vnc_session_command(dialog: &VncSessionDialog) -> Option<String> {
+    if !(1..=99).contains(&dialog.display) {
+        return None;
+    }
     let resolution = VNC_RESOLUTIONS
         .get(dialog.resolution_idx)
         .map_or("1920x1080", |(_, value)| *value);
     let geometry = if resolution == "custom" {
-        dialog
-            .custom_res
-            .clone()
-            .unwrap_or_else(|| "1920x1080".to_owned())
+        dialog.custom_res.as_deref()?
     } else {
-        resolution.to_owned()
+        resolution
     };
+    if !valid_vnc_geometry(geometry) {
+        return None;
+    }
     let depth = VNC_DEPTHS
         .get(dialog.depth_idx)
         .map_or("24", |(_, value)| *value);
-    let localhost = if dialog.localhost_disabled {
-        "no"
-    } else {
-        "yes"
-    };
-    format!(
-        "vncserver :{} -localhost {} -geometry {} -depth {}",
-        dialog.display, localhost, geometry, depth
-    )
+    Some(format!(
+        "vncserver :{} -localhost yes -geometry {} -depth {}",
+        dialog.display, geometry, depth
+    ))
 }
 
 fn report_owner_from_host(host: &crate::config::SshRemoteHost) -> String {
@@ -1181,7 +1198,6 @@ struct VncSessionDialog {
     resolution_idx: usize,
     depth_idx: usize,
     custom_res: Option<String>,
-    localhost_disabled: bool,
     prefill_note: bool,
     owner: String,
     status: String,
@@ -1246,7 +1262,6 @@ pub(crate) struct ServerDetection {
     vnc_display: u8,
     vnc_resolution_idx: usize,
     vnc_depth_idx: usize,
-    vnc_localhost_disabled: bool,
     vnc_custom_res: Option<String>,
     vnc_session_dialog: Option<VncSessionDialog>,
     vnc_login_dialog: Option<VncLoginDialog>,
@@ -1864,7 +1879,6 @@ HostDetails,
                         resolution_idx: self.vnc_resolution_idx,
                         depth_idx: self.vnc_depth_idx,
                         custom_res: self.vnc_custom_res.clone(),
-                        localhost_disabled: self.vnc_localhost_disabled,
                         prefill_note: restart,
                         owner: current_report
                             .as_ref()
@@ -2205,24 +2219,19 @@ HostDetails,
                 }
             }
             ui.add_space(10.0);
-            switch(
-                ui,
-                &mut dialog.localhost_disabled,
-                "Allow connections from other machines",
-                "Off keeps VNC reachable only through the SSH tunnel (recommended)",
-                palette,
+            ui.label(
+                egui::RichText::new("VNC binds to localhost and is reached through the SSH tunnel.")
+                    .small()
+                    .color(palette.text_muted),
             );
-            if dialog.localhost_disabled {
-                ui.label(
-                    egui::RichText::new("Anyone on the network can reach this port. Use a strong password.")
-                        .small()
-                        .color(palette.warning),
-                );
-            }
             ui.add_space(10.0);
             let command = vnc_session_command(dialog);
+            if let Some(command) = &command {
+                modal_code_block(ui, &format!("$ {command}"), id.with("preview"), palette, &mut dialog.copied);
+            } else {
+                ui.colored_label(palette.danger, "Use a display from :1 to :99 and a resolution from 640×480 to 8192×8192.");
+            }
             let owner = dialog.owner.clone();
-            modal_code_block(ui, &format!("$ {command}"), id.with("preview"), palette, &mut dialog.copied);
             ui.label(egui::RichText::new(format!("Runs as {owner}")).small().color(palette.text_muted));
             if !dialog.status.is_empty() {
                 ui.add_space(6.0);
@@ -2248,7 +2257,7 @@ HostDetails,
                 ui.add_space(8.0);
                 let run_label = if dialog.restart { "Restart VNC" } else { "Start VNC" };
                 let run_btn = ui.add_enabled(
-                    allow_cancel,
+                    allow_cancel && command.is_some(),
                     egui::Button::new(egui::RichText::new(run_label).strong().color(palette.accent_text))
                         .fill(palette.accent)
                         .stroke(Stroke::NONE)
@@ -2274,7 +2283,9 @@ HostDetails,
         let Some(dialog) = self.vnc_session_dialog.as_ref() else {
             return;
         };
-        let command = vnc_session_command(dialog);
+        let Some(command) = vnc_session_command(dialog) else {
+            return;
+        };
         let display = dialog.display;
         let steps: Vec<(&'static str, String)> = if dialog.restart {
             vec![
@@ -4979,6 +4990,40 @@ impl ProbeControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vnc_session_command_keeps_loopback_and_rejects_hostile_geometry() {
+        let mut dialog = VncSessionDialog {
+            host: detection_host(),
+            key: "host-key".into(),
+            timeout: Duration::from_secs(10),
+            restart: false,
+            display: 1,
+            resolution_idx: VNC_RESOLUTIONS.len() - 1,
+            depth_idx: 0,
+            custom_res: Some("1920x1080; touch /tmp/pwned".into()),
+            prefill_note: false,
+            owner: "user".into(),
+            status: String::new(),
+            error: None,
+            copied: None,
+            pending: None,
+        };
+        assert!(vnc_session_command(&dialog).is_none());
+        assert!(!valid_vnc_geometry("1920x1080; id"));
+        assert!(!valid_vnc_geometry("1920x1080$(id)"));
+        assert!(!valid_vnc_geometry("0x1080"));
+        assert!(!valid_vnc_geometry("1920x99999"));
+        assert!(valid_vnc_geometry("1920x1080"));
+
+        dialog.custom_res = Some("1280x720".into());
+        assert_eq!(
+            vnc_session_command(&dialog).as_deref(),
+            Some("vncserver :1 -localhost yes -geometry 1280x720 -depth 24")
+        );
+        dialog.display = 0;
+        assert!(vnc_session_command(&dialog).is_none());
+    }
 
     #[test]
     fn setup_terminal_overwrites_carriage_return_progress_and_strips_ansi() {

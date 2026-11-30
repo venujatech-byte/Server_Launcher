@@ -177,7 +177,7 @@ pub(super) fn xfce_package(report: &ServiceInventoryReport) -> Option<&'static s
         .as_deref()
 }
 
-pub(super) fn protocol_manual_only(
+pub(in crate::remote_desktop) fn protocol_manual_only(
     report: &ServiceInventoryReport,
     protocol: super::super::credentials::DesktopProtocol,
 ) -> bool {

@@ -1,5 +1,5 @@
 set -eu
-[ "$(id -u)" -ne 0 ] || { echo 'Use the regular desktop account.' >&2; exit 1; }
+[ "$(id -u)" -ge 1000 ] || { echo 'Use a regular desktop account (UID 1000 or higher).' >&2; exit 1; }
 case "${HOME:-}" in
     /*) [ -d "$HOME" ] && [ ! -L "$HOME" ] || { echo 'The desktop account home directory is missing or unsafe.' >&2; exit 1; } ;;
     *) echo 'The desktop account has no absolute home directory.' >&2; exit 1 ;;

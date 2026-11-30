@@ -11,9 +11,13 @@ esac
 account=$(getent passwd "$desktop_user") || { echo 'The SSH session user no longer exists.' >&2; exit 1; }
 account_uid=$(printf '%s\n' "$account" | cut -d: -f3)
 account_home=$(printf '%s\n' "$account" | cut -d: -f6)
+account_shell=$(printf '%s\n' "$account" | cut -d: -f7)
 case "$account_uid" in
-    ''|*[!0-9]*|0) echo 'The SSH session user must be a regular non-root account.' >&2; exit 1 ;;
+    ''|*[!0-9]*) echo 'The SSH session account UID is invalid.' >&2; exit 1 ;;
 esac
+[ "$account_uid" -ge 1000 ] || { echo 'The SSH session user must be a regular account (UID 1000 or higher).' >&2; exit 1; }
+case "$account_shell" in ''|*/nologin|*/false) echo 'The SSH session user does not have a normal login shell.' >&2; exit 1 ;; esac
+case "$account_shell" in /*) [ -x "$account_shell" ] || { echo 'The SSH session login shell is unavailable.' >&2; exit 1; } ;; *) echo 'The SSH session login shell is invalid.' >&2; exit 1 ;; esac
 case "$account_home" in
     /*) [ -d "$account_home" ] || { echo 'The SSH session user home directory is unavailable.' >&2; exit 1; } ;;
     *) echo 'The SSH session user has no absolute home directory.' >&2; exit 1 ;;

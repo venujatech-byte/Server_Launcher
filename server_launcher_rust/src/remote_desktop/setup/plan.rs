@@ -305,7 +305,7 @@ pub(crate) fn build_plan(
                 _ => return Err("Use manual instructions for this TigerVNC startup path."),
             };
             if !(apt_systemd || fedora) || report.vnc.installed != Some(true)
-                || !matches!(report.uid, Some(uid) if uid != 0)
+                || !matches!(report.uid, Some(uid) if uid >= 1000)
                 || report.vnc_session_file != Some(false)
                 || !report.has_xfce_session()
             {
@@ -787,7 +787,7 @@ fn debian_vnc_lifecycle_plan(
         || report.vnc_display_one_unit_present != Some(true)
         || !report.vnc.listener_scan_complete
         || report.vnc_display_one_mapping != Some(super::model::VncDisplayMapping::SshUser)
-        || !matches!(report.uid, Some(uid) if uid != 0)
+        || !matches!(report.uid, Some(uid) if uid >= 1000)
     {
         return Err("TigerVNC lifecycle requires a listed Debian or Ubuntu host and a confirmed display :1 unit mapped to the regular SSH user. Scan again or use the manual steps.");
     }
@@ -1712,6 +1712,9 @@ mod tests {
         report.vnc.version = Some("1.16.2+dfsg-1".into());
         report.vnc_session_file = Some(true);
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
+        report.vnc_session_file = Some(false);
+        report.uid = Some(999);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
     }
 
     #[test]
@@ -1841,6 +1844,9 @@ mod tests {
         report.vnc_display_one_mapping = Some(VncDisplayMapping::OtherUser);
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Stop).is_err());
         report.vnc_display_one_mapping = Some(VncDisplayMapping::SshUser);
+        report.uid = Some(999);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Start).is_err());
+        report.uid = Some(1000);
         report.os_version = Some("24.10".into());
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Start).is_err());
     }

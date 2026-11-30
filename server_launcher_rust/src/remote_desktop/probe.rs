@@ -1085,16 +1085,8 @@ fn show_service_footer(
 ) {
     ui.separator();
     ui.add_space(4.0);
-    let installed = report.is_some_and(|report| report.service(protocol).installed == Some(true));
     let actions = footer_actions(report, protocol, checking);
-    let mut maintenance: Vec<(&'static str, Intent, Color32, f32)> = if installed {
-        vec![
-            ("Update", Intent::Update, palette.accent, 16.0),
-            ("Uninstall", Intent::Uninstall, palette.danger, 14.0),
-        ]
-    } else {
-        Vec::new()
-    };
+    let mut maintenance = Vec::new();
 
     if report.is_some_and(|report| {
         super::setup::plan::build_plan(report, protocol, Intent::InstallAudio).is_ok()
@@ -1268,14 +1260,7 @@ fn show_vnc_footer(
             );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let mut maintenance: Vec<(&'static str, Intent, Color32, f32)> = if installed {
-                vec![
-                    ("Update", Intent::Update, palette.accent, 16.0),
-                    ("Uninstall", Intent::Uninstall, palette.danger, 14.0),
-                ]
-            } else {
-                Vec::new()
-            };
+            let mut maintenance = Vec::new();
             if not_installed {
                 if needs_manual_install(report, DesktopProtocol::Vnc) {
                     if can_manage {
@@ -1632,7 +1617,6 @@ impl ServerDetection {
                                 super::setup::plan::Intent::Start
                                     | super::setup::plan::Intent::Restart
                                     | super::setup::plan::Intent::InstallAndStart
-                                    | super::setup::plan::Intent::Update
                             )
                         {
                             if action.intent != super::setup::plan::Intent::InstallAndStart

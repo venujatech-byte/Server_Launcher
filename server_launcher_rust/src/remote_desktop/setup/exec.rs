@@ -308,7 +308,7 @@ fn run_approved_plan_with(
             return Err(format!("Cancelled after {completed} completed step(s)."));
         }
         report(ActionEvent::StepStarted { index: index + 1, total, title: step.title });
-        let timeout = if matches!(step.id, "package-index" | "install" | "upgrade" | "uninstall") {
+        let timeout = if matches!(step.id, "package-index" | "install" | "uninstall") {
             300
         } else {
             45
@@ -858,7 +858,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn package_steps_outlast_the_apt_lock_wait() {
-        for id in ["package-index", "install", "upgrade", "uninstall"] {
+        for id in ["package-index", "install", "uninstall"] {
             let mut plan = sample_two_step_plan();
             plan.steps.truncate(1);
             plan.steps[0].id = id;

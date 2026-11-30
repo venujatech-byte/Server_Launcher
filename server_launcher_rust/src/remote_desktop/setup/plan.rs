@@ -19,7 +19,6 @@ pub(crate) enum Intent {
     InstallEpelRelease,
     ConfigureSession,
     SetVncPassword,
-    Update,
     Uninstall,
     RestoreState,
 }
@@ -34,7 +33,6 @@ impl Intent {
                 | Self::InstallDesktop
                 | Self::RemoveDesktop
                 | Self::InstallEpelRelease
-                | Self::Update
                 | Self::Uninstall
         )
     }
@@ -98,7 +96,7 @@ pub(crate) fn build_plan(
         && report.rdp.listener_scan_complete
         && report.rdp.listeners.is_empty();
     if protocol == DesktopProtocol::Rdp
-        && matches!(intent, Intent::InstallAndStart | Intent::Update | Intent::InstallAudio | Intent::RemoveAudio)
+        && matches!(intent, Intent::InstallAndStart | Intent::InstallAudio | Intent::RemoveAudio)
         && report.rdp.configured_loopback != Some(true)
         && !fresh_ubuntu_xrdp
     {
@@ -544,7 +542,7 @@ pub(crate) fn build_plan(
     let rdp_lifecycle = protocol == DesktopProtocol::Rdp
         && matches!(intent, Intent::Start | Intent::Stop | Intent::Restart);
     if !apt_systemd
-        && matches!(intent, Intent::InstallAndStart | Intent::Update | Intent::Uninstall)
+        && matches!(intent, Intent::InstallAndStart | Intent::Uninstall)
     {
         return linux_package_plan(report, protocol, intent);
     }
@@ -599,33 +597,6 @@ pub(crate) fn build_plan(
                 "The scan checked the SSH user's sound server. Confirm that the intended XRDP desktop uses the same sound server before running this action.".into(),
                 "Save open work, sign out, and start a new xrdp login to load the module and test playback.".into(),
             ],
-        });
-    }
-    if protocol == DesktopProtocol::Vnc && intent == Intent::Update {
-        if report.package_manager.as_deref() != Some("apt") {
-            return Err("Automated TigerVNC update requires a detected APT package manager.");
-        }
-        return Ok(ActionPlan {
-            summary: "Update TigerVNC",
-            steps: vec![
-                ActionStep {
-                    id: "package-index",
-                    title: "Update package index",
-                    command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update"),
-                    effect: "Refreshes package metadata.",
-                    needs_root: true,
-                    undo_note: "No automatic undo is needed.",
-                },
-                ActionStep {
-                    id: "upgrade",
-                    title: "Upgrade TigerVNC",
-                    command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y --only-upgrade tigervnc-standalone-server"),
-                    effect: "Upgrades tigervnc-standalone-server to the latest available version.",
-                    needs_root: true,
-                    undo_note: "Package downgrade is not part of automatic undo.",
-                },
-            ],
-            warnings: vec![],
         });
     }
     let apt_install = if intent == Intent::InstallAndStart {
@@ -716,7 +687,7 @@ pub(crate) fn build_plan(
     if protocol != DesktopProtocol::Rdp {
         return Err("Use manual TigerVNC instructions for this action and operating system.");
     }
-    if matches!(intent, Intent::InstallAndStart | Intent::Update | Intent::Uninstall)
+    if matches!(intent, Intent::InstallAndStart | Intent::Uninstall)
         && report.package_manager.as_deref() != Some("apt")
     {
         return Err("Automated xrdp package actions require a detected APT package manager.");
@@ -757,23 +728,6 @@ pub(crate) fn build_plan(
                 "sudo systemctl restart xrdp.service",
                 "Restarts xrdp now; active remote desktop sessions may disconnect.",
             )],
-        ),
-        Intent::Update => (
-            "Update xrdp",
-            &[
-                (
-                    "package-index",
-                    "Update package index",
-                    "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 update",
-                    "Refreshes package metadata.",
-                ),
-                (
-                    "upgrade",
-                    "Upgrade xrdp",
-                    "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y --only-upgrade xrdp",
-                    "Upgrades xrdp to the latest available version; active sessions may disconnect.",
-                ),
-            ],
         ),
         Intent::Uninstall => return Err("Use the verified xrdp removal planner."),
         Intent::InstallAndStart => (
@@ -1321,7 +1275,7 @@ fn linux_package_plan(
     };
     if report.os_id.as_deref() == Some("ol")
         && protocol == DesktopProtocol::Rdp
-        && matches!(intent, Intent::InstallAndStart | Intent::Update)
+        && matches!(intent, Intent::InstallAndStart)
     {
         let expected = match report.os_version.as_deref().and_then(|version| version.split('.').next()) {
             Some("8") => "ol8_developer_EPEL",
@@ -1336,7 +1290,7 @@ fn linux_package_plan(
     }
     let service = report.service(protocol);
     match (intent, service.installed) {
-        (Intent::InstallAndStart, Some(false)) | (Intent::Update | Intent::Uninstall, Some(true)) => {}
+        (Intent::InstallAndStart, Some(false)) | (Intent::Uninstall, Some(true)) => {}
         _ => return Err("Scan again to confirm the package state before changing it."),
     }
     let opensuse_vnc = protocol == DesktopProtocol::Vnc
@@ -1471,22 +1425,17 @@ fn linux_package_plan(
 
     let command = match (report.package_manager.as_deref(), intent) {
         (Some("dnf"), Intent::InstallAndStart) => "sudo dnf -y install",
-        (Some("dnf"), Intent::Update) => "sudo dnf -y upgrade",
         (Some("yum"), Intent::InstallAndStart) => "sudo yum -y install",
-        (Some("yum"), Intent::Update) => "sudo yum -y update",
         (Some("zypper"), Intent::InstallAndStart) => "sudo zypper --non-interactive install",
-        (Some("zypper"), Intent::Update) => "sudo zypper --non-interactive update",
         (Some("dnf" | "yum" | "zypper"), Intent::Uninstall) => "sudo rpm -e",
         (Some("pacman"), Intent::InstallAndStart) => "sudo pacman -S --needed --noconfirm",
         (Some("pacman"), Intent::Uninstall) => "sudo pacman -R --noconfirm",
         (Some("apk"), Intent::InstallAndStart) => "sudo apk add",
-        (Some("apk"), Intent::Update) => "sudo apk add --upgrade",
         (Some("apk"), Intent::Uninstall) => "sudo apk --no-network del",
         _ => return Err("Use the manual steps for this package action."),
     };
     let (id, title, effect) = match intent {
         Intent::InstallAndStart => ("install", "Install server package", "Installs the server from the configured repositories. Configure and start the service after installation."),
-        Intent::Update => ("upgrade", "Update server package", "Updates the selected package and its required dependencies. Active sessions may disconnect."),
         Intent::Uninstall => ("uninstall", "Remove server package", "Removes the selected package without an explicit orphan cleanup or purge."),
         _ => return Err("Use the manual steps for this package action."),
     };
@@ -2531,7 +2480,7 @@ mod tests {
         let mut report = verified_ubuntu();
         for version in [None, Some("24.10")] {
             report.os_version = version.map(str::to_owned);
-            for intent in [Intent::InstallAndStart, Intent::InstallAudio, Intent::Update, Intent::Uninstall] {
+            for intent in [Intent::InstallAndStart, Intent::InstallAudio, Intent::Uninstall] {
                 let error = build_plan(&report, DesktopProtocol::Rdp, intent).unwrap_err();
                 assert!(error.contains("unsupported for automated actions"));
             }
@@ -2846,18 +2795,18 @@ mod tests {
     #[test]
     fn each_linux_package_profile_produces_fixed_reviewable_commands() {
         use DesktopProtocol::{Rdp, Vnc};
-        use Intent::{InstallAndStart, Uninstall, Update};
+        use Intent::{InstallAndStart, Uninstall};
 
-        for (distro, manager, protocol, install, update, remove) in [
-            ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp xorgxrdp xrdp-selinux", Some("sudo dnf -y upgrade xrdp"), Some("sudo rpm -e xrdp")),
-            ("fedora", "dnf", Vnc, "sudo dnf -y install tigervnc-x11-server", Some("sudo dnf -y upgrade tigervnc-x11-server"), Some("sudo rpm -e tigervnc-x11-server")),
-            ("amzn", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
-            ("ol", "dnf", Rdp, "sudo dnf -y install xrdp xorgxrdp xrdp-selinux", Some("sudo dnf -y upgrade xrdp"), Some("sudo rpm -e xrdp")),
-            ("ol", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
-            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
-            ("rocky", "yum", Rdp, "sudo yum -y install xrdp xorgxrdp xrdp-selinux", Some("sudo yum -y update xrdp"), Some("sudo rpm -e xrdp")),
-            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install --no-recommends --no-force-resolution xorg-x11-Xvnc", None, Some("sudo rpm -e xorg-x11-Xvnc")),
-            ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc", None, Some("sudo pacman -R --noconfirm tigervnc")),
+        for (distro, manager, protocol, install, remove) in [
+            ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp xorgxrdp xrdp-selinux", Some("sudo rpm -e xrdp")),
+            ("fedora", "dnf", Vnc, "sudo dnf -y install tigervnc-x11-server", Some("sudo rpm -e tigervnc-x11-server")),
+            ("amzn", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo rpm -e tigervnc-server")),
+            ("ol", "dnf", Rdp, "sudo dnf -y install xrdp xorgxrdp xrdp-selinux", Some("sudo rpm -e xrdp")),
+            ("ol", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo rpm -e tigervnc-server")),
+            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo rpm -e tigervnc-server")),
+            ("rocky", "yum", Rdp, "sudo yum -y install xrdp xorgxrdp xrdp-selinux", Some("sudo rpm -e xrdp")),
+            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install --no-recommends --no-force-resolution xorg-x11-Xvnc", Some("sudo rpm -e xorg-x11-Xvnc")),
+            ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc", Some("sudo pacman -R --noconfirm tigervnc")),
         ] {
             let mut report = ServiceInventoryReport {
                 os_id: Some(distro.into()),
@@ -2903,7 +2852,7 @@ mod tests {
             };
             report.rdp = stopped.clone();
             report.vnc = stopped;
-            for (intent, expected) in [(InstallAndStart, Some(install)), (Update, update), (Uninstall, remove)] {
+            for (intent, expected) in [(InstallAndStart, Some(install)), (Uninstall, remove)] {
                 let installed = Some(intent != InstallAndStart);
                 report.rdp.installed = installed;
                 report.vnc.installed = installed;

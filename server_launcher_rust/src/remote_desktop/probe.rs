@@ -219,35 +219,39 @@ fn modal_code_block(
         .stroke(Stroke::NONE)
         .inner_margin(egui::Margin::symmetric(12.0, 10.0))
         .show(ui, |ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let copy = dialog_button(ui, crate::lucide::COPY, "Copy", palette);
-                if copy.clicked() {
-                    ui.ctx().copy_text(code.to_owned());
-                    *copied = Some(Instant::now());
-                }
-                ui.add_space(6.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width().max(40.0), 0.0),
-                    egui::Layout::left_to_right(egui::Align::Min),
-                    |ui| {
-                        ui.label(egui::RichText::new(crate::lucide::TERMINAL).color(palette.accent));
-                        egui::ScrollArea::horizontal()
-                            .id_salt(id.with("scroll"))
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(code)
-                                            .monospace()
-                                            .small()
-                                            .color(palette.text_secondary),
-                                    )
-                                    .selectable(false),
-                                );
-                            });
-                    },
-                );
-            });
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 32.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let copy = dialog_button(ui, crate::lucide::COPY, "Copy", palette);
+                    if copy.clicked() {
+                        ui.ctx().copy_text(code.to_owned());
+                        *copied = Some(Instant::now());
+                    }
+                    ui.add_space(6.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width().max(40.0), 0.0),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.label(egui::RichText::new(crate::lucide::TERMINAL).color(palette.accent));
+                            egui::ScrollArea::horizontal()
+                                .id_salt(id.with("scroll"))
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(code)
+                                                .monospace()
+                                                .small()
+                                                .color(palette.text_secondary),
+                                        )
+                                        .selectable(false),
+                                    );
+                                });
+                        },
+                    );
+                },
+            );
             if copied.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
                 ui.label(egui::RichText::new("Copied").small().color(palette.success));
             } else {
@@ -1092,7 +1096,7 @@ fn footer_button(
     let glyph = match intent {
         Intent::Start => crate::lucide::PLAY,
         Intent::Restart => crate::lucide::REFRESH_CW,
-        Intent::Stop => crate::lucide::SQUARE,
+        Intent::Stop => "■",
         _ => crate::lucide::DOWNLOAD,
     };
     let caption = format!("{glyph}  {label}");
@@ -3518,8 +3522,16 @@ HostDetails,
                         );
                         ui.weak("Used only for this action.");
                         ui.add_space(3.0);
+                        let password_palette = crate::theme::ThemePalette {
+                            accent: palette.text_muted,
+                            ..palette.clone()
+                        };
                         let password_resp = kit::text_field(
-                            ui, &mut self.action_password, "Enter sudo password…", true, palette,
+                            ui,
+                            &mut self.action_password,
+                            "Enter sudo password…",
+                            true,
+                            &password_palette,
                         );
                         focus_lock(
                             &ctx,

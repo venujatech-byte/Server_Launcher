@@ -3,6 +3,8 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
+pub(super) const ALPINE_APK_PREFIX: &str = "apk --no-cache --repositories-file /dev/null --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/community";
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Registry {
@@ -49,6 +51,10 @@ struct Target {
     apt_rdp_packages: Vec<String>,
     #[serde(default)]
     apt_vnc_packages: Vec<String>,
+    #[serde(default)]
+    apk_rdp_packages: Vec<String>,
+    #[serde(default)]
+    apk_vnc_packages: Vec<String>,
     #[serde(default)]
     releases: Vec<String>,
     #[serde(default)]
@@ -324,9 +330,28 @@ pub(super) fn apt_server_packages(
     (!packages.is_empty()).then_some(packages)
 }
 
+pub(super) fn apk_server_packages(
+    report: &ServiceInventoryReport,
+    protocol: super::super::credentials::DesktopProtocol,
+) -> Option<&'static [String]> {
+    use super::super::credentials::DesktopProtocol;
+    if report.package_manager.as_deref() != Some("apk") || resolve(report) != Release::Listed {
+        return None;
+    }
+    let target = registry()?.targets.iter().find(|target| {
+        target.id == report.os_id.as_deref().unwrap_or_default()
+            && matches!(target.family, Family::Alpine)
+    })?;
+    let packages = match protocol {
+        DesktopProtocol::Rdp => &target.apk_rdp_packages,
+        DesktopProtocol::Vnc => &target.apk_vnc_packages,
+    };
+    (!packages.is_empty()).then_some(packages)
+}
+
 fn parse_registry(input: &str) -> Option<Registry> {
     let registry: Registry = serde_json::from_str(input).ok()?;
-    if registry.schema_version != 5 || registry.targets.is_empty() {
+    if registry.schema_version != 6 || registry.targets.is_empty() {
         return None;
     }
     let mut ids = HashSet::new();
@@ -334,9 +359,12 @@ fn parse_registry(input: &str) -> Option<Registry> {
     for target in &registry.targets {
         let is_apt_target =
             !target.apt_rdp_packages.is_empty() || !target.apt_vnc_packages.is_empty();
+        let is_apk_target =
+            !target.apk_rdp_packages.is_empty() || !target.apk_vnc_packages.is_empty();
         let is_rpm_rdp_target = matches!(target.family, Family::Rhel | Family::Fedora)
             && target.rdp_support != "Manual only";
         if (is_apt_target && !matches!(target.family, Family::Debian))
+            || (is_apk_target && !matches!(target.family, Family::Alpine))
             || (matches!(target.family, Family::Debian)
                 && ((target.rdp_support != "Manual only" && target.apt_rdp_packages.is_empty())
                     || (target.vnc_support != "Manual only" && target.apt_vnc_packages.is_empty())))
@@ -380,6 +408,25 @@ fn parse_registry(input: &str) -> Option<Registry> {
                                 .all(|byte| byte.is_ascii_alphanumeric() || b"+._-".contains(&byte))
                     })
             })
+            || (matches!(target.family, Family::Alpine)
+                && ((target.rdp_support != "Manual only" && target.apk_rdp_packages.is_empty())
+                    || (target.vnc_support != "Manual only" && target.apk_vnc_packages.is_empty())))
+            || (is_apk_target
+                && (target.apk_rdp_packages.first().map(String::as_str)
+                    != target.rdp_package.as_deref()
+                    || target.apk_vnc_packages.first().map(String::as_str)
+                        != target.vnc_package.as_deref()))
+            || [&target.apk_rdp_packages, &target.apk_vnc_packages]
+                .into_iter()
+                .flatten()
+                .any(|package| {
+                    !package.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                        || !package.bytes().all(|byte| {
+                            byte.is_ascii_lowercase()
+                                || byte.is_ascii_digit()
+                                || b".-".contains(&byte)
+                        })
+                })
             || target.rdp_optional_packages.iter().any(|optional| {
                 !target.rdp_install_packages.as_deref().is_some_and(|packages| {
                     packages.split_ascii_whitespace().any(|package| package == optional)
@@ -538,7 +585,7 @@ mod tests {
             format!(r#"{{"id":"windows","family":"windows","name":"Fixture","name_contains":"Windows Server","manual_note":"Fixture","releases":["26100"],{fields}}},{{"id":"windows","family":"windows","name":"Duplicate","name_contains":"Windows Server","manual_note":"Fixture","releases":["26100"],{fields}}}"#),
         ] {
             assert!(
-                parse_registry(&format!(r#"{{"schema_version":5,"targets":[{targets}]}}"#))
+                parse_registry(&format!(r#"{{"schema_version":6,"targets":[{targets}]}}"#))
                     .is_none()
             );
         }
@@ -660,6 +707,25 @@ mod tests {
         unsupported.os_version = Some("24.04".into());
         unsupported.package_manager = Some("dnf".into());
         assert_eq!(linux_packages(&unsupported), None);
+    }
+
+    #[test]
+    fn alpine_package_sets_are_exact_release_and_package_manager_bound() {
+        use super::super::super::credentials::DesktopProtocol::{Rdp, Vnc};
+
+        let mut report = ServiceInventoryReport {
+            os_id: Some("alpine".into()),
+            os_version: Some("3.24.4".into()),
+            package_manager: Some("apk".into()),
+            ..Default::default()
+        };
+        assert_eq!(apk_server_packages(&report, Rdp).unwrap(), ["xrdp", "xrdp-openrc"]);
+        assert_eq!(apk_server_packages(&report, Vnc).unwrap(), ["tigervnc", "tigervnc-openrc"]);
+        report.package_manager = Some("apt".into());
+        assert!(apk_server_packages(&report, Rdp).is_none());
+        report.package_manager = Some("apk".into());
+        report.os_version = Some("3.25.0".into());
+        assert!(apk_server_packages(&report, Rdp).is_none());
     }
 
     #[test]

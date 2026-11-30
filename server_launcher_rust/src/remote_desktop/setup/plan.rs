@@ -1099,7 +1099,7 @@ fn windows_service_plan(
 }
 
 fn alpine_install_plan(summary: &'static str, packages: &str) -> ActionPlan {
-    let prefix = "sudo apk --no-cache --repositories-file /dev/null --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/community";
+    let prefix = format!("sudo {}", super::registry::ALPINE_APK_PREFIX);
     ActionPlan {
         summary,
         steps: vec![
@@ -1260,13 +1260,20 @@ fn linux_package_plan(
         (Intent::InstallAndStart, Some(false)) | (Intent::Update | Intent::Uninstall, Some(true)) => {}
         _ => return Err("Scan again to confirm the package state before changing it."),
     }
-    if report.os_id.as_deref() == Some("alpine") && intent == Intent::InstallAndStart
-        && protocol == DesktopProtocol::Vnc
-    {
+    if report.os_id.as_deref() == Some("alpine") && intent == Intent::InstallAndStart {
         if report.init_system != Some(InitSystem::OpenRc) {
-            return Err("The Alpine TigerVNC package recipe requires OpenRC.");
+            return Err("The Alpine remote desktop package recipe requires OpenRC.");
         }
-        return Ok(alpine_install_plan("Install Alpine TigerVNC", "tigervnc tigervnc-openrc"));
+        let packages = super::registry::apk_server_packages(report, protocol)
+            .ok_or("The registry has no pinned stable Alpine package recipe for this component.")?
+            .join(" ");
+        return Ok(alpine_install_plan(
+            match protocol {
+                DesktopProtocol::Rdp => "Install Alpine XRDP",
+                DesktopProtocol::Vnc => "Install Alpine TigerVNC",
+            },
+            &packages,
+        ));
     }
     if intent == Intent::Uninstall {
         if protocol == DesktopProtocol::Vnc && report.package_manager.as_deref() == Some("apk") {
@@ -2548,7 +2555,6 @@ mod tests {
             ("rocky", "yum", Rdp, "sudo yum -y install xrdp xorgxrdp xrdp-selinux", Some("sudo yum -y update xrdp"), Some("sudo rpm -e xrdp")),
             ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install xorg-x11-Xvnc", Some("sudo zypper --non-interactive update xorg-x11-Xvnc"), Some("sudo rpm -e xorg-x11-Xvnc")),
             ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc", None, Some("sudo pacman -R --noconfirm tigervnc")),
-            ("alpine", "apk", Rdp, "sudo apk add xrdp", Some("sudo apk add --upgrade xrdp"), Some("sudo apk del xrdp")),
         ] {
             let mut report = ServiceInventoryReport {
                 os_id: Some(distro.into()),
@@ -2610,6 +2616,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn alpine_rdp_install_uses_registry_packages_and_only_pinned_stable_repositories() {
+        let mut report = ServiceInventoryReport {
+            os_id: Some("alpine".into()),
+            os_version: Some("3.24.4".into()),
+            package_manager: Some("apk".into()),
+            init_system: Some(InitSystem::OpenRc),
+            rdp: super::super::model::ServiceInventory {
+                installed: Some(false),
+                configured_loopback: Some(true),
+                listener_scan_complete: true,
+                unit_present: Some(false),
+                manual_process: Some(false),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).unwrap();
+        assert_eq!(plan.steps.len(), 2);
+        assert!(plan.steps[0].command.contains("--simulate add xrdp xrdp-openrc"));
+        assert!(plan.steps[1].command.contains("add xrdp xrdp-openrc"));
+        assert!(plan.steps.iter().all(|step| {
+            step.command.contains("/v3.24/main")
+                && step.command.contains("/v3.24/community")
+                && !step.command.contains("/edge/")
+        }));
+        report.os_version = Some("3.25.0".into());
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).is_err());
     }
 
     #[test]

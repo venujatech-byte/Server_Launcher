@@ -91,6 +91,19 @@ pub(crate) fn instructions(
     };
     instructions.note.push(' ');
     instructions.note.push_str(status);
+    if report.os_id.as_deref() == Some("alpine")
+        && resolve(report) == Release::Listed
+        && report.init_system == Some(InitSystem::OpenRc)
+    {
+        if let Some(packages) = super::registry::apk_server_packages(report, protocol) {
+            let packages = packages.join(" ");
+            let prefix = format!("sudo {}", super::registry::ALPINE_APK_PREFIX);
+            instructions.install = vec![
+                format!("{prefix} --simulate add {packages}"),
+                format!("{prefix} add {packages}"),
+            ];
+        }
+    }
     if protocol == DesktopProtocol::Vnc
         && matches!(
             report.os_id.as_deref(),
@@ -210,7 +223,7 @@ pub(crate) fn instructions(
             "grep -E '\\$HOME/\\.(xsession|xinitrc)|~/\\.(xsession|xinitrc)' /etc/X11/xinit/xinitrc"
                 .into(),
         );
-        instructions.note.push_str(" On listed Alpine releases, Setup can configure the regular SSH user's XFCE startup only when the installed xrdp startwm.sh invokes /etc/X11/xinit/xinitrc and that script explicitly hands off to ~/.xsession or ~/.xinitrc. It chooses only the confirmed file, refuses existing session files (including symlinks), and creates it exclusively with mode 700. If either handoff is absent or differs, use the manual path and do not overwrite another session configuration. Verify the session by signing in through the SSH tunnel; service startup remains a separate OpenRC action. This setup is experimental and has not been verified on a disposable Alpine VM.");
+        instructions.note.push_str(" The pinned Alpine 3.24 stable recipe installs xrdp and xrdp-openrc from Main and Community; the stable Community index does not list xorgxrdp, so do not mix Edge to obtain it. On listed Alpine releases, Setup can configure the regular SSH user's XFCE startup only when the installed xrdp startwm.sh invokes /etc/X11/xinit/xinitrc and that script explicitly hands off to ~/.xsession or ~/.xinitrc. It chooses only the confirmed file, refuses existing session files (including symlinks), and creates it exclusively with mode 700. If either handoff is absent or differs, use the manual path and do not overwrite another session configuration. Verify the session by signing in through the SSH tunnel; service startup remains a separate OpenRC action. This setup is experimental and has not been verified on a disposable Alpine VM.");
     }
     if protocol == DesktopProtocol::Rdp && report.xrdp_ssl_cert_member == Some(false) {
         instructions.note.push_str(" The packaged XRDP key path resolves to the distribution's default ssl-cert key, but the xrdp account is outside the ssl-cert group. If xrdp.ini uses this key and local policy permits granting access to ssl-cert keys, run sudo adduser xrdp ssl-cert. Restart XRDP after saving session work, then verify TLS through the SSH tunnel.");
@@ -669,7 +682,9 @@ mod tests {
     fn selects_package_and_init_commands_for_the_detected_host() {
         let alpine = profile("alpine", "apk", InitSystem::OpenRc);
         let rdp = instructions(&alpine, DesktopProtocol::Rdp, 3389).unwrap();
-        assert_eq!(rdp.install, ["sudo apk add xrdp"]);
+        assert!(rdp.install[0].contains("--simulate add xrdp xrdp-openrc"));
+        assert!(rdp.install[1].contains("add xrdp xrdp-openrc"));
+        assert!(rdp.install.iter().all(|command| command.contains("/v3.24/")));
         assert_eq!(rdp.start, ["sudo rc-service xrdp start"]);
         let arch = profile("arch", "pacman", InitSystem::Systemd);
         assert!(instructions(&arch, DesktopProtocol::Rdp, 3389)

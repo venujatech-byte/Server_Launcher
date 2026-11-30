@@ -772,11 +772,16 @@ fn show_setup_inventory(
                     ("Install", plan::Intent::InstallAndStart),
                     ("Uninstall", plan::Intent::Uninstall),
                 ];
-                action_row(ui, "Extra repositories", match report.enabled_extra_repositories.as_deref() {
-                    Some("") => "No recognized extras enabled",
-                    Some(repositories) => repositories,
-                    None => "Unknown",
-                }, DesktopProtocol::Rdp, &[("Enable builder repo", plan::Intent::EnableBuilderRepository), ("Install EPEL", plan::Intent::InstallEpelRelease)]);
+                if report.package_manager.as_deref() == Some("dnf")
+                    && matches!(report.os_id.as_deref(), Some("almalinux" | "rocky" | "centos" | "ol"))
+                    && registry::resolve(report) == registry::Release::Listed
+                {
+                    action_row(ui, "Extra repositories", match report.enabled_extra_repositories.as_deref() {
+                        Some("") => "No recognized extras enabled",
+                        Some(repositories) => repositories,
+                        None => "Unknown",
+                    }, DesktopProtocol::Rdp, &[("Enable builder repo", plan::Intent::EnableBuilderRepository), ("Install EPEL", plan::Intent::InstallEpelRelease)]);
+                }
                 let xfce = report.has_xfce_session();
                 let xfce_actions = vec![
                     ("Install", plan::Intent::InstallDesktop),

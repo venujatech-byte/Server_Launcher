@@ -14,7 +14,7 @@ five-minute command deadline. Cancellation takes effect between steps.
 | Debian/Ubuntu with systemd and APT | xrdp install/start, start, stop, restart, update, and removal. TigerVNC package install, update and removal; create the SSH user's XFCE startup and a missing display `:1` mapping; set a missing VNC password for the regular SSH user; control display `:1` when the scan confirms its unit, password metadata, session, and localhost configuration. Start/restart require a post-action tunnel handshake. | Existing mapping edits, binding, and unrecognized unit setup. Other distros still need manual password setup. |
 | Fedora/RHEL family or openSUSE/SLES with a recognized RPM package manager | Install and update the selected server package. Remove a stopped package after the scan confirms no matching activity. Start, stop and restart installed xrdp with detected systemd units. | Repository setup and per-user VNC configuration. |
 | Arch with Pacman | Install or remove the TigerVNC package. Control an existing xrdp installation if the scan confirms its systemd units. | Review the AUR xrdp package and handle full system upgrades manually. |
-| Alpine with APK/OpenRC | Install and update xrdp or TigerVNC. Remove xrdp after OpenRC state is confirmed; start, stop and restart a detected xrdp service. | TigerVNC removal and per-user VNC setup. |
+| Alpine with APK/OpenRC | Install and update xrdp or TigerVNC. Remove either package only after APK's simulation matches the selected component's recorded package set; remove xrdp after OpenRC state is confirmed; start, stop and restart a detected xrdp service. | Per-user VNC setup and service lifecycle. |
 | Windows OpenSSH | Start, stop and restart supported installed services with an elevated SSH session. RDP must be enabled before starting it. | Enable RDP, configure access, install or update vendor packages, and set VNC passwords. Windows Home cannot host Microsoft RDP. |
 | Other or mismatched profiles | Inventory where the OS is recognized. | Follow the host's own service documentation. |
 
@@ -25,7 +25,8 @@ and APK use their own package-manager removal commands. xrdp is stopped and
 disabled first when systemd/OpenRC state is identified; an installed package
 whose service unit is already missing can still be removed when scan state is
 known safe. TigerVNC removal requires its process/session and service state to
-be stopped before removal. Purge and autoremove are not requested. When no
+be stopped before removal. APK additionally simulates the full dependency
+transaction and blocks any unowned or shared package purge. Purge and autoremove are not requested. When no
 reviewed automated install plan exists for a confirmed missing service, the
 footer offers **Install manually** and opens OS-specific instructions; VNC
 session actions stay disabled until installation is detected. The exposure

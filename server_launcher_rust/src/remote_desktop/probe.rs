@@ -3496,7 +3496,10 @@ HostDetails,
                             if let Some(reason) = removal_verification_failure(&report, protocol) {
                                 return Err(format!("Removal could not be verified: {reason}"));
                             }
-                            if let Err(error) = super::setup::ownership::forget_absent(&host, &report) {
+                            let ownership_scope = if protocol == DesktopProtocol::Rdp { "rdp" } else { "vnc" };
+                            let ownership_update = super::setup::ownership::forget_absent(&host, &report)
+                                .and_then(|_| super::setup::ownership::forget_component(&host, &report, ownership_scope));
+                            if let Err(error) = ownership_update {
                                 let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
                                     format!("Package removal was verified, but local ownership records could not be updated: {error}."),
                                 ));
@@ -3551,7 +3554,9 @@ HostDetails,
                             if !expected.is_some_and(|package| report.xrdp_audio_removed.iter().any(|removed| removed == package)) {
                                 return Err("The scan could not confirm removal of the selected audio package.".into());
                             }
-                            if let Err(error) = super::setup::ownership::forget_absent(&host, &report) {
+                            let ownership_update = super::setup::ownership::forget_absent(&host, &report)
+                                .and_then(|_| super::setup::ownership::forget_component(&host, &report, "audio"));
+                            if let Err(error) = ownership_update {
                                 let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
                                     format!("Audio package removal was verified, but local ownership records could not be updated: {error}."),
                                 ));
@@ -3567,7 +3572,9 @@ HostDetails,
                             {
                                 return Err("The scan could not confirm removal of the selected XFCE package.".into());
                             }
-                            if let Err(error) = super::setup::ownership::forget_absent(&host, &report) {
+                            let ownership_update = super::setup::ownership::forget_absent(&host, &report)
+                                .and_then(|_| super::setup::ownership::forget_component(&host, &report, "desktop"));
+                            if let Err(error) = ownership_update {
                                 let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
                                     format!("XFCE package removal was verified, but local ownership records could not be updated: {error}."),
                                 ));
@@ -3680,15 +3687,22 @@ HostDetails,
                             .filter(|step| step.id == "install")
                             .flat_map(|step| super::setup::ownership::requested_packages(&step.command))
                             .collect::<Vec<_>>();
+                        let component = match intent {
+                            Intent::InstallAndStart if protocol == DesktopProtocol::Rdp => "rdp",
+                            Intent::InstallAndStart => "vnc",
+                            Intent::InstallDesktop => "desktop",
+                            Intent::InstallAudio => "audio",
+                            _ => "unknown",
+                        };
                         let ownership_result = ownership_before.as_ref()
                             .ok_or_else(|| "The pre-install package scan was unavailable.".to_string())
                             .and_then(|before| super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify package ownership after install: {error}"))
-                                .and_then(|after| super::setup::ownership::record_install(&host, before, &after, &requested)));
+                                .and_then(|after| super::setup::ownership::record_install(&host, before, &after, &requested, component)));
                         match ownership_result {
                             Ok(0) => {
                                 let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
-                                    "Install completed, but no newly installed requested packages were found in the inventory. Server Launcher did not record package ownership, so automatic uninstall may be unavailable; review the distro's package transaction before removing anything.".into(),
+                                    "Install completed, but no newly installed component packages were found in the inventory. Server Launcher did not record package ownership, so automatic uninstall may be unavailable; review the distro's package transaction before removing anything.".into(),
                                 ));
                             },
                             Ok(count) => {

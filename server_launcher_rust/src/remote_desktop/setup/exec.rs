@@ -49,6 +49,7 @@ pub(crate) fn run_approved_plan(
         return Err("TigerVNC passwords must contain 6 to 8 printable ASCII characters.".into());
     }
     verify_apt_removal(&host, plan, password.as_deref().map(String::as_str), &mut report)?;
+    verify_apk_removal(&host, plan, password.as_deref().map(String::as_str), &mut report)?;
     let report = std::cell::RefCell::new(report);
     let sudo_secret = password.clone();
     let input_secret = vnc_password.clone().or_else(|| sudo_secret.clone());
@@ -104,6 +105,53 @@ fn verify_apt_removal(
     Ok(())
 }
 
+fn verify_apk_removal(
+    host: &SshRemoteHost,
+    plan: &ActionPlan,
+    secret: Option<&str>,
+    report: &mut impl FnMut(ActionEvent),
+) -> Result<(), String> {
+    for step in plan.steps.iter().filter(|step| {
+        step.id == "uninstall" && step.command.split_ascii_whitespace().any(|arg| arg == "apk")
+    }) {
+        let packages = apk_removal_packages(&step.command)?;
+        let display_packages = packages.join(", ");
+        let mut simulation = step.clone();
+        simulation.command = format!(
+            "sudo env LC_ALL=C apk --no-network --simulate del {}",
+            packages.join(" ")
+        )
+        .into();
+        let command = command_for_step(&simulation, host.user == "root", secret.is_some())?;
+        let mut input = Zeroizing::new(Vec::new());
+        if let Some(secret) = secret {
+            input.extend_from_slice(secret.as_bytes());
+            input.push(b'\n');
+        }
+        report(ActionEvent::Output(format!(
+            "Checking APK removal plan for {display_packages}…"
+        )));
+        let command = crate::remote::build_ssh_command(host, &command);
+        let mut lines = Vec::new();
+        let result = output::run(command, Duration::from_secs(30), &input, secret, |line| {
+            lines.push(line);
+        })
+        .map_err(|error| format!("Could not preview APK removal: {error}"))?;
+        for line in &lines {
+            report(ActionEvent::Output(line.clone()));
+        }
+        if !result.status.success() {
+            let detail = String::from_utf8_lossy(&result.stderr);
+            return Err(format!("APK removal preview failed ({}): {detail}", result.status));
+        }
+        check_apk_removal(&packages, lines.iter().map(String::as_str))?;
+        report(ActionEvent::Output(format!(
+            "APK preview confirms only component-owned removals for {display_packages}."
+        )));
+    }
+    Ok(())
+}
+
 fn apt_removal_packages(command: &str) -> Result<Vec<String>, String> {
     let mut tokens = command.split_ascii_whitespace();
     if !tokens.any(|token| token == "remove") {
@@ -128,6 +176,81 @@ fn apt_removal_packages(command: &str) -> Result<Vec<String>, String> {
         return Err("The approved APT removal has an invalid package list.".into());
     }
     Ok(packages)
+}
+
+fn apk_removal_packages(command: &str) -> Result<Vec<String>, String> {
+    let tokens = command.split_ascii_whitespace().collect::<Vec<_>>();
+    if tokens.get(..4) != Some(["sudo", "apk", "--no-network", "del"].as_slice()) {
+        return Err("The approved APK plan has unexpected removal arguments.".into());
+    }
+    let packages = tokens[4..].iter().map(|token| (*token).to_owned()).collect::<Vec<_>>();
+    if packages.is_empty()
+        || packages.iter().any(|package| {
+            package.is_empty()
+                || !package.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || b"+._-".contains(&byte)
+                })
+        })
+    {
+        return Err("The approved APK removal has an invalid package list.".into());
+    }
+    Ok(packages)
+}
+
+fn check_apk_removal<'a>(packages: &[String], lines: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    let allowed = packages.iter().map(String::as_str).collect::<std::collections::HashSet<_>>();
+    let primary = packages.first().ok_or("The approved APK removal package list is empty.")?;
+    let mut removed = std::collections::HashSet::new();
+    let mut operation_total = None;
+    let mut operation_index = 0;
+    for line in lines {
+        if line.starts_with("Output limit reached") || line.starts_with("[Long output line omitted]") {
+            return Err("APK preview exceeded the output limit.".into());
+        }
+        if !line.starts_with('(') || !line.contains(") ") {
+            continue;
+        }
+        let (sequence, operation) = line
+            .split_once(") ")
+            .ok_or("APK preview returned a malformed package operation.")?;
+        let sequence = sequence
+            .strip_prefix('(')
+            .ok_or("APK preview returned a malformed package operation.")?;
+        let (index, total) = sequence
+            .split_once('/')
+            .ok_or("APK preview returned a malformed package operation.")?;
+        let (Ok(index), Ok(total)) = (index.parse::<usize>(), total.parse::<usize>()) else {
+            return Err("APK preview returned a malformed package operation sequence.".into());
+        };
+        if index == 0 || total == 0 || index != operation_index + 1
+            || operation_total.is_some_and(|expected| expected != total)
+        {
+            return Err("APK preview returned an invalid package operation sequence.".into());
+        }
+        operation_index = index;
+        operation_total = Some(total);
+        let mut fields = operation.split_ascii_whitespace();
+        match fields.next() {
+            Some("Purging" | "Removing") => {
+                let package = fields.next().unwrap_or_default();
+                if !allowed.contains(package) || !removed.insert(package) {
+                    let detail = line.escape_debug().take(200).collect::<String>();
+                    return Err(format!("APK preview includes an unapproved package operation: {detail}"));
+                }
+            }
+            Some(_) => {
+                let detail = line.escape_debug().take(200).collect::<String>();
+                return Err(format!("APK preview includes an unapproved package operation: {detail}"));
+            }
+            None => return Err("APK preview returned an empty package operation.".into()),
+        }
+    }
+    if operation_total != Some(operation_index) || !removed.contains(primary.as_str()) {
+        return Err(format!(
+            "APK preview did not confirm removal of the selected package {primary}."
+        ));
+    }
+    Ok(())
 }
 
 fn check_apt_removal<'a>(packages: &[String], lines: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
@@ -452,6 +575,32 @@ mod tests {
             .unwrap(),
             ["xrdp", "xorgxrdp"]
         );
+    }
+
+    #[test]
+    fn apk_preview_rejects_unowned_or_non_removal_operations() {
+        let approved = vec!["tigervnc".to_owned(), "tigervnc-openrc".to_owned()];
+        assert!(check_apk_removal(
+            &approved,
+            ["(1/2) Purging tigervnc (1.16.2-r0)", "(2/2) Purging tigervnc-openrc (1.16.2-r0)"]
+        )
+        .is_ok());
+        assert!(check_apk_removal(
+            &approved,
+            ["(1/2) Purging tigervnc (1.16.2-r0)", "(2/2) Purging libx11 (1.8.0-r0)"]
+        )
+        .is_err());
+        assert!(check_apk_removal(
+            &approved,
+            ["(1/2) Purging tigervnc (1.16.2-r0)", "(2/2) Installing libx11 (1.8.0-r0)"]
+        )
+        .is_err());
+        assert!(check_apk_removal(&approved, ["OK: 100 MiB in 50 packages"]).is_err());
+        assert_eq!(
+            apk_removal_packages("sudo apk --no-network del tigervnc tigervnc-openrc").unwrap(),
+            ["tigervnc", "tigervnc-openrc"]
+        );
+        assert!(apk_removal_packages("sudo apk --no-network del tigervnc; id").is_err());
     }
 
     #[test]

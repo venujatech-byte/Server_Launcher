@@ -1378,9 +1378,6 @@ fn linux_package_plan(
         ));
     }
     if intent == Intent::Uninstall {
-        if report.package_manager.as_deref() == Some("apk") {
-            return Err("Use Manual steps to review the Alpine APK removal transaction for this component.");
-        }
         if protocol == DesktopProtocol::Vnc
             && (!service.listener_scan_complete
                 || !service.listeners.is_empty()
@@ -1432,7 +1429,7 @@ fn linux_package_plan(
         (Some("pacman"), Intent::Uninstall) => "sudo pacman -R --noconfirm",
         (Some("apk"), Intent::InstallAndStart) => "sudo apk add",
         (Some("apk"), Intent::Update) => "sudo apk add --upgrade",
-        (Some("apk"), Intent::Uninstall) => "sudo apk del",
+        (Some("apk"), Intent::Uninstall) => "sudo apk --no-network del",
         _ => return Err("Use the manual steps for this package action."),
     };
     let (id, title, effect) = match intent {
@@ -1512,6 +1509,9 @@ fn linux_package_plan(
     let mut warnings = uninstall_warnings(report, protocol);
     if command == "sudo rpm -e" {
         warnings.push(format!("Confirm removal of {package}, which may have been installed outside Server Launcher. RPM will reject removal if another installed package requires it."));
+    }
+    if command == "sudo apk --no-network del" {
+        warnings.push("Experimental. APK may remove dependencies with the selected package. A simulation must confirm every proposed purge is recorded for this component and is not shared with another component; otherwise nothing will be removed.".into());
     }
     Ok(ActionPlan {
         summary: title,
@@ -1994,7 +1994,7 @@ mod tests {
     }
 
     #[test]
-    fn alpine_vnc_removal_requires_manual_transaction_review() {
+    fn alpine_vnc_removal_is_gated_by_the_apk_transaction_preview() {
         let mut report = verified_ubuntu();
         report.os_id = Some("alpine".into());
         report.os_version = Some("3.24.4".into());
@@ -2006,9 +2006,10 @@ mod tests {
         report.vnc.unit_enabled = Some(false);
         report.vnc.manual_process = Some(false);
         report.vnc.listener_scan_complete = true;
-        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall)
-            .unwrap_err()
-            .contains("Alpine APK removal transaction"));
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).unwrap();
+        assert_eq!(plan.steps[0].command, "sudo apk --no-network del tigervnc");
+        assert!(plan.warnings[0].contains("simulation"));
+        assert!(super::super::exec::command_for_step(&plan.steps[0], false, false).is_ok());
     }
 
     #[test]

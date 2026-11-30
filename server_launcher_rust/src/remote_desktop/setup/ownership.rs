@@ -1,7 +1,7 @@
 use super::model::{InstalledPackage, ServiceInventoryReport};
 use crate::config::SshRemoteHost;
 use serde::{Deserialize, Serialize};
-use std::{fs, io::Write, sync::Mutex};
+use std::{collections::HashSet, fs, io::Write, sync::Mutex};
 
 const MAX_FILE_BYTES: u64 = 128 * 1024;
 static OWNERSHIP_LOCK: Mutex<()> = Mutex::new(());
@@ -21,6 +21,14 @@ struct HostPackages {
     os_id: String,
     os_version: String,
     packages: Vec<InstalledPackage>,
+    #[serde(default)]
+    components: Vec<ComponentPackages>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct ComponentPackages {
+    component: String,
+    packages: Vec<InstalledPackage>,
 }
 
 pub(crate) fn record_install(
@@ -28,6 +36,7 @@ pub(crate) fn record_install(
     before: &ServiceInventoryReport,
     after: &ServiceInventoryReport,
     requested: &[String],
+    component: &str,
 ) -> Result<usize, String> {
     if before.package_scan_complete != Some(true)
         || after.package_scan_complete != Some(true)
@@ -36,23 +45,21 @@ pub(crate) fn record_install(
     {
         return Err("Package ownership could not be verified because complete scans of the same OS release are unavailable.".into());
     }
-    let mut newly_installed = after
-        .installed_packages
-        .iter()
-        .filter(|package| requested.iter().any(|name| name == &package.name))
-        .filter(|package| {
-            !before
-                .installed_packages
-                .iter()
-                .any(|old| old.name == package.name)
-        })
-        .cloned()
-        .collect::<Vec<_>>();
+    if !matches!(component, "rdp" | "vnc" | "desktop" | "audio") {
+        return Err("The package ownership component is invalid.".into());
+    }
+    let apk = after.package_manager.as_deref() == Some("apk");
+    let mut newly_installed = new_packages(
+        &before.installed_packages,
+        &after.installed_packages,
+        requested,
+        apk,
+    );
     if newly_installed.is_empty() {
         return Ok(0);
     }
     let newly_installed_count = newly_installed.len();
-    if newly_installed.len() > 32 {
+    if newly_installed.len() > if apk { 512 } else { 32 } {
         return Err("The package ownership result exceeded its safety limit.".into());
     }
     let path = ownership_path()?;
@@ -96,12 +103,14 @@ pub(crate) fn record_install(
             os_id: before.os_id.clone().unwrap_or_default(),
             os_version: before.os_version.clone().unwrap_or_default(),
             packages: Vec::new(),
+            components: Vec::new(),
         });
         ownership.hosts.len() - 1
     });
     let record = &mut ownership.hosts[index];
     record.os_id = before.os_id.clone().unwrap_or_default();
     record.os_version = before.os_version.clone().unwrap_or_default();
+    let component_packages = newly_installed.clone();
     for package in newly_installed.drain(..) {
         if let Some(existing) = record
             .packages
@@ -111,6 +120,31 @@ pub(crate) fn record_install(
             existing.version = package.version;
         } else {
             record.packages.push(package);
+        }
+    }
+    let scope_index = if let Some(index) = record
+        .components
+        .iter_mut()
+        .position(|entry| entry.component == component)
+    {
+        index
+    } else {
+        record.components.push(ComponentPackages {
+            component: component.to_owned(),
+            packages: Vec::new(),
+        });
+        record.components.len() - 1
+    };
+    let scoped = &mut record.components[scope_index];
+    for package in component_packages {
+        if let Some(existing) = scoped
+            .packages
+            .iter_mut()
+            .find(|entry| entry.name == package.name)
+        {
+            existing.version = package.version;
+        } else {
+            scoped.packages.push(package);
         }
     }
     if ownership
@@ -165,7 +199,56 @@ pub(crate) fn forget_absent(
     }) else {
         return Ok(0);
     };
-    let removed = forget_packages(&mut record.packages, &report.installed_packages);
+    let mut removed = forget_packages(&mut record.packages, &report.installed_packages);
+    for component in &mut record.components {
+        removed += forget_packages(&mut component.packages, &report.installed_packages);
+    }
+    record.components.retain(|component| !component.packages.is_empty());
+    if removed > 0 {
+        write_ownership(&path, &ownership)?;
+    }
+    Ok(removed)
+}
+
+pub(crate) fn forget_component(
+    host: &SshRemoteHost,
+    report: &ServiceInventoryReport,
+    component: &str,
+) -> Result<usize, String> {
+    if report.package_scan_complete != Some(true) {
+        return Err("Could not update package ownership without a complete post-uninstall scan.".into());
+    }
+    let path = ownership_path()?;
+    let _guard = OWNERSHIP_LOCK
+        .lock()
+        .map_err(|_| "Local package ownership data is unavailable.".to_string())?;
+    let mut ownership = match fs::read(&path) {
+        Ok(bytes) if bytes.len() as u64 <= MAX_FILE_BYTES => {
+            serde_json::from_slice::<OwnershipFile>(&bytes)
+                .map_err(|error| format!("Could not read local package ownership data: {error}"))?
+        }
+        Ok(_) => return Err("Local package ownership data exceeds its safety limit.".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => {
+            return Err(format!(
+                "Could not read local package ownership data: {error}"
+            ))
+        }
+    };
+    if ownership.version != 1 {
+        return Err("Local package ownership data uses an unsupported version.".into());
+    }
+    let Some(record) = ownership.hosts.iter_mut().find(|entry| {
+        entry.host_id == host.id
+            && entry.host == host.host
+            && entry.ssh_port == host.port
+            && entry.ssh_user == host.user
+            && Some(entry.os_id.as_str()) == report.os_id.as_deref()
+            && Some(entry.os_version.as_str()) == report.os_version.as_deref()
+    }) else {
+        return Ok(0);
+    };
+    let removed = remove_component_packages(&mut record.components, component);
     if removed > 0 {
         write_ownership(&path, &ownership)?;
     }
@@ -230,7 +313,7 @@ pub(crate) fn owned_component_companions(
         DesktopProtocol::Rdp => rdp,
         DesktopProtocol::Vnc => Some(vnc),
     });
-    let candidates = match report.package_manager.as_deref() {
+    let mut candidates = match report.package_manager.as_deref() {
         Some("apt") => super::registry::apt_server_packages(report, protocol)
             .map(|packages| packages.to_vec())
             .unwrap_or_default(),
@@ -272,12 +355,56 @@ pub(crate) fn owned_component_companions(
     }) else {
         return Ok(Vec::new());
     };
+    let scope = match protocol {
+        DesktopProtocol::Rdp => "rdp",
+        DesktopProtocol::Vnc => "vnc",
+    };
+    if report.package_manager.as_deref() == Some("apk") {
+        append_apk_component_candidates(&mut candidates, &record.components, scope);
+    }
     Ok(select_owned_companions(
         &candidates,
         primary,
         &record.packages,
         &report.installed_packages,
     ))
+}
+
+fn append_apk_component_candidates(
+    candidates: &mut Vec<String>,
+    components: &[ComponentPackages],
+    selected: &str,
+) {
+    let shared = components
+        .iter()
+        .filter(|entry| entry.component != selected)
+        .flat_map(|entry| entry.packages.iter().map(|package| package.name.as_str()))
+        .collect::<HashSet<_>>();
+    if let Some(component) = components.iter().find(|entry| entry.component == selected) {
+        for package in &component.packages {
+            if !shared.contains(package.name.as_str())
+                && !candidates.iter().any(|candidate| candidate == &package.name)
+            {
+                candidates.push(package.name.clone());
+            }
+        }
+    }
+}
+
+fn new_packages(
+    before: &[InstalledPackage],
+    after: &[InstalledPackage],
+    requested: &[String],
+    include_dependencies: bool,
+) -> Vec<InstalledPackage> {
+    after
+        .iter()
+        .filter(|package| {
+            (include_dependencies || requested.iter().any(|name| name == &package.name))
+                && !before.iter().any(|old| old.name == package.name)
+        })
+        .cloned()
+        .collect()
 }
 
 fn select_owned_companions(
@@ -488,6 +615,13 @@ fn forget_packages(owned: &mut Vec<InstalledPackage>, installed: &[InstalledPack
     previous - owned.len()
 }
 
+fn remove_component_packages(components: &mut Vec<ComponentPackages>, component: &str) -> usize {
+    let Some(index) = components.iter().position(|entry| entry.component == component) else {
+        return 0;
+    };
+    components.remove(index).packages.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,6 +675,73 @@ mod tests {
             ["xorgxrdp"]
         );
         assert!(select_owned_companions(&candidates, Some("xrdp"), &owned, &[]).is_empty());
+    }
+
+    #[test]
+    fn apk_ownership_tracks_only_new_packages_for_the_installing_component() {
+        let candidates = vec!["xrdp".into()];
+        let components = vec![
+            ComponentPackages {
+                component: "rdp".into(),
+                packages: vec![
+                    InstalledPackage { name: "xrdp".into(), version: "1".into() },
+                    InstalledPackage { name: "libx11".into(), version: "1".into() },
+                    InstalledPackage { name: "rdp-dependency".into(), version: "1".into() },
+                ],
+            },
+            ComponentPackages {
+                component: "desktop".into(),
+                packages: vec![
+                    InstalledPackage { name: "libx11".into(), version: "1".into() },
+                ],
+            },
+        ];
+        let mut candidates = candidates;
+        append_apk_component_candidates(&mut candidates, &components, "rdp");
+        assert_eq!(candidates, ["xrdp", "rdp-dependency"]);
+        assert_eq!(
+            new_packages(
+                &[InstalledPackage { name: "base".into(), version: "1".into() }],
+                &[
+                    InstalledPackage { name: "base".into(), version: "1".into() },
+                    InstalledPackage { name: "xrdp".into(), version: "1".into() },
+                    InstalledPackage { name: "libx11".into(), version: "1".into() },
+                ],
+                &["xrdp".into()],
+                true,
+            )
+            .iter()
+            .map(|package| package.name.as_str())
+            .collect::<Vec<_>>(),
+            ["xrdp", "libx11"]
+        );
+    }
+
+    #[test]
+    fn older_ownership_records_default_to_no_component_scopes() {
+        let file: OwnershipFile = serde_json::from_str(
+            r#"{"version":1,"hosts":[{"host_id":"id","host":"host","ssh_port":22,"ssh_user":"user","os_id":"alpine","os_version":"3.24","packages":[]}]}"#,
+        )
+        .unwrap();
+        assert!(file.hosts[0].components.is_empty());
+    }
+
+    #[test]
+    fn verified_component_removal_drops_its_scope_but_keeps_other_owners() {
+        let mut components = vec![
+            ComponentPackages {
+                component: "rdp".into(),
+                packages: vec![InstalledPackage { name: "libx11".into(), version: "1".into() }],
+            },
+            ComponentPackages {
+                component: "desktop".into(),
+                packages: vec![InstalledPackage { name: "libx11".into(), version: "1".into() }],
+            },
+        ];
+        assert_eq!(remove_component_packages(&mut components, "rdp"), 1);
+        assert_eq!(components.len(), 1);
+        assert_eq!(components[0].component, "desktop");
+        assert_eq!(remove_component_packages(&mut components, "rdp"), 0);
     }
 
     #[test]

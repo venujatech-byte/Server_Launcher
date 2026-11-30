@@ -3136,7 +3136,10 @@ HostDetails,
         let destructive = is_destructive_intent(action.intent);
         let mut review_copied = action.review_copied;
         let mut remove_desktop_confirmed = action.remove_desktop_confirmed;
+        let offer_rdp_stop_choices = action.intent == Intent::Stop
+            && action.plan.steps.iter().any(|step| step.id == "end-xrdp-sessions");
         let mut approve = false;
+        let mut stop_rdp_only = false;
         let mut cancel = false;
         let mut cancel_after_step = false;
         let id = egui::Id::new(("service_action_review", key));
@@ -3214,6 +3217,13 @@ HostDetails,
                     return;
                 }
 
+                if offer_rdp_stop_choices {
+                    ui.colored_label(
+                        palette.warning,
+                        "Stopping RDP + desktop sessions signs out active and disconnected XRDP desktops registered with systemd. Unsaved work may be lost.",
+                    );
+                    ui.weak("Stop RDP only stops the listener. The host’s service dependencies can also stop the session manager.");
+                }
                 if let (Some(id), Some(version)) = (&action.os_id, &action.os_version) {
                     ui.weak(format!("{id} {version}"));
                 }
@@ -3252,7 +3262,12 @@ HostDetails,
                                 });
                             }
                         }
-                        if commands.iter().all(Result::is_ok) && ui.button("Copy all commands").clicked() {
+                        let copy_label = if offer_rdp_stop_choices {
+                            "Copy commands including sign-out"
+                        } else {
+                            "Copy all commands"
+                        };
+                        if commands.iter().all(Result::is_ok) && ui.button(copy_label).clicked() {
                             let text = commands.iter().filter_map(|command| command.as_deref().ok())
                                 .collect::<Vec<_>>().join("\n");
                             ctx.copy_text(text);
@@ -3280,6 +3295,9 @@ HostDetails,
                                             .color(palette.text_primary),
                                     );
                                 });
+                                if offer_rdp_stop_choices && step.id != "stop" {
+                                    ui.weak("Stop RDP + desktop sessions only");
+                                }
                                 ui.add_space(4.0);
                                 ui.label(
                                     egui::RichText::new(step.effect)
@@ -3399,6 +3417,33 @@ HostDetails,
                     ui.colored_label(palette.danger, &self.action_status);
                 }
 
+                if offer_rdp_stop_choices {
+                    let can_stop = action.sudo_available
+                        && (!action.needs_password || !self.action_password.is_empty());
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let listener_only = ui.add_enabled(
+                            can_stop && commands.first().is_some_and(Result::is_ok),
+                            compact_tonal_button("Stop RDP only", tier_fill(palette, 3), palette.text_primary),
+                        );
+                        if listener_only.clicked() {
+                            stop_rdp_only = true;
+                            approve = true;
+                        }
+                        let all = ui.add_enabled(
+                            can_stop && commands.iter().all(Result::is_ok),
+                            compact_tonal_button("Stop RDP + desktop sessions", palette.danger_subtle, palette.danger),
+                        );
+                        if all.clicked() {
+                            approve = true;
+                        }
+                        if kit::secondary_button(ui, "Cancel", palette).clicked() {
+                            cancel = true;
+                        }
+                    });
+                    return;
+                }
+
                 ui.add_space(7.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
@@ -3465,7 +3510,7 @@ HostDetails,
             if let Some(action) = self.action_review.as_ref() {
                 let mut host = action.host.clone();
                 host.strict_host_key = true;
-                let plan = action.plan.clone();
+                let plan = reviewed_stop_scope(action.plan.clone(), stop_rdp_only);
                 let protocol = action.protocol;
                 let intent = action.intent;
                 let distro = action.distro.clone();
@@ -3524,7 +3569,8 @@ HostDetails,
                                     }
                                     return Err("XRDP service state or loopback configuration changed. Scan again and review the restore.".into());
                                 }
-                                let current_plan = setup_action_plan(&host, &report, protocol, intent);
+                                let current_plan = setup_action_plan(&host, &report, protocol, intent)
+                                    .map(|plan| reviewed_stop_scope(plan, stop_rdp_only));
                                 match current_plan {
                                     Ok(current) if current == plan => Ok(()),
                                     Ok(_) => Err("The service plan changed. Review it again after the scan.".into()),
@@ -4316,6 +4362,16 @@ fn readiness_status_colors_follow_every_theme() {
         assert_eq!(status_line(Readiness::Failed, &palette).1, palette.danger);
         assert_eq!(status_line(Readiness::Unknown, &palette).1, palette.text_muted);
     }
+}
+
+fn reviewed_stop_scope(
+    mut plan: super::setup::plan::ActionPlan,
+    rdp_only: bool,
+) -> super::setup::plan::ActionPlan {
+    if rdp_only {
+        plan.steps.retain(|step| step.id == "stop");
+    }
+    plan
 }
 
 fn is_destructive_intent(intent: Intent) -> bool {

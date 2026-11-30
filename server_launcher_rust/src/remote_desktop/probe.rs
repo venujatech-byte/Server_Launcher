@@ -3994,21 +3994,38 @@ fn removal_verification_failure(
         if service.unit_active.is_none() {
             reasons.push("the xrdp service state is unknown".into());
         }
+        match service.unit_enabled {
+            Some(false) => {}
+            Some(true) => reasons.push("the xrdp service is still enabled".into()),
+            None => reasons.push("the xrdp enablement state is unknown".into()),
+        }
         match report.xrdp_sesman_unit_active {
             Some(false) => {}
             Some(true) => reasons.push("the xrdp session manager is still active".into()),
             None => reasons.push("the xrdp session-manager state is unknown".into()),
+        }
+        match report.xrdp_sesman_unit_enabled {
+            Some(false) => {}
+            Some(true) => reasons.push("the xrdp session manager is still enabled".into()),
+            None => reasons.push("the xrdp session-manager enablement state is unknown".into()),
         }
     }
     if protocol == DesktopProtocol::Vnc {
         if service.manual_process.is_none() {
             reasons.push("the VNC process scan is unknown".into());
         }
-        match (service.unit_present, service.unit_active) {
-            (Some(false), _) | (Some(true), Some(false)) => {}
-            (Some(true), None) => reasons.push("the VNC service state is unknown".into()),
-            (None, _) => reasons.push("the VNC service inventory is unknown".into()),
-            (Some(true), Some(true)) => {}
+        match (service.unit_present, service.unit_active, service.unit_enabled) {
+            (Some(false), _, Some(true)) => {
+                reasons.push("a VNC service is reported enabled although no unit is present".into())
+            }
+            (Some(false), _, _) => {}
+            (Some(true), Some(false), Some(false)) => {}
+            (Some(true), Some(false), Some(true)) => {
+                reasons.push("a VNC service is still enabled".into())
+            }
+            (Some(true), Some(true), _) => {}
+            (Some(true), _, _) => reasons.push("the VNC service state is unknown".into()),
+            (None, _, _) => reasons.push("the VNC service inventory is unknown".into()),
         }
     }
     (!reasons.is_empty()).then(|| reasons.join("; "))
@@ -5831,10 +5848,12 @@ mod tests {
         let removed = ServiceInventoryReport {
             init_system: Some(InitSystem::Systemd),
             xrdp_sesman_unit_active: Some(false),
+            xrdp_sesman_unit_enabled: Some(false),
             rdp: ServiceInventory {
                 installed: Some(false),
                 listener_scan_complete: true,
                 unit_active: Some(false),
+                unit_enabled: Some(false),
                 ..Default::default()
             },
             ..Default::default()
@@ -5866,6 +5885,16 @@ mod tests {
         assert!(removal_verification_failure(&unknown_sesman, DesktopProtocol::Rdp)
             .unwrap()
             .contains("session-manager state is unknown"));
+        let enabled_xrdp = ServiceInventoryReport {
+            rdp: ServiceInventory {
+                unit_enabled: Some(true),
+                ..removed.rdp.clone()
+            },
+            ..removed.clone()
+        };
+        assert!(removal_verification_failure(&enabled_xrdp, DesktopProtocol::Rdp)
+            .unwrap()
+            .contains("xrdp service is still enabled"));
 
         let remaining = ServiceInventoryReport {
             init_system: Some(InitSystem::Systemd),
@@ -5913,10 +5942,22 @@ mod tests {
                 manual_process: None,
                 ..vnc_removed.vnc.clone()
             },
-            ..vnc_removed
+            ..vnc_removed.clone()
         };
         assert!(removal_verification_failure(&vnc_process_unknown, DesktopProtocol::Vnc)
             .unwrap()
             .contains("VNC process scan is unknown"));
+        let enabled_vnc = ServiceInventoryReport {
+            vnc: ServiceInventory {
+                unit_present: Some(true),
+                unit_active: Some(false),
+                unit_enabled: Some(true),
+                ..vnc_removed.vnc.clone()
+            },
+            ..vnc_removed
+        };
+        assert!(removal_verification_failure(&enabled_vnc, DesktopProtocol::Vnc)
+            .unwrap()
+            .contains("VNC service is still enabled"));
     }
 }

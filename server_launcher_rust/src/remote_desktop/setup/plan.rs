@@ -550,7 +550,7 @@ pub(crate) fn build_plan(
                 },
             ],
             warnings: vec![
-                "After installation, set a VNC password with vncpasswd over SSH before starting TigerVNC.".into(),
+                "After installation, rescan and configure the TigerVNC session. Use Set password to create this user's credential before starting the service.".into(),
             ],
         });
     }

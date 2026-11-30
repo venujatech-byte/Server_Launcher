@@ -630,7 +630,7 @@ fn show_setup_inventory(
                     None => "Unknown",
                 }, DesktopProtocol::Rdp, &[("Enable builder repo", plan::Intent::EnableBuilderRepository), ("Install EPEL", plan::Intent::InstallEpelRelease)]);
                 let xfce = report.has_xfce_session();
-                let mut xfce_actions = vec![
+                let xfce_actions = vec![
                     ("Install", plan::Intent::InstallDesktop),
                     ("Uninstall", plan::Intent::RemoveDesktop),
                 ];

@@ -512,12 +512,29 @@ pub(crate) fn command_for_step(
             "$ErrorActionPreference='Stop'; {cmdlet} -Name '{name}'; (Get-Service -Name '{name}').WaitForStatus('{state}', [TimeSpan]::FromSeconds(25))"
         )));
     }
-    let (program, args) = parse_fixed_command(&step.command)?;
+    let guarded_install = step.command.strip_prefix("sudo setup-fresh-ubuntu-xrdp ");
+    let command = if let Some(command) = guarded_install {
+        if !step.needs_root
+            || command != "env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y xrdp xorgxrdp dbus-x11"
+        {
+            return Err("Unexpected clean Ubuntu XRDP install command.".into());
+        }
+        std::borrow::Cow::Owned(format!("sudo {command}"))
+    } else {
+        std::borrow::Cow::Borrowed(step.command.as_ref())
+    };
+    let (program, args) = parse_fixed_command(&command)?;
     let quoted = std::iter::once(program)
         .chain(args.iter().copied())
         .map(crate::remote::shell_quote)
         .collect::<Vec<_>>()
         .join(" ");
+    let quoted = if guarded_install.is_some() {
+        let script = include_str!("scripts/fresh-ubuntu-xrdp.sh");
+        format!("sh -c {} setup-fresh-ubuntu-xrdp {quoted}", crate::remote::shell_quote(script))
+    } else {
+        quoted
+    };
     Ok(if step.needs_root && !ssh_as_root {
         if has_sudo_password {
             format!("sudo -k -S -p '' -- {quoted}")

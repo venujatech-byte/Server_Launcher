@@ -89,9 +89,19 @@ pub(crate) fn build_plan(
     if intent == Intent::RemoveDesktop {
         return Err("Desktop removal requires a recorded app-owned package and an explicit confirmation.");
     }
+    let fresh_ubuntu_xrdp = protocol == DesktopProtocol::Rdp
+        && intent == Intent::InstallAndStart
+        && report.os_id.as_deref() == Some("ubuntu")
+        && report.package_manager.as_deref() == Some("apt")
+        && report.init_system == Some(InitSystem::Systemd)
+        && report.rdp.configured_loopback.is_none()
+        && report.rdp.unit_present == Some(false)
+        && report.rdp.listener_scan_complete
+        && report.rdp.listeners.is_empty();
     if protocol == DesktopProtocol::Rdp
         && matches!(intent, Intent::InstallAndStart | Intent::Update | Intent::InstallAudio | Intent::RemoveAudio)
         && report.rdp.configured_loopback != Some(true)
+        && !fresh_ubuntu_xrdp
     {
         return Err("xrdp packages can start the server. Confirm a loopback-only xrdp configuration first or use the manual instructions.");
     }
@@ -685,6 +695,11 @@ pub(crate) fn build_plan(
         return Err("Automated xrdp package actions require a detected APT package manager.");
     }
 
+    let apt_install = if fresh_ubuntu_xrdp {
+        apt_install.replacen("sudo ", "sudo setup-fresh-ubuntu-xrdp ", 1)
+    } else {
+        apt_install
+    };
     let (summary, commands): (
         &'static str,
         &[(&'static str, &'static str, &str, &'static str)],
@@ -747,7 +762,11 @@ pub(crate) fn build_plan(
                     "install",
                     "Install xrdp",
                     apt_install.as_str(),
-                    "Installs xrdp, its Xorg backend and D-Bus support without prompts; waits up to 60 seconds for APT locks. Automatic undo does not remove packages.",
+                    if fresh_ubuntu_xrdp {
+                        "Experimental. Blocks XRDP startup during installation, backs up the new package config and sets 127.0.0.1:3389 before releasing the startup guard. A failure may leave the guard in place."
+                    } else {
+                        "Installs xrdp, its Xorg backend and D-Bus support without prompts; waits up to 60 seconds for APT locks. Automatic undo does not remove packages."
+                    },
                 ),
                 (
                     "start",
@@ -2682,9 +2701,27 @@ mod tests {
     }
 
     #[test]
+    fn fresh_ubuntu_xrdp_installs_with_startup_guard_before_starting() {
+        let mut report = verified_ubuntu();
+        report.rdp.installed = Some(false);
+        report.rdp.configured_loopback = None;
+        report.rdp.unit_present = Some(false);
+        report.rdp.listener_scan_complete = true;
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).unwrap();
+        assert!(plan.steps[1].command.starts_with("sudo setup-fresh-ubuntu-xrdp "));
+        let command = super::super::exec::command_for_step(&plan.steps[1], false, true).unwrap();
+        assert!(command.starts_with("sudo -k -S -p '' -- sh -c "));
+        assert_eq!(plan.steps[2].command, "sudo systemctl start xrdp.service");
+        report.rdp.configured_loopback = Some(false);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).is_err());
+    }
+
+    #[test]
     fn creates_fixed_reviewable_xrdp_steps() {
+        let mut report = verified_ubuntu();
+        report.rdp.installed = Some(false);
         let plan = build_plan(
-            &verified_ubuntu(),
+            &report,
             DesktopProtocol::Rdp,
             Intent::InstallAndStart,
         )

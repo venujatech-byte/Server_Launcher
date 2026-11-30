@@ -3388,8 +3388,16 @@ HostDetails,
                             if report.service(protocol).installed != Some(true) {
                                 return Err("The action completed, but the scan could not confirm the server is installed.".into());
                             }
-                            if verify_vnc_start && report.vnc.unit_active != Some(true) {
-                                return Err("TigerVNC start or restart finished, but the display unit is not confirmed active.".into());
+                            if verify_vnc_start
+                                && report.vnc_display_one_unit_active != Some(true)
+                            {
+                                return Err("TigerVNC start or restart finished, but the display :1 unit is not confirmed active.".into());
+                            }
+                            if verify_vnc_start
+                                && (report.vnc_display_one_mapping != Some(super::setup::model::VncDisplayMapping::SshUser)
+                                    || report.vnc_localhost_config != Some(super::setup::model::VncLocalhostConfig::Confirmed))
+                            {
+                                return Err("The fresh scan no longer confirms the :1 mapping and localhost configuration.".into());
                             }
                             if intent == Intent::InstallAndStart && protocol == DesktopProtocol::Rdp
                                 && super::setup::manual::rpm_rdp_packages(&report).is_some()
@@ -3406,12 +3414,12 @@ HostDetails,
                             {
                                 return Err("The XRDP action ran, but the scan could not verify its listener state. Review the service and its bind address before connecting.".into());
                             }
-                            if verify_vnc_start && setup_vnc_loopback_port(&report.vnc).is_none() {
+                            if verify_vnc_start && setup_vnc_display_one_loopback_port(&report.vnc).is_none() {
                                 return Err("TigerVNC is not confirmed listening on a localhost-only VNC port. Review its service and binding before connecting.".into());
                             }
                             let loopback_port = match protocol {
                                 DesktopProtocol::Rdp if report.rdp.has_configured_loopback_listener() => report.rdp.configured_port,
-                                DesktopProtocol::Vnc if verify_vnc_start => setup_vnc_loopback_port(&report.vnc),
+                                DesktopProtocol::Vnc if verify_vnc_start => setup_vnc_display_one_loopback_port(&report.vnc),
                                 _ => None,
                             };
                             if let Some(port) = loopback_port {
@@ -4537,20 +4545,21 @@ pub(crate) struct ProbeRequest {
     pub config_path: Option<std::path::PathBuf>,
 }
 
-fn setup_vnc_loopback_port(service: &super::setup::model::ServiceInventory) -> Option<u16> {
-    if !service.listener_scan_complete || service.exposure() != super::setup::model::Exposure::LocalhostOnly {
+fn setup_vnc_display_one_loopback_port(service: &super::setup::model::ServiceInventory) -> Option<u16> {
+    if !service.listener_scan_complete {
         return None;
     }
-    let first = service.listeners.first()?;
-    let port = first.port;
-    let identifies_vnc = service.displays.iter().any(|display| display.port == port)
-        || service.listeners.iter().any(|listener| matches!(
-            listener.process.as_deref(), Some("Xtigervnc" | "Xvnc")
-        ));
-    (identifies_vnc
-        && service.listeners.iter().all(|listener| listener.port == port)
-        && service.listeners.iter().any(|listener| listener.address == "127.0.0.1"))
-        .then_some(port)
+    let display = service.displays.iter().find(|display| display.display == ":1")?;
+    let listeners: Vec<_> = service.listeners.iter()
+        .filter(|listener| listener.port == display.port)
+        .collect();
+    (!listeners.is_empty() && listeners.iter().all(|listener| {
+        matches!(listener.process.as_deref(), Some("Xtigervnc" | "Xvnc"))
+            && listener.address.trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .map_or(false, |address| address.is_loopback())
+    }))
+    .then_some(display.port)
 }
 
 fn setup_tunnel_probe(
@@ -5724,26 +5733,38 @@ mod tests {
     }
 
     #[test]
-    fn installer_vnc_probe_requires_one_identified_loopback_port() {
-        use super::super::setup::model::{Listener, ServiceInventory};
+    fn installer_vnc_probe_targets_display_one_with_other_displays_present() {
+        use super::super::setup::model::{Listener, ServiceInventory, VncDisplay};
         let mut service = ServiceInventory {
             listener_scan_complete: true,
+            displays: vec![VncDisplay { display: ":1".into(), port: 5901, user: None }],
             listeners: vec![Listener {
                 address: "127.0.0.1".into(), port: 5901, process: Some("Xvnc".into()), pid: None, owner: None,
             }],
             ..Default::default()
         };
-        assert_eq!(setup_vnc_loopback_port(&service), Some(5901));
+        assert_eq!(setup_vnc_display_one_loopback_port(&service), Some(5901));
         let mut second = service.listeners[0].clone();
         second.port = 5902;
+        second.address = "0.0.0.0".into();
         service.listeners.push(second);
-        assert_eq!(setup_vnc_loopback_port(&service), None);
+        service.displays.push(VncDisplay { display: ":2".into(), port: 5902, user: None });
+        assert_eq!(setup_vnc_display_one_loopback_port(&service), Some(5901));
+        service.listeners.pop();
+        service.displays.pop();
+        let mut wildcard = service.listeners[0].clone();
+        wildcard.address = "0.0.0.0".into();
+        service.listeners.push(wildcard);
+        assert_eq!(setup_vnc_display_one_loopback_port(&service), None);
         service.listeners.pop();
         service.listeners[0].process = None;
-        assert_eq!(setup_vnc_loopback_port(&service), None);
+        assert_eq!(setup_vnc_display_one_loopback_port(&service), None);
         service.listeners[0].process = Some("Xvnc".into());
         service.listeners[0].address = "0.0.0.0".into();
-        assert_eq!(setup_vnc_loopback_port(&service), None);
+        assert_eq!(setup_vnc_display_one_loopback_port(&service), None);
+        service.listeners[0].address = "127.0.0.1".into();
+        service.displays.clear();
+        assert_eq!(setup_vnc_display_one_loopback_port(&service), None);
     }
 
     #[test]

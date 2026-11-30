@@ -2,13 +2,7 @@ use super::super::credentials::DesktopProtocol;
 use super::model::{InitSystem, ServiceInventoryReport};
 
 pub(crate) fn rpm_rdp_packages(report: &ServiceInventoryReport) -> Option<&'static str> {
-    let supported_manager = matches!(
-        (report.os_id.as_deref(), report.package_manager.as_deref()),
-        (Some("fedora" | "ol"), Some("dnf"))
-            | (Some("almalinux" | "rocky" | "centos"), Some("dnf" | "yum"))
-    );
-    (supported_manager && super::registry::resolve(report) == super::registry::Release::Listed)
-        .then_some("xrdp xorgxrdp xrdp-selinux")
+    super::registry::rpm_rdp_packages(report)
 }
 
 #[derive(Debug, PartialEq, Eq)]

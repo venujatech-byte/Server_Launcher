@@ -40,6 +40,7 @@ struct Target {
     vnc_support: String,
     xfce_package: Option<String>,
     rdp_package: Option<String>,
+    rdp_install_packages: Option<String>,
     vnc_package: Option<String>,
     rdp_yum_package: Option<String>,
     #[serde(default)]
@@ -202,6 +203,23 @@ pub(super) fn linux_packages(
     Some((rdp_package, target.vnc_package.as_deref()?))
 }
 
+pub(super) fn rpm_rdp_packages(report: &ServiceInventoryReport) -> Option<&'static str> {
+    if resolve(report) != Release::Listed
+        || !matches!(report.package_manager.as_deref(), Some("dnf" | "yum"))
+    {
+        return None;
+    }
+    registry()?
+        .targets
+        .iter()
+        .find(|target| {
+            target.id == report.os_id.as_deref().unwrap_or_default()
+                && matches!(target.family, Family::Rhel | Family::Fedora)
+        })?
+        .rdp_install_packages
+        .as_deref()
+}
+
 pub(super) fn manual_note(report: &ServiceInventoryReport) -> Option<&'static str> {
     if resolve(report) != Release::Listed {
         return None;
@@ -260,7 +278,7 @@ pub(super) fn apt_server_packages(
 
 fn parse_registry(input: &str) -> Option<Registry> {
     let registry: Registry = serde_json::from_str(input).ok()?;
-    if registry.schema_version != 3 || registry.targets.is_empty() {
+    if registry.schema_version != 4 || registry.targets.is_empty() {
         return None;
     }
     let mut ids = HashSet::new();
@@ -268,6 +286,8 @@ fn parse_registry(input: &str) -> Option<Registry> {
     for target in &registry.targets {
         let is_apt_target =
             !target.apt_rdp_packages.is_empty() || !target.apt_vnc_packages.is_empty();
+        let is_rpm_rdp_target = matches!(target.family, Family::Rhel | Family::Fedora)
+            && target.rdp_support != "Manual only";
         if (is_apt_target && !matches!(target.family, Family::Debian))
             || (matches!(target.family, Family::Debian)
                 && ((target.rdp_support != "Manual only" && target.apt_rdp_packages.is_empty())
@@ -290,6 +310,23 @@ fn parse_registry(input: &str) -> Option<Registry> {
                                 || b".-".contains(&byte)
                         })
                 })
+            || (is_rpm_rdp_target
+                && target
+                    .rdp_install_packages
+                    .as_deref()
+                    .map_or(true, |packages| {
+                        packages.split_ascii_whitespace().next()
+                            != target.rdp_package.as_deref()
+                    }))
+            || target.rdp_install_packages.as_deref().is_some_and(|packages| {
+                !matches!(target.family, Family::Rhel | Family::Fedora)
+                    || packages.split_ascii_whitespace().any(|package| {
+                        package.is_empty()
+                            || !package
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || b"+._-".contains(&byte))
+                    })
+            })
             || (target.rdp_yum_package.is_some() && !matches!(target.family, Family::Rhel))
             || (!matches!(target.family, Family::Windows)
                 && target.rdp_support != "Manual only"
@@ -441,7 +478,7 @@ mod tests {
             format!(r#"{{"id":"windows","family":"windows","name":"Fixture","name_contains":"Windows Server","manual_note":"Fixture","releases":["26100"],{fields}}},{{"id":"windows","family":"windows","name":"Duplicate","name_contains":"Windows Server","manual_note":"Fixture","releases":["26100"],{fields}}}"#),
         ] {
             assert!(
-                parse_registry(&format!(r#"{{"schema_version":3,"targets":[{targets}]}}"#))
+                parse_registry(&format!(r#"{{"schema_version":4,"targets":[{targets}]}}"#))
                     .is_none()
             );
         }
@@ -593,6 +630,37 @@ mod tests {
     }
 
     #[test]
+    fn rpm_xrdp_package_sets_are_selected_from_the_target_registry_entry() {
+        for (id, version, name, manager) in [
+            ("fedora", "45", "Fedora", "dnf"),
+            ("almalinux", "9", "AlmaLinux", "dnf"),
+            ("rocky", "8", "Rocky Linux", "yum"),
+            ("ol", "9", "Oracle Linux", "dnf"),
+        ] {
+            let report = ServiceInventoryReport {
+                os_id: Some(id.into()),
+                os_version: Some(version.into()),
+                os_pretty_name: Some(name.into()),
+                package_manager: Some(manager.into()),
+                ..Default::default()
+            };
+            assert_eq!(
+                rpm_rdp_packages(&report),
+                Some("xrdp xorgxrdp xrdp-selinux"),
+                "{id}"
+            );
+        }
+
+        let manual = ServiceInventoryReport {
+            os_id: Some("amzn".into()),
+            os_version: Some("2023".into()),
+            package_manager: Some("dnf".into()),
+            ..Default::default()
+        };
+        assert_eq!(rpm_rdp_packages(&manual), None);
+    }
+
+    #[test]
     fn gentoo_registry_keeps_its_manual_recipe_note() {
         let report = ServiceInventoryReport {
             os_id: Some("gentoo".into()),
@@ -608,6 +676,14 @@ mod tests {
     fn registry_rejects_unsafe_package_names() {
         let input = include_str!("installer_registry.json")
             .replace("\"vnc_package\":\"tigervnc\"", "\"vnc_package\":\"tigervnc;id\"");
+        assert!(parse_registry(&input).is_none());
+        let input = include_str!("installer_registry.json").replace(
+            "\"rdp_install_packages\":\"xrdp xorgxrdp xrdp-selinux\"",
+            "\"rdp_install_packages\":\"xrdp;id\"",
+        );
+        assert!(parse_registry(&input).is_none());
+        let input = include_str!("installer_registry.json")
+            .replace(",\"rdp_install_packages\":\"xrdp xorgxrdp xrdp-selinux\"", "");
         assert!(parse_registry(&input).is_none());
     }
 

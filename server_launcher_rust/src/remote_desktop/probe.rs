@@ -605,12 +605,66 @@ fn show_setup_inventory(
                 if report.vnc.installed == Some(true) {
                     use super::setup::model::VncDisplayMapping;
                     row(ui, "VNC service display :1", match report.vnc_display_one_mapping {
+                        Some(VncDisplayMapping::Missing) => "Mapping file missing",
                         Some(VncDisplayMapping::Unassigned) => "Unassigned",
                         Some(VncDisplayMapping::SshUser) => "Assigned to SSH user",
                         Some(VncDisplayMapping::OtherUser) => "Assigned to another user",
                         Some(VncDisplayMapping::Ambiguous) => "Mapping needs review",
+                        Some(VncDisplayMapping::Invalid) => {
+                            "Mapping contains invalid entries"
+                        }
                         None => "Mapping unavailable",
                     });
+                }
+                if matches!(report.os_id.as_deref(), Some("debian" | "ubuntu"))
+                    && report.package_manager.as_deref() == Some("apt")
+                    && report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                    && registry::resolve(report) == registry::Release::Listed
+                {
+                    use super::setup::model::{VncLocalhostConfig, VncPasswordFileStatus};
+                    row(
+                        ui,
+                        "TigerVNC :1 service template",
+                        match report.vnc_display_one_template_available {
+                            Some(true) => "Available",
+                            Some(false) => "Not installed",
+                            None => "Unknown",
+                        },
+                    );
+                    row(
+                        ui,
+                        "TigerVNC :1 service",
+                        match (
+                            report.vnc_display_one_unit_present,
+                            report.vnc_display_one_unit_active,
+                        ) {
+                            (Some(false), _) => "Not installed",
+                            (Some(true), Some(true)) => "Running",
+                            (Some(true), Some(false)) => "Stopped",
+                            (Some(true), None) | (None, _) => "Unknown",
+                        },
+                    );
+                    row(
+                        ui,
+                        "VNC password file",
+                        match report.vnc_password_file_status {
+                            Some(VncPasswordFileStatus::Ready) => {
+                                "Present · owner-only permissions"
+                            }
+                            Some(VncPasswordFileStatus::Missing) => "Not set for this user",
+                            Some(VncPasswordFileStatus::Unsafe) => "Needs manual review",
+                            None => "Unknown",
+                        },
+                    );
+                    row(
+                        ui,
+                        "VNC config localhost",
+                        match report.vnc_localhost_config {
+                            Some(VncLocalhostConfig::Confirmed) => "Confirmed",
+                            Some(VncLocalhostConfig::NotConfirmed) => "Not confirmed",
+                            Some(VncLocalhostConfig::Unknown) | None => "Unknown",
+                        },
+                    );
                 }
                 action_row(ui, "RDP audio", match report.xrdp_audio_installed {
                     Some(true) if report.xrdp_audio_files_present == Some(true) => "Module installed · playback unverified",

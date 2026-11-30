@@ -22,8 +22,8 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 
 | OS / chart releases | OS | XFCE | XRDP | RDP session | TigerVNC | VNC session/service | Audio | Uninstall | Scan |
 |---|---|---|---|---|---|---|---|---|---|
-| Ubuntu 22.04 / 24.04 / 26.04 | P | P | U | P | U | P (experimental startup file) | P | U | P |
-| Debian 12 / 13 | P | P (experimental APT plan) | U | P (experimental guarded `.xsession`) | U | P | P | U | P |
+| Ubuntu 22.04 / 24.04 / 26.04 | P | P | U | P | U | P (startup file plus read-only service preflight) | P | U | P |
+| Debian 12 / 13 | P | P (experimental APT plan) | U | P (experimental guarded `.xsession`) | U | P (startup file plus read-only service preflight) | P | U | P |
 | AlmaLinux 8 / 9 | P | P (experimental XFCE discovery) | P | P (experimental `.Xclients`, runtime handoff checked) | P | M | M | P | P |
 | Rocky Linux 8 / 9 | P | P (experimental XFCE discovery) | P | P (experimental `.Xclients`, runtime handoff checked) | P | M | M | P | P |
 | Fedora supported releases | P | P (experimental DNF5 discovery) | P | P (experimental `.Xclients`, requires installed handoff check) | P | P (experimental user config) | M | P | P |
@@ -40,6 +40,8 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 OS marked P means identity evidence exists without exact release resolution. Scan marked P means host/protocol inventory without the full component table. Generic package operations do not provision desktop sessions. Windows RDP Enable/Disable plans compile and have post-action scan checks, but have not run on a Windows VM. Windows VNC package installation remains manual.
 
 The Debian XFCE and XRDP session cells are P because the planner has listed-release APT plans and the session action checks the installed handoff and preserves existing startup files; these paths have not been verified in a Debian VM. Compile-checked planner coverage covers Debian 12/13 and rejects Debian 11.
+
+The Debian/Ubuntu VNC preflight reports only read-only evidence for the exact `tigervncserver@:1.service` template/instance, mapping-file validity and owner category, owner-only password-file readiness, and explicit localhost settings. It does not create mappings or start services. These facts are static implementation plus parser fixtures; no remote inventory or VNC login was executed.
 
 ## Reuse
 

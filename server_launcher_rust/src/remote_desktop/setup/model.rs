@@ -153,10 +153,26 @@ impl ServiceInventory {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VncDisplayMapping {
+    Missing,
     Unassigned,
     SshUser,
     OtherUser,
     Ambiguous,
+    Invalid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VncPasswordFileStatus {
+    Missing,
+    Ready,
+    Unsafe,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VncLocalhostConfig {
+    Confirmed,
+    NotConfirmed,
+    Unknown,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -186,6 +202,11 @@ pub(crate) struct ServiceInventoryReport {
     pub xrdp_ssl_cert_member: Option<bool>,
     pub vnc_session_file: Option<bool>,
     pub vnc_display_one_mapping: Option<VncDisplayMapping>,
+    pub vnc_display_one_template_available: Option<bool>,
+    pub vnc_display_one_unit_present: Option<bool>,
+    pub vnc_display_one_unit_active: Option<bool>,
+    pub vnc_password_file_status: Option<VncPasswordFileStatus>,
+    pub vnc_localhost_config: Option<VncLocalhostConfig>,
     pub vnc_xstartup_xdg: bool,
     pub vnc_xstartup_legacy: bool,
     pub vnc_fedora_config: bool,
@@ -403,11 +424,42 @@ fn set_field(
             "vnc_fedora_config" => report.vnc_fedora_config = parse_bool(value)?,
             "vnc_display_one_mapping" => {
                 report.vnc_display_one_mapping = Some(match value {
+                    "missing" => VncDisplayMapping::Missing,
                     "unassigned" => VncDisplayMapping::Unassigned,
                     "ssh-user" => VncDisplayMapping::SshUser,
                     "other-user" => VncDisplayMapping::OtherUser,
                     "ambiguous" => VncDisplayMapping::Ambiguous,
-                    _ => return Err("The inventory has an invalid VNC display mapping state.".into()),
+                    "invalid" => VncDisplayMapping::Invalid,
+                    _ => {
+                        return Err("The inventory has an invalid VNC display mapping state.".into())
+                    }
+                });
+            }
+            "vnc_display_one_template_available" => {
+                report.vnc_display_one_template_available = Some(parse_bool(value)?);
+            }
+            "vnc_display_one_unit_present" => {
+                report.vnc_display_one_unit_present = Some(parse_bool(value)?);
+            }
+            "vnc_display_one_unit_active" => {
+                report.vnc_display_one_unit_active = Some(parse_bool(value)?);
+            }
+            "vnc_password_file_status" => {
+                report.vnc_password_file_status = Some(match value {
+                    "missing" => VncPasswordFileStatus::Missing,
+                    "ready" => VncPasswordFileStatus::Ready,
+                    "unsafe" => VncPasswordFileStatus::Unsafe,
+                    _ => {
+                        return Err("The inventory has an invalid VNC password-file state.".into())
+                    }
+                });
+            }
+            "vnc_localhost_config" => {
+                report.vnc_localhost_config = Some(match value {
+                    "confirmed" => VncLocalhostConfig::Confirmed,
+                    "not-confirmed" => VncLocalhostConfig::NotConfirmed,
+                    "unknown" => VncLocalhostConfig::Unknown,
+                    _ => return Err("The inventory has an invalid VNC localhost configuration state.".into()),
                 });
             }
             "vnc_session_file" => report.vnc_session_file = Some(parse_bool(value)?),
@@ -692,6 +744,75 @@ mod tests {
         assert!(report.vnc_xstartup_xdg);
         assert_eq!(report.vnc_display_one_mapping, Some(VncDisplayMapping::OtherUser));
         assert!(!report.vnc_xstartup_legacy);
+    }
+
+    #[test]
+    fn parses_read_only_vnc_display_readiness_statuses() {
+        let report = parse_inventory(concat!(
+            "SLD/1\tbegin\n",
+            "SLD/1\tfield\thost\tvnc_display_one_template_available\t1\n",
+            "SLD/1\tfield\thost\tvnc_display_one_unit_present\t1\n",
+            "SLD/1\tfield\thost\tvnc_display_one_unit_active\t0\n",
+            "SLD/1\tfield\thost\tvnc_display_one_mapping\tssh-user\n",
+            "SLD/1\tfield\thost\tvnc_password_file_status\tready\n",
+            "SLD/1\tfield\thost\tvnc_localhost_config\tconfirmed\n",
+            "SLD/1\tend\n",
+        ))
+        .unwrap();
+        assert_eq!(report.vnc_display_one_template_available, Some(true));
+        assert_eq!(report.vnc_display_one_unit_present, Some(true));
+        assert_eq!(report.vnc_display_one_unit_active, Some(false));
+        assert_eq!(report.vnc_display_one_mapping, Some(VncDisplayMapping::SshUser));
+        assert_eq!(
+            report.vnc_password_file_status,
+            Some(VncPasswordFileStatus::Ready)
+        );
+        assert_eq!(
+            report.vnc_localhost_config,
+            Some(VncLocalhostConfig::Confirmed)
+        );
+    }
+
+    #[test]
+    fn parses_safe_password_and_localhost_config_states() {
+        for (password, expected_password, localhost, expected_localhost) in [
+            (
+                "missing",
+                VncPasswordFileStatus::Missing,
+                "not-confirmed",
+                VncLocalhostConfig::NotConfirmed,
+            ),
+            (
+                "unsafe",
+                VncPasswordFileStatus::Unsafe,
+                "unknown",
+                VncLocalhostConfig::Unknown,
+            ),
+        ] {
+            let output = format!(
+                "SLD/1\tbegin\nSLD/1\tfield\thost\tvnc_password_file_status\t{password}\nSLD/1\tfield\thost\tvnc_localhost_config\t{localhost}\nSLD/1\tend\n"
+            );
+            let report = parse_inventory(&output).unwrap();
+            assert_eq!(report.vnc_password_file_status, Some(expected_password));
+            assert_eq!(report.vnc_localhost_config, Some(expected_localhost));
+        }
+    }
+
+    #[test]
+    fn parses_missing_invalid_and_ambiguous_vnc_display_states() {
+        for (value, expected) in [
+            ("missing", VncDisplayMapping::Missing),
+            ("invalid", VncDisplayMapping::Invalid),
+            ("ambiguous", VncDisplayMapping::Ambiguous),
+            ("unassigned", VncDisplayMapping::Unassigned),
+            ("other-user", VncDisplayMapping::OtherUser),
+        ] {
+            let output = format!(
+                "SLD/1\tbegin\nSLD/1\tfield\thost\tvnc_display_one_mapping\t{value}\nSLD/1\tend\n"
+            );
+            let report = parse_inventory(&output).unwrap();
+            assert_eq!(report.vnc_display_one_mapping, Some(expected));
+        }
     }
 
     #[test]

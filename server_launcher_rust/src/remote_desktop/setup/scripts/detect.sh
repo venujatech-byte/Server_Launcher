@@ -493,22 +493,283 @@ case "${HOME:-}" in
         ;;
 esac
 
-# Report the standard display mapping without returning remote account names.
-if [ -n "$ssh_user" ] && [ -f /etc/tigervnc/vncserver.users ] && [ -r /etc/tigervnc/vncserver.users ]; then
-    if mapping=$(awk -v ssh_user="$ssh_user" '
-        /^[[:space:]]*:1[[:space:]]*=/ {
-            sub(/^[^=]*=[[:space:]]*/, "")
-            sub(/[[:space:]]*$/, "")
-            owner=$0; count++
-        }
-        END {
-            if (count == 0) print "unassigned"
-            else if (count != 1 || owner !~ /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/) print "ambiguous"
-            else if (owner == ssh_user) print "ssh-user"
-            else print "other-user"
-        }
-    ' /etc/tigervnc/vncserver.users); then
-        field host vnc_display_one_mapping "$mapping"
+vnc_debian_profile=0
+vnc_password_path=
+vnc_user_config=
+vnc_xdg_profile=0
+case "$os_id:$os_version:$package_manager" in
+    debian:12:apt|ubuntu:22.04:apt|ubuntu:24.04:apt)
+        vnc_debian_profile=1
+        vnc_password_path=${HOME:-}/.vnc/passwd
+        vnc_user_config=${HOME:-}/.vnc/tigervnc.conf
+        ;;
+    debian:13:apt|ubuntu:26.04:apt)
+        vnc_debian_profile=1
+        vnc_xdg_profile=1
+        vnc_password_path=${HOME:-}/.config/tigervnc/passwd
+        vnc_user_config=${HOME:-}/.config/tigervnc/config.pl
+        ;;
+esac
+vnc_home_valid=0
+case "${HOME:-}" in
+    /*) if [ -d "$HOME" ] && [ -x "$HOME" ] && [ ! -L "$HOME" ]; then vnc_home_valid=1; fi ;;
+esac
+
+if [ "$vnc_debian_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    template_available=
+    for template in /lib/systemd/system/tigervncserver@.service /usr/lib/systemd/system/tigervncserver@.service; do
+        if [ -f "$template" ]; then template_available=1; break; fi
+    done
+    if [ -n "$template_available" ]; then
+        field host vnc_display_one_template_available 1
+    elif [ "$package_scan_complete" -eq 1 ]; then
+        field host vnc_display_one_template_available 0
+    fi
+
+    instance_info=
+    if instance=$(systemctl show -p LoadState -p ActiveState -p FragmentPath -p DropInPaths tigervncserver@:1.service 2>/dev/null); then
+        instance_info=$instance
+        instance_load=$(printf '%s\n' "$instance" | sed -n 's/^LoadState=//p')
+        instance_active=$(printf '%s\n' "$instance" | sed -n 's/^ActiveState=//p')
+        case "$instance_load" in
+            loaded) field host vnc_display_one_unit_present 1 ;;
+            not-found) field host vnc_display_one_unit_present 0 ;;
+        esac
+        case "$instance_active" in
+            active) field host vnc_display_one_unit_active 1 ;;
+            inactive|failed) field host vnc_display_one_unit_active 0 ;;
+        esac
+    fi
+
+    template_info=
+    if template=$(systemctl show -p LoadState -p FragmentPath -p DropInPaths tigervncserver@.service 2>/dev/null); then
+        template_info=$template
+    fi
+
+    # Only fixed status values leave this function; the password file is never opened or emitted.
+    if [ "$vnc_home_valid" -eq 1 ] && [ -n "$uid" ] && [ "$uid" != 0 ] && [ -n "$vnc_password_path" ]; then
+        vnc_password_status=missing
+        vnc_password_parent=${vnc_password_path%/*}
+        vnc_password_parent_parent=${vnc_password_parent%/*}
+        if [ -L "${HOME:-}" ] || [ -L "$vnc_password_parent_parent" ] || [ -L "$vnc_password_parent" ]; then
+            vnc_password_status=unsafe
+        elif [ -L "$vnc_password_path" ]; then
+            vnc_password_status=unsafe
+        elif [ -e "$vnc_password_path" ]; then
+            vnc_password_status=unsafe
+            if [ -f "$vnc_password_path" ] && [ -r "$vnc_password_path" ] &&
+               metadata=$(stat -c '%u %a %s' "$vnc_password_path" 2>/dev/null); then
+                file_owner=${metadata%% *}
+                metadata=${metadata#* }
+                file_mode=${metadata%% *}
+                file_size=${metadata#* }
+                case "$file_size" in
+                    ''|*[!0-9]*) ;;
+                    *)
+                        if [ "$file_owner" = "$uid" ] && [ "$file_size" -gt 0 ]; then
+                            case "$file_mode" in 400|600) vnc_password_status=ready ;; esac
+                        fi
+                        ;;
+                esac
+                case "$file_owner:$file_mode" in *[!0-9:]*) vnc_password_status=unsafe ;; esac
+            fi
+        fi
+        field host vnc_password_file_status "$vnc_password_status"
+    fi
+
+    mapping_file=/etc/tigervnc/vncserver.users
+    if [ -L "$mapping_file" ]; then
+        field host vnc_display_one_mapping invalid
+    elif [ ! -e "$mapping_file" ]; then
+        field host vnc_display_one_mapping missing
+    elif [ -f "$mapping_file" ] && [ -r "$mapping_file" ] && [ -n "$ssh_user" ]; then
+        if mapping=$(awk -v ssh_user="$ssh_user" '
+            /^[[:space:]]*($|#)/ { next }
+            {
+                line=$0
+                if (line !~ /^[[:space:]]*:[0-9]+[[:space:]]*=[[:space:]]*[a-zA-Z0-9_][a-zA-Z0-9_.-]*[[:space:]]*$/) {
+                    invalid=1
+                    next
+                }
+                display=line
+                sub(/[[:space:]]*=.*/, "", display)
+                sub(/[[:space:]]*$/, "", display)
+                owner=line
+                sub(/^[^=]*=[[:space:]]*/, "", owner)
+                sub(/[[:space:]]*$/, "", owner)
+                if (seen[display]++) duplicate=1
+                if (display == ":1") { display_owner=owner; count++ }
+            }
+            END {
+                if (invalid) print "invalid"
+                else if (duplicate || count > 1) print "ambiguous"
+                else if (count == 0) print "unassigned"
+                else if (display_owner == ssh_user) print "ssh-user"
+                else print "other-user"
+            }
+        ' "$mapping_file" 2>/dev/null); then
+            field host vnc_display_one_mapping "$mapping"
+        fi
+    else
+        field host vnc_display_one_mapping invalid
+    fi
+
+    vnc_effective_localhost=unset
+    vnc_localhost_unknown=0
+    read_vnc_localhost() {
+        awk -v allow_bare="${2:-0}" '
+            {
+                line=$0
+                sub(/^[[:space:]]*/, "", line)
+                sub(/[[:space:]]*#.*/, "", line)
+                normalized=tolower(line)
+                if (normalized ~ /^\$?localhost([[:space:]]*=|$)/) {
+                    if (normalized !~ /=/) {
+                        if (allow_bare) state="yes"
+                        else invalid=1
+                        next
+                    }
+                    sub(/^[^=]*=[[:space:]]*/, "", line)
+                    gsub(/[";[:space:]]/, "", line)
+                    value=tolower(line)
+                    if (value == "yes" || value == "true" || value == "1") state="yes"
+                    else if (value == "no" || value == "false" || value == "0") state="no"
+                    else invalid=1
+                } else if (normalized ~ /^\$?localhost([[:space:]]|=)/) {
+                    invalid=1
+                } else if (index(normalized, "$localhost") > 0) {
+                    invalid=1
+                }
+            }
+            END {
+                if (invalid) print "invalid"
+                else if (state != "") print state
+                else print "unset"
+            }
+        ' "$1" 2>/dev/null
+    }
+    for config in /etc/tigervnc/vncserver-config-defaults; do
+        if [ -L "$config" ]; then
+            vnc_localhost_unknown=1
+        elif [ -e "$config" ]; then
+            if [ -f "$config" ] && [ -r "$config" ]; then
+                setting=$(read_vnc_localhost "$config")
+                case "$setting" in
+                    yes|no) vnc_effective_localhost=$setting ;;
+                    unset) ;;
+                    *) vnc_localhost_unknown=1 ;;
+                esac
+            else
+                vnc_localhost_unknown=1
+            fi
+        fi
+    done
+    if [ "$vnc_home_valid" -eq 1 ]; then
+        if [ -L "$vnc_user_config" ]; then
+            vnc_localhost_unknown=1
+        elif [ -e "$vnc_user_config" ]; then
+            if [ -f "$vnc_user_config" ] && [ -r "$vnc_user_config" ]; then
+                setting=$(read_vnc_localhost "$vnc_user_config")
+                case "$setting" in
+                    yes|no) vnc_effective_localhost=$setting ;;
+                    unset) ;;
+                    *) vnc_localhost_unknown=1 ;;
+                esac
+            else
+                vnc_localhost_unknown=1
+            fi
+        elif [ "$vnc_xdg_profile" -eq 0 ] && [ -L "${HOME:-}/.vnc/config" ]; then
+            vnc_localhost_unknown=1
+        elif [ "$vnc_xdg_profile" -eq 0 ] && [ -f "${HOME:-}/.vnc/config" ] && [ -r "${HOME:-}/.vnc/config" ]; then
+            setting=$(read_vnc_localhost "${HOME:-}/.vnc/config" 1)
+            case "$setting" in
+                yes|no) vnc_effective_localhost=$setting ;;
+                unset) ;;
+                *) vnc_localhost_unknown=1 ;;
+            esac
+        elif [ "$vnc_xdg_profile" -eq 1 ] && [ -L "${HOME:-}/.config/tigervnc/config" ]; then
+            vnc_localhost_unknown=1
+        elif [ "$vnc_xdg_profile" -eq 1 ] && [ -e "${HOME:-}/.config/tigervnc/config" ]; then
+            if [ -f "${HOME:-}/.config/tigervnc/config" ] && [ -r "${HOME:-}/.config/tigervnc/config" ]; then
+                setting=$(read_vnc_localhost "${HOME:-}/.config/tigervnc/config" 1)
+                case "$setting" in
+                    yes|no) vnc_effective_localhost=$setting ;;
+                    unset) ;;
+                    *) vnc_localhost_unknown=1 ;;
+                esac
+            else
+                vnc_localhost_unknown=1
+            fi
+        fi
+    else
+        vnc_localhost_unknown=1
+    fi
+    config=/etc/tigervnc/vncserver-config-mandatory
+    if [ -L "$config" ]; then
+        vnc_localhost_unknown=1
+    elif [ -e "$config" ]; then
+        if [ -f "$config" ] && [ -r "$config" ]; then
+            setting=$(read_vnc_localhost "$config")
+            case "$setting" in
+                yes|no) vnc_effective_localhost=$setting ;;
+                unset) ;;
+                *) vnc_localhost_unknown=1 ;;
+            esac
+        else
+            vnc_localhost_unknown=1
+        fi
+    fi
+    for unit_info in "$template_info" "$instance_info"; do
+        if [ -z "$unit_info" ]; then
+            vnc_localhost_unknown=1
+            continue
+        fi
+        dropins_count=$(printf '%s\n' "$unit_info" | awk -F= '$1 == "DropInPaths" { count++ } END { print count+0 }')
+        fragment_count=$(printf '%s\n' "$unit_info" | awk -F= '$1 == "FragmentPath" { count++ } END { print count+0 }')
+        dropins=$(printf '%s\n' "$unit_info" | sed -n 's/^DropInPaths=//p')
+        fragment=$(printf '%s\n' "$unit_info" | sed -n 's/^FragmentPath=//p')
+        if [ "$dropins_count" -ne 1 ] || [ "$fragment_count" -ne 1 ] || [ -n "$dropins" ] ||
+           { [ -n "$fragment" ] && [ "$fragment" != /lib/systemd/system/tigervncserver@.service ] &&
+             [ "$fragment" != /usr/lib/systemd/system/tigervncserver@.service ]; } ||
+           [ -z "$fragment" ]; then
+            vnc_localhost_unknown=1
+        else
+            unit_localhost=$(awk '
+                /^[[:space:]]*ExecStart=/ {
+                    count++
+                    line=tolower($0)
+                    for (i=1; i<=NF; i++) {
+                        token=$i
+                        if (token == "-localhost" || token == "--localhost") {
+                            value=tolower($(i+1))
+                            if (value == "yes" || value == "true" || value == "1") state="yes"
+                            else if (value == "no" || value == "false" || value == "0") state="no"
+                            else invalid=1
+                        } else if (token ~ /^--?localhost=/) {
+                            sub(/^--?localhost=/, "", token)
+                            if (token == "yes" || token == "true" || token == "1") state="yes"
+                            else if (token == "no" || token == "false" || token == "0") state="no"
+                            else invalid=1
+                        }
+                    }
+                }
+                END { if (invalid || count != 1) print "invalid"; else if (state != "") print state; else print "unset" }
+            ' "$fragment" 2>/dev/null)
+            case "$unit_localhost" in
+                yes|no) vnc_effective_localhost=$unit_localhost ;;
+                unset) ;;
+                *) vnc_localhost_unknown=1 ;;
+            esac
+        fi
+    done
+    if [ "$vnc_localhost_unknown" -eq 1 ]; then
+        field host vnc_localhost_config unknown
+    else
+        case "$vnc_effective_localhost" in
+            yes) field host vnc_localhost_config confirmed ;;
+            no) field host vnc_localhost_config not-confirmed ;;
+            *) field host vnc_localhost_config unknown ;;
+        esac
     fi
 fi
 

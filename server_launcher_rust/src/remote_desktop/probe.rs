@@ -1751,7 +1751,25 @@ HostDetails,
                                                 });
                                             self.manual_reference = Some(selected);
                                             let reference = &entries[selected];
-                                            ui.weak(format!("{} · Provisioning unverified", reference.release));
+                                            ui.weak(format!(
+                                                "Priority {} · {} · RDP {} · VNC {}",
+                                                reference.priority,
+                                                reference.release,
+                                                reference.rdp_difficulty,
+                                                reference.vnc_difficulty,
+                                            ));
+                                            ui.weak(format!(
+                                                "Init: {} · RDP service: {} · VNC service: {}",
+                                                reference.init,
+                                                reference.rdp_service,
+                                                reference.vnc_service,
+                                            ));
+                                            ui.weak(format!(
+                                                "Support: RDP {} · VNC {} · RDP audio: {} · VNC audio: none",
+                                                reference.rdp_support,
+                                                reference.vnc_support,
+                                                reference.rdp_audio,
+                                            ));
                                             ui.label(&reference.note);
                                             for (title, protocol, port) in [
                                                 ("RDP guide", DesktopProtocol::Rdp, 3389),

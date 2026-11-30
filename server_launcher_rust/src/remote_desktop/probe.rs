@@ -1133,6 +1133,19 @@ fn manual_install_button(
 
 /// Switch control: pill track with knob on the left, label + helper text right.
 /// Returns `true` if the toggle changed state this frame.
+fn open_desktop_button(
+    ui: &mut egui::Ui,
+    protocol: DesktopProtocol,
+    enabled: bool,
+    palette: &crate::theme::ThemePalette,
+) -> bool {
+    let label = match protocol {
+        DesktopProtocol::Rdp => "Open RDP",
+        DesktopProtocol::Vnc => "Open VNC",
+    };
+    ui.add_enabled(enabled, compact_tonal_button(label, palette.accent, palette.accent_text)).clicked()
+}
+
 fn show_service_footer(
     ui: &mut egui::Ui,
     report: Option<&super::setup::model::ServiceInventoryReport>,
@@ -1143,6 +1156,7 @@ fn show_service_footer(
     pending_intent: Option<Intent>,
     requested_intent: &mut Option<Intent>,
     requested_manual_install: &mut bool,
+    open_desktop: &mut bool,
 ) {
     let actions = footer_actions(report, protocol, checking);
     let mut maintenance = Vec::new();
@@ -1191,6 +1205,7 @@ fn show_service_footer(
             );
         }
         ui.add_space(8.0);
+        *open_desktop = open_desktop_button(ui, protocol, !busy && !checking, palette);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if needs_manual_install(report, protocol) {
                 manual_install_button(
@@ -1239,6 +1254,7 @@ fn show_vnc_footer(
     requested_vnc_action: &mut Option<VncFooterAction>,
     requested_intent: &mut Option<Intent>,
     requested_manual_install: &mut bool,
+    open_desktop: &mut bool,
 ) {
     use super::setup::model::ServiceState;
     let running = report.is_some_and(|report| {
@@ -1316,6 +1332,7 @@ fn show_vnc_footer(
                     .color(palette.text_muted),
             );
         }
+        *open_desktop = open_desktop_button(ui, DesktopProtocol::Vnc, !busy && !checking, palette);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut maintenance = Vec::new();
             if not_installed {
@@ -1919,7 +1936,7 @@ impl ServerDetection {
                                     });
                                 });
                         });
-                    let footer_height = if window_w < 460.0 { 134.0 } else { 92.0 }
+                    let footer_height = if window_w < 460.0 { 92.0 } else { 54.0 }
                         + if self.desktop_sign_in_error.is_some() { 26.0 } else { 0.0 };
                     let content_height = (ui.available_height() - footer_height).max(80.0);
                     ui.style_mut().spacing.scroll.floating = false;
@@ -2147,6 +2164,7 @@ HostDetails,
                                 &mut requested_vnc_action,
                                 &mut requested_intent,
                                 &mut requested_manual_install,
+                                &mut open_desktop,
                             );
                         } else {
                             show_service_footer(
@@ -2159,24 +2177,14 @@ HostDetails,
                                 pending_intent,
                                 &mut requested_intent,
                                 &mut requested_manual_install,
+                                &mut open_desktop,
                             );
                         }
-                        let label = match protocol {
-                            DesktopProtocol::Rdp => "Open RDP",
-                            DesktopProtocol::Vnc => "Open VNC",
-                        };
-                        ui.add_space(4.0);
-                        ui.horizontal_wrapped(|ui| {
-                            open_desktop = ui.add_enabled(
-                                !busy && !checking,
-                                compact_tonal_button(label, palette.accent, palette.accent_text),
-                            ).clicked();
-                            if self.action_review.is_none() {
-                                if let Some(error) = &self.desktop_sign_in_error {
-                                    ui.colored_label(palette.warning, error);
-                                }
+                        if self.action_review.is_none() {
+                            if let Some(error) = &self.desktop_sign_in_error {
+                                ui.colored_label(palette.warning, error);
                             }
-                        });
+                        }
                     });
                 });
             self.scan_window_open = open;
@@ -4418,15 +4426,15 @@ fn show_service_inventory(
     let handshake = report.handshake(protocol);
 
     // Status card: hero + check strip only. No borders; separation via tier fill.
-    card_frame(p, 1, 16.0).show(ui, |ui| {
+    card_frame(p, 1, 12.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         show_status_hero(ui, report, protocol, p);
-        ui.add_space(12.0);
+        ui.add_space(5.0);
         egui::Frame::none()
             .fill(tier_fill(p, 2))
             .rounding(Rounding::same(10.0))
             .stroke(Stroke::NONE)
-            .inner_margin(egui::Margin::same(12.0))
+            .inner_margin(egui::Margin::same(8.0))
             .show(ui, |ui| {
                 show_check_strip(ui, report, protocol, handshake.or(auth_result), p);
             });
@@ -4439,8 +4447,8 @@ fn show_service_inventory(
     if report.os_id.as_deref() != Some("windows") {
         let packages = super::setup::registry::status_packages(report, protocol);
         if !packages.is_empty() {
-            ui.add_space(8.0);
-            card_frame(p, 2, 12.0).show(ui, |ui| {
+            ui.add_space(4.0);
+            card_frame(p, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.strong("Setup prerequisites");
                 host_detail_row(
@@ -4460,7 +4468,7 @@ fn show_service_inventory(
         }
     }
 
-    ui.add_space(10.0);
+    ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         if ui.add(compact_tonal_button("Automatic setup", tonal_fill(p.bg_card, p.accent, 16.0), p.accent)).clicked() {
             action = ExposureAction::Setup;
@@ -4774,7 +4782,8 @@ fn show_check_strip(
 
     let gap = 10.0;
     let column_width = (ui.available_width() - gap) / 2.0;
-    for chunk in items.chunks(2) {
+    for (index, chunk) in items.chunks(2).enumerate() {
+        if index > 0 { ui.add_space(3.0); }
         ui.horizontal_top(|ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.x = gap;
@@ -4789,7 +4798,6 @@ fn show_check_strip(
                 );
             }
         });
-        ui.add_space(8.0);
     }
 
 }
@@ -4801,6 +4809,7 @@ fn check_item(ui: &mut egui::Ui, title: &str, ok: Option<bool>, val: &str, p: &c
         None => ("–", p.text_muted),
     };
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
         ui.label(egui::RichText::new(glyph).strong().color(color));
         ui.vertical(|ui| {
             ui.set_min_width(0.0);
@@ -4852,7 +4861,7 @@ fn show_exposure_warning(
         .fill(tonal_fill(p.bg_card, p.warning, 18.0))
         .rounding(Rounding::same(10.0))
         .stroke(Stroke::NONE)
-        .inner_margin(egui::Margin::symmetric(14.0, 10.0));
+        .inner_margin(egui::Margin::symmetric(10.0, 6.0));
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         let body = format!(
@@ -4872,7 +4881,7 @@ fn show_exposure_warning(
         };
 
         if ui.available_width() >= 460.0 {
-            let button_width = 174.0;
+            let button_width = 96.0;
             let text_width = (ui.available_width() - button_width - 46.0).max(160.0);
             ui.horizontal(|ui| {
                 ui.set_width(ui.available_width());

@@ -280,9 +280,8 @@ pub(crate) fn instructions(
     if protocol == DesktopProtocol::Rdp
         && report.rdp.installed == Some(true)
         && report.os_id.as_deref() != Some("windows")
-        && report.audio_stack.is_none()
     {
-        instructions.note.push_str(" For audio, run pactl info inside the intended remote desktop session and check Server Name before choosing a PipeWire or PulseAudio module from the release's repositories. Setup could not identify an active sound server for the SSH account.");
+        instructions.note.push_str(" For audio, sign in as the intended desktop user over RDP and run pactl info in that desktop. In Server Name, look for PulseAudio on PipeWire or native PulseAudio. Choose the corresponding xrdp module from your release's repositories only after confirming the sound server. If pactl cannot connect, check the desktop sound service first. After installation, sign out and reconnect to test playback. Setup scans the SSH account's sound server, which can differ from the RDP desktop.");
     }
     Some(instructions)
 }

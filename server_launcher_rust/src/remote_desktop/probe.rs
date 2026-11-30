@@ -826,9 +826,16 @@ fn show_setup_inventory(
                 action_row(ui, "RDP audio", match report.xrdp_audio_installed {
                     Some(true) if report.xrdp_audio_files_present == Some(true) => "Module installed · playback unverified",
                     Some(true) => "Package installed · module or startup files unconfirmed",
+                    Some(false) if report.audio_stack.is_none() => "Module missing · sound server unknown",
                     Some(false) => "Module not installed",
-                    None => "Unknown",
+                    None => "Module status unconfirmed",
                 }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio), ("Uninstall", plan::Intent::RemoveAudio)]);
+                if report.rdp.installed == Some(true)
+                    && report.xrdp_audio_installed != Some(true)
+                    && plan::build_plan(report, DesktopProtocol::Rdp, plan::Intent::InstallAudio).is_err()
+                {
+                    open_manual |= ui.button("RDP audio instructions").clicked();
+                }
                 row(ui, "VNC audio", "Not supported over VNC");
             }
             open_manual |= manual_fallback_requested;
@@ -2942,8 +2949,9 @@ HostDetails,
                             (DesktopProtocol::Rdp, _) if report.os_id.as_deref() == Some("windows") => "Windows Remote Desktop manages audio through Windows settings and policy.",
                             (_, Some(true)) if report.xrdp_audio_files_present == Some(true) => "Module and startup entry found. Sign out and start a new xrdp login to test playback.",
                             (_, Some(true)) => "Package installed. Module or startup files could not be confirmed.",
-                            (_, Some(false)) if report.xrdp_audio_candidate.is_some() => "Matching module available. Review Install audio.",
-                            (_, Some(false)) => "No matching module is available from the configured APT repositories.",
+                            (_, Some(false)) if report.audio_stack.is_none() => "Module missing. Sound server unknown. Check the intended XRDP session in Manual steps.",
+                            (_, Some(false)) if report.xrdp_audio_candidate.is_some() => "The SSH user's sound server has a matching package candidate. See Setup for prerequisites.",
+                            (_, Some(false)) => "No matching module was found in the configured repositories.",
                             _ => "The scan could not identify an active sound server and matching module. Use Manual Steps.",
                         };
                         host_detail_row(ui, "Session audio", audio_status, palette, None);

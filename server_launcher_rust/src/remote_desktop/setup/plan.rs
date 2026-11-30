@@ -568,6 +568,12 @@ pub(crate) fn build_plan(
         {
             return Err("Audio installation requires a detected xrdp server and an available matching audio module.");
         }
+        if !report.uid.is_some_and(|uid| uid != 0) || report.rdp_session_file != Some(true) {
+            return Err("Automatic audio installation requires a configured XRDP session for the regular SSH user. See Manual steps for other desktop users.");
+        }
+        if report.audio_stack.is_none() {
+            return Err("The SSH user's active sound server could not be identified. Check the intended XRDP session in Manual steps.");
+        }
         let command = match (report.audio_stack.as_deref(), report.xrdp_audio_candidate.as_deref()) {
             (Some("PipeWire"), Some("pipewire-module-xrdp")) => "pipewire-module-xrdp",
             (Some("PulseAudio"), Some("pulseaudio-module-xrdp")) => "pulseaudio-module-xrdp",
@@ -589,7 +595,10 @@ pub(crate) fn build_plan(
                 needs_root: true,
                 undo_note: "Remove the audio module manually if it is no longer needed.",
             }],
-            warnings: vec!["Sign out of the remote desktop and start a new xrdp login to load the module. Save open work first.".into()],
+            warnings: vec![
+                "The scan checked the SSH user's sound server. Confirm that the intended XRDP desktop uses the same sound server before running this action.".into(),
+                "Save open work, sign out, and start a new xrdp login to load the module and test playback.".into(),
+            ],
         });
     }
     if protocol == DesktopProtocol::Vnc && intent == Intent::Update {
@@ -2530,11 +2539,19 @@ mod tests {
     #[test]
     fn audio_install_requires_a_matching_repository_candidate() {
         let mut report = verified_ubuntu();
+        report.uid = Some(1000);
+        report.rdp_session_file = Some(true);
         report.audio_stack = Some("PipeWire".into());
         report.xrdp_audio_installed = Some(false);
         report.xrdp_audio_candidate = Some("pulseaudio-module-xrdp".into());
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAudio).is_err());
         report.xrdp_audio_candidate = Some("pipewire-module-xrdp".into());
+        report.rdp_session_file = None;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAudio).is_err());
+        report.rdp_session_file = Some(true);
+        report.audio_stack = None;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAudio).is_err());
+        report.audio_stack = Some("PipeWire".into());
         let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAudio).unwrap();
         assert!(plan.steps[0].command.ends_with("install -y pipewire-module-xrdp"));
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallAudio).is_err());
@@ -2548,6 +2565,8 @@ mod tests {
         report.os_id = Some("rocky".into());
         report.os_version = Some("9".into());
         report.package_manager = Some("dnf".into());
+        report.uid = Some(1000);
+        report.rdp_session_file = Some(true);
         report.audio_stack = Some("PulseAudio".into());
         report.xrdp_audio_installed = Some(false);
         report.xrdp_audio_candidate = Some("pulseaudio-module-xrdp".into());

@@ -3214,9 +3214,10 @@ HostDetails,
                             || plan.steps.iter().any(|step| step.id == "restore-start"));
                     let verify_vnc_start = protocol == DesktopProtocol::Vnc
                         && matches!(intent, Intent::Start | Intent::Restart);
+                    let verify_service_stop = intent == Intent::Stop;
                     let restore_exposure = intent == Intent::RestoreState
                         && plan.steps.iter().any(|step| matches!(step.id, "restore-start" | "restore-enable"));
-                    let preflight = if verify_xrdp_start || verify_vnc_start || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::SetVncPassword | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
+                    let preflight = if verify_xrdp_start || verify_vnc_start || verify_service_stop || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::SetVncPassword | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
@@ -3279,7 +3280,13 @@ HostDetails,
                     });
                     let mut verified_loopback_port = None;
                     let result = result.and_then(|completed| {
-                        if intent == Intent::Uninstall {
+                        if verify_service_stop {
+                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
+                                .map_err(|error| format!("Could not verify service stop: {error}"))?;
+                            if let Some(reason) = service_stop_verification_failure(report.service(protocol)) {
+                                return Err(format!("Stop could not be verified: {reason}."));
+                            }
+                        } else if intent == Intent::Uninstall {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify package removal: {error}"))?;
                             let service = report.service(protocol);
@@ -3421,7 +3428,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!verify_xrdp_start && !verify_vnc_start && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
+                                || (!verify_xrdp_start && !verify_vnc_start && !verify_service_stop && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,
@@ -3909,6 +3916,16 @@ fn is_destructive_intent(intent: Intent) -> bool {
         intent,
         Intent::Stop | Intent::Uninstall | Intent::RemoveAudio | Intent::DisableWindowsRdp
     )
+}
+
+fn service_stop_verification_failure(
+    service: &super::setup::model::ServiceInventory,
+) -> Option<&'static str> {
+    match service.unit_active {
+        Some(false) => None,
+        Some(true) => Some("the service is still active"),
+        None => Some("the service state is unknown"),
+    }
 }
 
 fn removal_verification_failure(
@@ -4973,6 +4990,21 @@ impl ProbeControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_stop_verification_requires_known_inactive_state() {
+        use crate::remote_desktop::setup::model::ServiceInventory;
+
+        assert_eq!(service_stop_verification_failure(&ServiceInventory {
+            unit_active: Some(false),
+            ..Default::default()
+        }), None);
+        assert_eq!(service_stop_verification_failure(&ServiceInventory {
+            unit_active: Some(true),
+            ..Default::default()
+        }), Some("the service is still active"));
+        assert_eq!(service_stop_verification_failure(&ServiceInventory::default()), Some("the service state is unknown"));
+    }
 
     #[test]
     fn vnc_session_command_keeps_loopback_and_rejects_hostile_geometry() {

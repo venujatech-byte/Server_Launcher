@@ -204,7 +204,7 @@ pub(crate) fn instructions(
             .insert(0, "rc-service vncserver status".into());
         instructions.start.push("vncserver :1 -localhost yes -geometry 1920x1080 -depth 24".into());
         instructions.verify.insert(1, "vncserver -list".into());
-        instructions.note.push_str(" The tigervnc-openrc package provides /etc/init.d/vncserver and /etc/conf.d/vncserver. Review the installed configuration before using its service; the manual fallback starts a per-user server directly, so do not run both methods for display :1. The generated user config requests session=xfce and localhost. Confirm `xfce.desktop` exists under /usr/share/xsessions, set a password as the regular desktop user, and verify that the listener binds only to loopback before connecting through SSH. Before removal, save session work, stop active instances and remove the service from runlevels only if enabled. The generated uninstall commands use only installed packages from the VNC registry set; inspect APK's simulation and stop if it proposes removing anything beyond this component or anything you still need.");
+        instructions.note.push_str(" The tigervnc-openrc package provides /etc/init.d/vncserver and /etc/conf.d/vncserver. Its init script runs `/usr/bin/vncserver $VNC_DISPLAY` as `$VNC_USER:$VNC_GROUP`; the packaged conf defaults VNC_DISPLAY to :1 and VNC_USER/VNC_GROUP to root. Before using the service, edit the conf as an administrator to select the regular desktop user's name and primary group, confirm the display is :1, and review the init script and effective localhost setting. The app does not change this root-owned service configuration. The manual fallback starts a per-user server directly, so do not run both methods for display :1. The generated user config requests session=xfce and localhost. Confirm `xfce.desktop` exists under /usr/share/xsessions, set a password as the regular desktop user, and verify that the listener binds only to loopback before connecting through SSH. Before removal, save session work, stop active instances and remove the service from runlevels only if enabled. The generated uninstall commands use only installed packages from the VNC registry set; inspect APK's simulation and stop if it proposes removing anything beyond this component or anything you still need.");
     }
     if resolve(report) == Release::Listed
         && protocol == DesktopProtocol::Rdp
@@ -750,6 +750,8 @@ mod tests {
             .iter()
             .any(|command| command == "vncserver :1 -localhost yes -geometry 1920x1080 -depth 24"));
         assert!(vnc.note.contains("do not run both methods for display :1"));
+        assert!(vnc.note.contains("VNC_USER/VNC_GROUP to root"));
+        assert!(vnc.note.contains("regular desktop user's name and primary group"));
         let arch = profile("arch", "pacman", InitSystem::Systemd);
         assert!(instructions(&arch, DesktopProtocol::Rdp, 3389)
             .unwrap()

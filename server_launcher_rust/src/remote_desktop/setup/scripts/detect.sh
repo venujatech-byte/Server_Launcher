@@ -515,21 +515,29 @@ case "${HOME:-}" in
         ;;
 esac
 
-vnc_debian_profile=0
+vnc_managed_profile=0
 vnc_password_path=
 vnc_user_config=
 vnc_xdg_profile=0
+vnc_allow_bare_localhost=0
 case "$os_id:$os_version:$package_manager" in
     debian:12:apt|ubuntu:22.04:apt|ubuntu:24.04:apt)
-        vnc_debian_profile=1
+        vnc_managed_profile=1
         vnc_password_path=${HOME:-}/.vnc/passwd
         vnc_user_config=${HOME:-}/.vnc/tigervnc.conf
         ;;
     debian:13:apt|ubuntu:26.04:apt)
-        vnc_debian_profile=1
+        vnc_managed_profile=1
         vnc_xdg_profile=1
         vnc_password_path=${HOME:-}/.config/tigervnc/passwd
         vnc_user_config=${HOME:-}/.config/tigervnc/config.pl
+        ;;
+    fedora:44:dnf|fedora:45:dnf)
+        vnc_managed_profile=1
+        vnc_xdg_profile=1
+        vnc_allow_bare_localhost=1
+        vnc_password_path=${HOME:-}/.config/tigervnc/passwd
+        vnc_user_config=${HOME:-}/.config/tigervnc/config
         ;;
 esac
 vnc_home_valid=0
@@ -537,9 +545,19 @@ case "${HOME:-}" in
     /*) if [ -d "$HOME" ] && [ -x "$HOME" ] && [ ! -L "$HOME" ]; then vnc_home_valid=1; fi ;;
 esac
 
-if [ "$vnc_debian_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+if [ "$vnc_managed_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    vnc_template=tigervncserver@
+    vnc_unit=tigervncserver@:1.service
+    vnc_template_path_a=/lib/systemd/system/tigervncserver@.service
+    vnc_template_path_b=/usr/lib/systemd/system/tigervncserver@.service
+    if [ "$os_id" = fedora ]; then
+        vnc_template=vncserver@
+        vnc_unit=vncserver@:1.service
+        vnc_template_path_a=/lib/systemd/system/vncserver@.service
+        vnc_template_path_b=/usr/lib/systemd/system/vncserver@.service
+    fi
     template_available=
-    for template in /lib/systemd/system/tigervncserver@.service /usr/lib/systemd/system/tigervncserver@.service; do
+    for template in "$vnc_template_path_a" "$vnc_template_path_b"; do
         if [ -f "$template" ]; then template_available=1; break; fi
     done
     if [ -n "$template_available" ]; then
@@ -549,7 +567,7 @@ if [ "$vnc_debian_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v s
     fi
 
     instance_info=
-    if instance=$(systemctl show -p LoadState -p ActiveState -p FragmentPath -p DropInPaths tigervncserver@:1.service 2>/dev/null); then
+    if instance=$(systemctl show -p LoadState -p ActiveState -p FragmentPath -p DropInPaths "$vnc_unit" 2>/dev/null); then
         instance_info=$instance
         instance_load=$(printf '%s\n' "$instance" | sed -n 's/^LoadState=//p')
         instance_active=$(printf '%s\n' "$instance" | sed -n 's/^ActiveState=//p')
@@ -564,7 +582,7 @@ if [ "$vnc_debian_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v s
     fi
 
     template_info=
-    if template=$(systemctl show -p LoadState -p FragmentPath -p DropInPaths tigervncserver@.service 2>/dev/null); then
+    if template=$(systemctl show -p LoadState -p FragmentPath -p DropInPaths "$vnc_template.service" 2>/dev/null); then
         template_info=$template
     fi
 
@@ -691,7 +709,7 @@ if [ "$vnc_debian_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v s
             vnc_localhost_unknown=1
         elif [ -e "$vnc_user_config" ]; then
             if [ -f "$vnc_user_config" ] && [ -r "$vnc_user_config" ]; then
-                setting=$(read_vnc_localhost "$vnc_user_config")
+                setting=$(read_vnc_localhost "$vnc_user_config" "$vnc_allow_bare_localhost")
                 case "$setting" in
                     yes|no) vnc_effective_localhost=$setting ;;
                     unset) ;;
@@ -751,8 +769,8 @@ if [ "$vnc_debian_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v s
         dropins=$(printf '%s\n' "$unit_info" | sed -n 's/^DropInPaths=//p')
         fragment=$(printf '%s\n' "$unit_info" | sed -n 's/^FragmentPath=//p')
         if [ "$dropins_count" -ne 1 ] || [ "$fragment_count" -ne 1 ] || [ -n "$dropins" ] ||
-           { [ -n "$fragment" ] && [ "$fragment" != /lib/systemd/system/tigervncserver@.service ] &&
-             [ "$fragment" != /usr/lib/systemd/system/tigervncserver@.service ]; } ||
+           { [ -n "$fragment" ] && [ "$fragment" != "$vnc_template_path_a" ] &&
+             [ "$fragment" != "$vnc_template_path_b" ]; } ||
            [ -z "$fragment" ]; then
             vnc_localhost_unknown=1
         else

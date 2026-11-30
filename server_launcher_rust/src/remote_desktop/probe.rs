@@ -628,6 +628,7 @@ fn show_setup_inventory(
                 detail(ui, report.vnc.version.as_deref(), match report.init_system {
                     Some(super::setup::model::InitSystem::Systemd) => match report.os_id.as_deref() {
                         Some("debian" | "ubuntu" | "kali") => "tigervncserver@:1.service",
+                        Some("fedora") => "vncserver@:1.service",
                         Some("almalinux" | "rocky" | "centos" | "ol") => "vncserver@:1.service",
                         _ => "Unknown",
                     },
@@ -649,8 +650,10 @@ fn show_setup_inventory(
                         None => "Mapping unavailable",
                     });
                 }
-                if matches!(report.os_id.as_deref(), Some("debian" | "ubuntu"))
+                if (matches!(report.os_id.as_deref(), Some("debian" | "ubuntu"))
                     && report.package_manager.as_deref() == Some("apt")
+                    || (report.os_id.as_deref() == Some("fedora")
+                        && report.package_manager.as_deref() == Some("dnf")))
                     && report.init_system == Some(super::setup::model::InitSystem::Systemd)
                     && registry::resolve(report) == registry::Release::Listed
                 {

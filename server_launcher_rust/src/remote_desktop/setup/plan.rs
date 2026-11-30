@@ -1273,7 +1273,13 @@ fn linux_package_plan(
             });
         }
     }
-    let packages = if protocol == DesktopProtocol::Rdp
+    let packages = if protocol == DesktopProtocol::Vnc && intent == Intent::InstallAndStart
+        && matches!(report.package_manager.as_deref(), Some("dnf" | "yum"))
+    {
+        super::registry::rpm_vnc_install_package(report)
+            .ok_or("The selected TigerVNC package is not confirmed in the cache-only repository scan. Refresh package metadata and scan again.")?
+            .to_owned()
+    } else if protocol == DesktopProtocol::Rdp
         && intent == Intent::InstallAndStart
         && super::registry::rpm_rdp_packages(report).is_some()
     {
@@ -2399,6 +2405,10 @@ mod tests {
                     "xorgxrdp".into(),
                     "xrdp-selinux".into(),
                 ];
+            }
+            if protocol == Vnc && matches!(manager, "dnf" | "yum") {
+                report.rpm_vnc_package_query_complete = Some(true);
+                report.rpm_vnc_available_packages = vec![install.split_whitespace().last().unwrap().into()];
             }
             let stopped = super::super::model::ServiceInventory {
                 installed: Some(false),

@@ -91,23 +91,29 @@ rpm_rdp_selinux_available=unknown
 rpm_rdp_available=$(case "$package_manager" in
     dnf)
         if command -v dnf5 >/dev/null 2>&1; then
-            dnf5 --cacheonly repoquery --available --queryformat='%{name}' xrdp xorgxrdp xrdp-selinux 2>/dev/null
+            dnf5 --cacheonly repoquery --available --queryformat='%{name}' xrdp xorgxrdp xrdp-selinux tigervnc-server tigervnc-x11-server xorg-x11-Xvnc 2>/dev/null
         else
-            dnf --cacheonly repoquery --available --qf '%{name}' xrdp xorgxrdp xrdp-selinux 2>/dev/null
+            dnf --cacheonly repoquery --available --qf '%{name}' xrdp xorgxrdp xrdp-selinux tigervnc-server tigervnc-x11-server xorg-x11-Xvnc 2>/dev/null
         fi
         ;;
-    yum) yum --cacheonly repoquery --available --qf '%{name}' xrdp xorgxrdp xrdp-selinux 2>/dev/null ;;
+    yum) yum --cacheonly repoquery --available --qf '%{name}' xrdp xorgxrdp xrdp-selinux tigervnc-server tigervnc-x11-server xorg-x11-Xvnc 2>/dev/null ;;
     *) false ;;
 esac)
 if [ "$?" -eq 0 ]; then
     rpm_rdp_package_query_complete=1
     field host rpm_rdp_package_query_complete 1
+    field host rpm_vnc_package_query_complete 1
     for package in xrdp xorgxrdp xrdp-selinux; do
         if printf '%s\n' "$rpm_rdp_available" | awk -v package="$package" '$0 == package { found=1 } END { exit !found }'; then
             field host rpm_rdp_available_package "$package"
             if [ "$package" = xrdp-selinux ]; then rpm_rdp_selinux_available=1; fi
         elif [ "$package" = xrdp-selinux ]; then
             rpm_rdp_selinux_available=0
+        fi
+    done
+    for package in tigervnc-server tigervnc-x11-server xorg-x11-Xvnc; do
+        if printf '%s\n' "$rpm_rdp_available" | awk -v package="$package" '$0 == package { found=1 } END { exit !found }'; then
+            field host rpm_vnc_available_package "$package"
         fi
     done
 fi

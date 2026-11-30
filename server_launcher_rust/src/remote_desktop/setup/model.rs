@@ -205,6 +205,8 @@ pub(crate) struct ServiceInventoryReport {
     pub rpm_rdp_companions: bool,
     pub rpm_rdp_package_query_complete: Option<bool>,
     pub rpm_rdp_available_packages: Vec<String>,
+    pub rpm_vnc_package_query_complete: Option<bool>,
+    pub rpm_vnc_available_packages: Vec<String>,
     pub rdp_session_file: Option<bool>,
     pub xrdp_ssl_cert_member: Option<bool>,
     pub vnc_session_file: Option<bool>,
@@ -341,7 +343,7 @@ pub(crate) fn parse_inventory(input: &str) -> Result<ServiceInventoryReport, Str
                     return Err("The remote service inventory contains an oversized value.".into());
                 }
                 let repeated = (scope == "host"
-                    && matches!(key, "desktop_session" | "firewall_hint" | "xrdp_audio_removed" | "installed_package"))
+                    && matches!(key, "desktop_session" | "firewall_hint" | "xrdp_audio_removed" | "installed_package" | "rpm_rdp_available_package" | "rpm_vnc_available_package"))
                     || (scope == "vnc" && key == "display");
                 let unique_key = format!("{scope}.{key}");
                 if !repeated && !seen.insert(unique_key.clone()) {
@@ -526,6 +528,14 @@ fn set_field(
                     report.rpm_rdp_available_packages.push(value.to_owned());
                 }
             }
+            "rpm_vnc_package_query_complete" => {
+                report.rpm_vnc_package_query_complete = Some(parse_bool(value)?)
+            }
+            "rpm_vnc_available_package" => {
+                if matches!(value, "tigervnc-server" | "tigervnc-x11-server" | "xorg-x11-Xvnc") {
+                    report.rpm_vnc_available_packages.push(value.to_owned());
+                }
+            }
             "desktop_session" => {
                 if !value.is_empty() {
                     report.desktop_sessions.push(value.to_owned());
@@ -679,6 +689,20 @@ mod tests {
             report.rpm_rdp_available_packages,
             ["xrdp", "xorgxrdp", "xrdp-selinux"]
         );
+    }
+
+    #[test]
+    fn parses_cache_only_rpm_vnc_package_availability_evidence() {
+        let report = parse_inventory(concat!(
+            "SLD/1\tbegin\n",
+            "SLD/1\tfield\thost\trpm_vnc_package_query_complete\t1\n",
+            "SLD/1\tfield\thost\trpm_vnc_available_package\ttigervnc-server\n",
+            "SLD/1\tfield\thost\trpm_vnc_available_package\ttigervnc-x11-server\n",
+            "SLD/1\tend\n",
+        ))
+        .unwrap();
+        assert_eq!(report.rpm_vnc_package_query_complete, Some(true));
+        assert_eq!(report.rpm_vnc_available_packages, ["tigervnc-server", "tigervnc-x11-server"]);
     }
 
     #[test]

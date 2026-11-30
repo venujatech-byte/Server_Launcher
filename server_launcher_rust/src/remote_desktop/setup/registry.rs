@@ -253,6 +253,21 @@ pub(super) fn rpm_rdp_install_packages(report: &ServiceInventoryReport) -> Optio
     Some(selected.join(" "))
 }
 
+pub(super) fn rpm_vnc_install_package(report: &ServiceInventoryReport) -> Option<&'static str> {
+    if resolve(report) != Release::Listed
+        || !matches!(report.package_manager.as_deref(), Some("dnf" | "yum"))
+        || report.rpm_vnc_package_query_complete != Some(true)
+    {
+        return None;
+    }
+    let package = linux_packages(report)?.1;
+    report
+        .rpm_vnc_available_packages
+        .iter()
+        .any(|available| available == package)
+        .then_some(package)
+}
+
 pub(super) fn manual_note(report: &ServiceInventoryReport) -> Option<&'static str> {
     if resolve(report) != Release::Listed {
         return None;
@@ -734,6 +749,23 @@ mod tests {
         assert_eq!(rpm_rdp_install_packages(&report), None);
         report.rpm_rdp_package_query_complete = None;
         assert_eq!(rpm_rdp_install_packages(&report), None);
+    }
+
+    #[test]
+    fn rpm_vnc_install_requires_the_registry_package_in_the_cache_query() {
+        let mut report = ServiceInventoryReport {
+            os_id: Some("fedora".into()),
+            os_version: Some("45".into()),
+            package_manager: Some("dnf".into()),
+            rpm_vnc_package_query_complete: Some(true),
+            rpm_vnc_available_packages: vec!["tigervnc-server".into()],
+            ..Default::default()
+        };
+        assert_eq!(rpm_vnc_install_package(&report), None);
+        report.rpm_vnc_available_packages.push("tigervnc-x11-server".into());
+        assert_eq!(rpm_vnc_install_package(&report), Some("tigervnc-x11-server"));
+        report.rpm_vnc_package_query_complete = None;
+        assert_eq!(rpm_vnc_install_package(&report), None);
     }
 
     #[test]

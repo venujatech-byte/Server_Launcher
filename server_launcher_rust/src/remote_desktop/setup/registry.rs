@@ -269,6 +269,9 @@ fn parse_registry(input: &str) -> Option<Registry> {
         let is_apt_target =
             !target.apt_rdp_packages.is_empty() || !target.apt_vnc_packages.is_empty();
         if (is_apt_target && !matches!(target.family, Family::Debian))
+            || (matches!(target.family, Family::Debian)
+                && ((target.rdp_support != "Manual only" && target.apt_rdp_packages.is_empty())
+                    || (target.vnc_support != "Manual only" && target.apt_vnc_packages.is_empty())))
             || (is_apt_target
                 && (target.apt_rdp_packages.first().map(String::as_str)
                     != target.rdp_package.as_deref()
@@ -584,6 +587,9 @@ mod tests {
         let invalid = include_str!("installer_registry.json")
             .replace("\"apt_rdp_packages\":[\"xrdp\",", "\"apt_rdp_packages\":[\"xrdp;id\",");
         assert!(parse_registry(&invalid).is_none());
+        let missing = include_str!("installer_registry.json")
+            .replace("\"apt_rdp_packages\":[\"xrdp\",\"xorgxrdp\",\"dbus-x11\"],", "");
+        assert!(parse_registry(&missing).is_none());
     }
 
     #[test]

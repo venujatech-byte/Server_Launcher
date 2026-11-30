@@ -514,14 +514,35 @@ fn setup_manual_uninstall_available(
         && report.service(protocol).installed == Some(true)
 }
 
+fn vnc_setup_status(report: &super::setup::model::ServiceInventoryReport) -> &'static str {
+    let vnc = &report.vnc;
+    if report.handshake(DesktopProtocol::Vnc).is_some_and(Result::is_ok)
+        || vnc.unit_active == Some(true)
+        || vnc.manual_process == Some(true)
+        || report.vnc_display_one_unit_active == Some(true)
+    {
+        "Running"
+    } else if vnc.installed == Some(false) {
+        "Not installed"
+    } else if vnc.installed == Some(true)
+        && vnc.listener_scan_complete
+        && vnc.listeners.is_empty()
+        && vnc.manual_process == Some(false)
+        && (vnc.unit_active == Some(false) || vnc.unit_present == Some(false))
+    {
+        "Not running"
+    } else {
+        "Unknown"
+    }
+}
+
 fn tiger_vnc_setup_step(
     report: &super::setup::model::ServiceInventoryReport,
 ) -> Option<(&'static str, Intent)> {
     use super::setup::plan;
     let protocol = DesktopProtocol::Vnc;
     if report.vnc.installed != Some(true)
-        || report.vnc.unit_active == Some(true)
-        || report.vnc_display_one_unit_active == Some(true)
+        || vnc_setup_status(report) == "Running"
     {
         return None;
     }
@@ -658,7 +679,7 @@ fn show_setup_inventory(
                         "Running" | "Confirmed" | "Available" | "ssl-cert member"
                         | "X11 session entry found" | "Present · owner-only permissions" =>
                             (crate::lucide::CHECK, palette.success),
-                        "Stopped" | "Stopped or disabled" | "Not installed" | "Unassigned" =>
+                        "Stopped" | "Stopped or disabled" | "Not installed" | "Not running" =>
                             (crate::lucide::CIRCLE_DOT, palette.warning),
                         _ => (crate::lucide::INFO, palette.text_muted),
                     };
@@ -758,7 +779,7 @@ fn show_setup_inventory(
                     row(ui, "RDP audio", "Native redirection");
                 }
                 if protocol == DesktopProtocol::Vnc {
-                    row(ui, "VNC server", service_status(&report.vnc));
+                    row(ui, "VNC server", vnc_setup_status(report));
                     ui.horizontal_wrapped(|ui| {
                         ui.add_space(10.0);
                         ui.weak("Manual only · vendor installer");
@@ -823,46 +844,14 @@ fn show_setup_inventory(
                     .then(|| tiger_vnc_setup_step(report))
                     .flatten();
                 if protocol == DesktopProtocol::Vnc {
-                    action_row(ui, "TigerVNC server", service_status(&report.vnc), DesktopProtocol::Vnc, &package_actions);
-                    detail(ui, report.vnc.version.as_deref(), match report.init_system {
-                        Some(super::setup::model::InitSystem::Systemd) => match report.os_id.as_deref() {
-                            Some("debian" | "ubuntu" | "kali") => "tigervncserver@:1.service",
-                            Some("fedora") => "vncserver@:1.service",
-                            Some("almalinux" | "rocky" | "centos" | "ol") => "vncserver@:1.service",
-                            _ => "Unknown",
-                        },
-                        Some(super::setup::model::InitSystem::OpenRc) => "vncserver (OpenRC)",
-                        _ => "Unknown",
-                    });
+                    action_row(ui, "TigerVNC server", vnc_setup_status(report), DesktopProtocol::Vnc, &package_actions);
+                    if let Some(version) = &report.vnc.version {
+                        ui.weak(format!("Version: {version}"));
+                    }
                     if let Some((label, intent)) = vnc_next_step {
                         action_row(ui, "TigerVNC setup", "Next step", DesktopProtocol::Vnc, &[(label, intent)]);
                     }
                     action_row(ui, "VNC desktop session", session_status(report.vnc_session_file, report.vnc_session_owned.as_ref()), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession), ("Uninstall", plan::Intent::RemoveSession)]);
-                    let alpine_vnc_service_profile = report.os_id.as_deref() == Some("alpine")
-                        && super::setup::plan::vnc_session_config_mode(report) == Some("rpm-xdg");
-                    if report.vnc.installed == Some(true)
-                        && (report.init_system == Some(super::setup::model::InitSystem::Systemd)
-                            || alpine_vnc_service_profile)
-                    {
-                        use super::setup::model::VncDisplayMapping;
-                        row(
-                            ui,
-                            if alpine_vnc_service_profile {
-                                "VNC OpenRC display :1"
-                            } else {
-                                "VNC service display :1"
-                            },
-                            match report.vnc_display_one_mapping {
-                                Some(VncDisplayMapping::Missing) => "Mapping file missing",
-                                Some(VncDisplayMapping::Unassigned) => "Unassigned",
-                                Some(VncDisplayMapping::SshUser) => "Assigned to SSH user",
-                                Some(VncDisplayMapping::OtherUser) => "Assigned to another user",
-                                Some(VncDisplayMapping::Ambiguous) => "Mapping needs review",
-                                Some(VncDisplayMapping::Invalid) => "Mapping contains invalid entries",
-                                None => "Mapping unavailable",
-                            },
-                        );
-                    }
                     let vnc_systemd_profile = ((matches!(
                         report.os_id.as_deref(),
                         Some("debian" | "ubuntu")
@@ -877,30 +866,6 @@ fn show_setup_inventory(
                         && super::setup::plan::vnc_session_config_mode(report) == Some("rpm-xdg");
                     if vnc_systemd_profile || alpine_vnc_profile {
                         use super::setup::model::{VncLocalhostConfig, VncPasswordFileStatus};
-                        if vnc_systemd_profile {
-                            row(
-                                ui,
-                                "TigerVNC :1 service template",
-                                match report.vnc_display_one_template_available {
-                                    Some(true) => "Available",
-                                    Some(false) => "Not installed",
-                                    None => "Unknown",
-                                },
-                            );
-                            row(
-                                ui,
-                                "TigerVNC :1 service",
-                                match (
-                                    report.vnc_display_one_unit_present,
-                                    report.vnc_display_one_unit_active,
-                                ) {
-                                    (Some(false), _) => "Not installed",
-                                    (Some(true), Some(true)) => "Running",
-                                    (Some(true), Some(false)) => "Stopped",
-                                    (Some(true), None) | (None, _) => "Unknown",
-                                },
-                            );
-                        }
                         action_row(
                             ui,
                             "VNC password file",
@@ -937,8 +902,7 @@ fn show_setup_inventory(
                 }
                 if protocol == DesktopProtocol::Vnc
                     && report.vnc.installed == Some(true)
-                    && report.vnc.unit_active != Some(true)
-                    && report.vnc_display_one_unit_active != Some(true)
+                    && vnc_setup_status(report) != "Running"
                     && vnc_next_step.is_none()
                     && ui.button("TigerVNC setup instructions").clicked()
                 {
@@ -1446,102 +1410,6 @@ struct PendingAction {
     prior_unit_enabled: Option<bool>,
 }
 
-struct BulkSetupReview {
-    host_id: String,
-    uninstall: bool,
-    protocol: DesktopProtocol,
-    audio: bool,
-    remove_desktop: bool,
-}
-
-impl BulkSetupReview {
-    fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        host: &crate::config::SshRemoteHost,
-        report: &super::setup::model::ServiceInventoryReport,
-        palette: &crate::theme::ThemePalette,
-        requested_action: &mut Option<(DesktopProtocol, Intent)>,
-    ) -> bool {
-        use DesktopProtocol::{Rdp, Vnc};
-        let title = if self.uninstall { "Review uninstall all" } else { "Review install all" };
-        let ctx = ui.ctx().clone();
-        let mut close = false;
-        dialog_window(title, egui::Id::new(("bulk_setup", &host.id)), palette, ctx.screen_rect())
-            .show(&ctx, |ui| {
-                apply_dialog_style(ui, palette);
-                ui.horizontal(|ui| {
-                    ui.strong(title);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close = dialog_button(ui, crate::lucide::X, "Close", palette).clicked();
-                    });
-                });
-                close |= ui.input(|input| input.key_pressed(egui::Key::Escape));
-                ui.label("Review and approve one step at a time. Setup rescans after each action.");
-                let windows = report.os_id.as_deref() == Some("windows");
-                ui.horizontal_wrapped(|ui| {
-                    if self.protocol == Rdp && !windows {
-                        ui.checkbox(&mut self.audio, "RDP audio");
-                    }
-                    if self.uninstall && !windows {
-                        ui.checkbox(&mut self.remove_desktop, "Review desktop removal");
-                    }
-                });
-                let rdp = self.protocol == Rdp;
-                let vnc = self.protocol == Vnc;
-                let operations: &[(bool, &str, DesktopProtocol, Intent)] = if self.uninstall {
-                    &[
-                        (vnc, "Stop TigerVNC", Vnc, Intent::Stop),
-                        (vnc && !windows, "Remove VNC session files", Vnc, Intent::RemoveSession),
-                        (vnc, "Remove TigerVNC", Vnc, Intent::Uninstall),
-                        (rdp && !windows, "Stop XRDP", Rdp, Intent::Stop),
-                        (self.audio && !windows, "Remove RDP audio", Rdp, Intent::RemoveAudio),
-                        (rdp && !windows, "Remove RDP session files", Rdp, Intent::RemoveSession),
-                        (rdp, "Remove or disable RDP server", Rdp, if windows { Intent::DisableWindowsRdp } else { Intent::Uninstall }),
-                        (self.remove_desktop && !windows, "Remove app-installed XFCE", Rdp, Intent::RemoveDesktop),
-                    ]
-                } else {
-                    &[
-                        (!windows, "Install XFCE", Rdp, Intent::InstallDesktop),
-                        (rdp, "Install RDP server", Rdp, Intent::InstallAndStart),
-                        (rdp && !windows, "Configure RDP session", Rdp, Intent::ConfigureSession),
-                        (self.audio && !windows, "Install RDP audio", Rdp, Intent::InstallAudio),
-                        (vnc, "Install TigerVNC", Vnc, Intent::InstallAndStart),
-                        (vnc && !windows, "Configure VNC session", Vnc, Intent::ConfigureSession),
-                        (vnc && !windows, "Set VNC password", Vnc, Intent::SetVncPassword),
-                        (vnc && !windows, "Start TigerVNC", Vnc, Intent::Start),
-                    ]
-                };
-                egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 180.0).clamp(120.0, 380.0)).show(ui, |ui| {
-                    for &(_, label, protocol, intent) in operations.iter().filter(|entry| entry.0) {
-                        ui.strong(label);
-                        match setup_action_plan(host, report, protocol, intent) {
-                            Ok(plan) => {
-                                for step in plan.steps {
-                                    ui.label(step.title);
-                                }
-                                if ui
-                                    .add_enabled(
-                                        !close && requested_action.is_none(),
-                                        egui::Button::new("Review action").stroke(Stroke::NONE),
-                                    )
-                                    .clicked()
-                                {
-                                    *requested_action = Some((protocol, intent));
-                                }
-                            }
-                            Err(reason) => {
-                                ui.weak(reason);
-                            }
-                        }
-                        ui.add_space(8.0);
-                    }
-                });
-            });
-        !close
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct ServerDetection {
     pending: Option<(String, std::sync::mpsc::Receiver<DetectionResult>)>,
@@ -1551,7 +1419,6 @@ pub(crate) struct ServerDetection {
         Result<Vec<super::setup::history::HistoryRecord>, String>,
     )>,
     action_review: Option<PendingAction>,
-    bulk_review: Option<BulkSetupReview>,
     action_password: zeroize::Zeroizing<String>,
     action_vnc_password: zeroize::Zeroizing<String>,
     action_vnc_password_confirm: zeroize::Zeroizing<String>,
@@ -2051,41 +1918,13 @@ impl ServerDetection {
                                         }
                                     }
                                     ServiceTab::Setup => {
-                                        ui.horizontal_wrapped(|ui| {
-                                            for (uninstall, label) in [
-                                                (false, "Review install all"),
-                                                (true, "Review uninstall all"),
-                                            ] {
-                                                let enabled = !busy && !checking;
-                                                let icon = if uninstall { crate::lucide::TRASH } else { crate::lucide::LAYERS };
-                                                if ui.add_enabled(enabled, setup_button(label, icon, uninstall, enabled, palette)).clicked() {
-                                                    self.bulk_review = Some(BulkSetupReview {
-                                                        host_id: host.id.clone(),
-                                                        uninstall,
-                                                        protocol,
-                                                        audio: protocol == DesktopProtocol::Rdp,
-                                                        remove_desktop: false,
-                                                    });
-                                                }
-                                            }
-                                        });
-                                        if self.bulk_review.as_ref().is_some_and(|review| review.host_id != host.id || review.protocol != protocol) {
-                                            self.bulk_review = None;
-                                        }
-                                        if !busy && !checking {
-                                            if let Some(review) = &mut self.bulk_review {
-                                                if !review.show(ui, host, &report, palette, &mut requested_setup_action) {
-                                                    self.bulk_review = None;
-                                                }
-                                            }
-                                        }
                                         if show_setup_inventory(
                                             ui,
                                             host,
                                             &report,
                                             palette,
                                             protocol,
-                                            busy || checking || self.bulk_review.is_some(),
+                                            busy || checking,
                                             &mut request_manual_scan,
                                             &mut requested_setup_action,
                                             &mut self.manual_protocol,

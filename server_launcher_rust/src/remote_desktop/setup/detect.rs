@@ -141,4 +141,15 @@ mod tests {
         assert!(DETECTION_SCRIPT.contains("alpine:3.24:apk)"));
         assert!(DETECTION_SCRIPT.contains("vnc_password_path=${HOME:-}/.config/tigervnc/passwd"));
     }
+
+    #[test]
+    fn alpine_vnc_scan_reports_only_verified_openrc_profile_facts() {
+        assert!(DETECTION_SCRIPT.contains("os_version=$(os_field VERSION_ID)"));
+        assert!(DETECTION_SCRIPT.contains("[ \"$os_id\" = alpine ] &&"));
+        assert!(DETECTION_SCRIPT.contains("mapping_file=/etc/conf.d/vncserver"));
+        assert!(DETECTION_SCRIPT.contains("stat -c '%u %a' \"$mapping_file\""));
+        assert!(DETECTION_SCRIPT.contains("VNC_USER\"] == ssh_user && values[\"VNC_GROUP\"] == ssh_group"));
+        assert!(DETECTION_SCRIPT.contains("a81962b8019e59fd667fb344989c5c38725e803bad43b2fdd977c29bd0b7d32dca1797cf0b6af5ba9071b0a1d7c9628a28b3fafd374ef8241e7e2401406401dc"));
+        assert!(DETECTION_SCRIPT.contains("field host vnc_localhost_config confirmed"));
+    }
 }

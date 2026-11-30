@@ -732,21 +732,30 @@ fn show_setup_inventory(
                     _ => "Unknown",
                 });
                 action_row(ui, "VNC desktop session", session_status(report.vnc_session_file, report.vnc_session_owned.as_ref()), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession), ("Uninstall", plan::Intent::RemoveSession)]);
+                let alpine_vnc_service_profile = report.os_id.as_deref() == Some("alpine")
+                    && super::setup::plan::vnc_session_config_mode(report) == Some("rpm-xdg");
                 if report.vnc.installed == Some(true)
-                    && report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                    && (report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                        || alpine_vnc_service_profile)
                 {
                     use super::setup::model::VncDisplayMapping;
-                    row(ui, "VNC service display :1", match report.vnc_display_one_mapping {
-                        Some(VncDisplayMapping::Missing) => "Mapping file missing",
-                        Some(VncDisplayMapping::Unassigned) => "Unassigned",
-                        Some(VncDisplayMapping::SshUser) => "Assigned to SSH user",
-                        Some(VncDisplayMapping::OtherUser) => "Assigned to another user",
-                        Some(VncDisplayMapping::Ambiguous) => "Mapping needs review",
-                        Some(VncDisplayMapping::Invalid) => {
-                            "Mapping contains invalid entries"
-                        }
-                        None => "Mapping unavailable",
-                    });
+                    row(
+                        ui,
+                        if alpine_vnc_service_profile {
+                            "VNC OpenRC display :1"
+                        } else {
+                            "VNC service display :1"
+                        },
+                        match report.vnc_display_one_mapping {
+                            Some(VncDisplayMapping::Missing) => "Mapping file missing",
+                            Some(VncDisplayMapping::Unassigned) => "Unassigned",
+                            Some(VncDisplayMapping::SshUser) => "Assigned to SSH user",
+                            Some(VncDisplayMapping::OtherUser) => "Assigned to another user",
+                            Some(VncDisplayMapping::Ambiguous) => "Mapping needs review",
+                            Some(VncDisplayMapping::Invalid) => "Mapping contains invalid entries",
+                            None => "Mapping unavailable",
+                        },
+                    );
                 }
                 let vnc_systemd_profile = ((matches!(
                     report.os_id.as_deref(),

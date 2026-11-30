@@ -35,7 +35,8 @@ os_id=$(os_field ID)
 os_like=$(os_field ID_LIKE)
 field host os_id "$os_id"
 field host os_like "$os_like"
-field host os_version "$(os_field VERSION_ID)"
+os_version=$(os_field VERSION_ID)
+field host os_version "$os_version"
 field host os_pretty_name "$(os_field PRETTY_NAME)"
 if [ -d /run/systemd/system ]; then
     field host init systemd
@@ -975,6 +976,111 @@ if [ "$vnc_managed_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v 
             esac
         fi
     done
+    if [ "$vnc_localhost_unknown" -eq 1 ]; then
+        field host vnc_localhost_config unknown
+    else
+        case "$vnc_effective_localhost" in
+            yes) field host vnc_localhost_config confirmed ;;
+            no) field host vnc_localhost_config not-confirmed ;;
+            *) field host vnc_localhost_config unknown ;;
+        esac
+    fi
+elif [ "$vnc_managed_profile" -eq 1 ] && [ "$os_id" = alpine ] &&
+     [ "$os_version" = 3.24 ] && [ "$package_manager" = apk ]; then
+    mapping_file=/etc/conf.d/vncserver
+    if [ -L "$mapping_file" ]; then
+        field host vnc_display_one_mapping invalid
+    elif [ ! -e "$mapping_file" ]; then
+        field host vnc_display_one_mapping missing
+    elif [ -f "$mapping_file" ] && [ -r "$mapping_file" ] && command -v stat >/dev/null 2>&1; then
+        metadata=$(stat -c '%u %a' "$mapping_file" 2>/dev/null || true)
+        case "$metadata" in
+            "0 400"|"0 440"|"0 444"|"0 600"|"0 640"|"0 644")
+                if mapping=$(awk -v ssh_user="$ssh_user" -v ssh_group="$(id -gn "$ssh_user" 2>/dev/null || true)" '
+                    /^[[:space:]]*($|#)/ { next }
+                    {
+                        if ($0 !~ /^[[:space:]]*(VNC_DISPLAY|VNC_USER|VNC_GROUP)="?[a-zA-Z0-9_.:-]+"?[[:space:]]*$/) { invalid=1; next }
+                        key=$0
+                        sub(/=.*/, "", key)
+                        gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
+                        value=$0
+                        sub(/^[^=]*=[[:space:]]*/, "", value)
+                        gsub(/^"|"$/, "", value)
+                        if (key in values) { invalid=1; next }
+                        values[key]=value
+                        count++
+                    }
+                    END {
+                        if (invalid || count != 3 || values["VNC_DISPLAY"] != ":1" || values["VNC_USER"] !~ /^[a-zA-Z_][a-zA-Z0-9_.-]*$/ || values["VNC_GROUP"] !~ /^[a-zA-Z_][a-zA-Z0-9_.-]*$/) print "invalid"
+                        else if (values["VNC_USER"] == "root") print "other-user"
+                        else if (values["VNC_USER"] == ssh_user && values["VNC_GROUP"] == ssh_group) print "ssh-user"
+                        else print "other-user"
+                    }
+                ' "$mapping_file" 2>/dev/null); then
+                    field host vnc_display_one_mapping "$mapping"
+                else
+                    field host vnc_display_one_mapping invalid
+                fi
+                ;;
+            *) field host vnc_display_one_mapping invalid ;;
+        esac
+    else
+        field host vnc_display_one_mapping invalid
+    fi
+
+    init_script=/etc/init.d/vncserver
+    if [ -f "$init_script" ] && [ ! -L "$init_script" ] && command -v sha512sum >/dev/null 2>&1; then
+        init_digest=$(sha512sum "$init_script" 2>/dev/null | awk 'NR == 1 {print $1}')
+        if [ "$init_digest" = a81962b8019e59fd667fb344989c5c38725e803bad43b2fdd977c29bd0b7d32dca1797cf0b6af5ba9071b0a1d7c9628a28b3fafd374ef8241e7e2401406401dc ]; then
+            field host vnc_display_one_template_available 1
+        else
+            field host vnc_display_one_template_available 0
+        fi
+    fi
+
+    vnc_effective_localhost=unset
+    vnc_localhost_unknown=0
+    for config in /etc/tigervnc/vncserver-config-defaults; do
+        if [ -L "$config" ]; then
+            vnc_localhost_unknown=1
+        elif [ -e "$config" ]; then
+            if [ -f "$config" ] && [ -r "$config" ]; then
+                setting=$(read_vnc_localhost "$config")
+                case "$setting" in
+                    yes|no) vnc_effective_localhost=$setting ;;
+                    unset) ;;
+                    *) vnc_localhost_unknown=1 ;;
+                esac
+            else
+                vnc_localhost_unknown=1
+            fi
+        fi
+    done
+    if [ "${mapping:-}" = ssh-user ] && [ "$vnc_home_valid" -eq 1 ] && [ -f "$vnc_user_config" ] && [ -r "$vnc_user_config" ] && [ ! -L "$vnc_user_config" ]; then
+        setting=$(read_vnc_localhost "$vnc_user_config" "$vnc_allow_bare_localhost")
+        case "$setting" in
+            yes|no) vnc_effective_localhost=$setting ;;
+            unset) ;;
+            *) vnc_localhost_unknown=1 ;;
+        esac
+    else
+        vnc_localhost_unknown=1
+    fi
+    config=/etc/tigervnc/vncserver-config-mandatory
+    if [ -L "$config" ]; then
+        vnc_localhost_unknown=1
+    elif [ -e "$config" ]; then
+        if [ -f "$config" ] && [ -r "$config" ]; then
+            setting=$(read_vnc_localhost "$config")
+            case "$setting" in
+                yes|no) vnc_effective_localhost=$setting ;;
+                unset) ;;
+                *) vnc_localhost_unknown=1 ;;
+            esac
+        else
+            vnc_localhost_unknown=1
+        fi
+    fi
     if [ "$vnc_localhost_unknown" -eq 1 ]; then
         field host vnc_localhost_config unknown
     else

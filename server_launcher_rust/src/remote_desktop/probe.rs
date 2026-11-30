@@ -1735,7 +1735,7 @@ HostDetails,
                                         );
                                         ui.add_space(8.0);
                                         ui.collapsing("OS reference", |ui| {
-                                            let entries: Vec<_> = super::setup::registry::references().collect();
+                                            let entries = super::setup::registry::references();
                                             if entries.is_empty() {
                                                 ui.label("Installer reference unavailable.");
                                                 return;
@@ -1743,16 +1743,44 @@ HostDetails,
                                             let current = self.manual_reference.unwrap_or(0).min(entries.len() - 1);
                                             let mut selected = current;
                                             egui::ComboBox::from_id_salt("setup_os_reference")
-                                                .selected_text(entries[current].0)
+                                                .selected_text(&entries[current].label)
                                                 .show_ui(ui, |ui| {
-                                                    for (index, (name, _, _)) in entries.iter().enumerate() {
-                                                        ui.selectable_value(&mut selected, index, *name);
+                                                    for (index, entry) in entries.iter().enumerate() {
+                                                        ui.selectable_value(&mut selected, index, &entry.label);
                                                     }
                                                 });
                                             self.manual_reference = Some(selected);
-                                            let (_, releases, note) = &entries[selected];
-                                            ui.weak(format!("{releases} · Provisioning unverified"));
-                                            ui.label(*note);
+                                            let reference = &entries[selected];
+                                            ui.weak(format!("{} · Provisioning unverified", reference.release));
+                                            ui.label(&reference.note);
+                                            for (title, protocol, port) in [
+                                                ("RDP guide", DesktopProtocol::Rdp, 3389),
+                                                ("VNC guide", DesktopProtocol::Vnc, 5901),
+                                            ] {
+                                                ui.collapsing(title, |ui| {
+                                                    if let Some(instructions) = super::setup::manual::instructions(
+                                                        &reference.report,
+                                                        protocol,
+                                                        port,
+                                                    ) {
+                                                        ui.label(instructions.note);
+                                                        if !instructions.install.is_empty() {
+                                                            show_manual_commands(ui, "Install", &instructions.install, &mut self.manual_copied, palette);
+                                                        }
+                                                        if !instructions.start.is_empty() {
+                                                            show_manual_commands(ui, "Start", &instructions.start, &mut self.manual_copied, palette);
+                                                        }
+                                                        if !instructions.verify.is_empty() {
+                                                            show_manual_commands(ui, "Verify", &instructions.verify, &mut self.manual_copied, palette);
+                                                        }
+                                                    } else {
+                                                        ui.label("No automatic recipe is recorded; follow the distribution's official manual steps.");
+                                                    }
+                                                    if protocol == DesktopProtocol::Vnc {
+                                                        ui.weak("VNC does not carry audio.");
+                                                    }
+                                                });
+                                            }
                                         });
                                     }
                                     ServiceTab::RecentChanges => {

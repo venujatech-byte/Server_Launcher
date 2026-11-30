@@ -64,21 +64,61 @@ fn registry() -> Option<&'static Registry> {
         .as_ref()
 }
 
-pub(in crate::remote_desktop) fn references(
-) -> impl Iterator<Item = (&'static str, String, &'static str)> {
-    registry()
-        .into_iter()
-        .flat_map(|registry| &registry.targets)
-        .map(|target| {
-            let versions = if target.rolling {
-                "Rolling".into()
-            } else if !target.majors.is_empty() {
-                target.majors.join(" / ")
-            } else {
-                target.releases.join(" / ")
+pub(crate) struct OsReference {
+    pub label: String,
+    pub release: String,
+    pub note: String,
+    pub report: ServiceInventoryReport,
+}
+
+pub(in crate::remote_desktop) fn references() -> Vec<OsReference> {
+    let mut references = Vec::new();
+    for target in registry().into_iter().flat_map(|registry| &registry.targets) {
+        let versions: Vec<&str> = if target.rolling {
+            vec!["Rolling"]
+        } else if target.majors.is_empty() {
+            target.releases.iter().map(String::as_str).collect()
+        } else {
+            target.majors.iter().map(String::as_str).collect()
+        };
+        for release in versions {
+            let mut report = ServiceInventoryReport {
+                os_id: Some(target.id.clone()),
+                os_version: (release != "Rolling").then(|| release.to_owned()),
+                os_pretty_name: Some(format!(
+                    "{} {}",
+                    target.name,
+                    target.name_contains.as_deref().unwrap_or("")
+                )),
+                package_manager: match &target.family {
+                    Family::Debian => Some("apt"),
+                    Family::Rhel | Family::Fedora => Some("dnf"),
+                    Family::Suse => Some("zypper"),
+                    Family::Arch => Some("pacman"),
+                    Family::Alpine => Some("apk"),
+                    Family::Gentoo => Some("emerge"),
+                    Family::Windows => None,
+                }
+                .map(str::to_owned),
+                init_system: match &target.family {
+                    Family::Alpine => Some(super::model::InitSystem::OpenRc),
+                    Family::Windows => None,
+                    _ => Some(super::model::InitSystem::Systemd),
+                },
+                ..Default::default()
             };
-            (target.name.as_str(), versions, target.manual_note.as_str())
-        })
+            if target.id == "ol" && report.os_version.as_deref() == Some("9") {
+                report.enabled_extra_repositories = Some("ol9_developer_EPEL".into());
+            }
+            references.push(OsReference {
+                label: format!("{} · {}", target.name, release),
+                release: release.to_owned(),
+                note: target.manual_note.clone(),
+                report,
+            });
+        }
+    }
+    references
 }
 
 pub(super) fn xfce_package(report: &ServiceInventoryReport) -> Option<&'static str> {
@@ -314,5 +354,30 @@ mod tests {
             release("windows", "26100", "Windows (Core)"),
             Release::Unsupported
         );
+    }
+
+    #[test]
+    fn os_reference_entries_cover_every_registry_release_and_generate_both_guides() {
+        use super::super::credentials::DesktopProtocol;
+
+        let references = references();
+        assert!(references.iter().any(|entry| entry.label == "Rocky Linux · 8"));
+        assert!(references.iter().any(|entry| entry.label == "Rocky Linux · 9"));
+        assert!(references.iter().any(|entry| entry.label == "Windows Server · 17763"));
+        assert!(references.iter().any(|entry| entry.label == "Windows 11 Pro · 26200"));
+        for entry in references {
+            for protocol in [DesktopProtocol::Rdp, DesktopProtocol::Vnc] {
+                assert!(
+                    super::super::manual::instructions(
+                        &entry.report,
+                        protocol,
+                        if protocol == DesktopProtocol::Rdp { 3389 } else { 5901 },
+                    )
+                    .is_some(),
+                    "missing {protocol:?} guide for {}",
+                    entry.label
+                );
+            }
+        }
     }
 }

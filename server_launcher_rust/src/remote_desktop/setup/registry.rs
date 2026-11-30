@@ -8,14 +8,6 @@ use std::sync::OnceLock;
 struct Registry {
     schema_version: u32,
     targets: Vec<Target>,
-    apt: AptServers,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AptServers {
-    rdp: Vec<String>,
-    vnc: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -51,7 +43,9 @@ struct Target {
     vnc_package: Option<String>,
     rdp_yum_package: Option<String>,
     #[serde(default)]
-    apt_servers: bool,
+    apt_rdp_packages: Vec<String>,
+    #[serde(default)]
+    apt_vnc_packages: Vec<String>,
     #[serde(default)]
     releases: Vec<String>,
     #[serde(default)]
@@ -253,43 +247,46 @@ pub(super) fn apt_server_packages(
     }
     let registry = registry()?;
     let id = report.os_id.as_deref()?;
-    registry
+    let target = registry
         .targets
         .iter()
-        .find(|target| target.id == id && target.apt_servers)?;
-    Some(match protocol {
-        DesktopProtocol::Rdp => &registry.apt.rdp,
-        DesktopProtocol::Vnc => &registry.apt.vnc,
-    })
+        .find(|target| target.id == id && matches!(target.family, Family::Debian))?;
+    let packages = match protocol {
+        DesktopProtocol::Rdp => &target.apt_rdp_packages,
+        DesktopProtocol::Vnc => &target.apt_vnc_packages,
+    };
+    (!packages.is_empty()).then_some(packages)
 }
 
 fn parse_registry(input: &str) -> Option<Registry> {
     let registry: Registry = serde_json::from_str(input).ok()?;
-    if registry.schema_version != 2 || registry.targets.is_empty() {
+    if registry.schema_version != 3 || registry.targets.is_empty() {
         return None;
-    }
-    for (packages, server) in [
-        (&registry.apt.rdp, "xrdp"),
-        (&registry.apt.vnc, "tigervnc-standalone-server"),
-    ] {
-        if packages.first().map(String::as_str) != Some(server)
-            || packages.iter().any(|package| {
-                !package
-                    .as_bytes()
-                    .first()
-                    .is_some_and(u8::is_ascii_lowercase)
-                    || !package
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b))
-            })
-        {
-            return None;
-        }
     }
     let mut ids = HashSet::new();
     let mut windows_builds = HashSet::new();
     for target in &registry.targets {
-        if (target.apt_servers && !matches!(target.family, Family::Debian))
+        let is_apt_target =
+            !target.apt_rdp_packages.is_empty() || !target.apt_vnc_packages.is_empty();
+        if (is_apt_target && !matches!(target.family, Family::Debian))
+            || (is_apt_target
+                && (target.apt_rdp_packages.first().map(String::as_str)
+                    != target.rdp_package.as_deref()
+                    || target.apt_vnc_packages.first().map(String::as_str)
+                        != target.vnc_package.as_deref()
+                    || target.apt_rdp_packages.is_empty()
+                    || target.apt_vnc_packages.is_empty()))
+            || [&target.apt_rdp_packages, &target.apt_vnc_packages]
+                .into_iter()
+                .flatten()
+                .any(|package| {
+                    !package.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                        || !package.bytes().all(|byte| {
+                            byte.is_ascii_lowercase()
+                                || byte.is_ascii_digit()
+                                || b".-".contains(&byte)
+                        })
+                })
             || (target.rdp_yum_package.is_some() && !matches!(target.family, Family::Rhel))
             || (!matches!(target.family, Family::Windows)
                 && target.rdp_support != "Manual only"
@@ -441,7 +438,7 @@ mod tests {
             format!(r#"{{"id":"windows","family":"windows","name":"Fixture","name_contains":"Windows Server","manual_note":"Fixture","releases":["26100"],{fields}}},{{"id":"windows","family":"windows","name":"Duplicate","name_contains":"Windows Server","manual_note":"Fixture","releases":["26100"],{fields}}}"#),
         ] {
             assert!(
-                parse_registry(&format!(r#"{{"schema_version":2,"apt":{{"rdp":["xrdp"],"vnc":["tigervnc-standalone-server"]}},"targets":[{targets}]}}"#))
+                parse_registry(&format!(r#"{{"schema_version":3,"targets":[{targets}]}}"#))
                     .is_none()
             );
         }
@@ -563,6 +560,30 @@ mod tests {
         unsupported.os_version = Some("24.04".into());
         unsupported.package_manager = Some("dnf".into());
         assert_eq!(linux_packages(&unsupported), None);
+    }
+
+    #[test]
+    fn apt_component_packages_are_owned_and_validated_per_target() {
+        use super::super::super::credentials::DesktopProtocol;
+
+        let report = ServiceInventoryReport {
+            os_id: Some("ubuntu".into()),
+            os_version: Some("24.04".into()),
+            package_manager: Some("apt".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            apt_server_packages(&report, DesktopProtocol::Rdp).unwrap(),
+            ["xrdp", "xorgxrdp", "dbus-x11"]
+        );
+        assert_eq!(
+            apt_server_packages(&report, DesktopProtocol::Vnc).unwrap(),
+            ["tigervnc-standalone-server", "tigervnc-tools", "dbus-x11"]
+        );
+
+        let invalid = include_str!("installer_registry.json")
+            .replace("\"apt_rdp_packages\":[\"xrdp\",", "\"apt_rdp_packages\":[\"xrdp;id\",");
+        assert!(parse_registry(&invalid).is_none());
     }
 
     #[test]

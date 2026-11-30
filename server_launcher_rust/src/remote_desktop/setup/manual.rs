@@ -138,7 +138,7 @@ pub(crate) fn instructions(
             "systemctl cat xvnc.socket".into(),
             "ss -ltn".into(),
         ];
-        instructions.note.push_str(" openSUSE VNC setup is manual because releases provide different session models: xvnc.socket can create one-time sessions, while persistent sessions are managed through the desktop VNC session manager. Inspect the installed unit and configuration before enabling either. Confirm the listener binds only to loopback and connect through the SSH tunnel; do not open firewall ports. These checks are read-only. See the openSUSE reference manual: https://doc.opensuse.org/documentation/leap/reference/single-html/book-reference/");
+        instructions.note.push_str(" openSUSE VNC session setup and service lifecycle are manual because releases provide different models: xvnc.socket can create one-time sessions, while persistent sessions are managed through the desktop VNC session manager. The Xvnc package itself can be installed or removed experimentally from the configured repositories after the component action's transaction and idle-host checks. Inspect the installed unit and configuration before enabling either service model. Confirm the listener binds only to loopback and connect through the SSH tunnel; do not open firewall ports. These instructions do not change service state. See the openSUSE reference manual: https://doc.opensuse.org/documentation/leap/reference/single-html/book-reference/");
     }
     if protocol == DesktopProtocol::Vnc
         && report.os_id.as_deref() == Some("fedora")

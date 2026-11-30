@@ -1277,6 +1277,81 @@ fn linux_package_plan(
         (Intent::InstallAndStart, Some(false)) | (Intent::Update | Intent::Uninstall, Some(true)) => {}
         _ => return Err("Scan again to confirm the package state before changing it."),
     }
+    let opensuse_vnc = protocol == DesktopProtocol::Vnc
+        && matches!(report.os_id.as_deref(), Some("opensuse-leap" | "opensuse-tumbleweed"))
+        && report.package_manager.as_deref() == Some("zypper")
+        && report.init_system == Some(InitSystem::Systemd)
+        && super::registry::resolve(report) == super::registry::Release::Listed;
+    if opensuse_vnc {
+        match intent {
+            Intent::InstallAndStart => {
+                let mut warnings = vec!["Experimental. This installs only the Xvnc package; openSUSE session setup and service lifecycle remain manual. Review the Zypper transaction output before proceeding.".into()];
+                if report.os_id.as_deref() == Some("opensuse-tumbleweed") {
+                    warnings.push("Tumbleweed is rolling; package availability and transaction effects depend on the host's configured repository snapshot.".into());
+                }
+                return Ok(ActionPlan {
+                    summary: "Install openSUSE Xvnc server package",
+                    steps: vec![
+                        ActionStep {
+                            id: "package-preview",
+                            title: "Preview the Xvnc package transaction",
+                            command: format!("sudo zypper --non-interactive install --no-recommends --no-force-resolution --dry-run {package}").into(),
+                            effect: "Checks the configured repository and dependency solution without installing packages.",
+                            needs_root: true,
+                            undo_note: "The dry run does not change installed packages.",
+                        },
+                        ActionStep {
+                            id: "install",
+                            title: "Install the Xvnc server package",
+                            command: format!("sudo zypper --non-interactive install --no-recommends --no-force-resolution {package}").into(),
+                            effect: "Installs only the registry-selected Xvnc package and required dependencies; recommended packages are omitted.",
+                            needs_root: true,
+                            undo_note: "Review the package transaction before using the explicit Uninstall action.",
+                        },
+                    ],
+                    warnings,
+                });
+            }
+            Intent::Uninstall => {
+                if report.package_scan_complete != Some(true)
+                    || !report.installed_packages.iter().any(|installed| installed.name == package)
+                    || !service.listener_scan_complete
+                    || !service.listeners.is_empty()
+                    || !service.displays.is_empty()
+                    || service.manual_process != Some(false)
+                    || !(service.unit_present == Some(false)
+                        || (service.unit_present == Some(true)
+                            && service.unit_active == Some(false)
+                            && service.unit_enabled == Some(false)))
+                {
+                    return Err("Removal requires a complete package and listener scan, no VNC process or display, and no active or enabled VNC unit. Stop sessions and rescan.");
+                }
+                return Ok(ActionPlan {
+                    summary: "Uninstall openSUSE Xvnc server package",
+                    steps: vec![
+                        ActionStep {
+                            id: "rpm-removal-check",
+                            title: "Check single-package removal",
+                            command: format!("sudo rpm -e --test {package}").into(),
+                            effect: "Checks whether RPM can remove only the selected Xvnc package before any removal occurs.",
+                            needs_root: true,
+                            undo_note: "The test transaction does not remove packages.",
+                        },
+                        ActionStep {
+                            id: "uninstall",
+                            title: "Remove the Xvnc server package",
+                            command: format!("sudo rpm -e {package}").into(),
+                            effect: "Removes only the selected package; RPM refuses if another installed package requires it.",
+                            needs_root: true,
+                            undo_note: "Reinstall the Xvnc package from the configured repositories if needed.",
+                        },
+                    ],
+                    warnings: uninstall_warnings(report, DesktopProtocol::Vnc),
+                });
+            }
+            _ => return Err("Only the Xvnc package can be managed automatically; openSUSE VNC session and service actions remain manual."),
+        }
+    }
     if report.os_id.as_deref() == Some("alpine") && intent == Intent::InstallAndStart {
         if report.init_system != Some(InitSystem::OpenRc) {
             return Err("The Alpine remote desktop package recipe requires OpenRC.");
@@ -1735,17 +1810,19 @@ mod tests {
     }
 
     #[test]
-    fn manual_only_registry_protocols_never_produce_automated_actions() {
+    fn opensuse_vnc_package_is_automated_but_unsupported_protocols_remain_manual() {
         let mut report = verified_ubuntu();
         report.os_id = Some("opensuse-leap".into());
         report.os_version = Some("16.0".into());
         report.package_manager = Some("zypper".into());
-        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallAndStart)
-            .unwrap_err()
-            .contains("manual only"));
+        report.vnc.installed = Some(false);
+        let install = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallAndStart).unwrap();
+        assert_eq!(install.steps.len(), 2);
+        assert!(install.steps[0].command.contains("--dry-run"));
+        assert!(install.steps[1].command.ends_with("xorg-x11-Xvnc"));
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Start)
             .unwrap_err()
-            .contains("manual only"));
+            .contains("manual"));
 
         report.os_id = Some("arch".into());
         report.os_version = None;
@@ -2608,7 +2685,7 @@ mod tests {
             ("ol", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
             ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo dnf -y upgrade tigervnc-server"), Some("sudo rpm -e tigervnc-server")),
             ("rocky", "yum", Rdp, "sudo yum -y install xrdp xorgxrdp xrdp-selinux", Some("sudo yum -y update xrdp"), Some("sudo rpm -e xrdp")),
-            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install xorg-x11-Xvnc", Some("sudo zypper --non-interactive update xorg-x11-Xvnc"), Some("sudo rpm -e xorg-x11-Xvnc")),
+            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install --no-recommends --no-force-resolution xorg-x11-Xvnc", None, Some("sudo rpm -e xorg-x11-Xvnc")),
             ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc", None, Some("sudo pacman -R --noconfirm tigervnc")),
         ] {
             let mut report = ServiceInventoryReport {
@@ -2637,6 +2714,13 @@ mod tests {
                 report.rpm_vnc_package_query_complete = Some(true);
                 report.rpm_vnc_available_packages = vec![install.split_whitespace().last().unwrap().into()];
             }
+            if distro == "opensuse-leap" {
+                report.package_scan_complete = Some(true);
+                report.installed_packages = vec![super::super::model::InstalledPackage {
+                    name: "xorg-x11-Xvnc".into(),
+                    version: "1.15.0".into(),
+                }];
+            }
             let stopped = super::super::model::ServiceInventory {
                 installed: Some(false),
                 configured_loopback: Some(true),
@@ -2654,7 +2738,10 @@ mod tests {
                 let actual = build_plan(&report, protocol, intent);
                 if let Some(expected) = expected {
                     let plan = actual.unwrap();
-                    if let Some(package) = expected.strip_prefix("sudo rpm -e ") {
+                    if distro == "opensuse-leap" && protocol == Vnc && intent == InstallAndStart {
+                        assert_eq!(plan.steps.len(), 2);
+                        assert_eq!(plan.steps[0].command, "sudo zypper --non-interactive install --no-recommends --no-force-resolution --dry-run xorg-x11-Xvnc");
+                    } else if let Some(package) = expected.strip_prefix("sudo rpm -e ") {
                         assert_eq!(plan.steps.len(), 2);
                         assert_eq!(plan.steps[0].command, format!("sudo rpm -e --test {package}"));
                     } else {
@@ -2671,6 +2758,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn opensuse_vnc_uninstall_requires_complete_idle_inventory() {
+        let mut report = verified_ubuntu();
+        report.os_id = Some("opensuse-leap".into());
+        report.os_version = Some("16.1".into());
+        report.package_manager = Some("zypper".into());
+        report.vnc.installed = Some(true);
+        report.vnc.unit_present = Some(true);
+        report.vnc.unit_active = Some(false);
+        report.vnc.unit_enabled = Some(false);
+        report.vnc.manual_process = Some(false);
+        report.vnc.listener_scan_complete = true;
+        report.package_scan_complete = Some(true);
+        report.installed_packages.push(super::super::model::InstalledPackage {
+            name: "xorg-x11-Xvnc".into(),
+            version: "1.16.0".into(),
+        });
+
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).unwrap();
+        assert_eq!(plan.steps[0].command, "sudo rpm -e --test xorg-x11-Xvnc");
+        assert_eq!(plan.steps[1].command, "sudo rpm -e xorg-x11-Xvnc");
+
+        report.vnc.listeners.push(super::super::model::Listener {
+            address: "127.0.0.1".into(), port: 5900, process: Some("Xvnc".into()),
+            pid: Some(123), owner: Some("desktop".into()),
+        });
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).is_err());
     }
 
     #[test]

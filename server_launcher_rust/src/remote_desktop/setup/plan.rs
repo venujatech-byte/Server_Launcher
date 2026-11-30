@@ -1276,8 +1276,8 @@ fn linux_package_plan(
         ));
     }
     if intent == Intent::Uninstall {
-        if protocol == DesktopProtocol::Vnc && report.package_manager.as_deref() == Some("apk") {
-            return Err("Use Manual steps to remove Alpine TigerVNC and its OpenRC package after checking running sessions and the APK transaction.");
+        if report.package_manager.as_deref() == Some("apk") {
+            return Err("Use Manual steps to review the Alpine APK removal transaction for this component.");
         }
         if protocol == DesktopProtocol::Vnc
             && (!service.listener_scan_complete
@@ -1904,7 +1904,7 @@ mod tests {
         report.vnc.listener_scan_complete = true;
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall)
             .unwrap_err()
-            .contains("remove Alpine TigerVNC"));
+            .contains("Alpine APK removal transaction"));
     }
 
     #[test]
@@ -2694,17 +2694,16 @@ mod tests {
         assert_eq!(service.steps[0].command, "sudo rc-service xrdp restart");
         report.rdp.unit_active = Some(true);
         report.rdp.unit_enabled = Some(true);
-        let remove = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
-        assert_eq!(remove.steps.iter().map(|step| step.id).collect::<Vec<_>>(), ["stop", "disable", "uninstall"]);
-        assert_eq!(remove.steps[0].command, "sudo rc-service xrdp stop");
-        assert_eq!(remove.steps[1].command, "sudo rc-update del xrdp");
-        assert_eq!(remove.steps[2].command, "sudo apk del xrdp");
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall)
+            .unwrap_err()
+            .contains("Alpine APK removal transaction"));
         report.rdp.unit_present = Some(false);
         report.rdp.unit_active = Some(false);
         report.rdp.unit_enabled = Some(false);
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Restart).is_err());
-        let remove = build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall).unwrap();
-        assert_eq!(remove.steps.iter().map(|step| step.id).collect::<Vec<_>>(), ["uninstall"]);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::Uninstall)
+            .unwrap_err()
+            .contains("Alpine APK removal transaction"));
     }
 
     #[test]

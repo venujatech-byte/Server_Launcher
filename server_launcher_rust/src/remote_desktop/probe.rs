@@ -492,6 +492,17 @@ fn setup_install_missing(
     }
 }
 
+fn setup_manual_uninstall_available(
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
+    intent: super::setup::plan::Intent,
+) -> bool {
+    intent == super::setup::plan::Intent::Uninstall
+        && report.os_id.as_deref() == Some("alpine")
+        && report.package_scan_complete == Some(true)
+        && report.service(protocol).installed == Some(true)
+}
+
 fn show_setup_inventory(
     ui: &mut egui::Ui,
     host: &crate::config::SshRemoteHost,
@@ -587,17 +598,19 @@ fn show_setup_inventory(
                     ui.weak(support);
                     for &(label, intent) in actions {
                         let error = setup_action_plan(host, report, protocol, intent).err();
-                        let manual_install = label == "Install"
-                            && error.is_some()
-                            && setup_install_missing(report, protocol, intent);
+                        let manual_guidance = error.is_some()
+                            && ((label == "Install"
+                                && setup_install_missing(report, protocol, intent))
+                                || (label == "Uninstall"
+                                    && setup_manual_uninstall_available(report, protocol, intent)));
                         let button = ui.add_enabled(
-                            !busy && (error.is_none() || manual_install),
+                            !busy && (error.is_none() || manual_guidance),
                             egui::Button::new(label).stroke(Stroke::NONE),
                         );
                         let button = if busy {
                             button.on_disabled_hover_text("Wait for the current scan or action to finish.")
                         } else if let Some(error) = error {
-                            if manual_install {
+                            if manual_guidance {
                                 button.on_hover_text(format!("Automatic action unavailable: {error} Open Manual steps for the OS-specific commands."))
                             } else {
                                 button.on_disabled_hover_text(error)
@@ -606,7 +619,7 @@ fn show_setup_inventory(
                             button
                         };
                         if button.clicked() {
-                            if manual_install {
+                            if manual_guidance {
                                 manual_fallback_requested = true;
                             } else {
                                 *requested_action = Some((protocol, intent));
@@ -1860,6 +1873,9 @@ HostDetails,
                                                         if !instructions.install.is_empty() {
                                                             show_manual_commands(ui, "Install", &instructions.install, &mut self.manual_copied, palette);
                                                         }
+                                                        if !instructions.uninstall.is_empty() {
+                                                            show_manual_commands(ui, "Uninstall", &instructions.uninstall, &mut self.manual_copied, palette);
+                                                        }
                                                         if !instructions.start.is_empty() {
                                                             show_manual_commands(ui, "Start", &instructions.start, &mut self.manual_copied, palette);
                                                         }
@@ -2995,6 +3011,9 @@ HostDetails,
                     }
                     if !instructions.install.is_empty() {
                         show_manual_commands(ui, "Install manually", &instructions.install, manual_copied, palette);
+                    }
+                    if !instructions.uninstall.is_empty() {
+                        show_manual_commands(ui, "Uninstall manually", &instructions.uninstall, manual_copied, palette);
                     }
                     if !instructions.start.is_empty() {
                         show_manual_commands(ui, "Start manually", &instructions.start, manual_copied, palette);
@@ -5319,6 +5338,25 @@ mod tests {
             &report,
             DesktopProtocol::Rdp,
             Intent::ConfigureSession
+        ));
+    }
+
+    #[test]
+    fn alpine_uninstall_button_routes_to_manual_steps_only_with_confirmed_inventory() {
+        let mut report = crate::remote_desktop::setup::model::ServiceInventoryReport::default();
+        report.os_id = Some("alpine".into());
+        report.package_scan_complete = Some(true);
+        report.rdp.installed = Some(true);
+        assert!(setup_manual_uninstall_available(
+            &report,
+            DesktopProtocol::Rdp,
+            Intent::Uninstall
+        ));
+        report.package_scan_complete = None;
+        assert!(!setup_manual_uninstall_available(
+            &report,
+            DesktopProtocol::Rdp,
+            Intent::Uninstall
         ));
     }
 

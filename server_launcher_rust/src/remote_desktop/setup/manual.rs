@@ -8,6 +8,7 @@ pub(crate) fn rpm_rdp_packages(report: &ServiceInventoryReport) -> Option<&'stat
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ManualInstructions {
     pub install: Vec<String>,
+    pub uninstall: Vec<String>,
     pub start: Vec<String>,
     pub verify: Vec<String>,
     pub note: String,
@@ -96,12 +97,31 @@ pub(crate) fn instructions(
         && report.init_system == Some(InitSystem::OpenRc)
     {
         if let Some(packages) = super::registry::apk_server_packages(report, protocol) {
+            let installed_packages = packages
+                .iter()
+                .filter(|package| report.installed_packages.iter().any(|installed| &installed.name == *package))
+                .cloned()
+                .collect::<Vec<_>>();
             let packages = packages.join(" ");
             let prefix = format!("sudo {}", super::registry::ALPINE_APK_PREFIX);
             instructions.install = vec![
                 format!("{prefix} --simulate add {packages}"),
                 format!("{prefix} add {packages}"),
             ];
+            if report.package_scan_complete == Some(true) && !installed_packages.is_empty() {
+                let installed_packages = installed_packages.join(" ");
+                let service = match protocol {
+                    DesktopProtocol::Rdp => "xrdp",
+                    DesktopProtocol::Vnc => "vncserver",
+                };
+                instructions.uninstall = vec![
+                    format!("sudo rc-service {service} status"),
+                    format!("sudo rc-service {service} stop"),
+                    format!("sudo rc-update del {service}"),
+                    format!("sudo apk --no-network --simulate del {installed_packages}"),
+                    format!("sudo apk --no-network del {installed_packages}"),
+                ];
+            }
         }
     }
     if protocol == DesktopProtocol::Vnc
@@ -182,7 +202,7 @@ pub(crate) fn instructions(
         instructions
             .verify
             .insert(0, "rc-service vncserver status".into());
-        instructions.note.push_str(" The tigervnc-openrc package provides /etc/init.d/vncserver and /etc/conf.d/vncserver. Review its settings and verify loopback binding before starting the service. Before removal, save session work and stop and disable each configured instance. Review sudo apk --simulate del tigervnc tigervnc-openrc and proceed with sudo apk del tigervnc tigervnc-openrc only if all listed removals are intended.");
+        instructions.note.push_str(" The tigervnc-openrc package provides /etc/init.d/vncserver and /etc/conf.d/vncserver. Review its settings and verify loopback binding before starting the service. Before removal, save session work, stop active instances and remove the service from runlevels only if enabled. The generated uninstall commands use only installed packages from the VNC registry set; inspect APK's simulation and stop if it proposes removing anything beyond this component or anything you still need.");
     }
     if resolve(report) == Release::Listed
         && protocol == DesktopProtocol::Rdp
@@ -223,7 +243,7 @@ pub(crate) fn instructions(
             "grep -E '\\$HOME/\\.(xsession|xinitrc)|~/\\.(xsession|xinitrc)' /etc/X11/xinit/xinitrc"
                 .into(),
         );
-        instructions.note.push_str(" The pinned Alpine 3.24 stable recipe installs xrdp and xrdp-openrc from Main and Community; the stable Community index does not list xorgxrdp, so do not mix Edge to obtain it. On listed Alpine releases, Setup can configure the regular SSH user's XFCE startup only when the installed xrdp startwm.sh invokes /etc/X11/xinit/xinitrc and that script explicitly hands off to ~/.xsession or ~/.xinitrc. It chooses only the confirmed file, refuses existing session files (including symlinks), and creates it exclusively with mode 700. If either handoff is absent or differs, use the manual path and do not overwrite another session configuration. Verify the session by signing in through the SSH tunnel; service startup remains a separate OpenRC action. This setup is experimental and has not been verified on a disposable Alpine VM.");
+        instructions.note.push_str(" The pinned Alpine 3.24 stable recipe installs xrdp and xrdp-openrc from Main and Community; the stable Community index does not list xorgxrdp, so do not mix Edge to obtain it. APK removal is manual: stop active sessions, remove the service from runlevels only if enabled, inspect the simulation, and stop if APK proposes removing packages beyond this component or anything you still need. On listed Alpine releases, Setup can configure the regular SSH user's XFCE startup only when the installed xrdp startwm.sh invokes /etc/X11/xinit/xinitrc and that script explicitly hands off to ~/.xsession or ~/.xinitrc. It chooses only the confirmed file, refuses existing session files (including symlinks), and creates it exclusively with mode 700. If either handoff is absent or differs, use the manual path and do not overwrite another session configuration. Verify the session by signing in through the SSH tunnel; service startup remains a separate OpenRC action. This setup is experimental and has not been verified on a disposable Alpine VM.");
     }
     if protocol == DesktopProtocol::Rdp && report.xrdp_ssl_cert_member == Some(false) {
         instructions.note.push_str(" The packaged XRDP key path resolves to the distribution's default ssl-cert key, but the xrdp account is outside the ssl-cert group. If xrdp.ini uses this key and local policy permits granting access to ssl-cert keys, run sudo adduser xrdp ssl-cert. Restart XRDP after saving session work, then verify TLS through the SSH tunnel.");
@@ -260,6 +280,7 @@ fn legacy_instructions(
     if unsupported_enterprise_linux(report) {
         return Some(ManualInstructions {
             install: vec![],
+            uninstall: vec![],
             start: vec![],
             verify: vec![],
             note: "Unsupported version for the xrdp and TigerVNC installer. Consult your distribution's GNOME Remote Desktop (RDP) documentation.".into(),
@@ -274,6 +295,7 @@ fn legacy_instructions(
         return Some(match protocol {
             DesktopProtocol::Rdp => ManualInstructions {
                 install: vec![],
+                uninstall: vec![],
                 start: vec!["Start-Process ms-settings:remotedesktop".into()],
                 verify: {
                     verify_openssh.extend([
@@ -287,6 +309,7 @@ fn legacy_instructions(
             },
             DesktopProtocol::Vnc => ManualInstructions {
                 install: vec![],
+                uninstall: vec![],
                 start: vec![],
                 verify: {
                     verify_openssh.push(
@@ -350,6 +373,7 @@ fn legacy_instructions(
                 };
                 ManualInstructions {
                     install,
+                    uninstall: vec![],
                     start: (!start.is_empty())
                         .then(|| start.into())
                         .into_iter()
@@ -374,6 +398,7 @@ fn legacy_instructions(
             }
             DesktopProtocol::Vnc => ManualInstructions {
                 install,
+                uninstall: vec![],
                 start: (manager != "zypper")
                     .then(|| "vncpasswd".into())
                     .into_iter()
@@ -391,6 +416,7 @@ fn legacy_instructions(
     Some(match protocol {
         DesktopProtocol::Rdp => ManualInstructions {
             install,
+            uninstall: vec![],
             start: vec!["sudo systemctl start xrdp.service".into()],
             verify: vec![
                 "systemctl status xrdp.service --no-pager".into(),
@@ -409,6 +435,7 @@ fn legacy_instructions(
                 .unwrap_or(1);
             ManualInstructions {
                 install,
+                uninstall: vec![],
                 start: vec![
                     "vncpasswd".into(),
                     format!("vncserver :{display} -rfbport {port} -localhost yes -geometry 1920x1080 -depth 24"),
@@ -442,6 +469,7 @@ fn unsupported_linux_instructions(report: &ServiceInventoryReport) -> ManualInst
         ));
     ManualInstructions {
         install: Vec::new(),
+        uninstall: Vec::new(),
         start: Vec::new(),
         verify: Vec::new(),
         note,
@@ -594,6 +622,34 @@ mod tests {
         report.os_version = Some("3.23.8".into());
         let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
         assert!(!guide.note.contains("chooses only the confirmed file"));
+    }
+
+    #[test]
+    fn alpine_uninstall_manual_is_scoped_to_installed_component_packages() {
+        let mut report = profile("alpine", "apk", InitSystem::OpenRc);
+        report.os_version = Some("3.24.4".into());
+        report.package_scan_complete = Some(true);
+        report.installed_packages = vec![super::super::model::InstalledPackage {
+            name: "xrdp-openrc".into(),
+            version: "0.10.4-r0".into(),
+        }];
+
+        let guide = instructions(&report, DesktopProtocol::Rdp, 3389).unwrap();
+        assert_eq!(
+            guide.uninstall,
+            [
+                "sudo rc-service xrdp status",
+                "sudo rc-service xrdp stop",
+                "sudo rc-update del xrdp",
+                "sudo apk --no-network --simulate del xrdp-openrc",
+                "sudo apk --no-network del xrdp-openrc"
+            ]
+        );
+        report.package_scan_complete = Some(false);
+        assert!(instructions(&report, DesktopProtocol::Rdp, 3389)
+            .unwrap()
+            .uninstall
+            .is_empty());
     }
 
     #[test]

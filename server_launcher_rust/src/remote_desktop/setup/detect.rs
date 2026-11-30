@@ -34,7 +34,7 @@ pub(crate) fn scan(
     let probe_limit = Duration::from_secs(5);
     let kernel = step("uname -s", probe_limit)?;
     let inventory = if output_is(&kernel, "Linux") {
-        format!("sh -c {}", crate::remote::shell_quote(DETECTION_SCRIPT))
+        linux_inventory_command(&host)
     } else {
         let windows = step(&powershell(WINDOWS_PROBE), probe_limit)?;
         if !output_is(&windows, "SLD-Windows") {
@@ -53,6 +53,15 @@ pub(crate) fn scan(
     }
     let report = String::from_utf8_lossy(&output.stdout);
     parse_inventory(&report)
+}
+
+fn linux_inventory_command(host: &crate::config::SshRemoteHost) -> String {
+    let rdp_port = host.rdp.as_ref().map_or(0, |profile| profile.port);
+    let vnc_port = host.vnc.as_ref().map_or(0, |profile| profile.port);
+    format!(
+        "sh -c {} setup-inventory {rdp_port} {vnc_port}",
+        crate::remote::shell_quote(DETECTION_SCRIPT)
+    )
 }
 
 fn ssh(host: &crate::config::SshRemoteHost, remote: &str, timeout: Duration) -> Result<Output, String> {
@@ -111,9 +120,17 @@ mod tests {
     }
 
     #[test]
+    fn linux_inventory_receives_both_profile_ports() {
+        let host = serde_json::from_str(
+            r#"{"id":"fixture","name":"Fixture","host":"example.invalid","rdp":{"port":3391},"vnc":{"port":5999}}"#,
+        ).unwrap();
+        assert!(linux_inventory_command(&host).ends_with(" setup-inventory 3391 5999"));
+    }
+
+    #[test]
     fn listener_detection_keeps_read_only_fallbacks() {
         assert!(DETECTION_SCRIPT.contains("if command -v ss"));
-        assert!(DETECTION_SCRIPT.contains("elif command -v netstat"));
+        assert!(DETECTION_SCRIPT.contains("listener_rows=$(netstat -ltnp 2>/dev/null)"));
         assert!(DETECTION_SCRIPT.contains("/proc/net/tcp /proc/net/tcp6"));
     }
 

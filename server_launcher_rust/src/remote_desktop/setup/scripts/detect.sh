@@ -19,12 +19,8 @@ display() {
         "$(clean "$1")" "$2" "$(clean "$3")"
 }
 
-printf '%s\n' '# Listener snapshot (read-only)'
-if command -v ss >/dev/null 2>&1; then
-    ss -ltnp 2>&1 | awk 'NR <= 64 && /:3389([^0-9]|$)/ { print "# RDP " $0; next } NR <= 64 && /:59(0[0-9]|10)([^0-9]|$)/ { print "# VNC " $0 }'
-else
-    printf '%s\n' '# ss unavailable'
-fi
+profile_rdp_port=${1:-0}
+profile_vnc_port=${2:-0}
 printf 'SLD/1\tbegin\n'
 
 os_field() {
@@ -1111,53 +1107,47 @@ fi
 disk=$(df -Pm "${HOME:-/}" 2>/dev/null | awk 'NR == 2 { print $4; exit }')
 case "$disk" in ''|*[!0-9]*) ;; *) field host free_disk_mb "$disk" ;; esac
 
-if command -v ss >/dev/null 2>&1; then
-    { ss -H -ltnp 2>/dev/null && printf '%s\n' 'SLD-LISTENERS-OK'; } | awk -v rdp_port="$rdp_port" -v vnc_ports="$vnc_ports" '
-        $0 == "SLD-LISTENERS-OK" { ok=1; next }
-        END { exit !ok }
+listener_source=
+if command -v ss >/dev/null 2>&1 && listener_rows=$(ss -H -ltnp 2>/dev/null); then
+    listener_source=ss
+elif command -v netstat >/dev/null 2>&1 && listener_rows=$(netstat -ltnp 2>/dev/null); then
+    listener_source=netstat
+fi
+if [ -n "$listener_source" ]; then
+    printf '%s\n' "$listener_rows" | awk -v source="$listener_source" -v rdp_port="$rdp_port" \
+        -v profile_rdp_port="$profile_rdp_port" -v profile_vnc_port="$profile_vnc_port" -v vnc_ports="$vnc_ports" '
+        source == "ss" && $1 != "LISTEN" { next }
+        source == "netstat" && ($1 !~ /^tcp/ || $6 != "LISTEN") { next }
         {
             endpoint = $4
             count = split(endpoint, parts, ":")
             port = parts[count] + 0
-            if (port != rdp_port && (port < 5900 || port > 5910) && !index(vnc_ports, ":" port ":")) next
+            if (port < 1 || port > 65535) next
+            rdp = port == rdp_port || port == profile_rdp_port
+            vnc = port == profile_vnc_port || index(vnc_ports, ":" port ":") || (!rdp && port >= 5900 && port <= 5910)
             address = substr(endpoint, 1, length(endpoint) - length(parts[count]) - 1)
-            protocol = port == rdp_port ? "rdp" : "vnc"
-            process = "-"; pid = "-"; owner = "-"
-            for (i = 1; i <= NF; i++) if ($i ~ /users:\(\(/) {
-                process = $i
-                sub(/^.*users:\(\("/, "", process)
-                sub(/".*$/, "", process)
-                if ($i ~ /pid=[0-9]+/) { pid = $i; sub(/^.*pid=/, "", pid); sub(/[^0-9].*$/, "", pid) }
-            }
-            gsub(/%/, "%25", address)
-            gsub(/%/, "%25", process)
-            printf "SLD/1\tlistener\t%s\t%s\t%d\t%s\t%s\t%s\n", protocol, address, port, process, pid, owner
-        }
-    ' && listener_scan_complete=1
-elif command -v netstat >/dev/null 2>&1; then
-    { netstat -ltnp 2>/dev/null && printf '%s\n' 'SLD-LISTENERS-OK'; } | awk -v rdp_port="$rdp_port" -v vnc_ports="$vnc_ports" '
-        $0 == "SLD-LISTENERS-OK" { ok=1; next }
-        END { exit !ok }
-        $1 ~ /^tcp/ && $6 == "LISTEN" {
-            endpoint = $4
-            count = split(endpoint, parts, ":")
-            port = parts[count] + 0
-            if (port != rdp_port && (port < 5900 || port > 5910) && !index(vnc_ports, ":" port ":")) next
-            address = substr(endpoint, 1, length(endpoint) - length(parts[count]) - 1)
-            protocol = port == rdp_port ? "rdp" : "vnc"
-            process = "-"; pid = "-"; owner = "-"
-            if ($7 != "-" && index($7, "/") > 0) {
+            process = "-"; pid = "-"
+            if (source == "ss") {
+                for (i = 1; i <= NF; i++) if ($i ~ /users:\(\(/) {
+                    process = $i
+                    sub(/^.*users:\(\("/, "", process)
+                    sub(/".*$/, "", process)
+                    if ($i ~ /pid=[0-9]+/) { pid = $i; sub(/^.*pid=/, "", pid); sub(/[^0-9].*$/, "", pid) }
+                }
+            } else if ($7 != "-" && index($7, "/") > 0) {
                 split($7, owner_parts, "/")
                 pid = owner_parts[1]
                 process = owner_parts[2]
             }
             gsub(/%/, "%25", address)
             gsub(/%/, "%25", process)
-            printf "SLD/1\tlistener\t%s\t%s\t%d\t%s\t%s\t%s\n", protocol, address, port, process, pid, owner
+            if (rdp) printf "SLD/1\tlistener\trdp\t%s\t%d\t%s\t%s\t-\n", address, port, process, pid
+            if (vnc) printf "SLD/1\tlistener\tvnc\t%s\t%d\t%s\t%s\t-\n", address, port, process, pid
         }
     ' && listener_scan_complete=1
 else
-    awk -v rdp_port="$rdp_port" -v vnc_ports="$vnc_ports" '
+    awk -v rdp_port="$rdp_port" -v profile_rdp_port="$profile_rdp_port" \
+        -v profile_vnc_port="$profile_vnc_port" -v vnc_ports="$vnc_ports" '
         function hexbyte(value, i, digit, number) {
             value = toupper(value); number = 0
             for (i = 1; i <= length(value); i++) {
@@ -1170,15 +1160,17 @@ else
         FNR > 1 && $4 == "0A" {
             split($2, endpoint, ":")
             port = hexbyte(endpoint[2])
-            if (port != rdp_port && (port < 5900 || port > 5910) && !index(vnc_ports, ":" port ":")) next
+            if (port < 1 || port > 65535) next
+            rdp = port == rdp_port || port == profile_rdp_port
+            vnc = port == profile_vnc_port || index(vnc_ports, ":" port ":") || (!rdp && port >= 5900 && port <= 5910)
             if (FILENAME ~ /tcp6$/) {
                 address = endpoint[1] ~ /^0+$/ ? "::" : "unknown"
             } else {
                 hex = endpoint[1]
                 address = sprintf("%d.%d.%d.%d", hexbyte(substr(hex, 7, 2)), hexbyte(substr(hex, 5, 2)), hexbyte(substr(hex, 3, 2)), hexbyte(substr(hex, 1, 2)))
             }
-            protocol = port == rdp_port ? "rdp" : "vnc"
-            printf "SLD/1\tlistener\t%s\t%s\t%d\t-\t-\t-\n", protocol, address, port
+            if (rdp) printf "SLD/1\tlistener\trdp\t%s\t%d\t-\t-\t-\n", address, port
+            if (vnc) printf "SLD/1\tlistener\tvnc\t%s\t%d\t-\t-\t-\n", address, port
         }
     ' /proc/net/tcp /proc/net/tcp6 2>/dev/null && listener_scan_complete=1
 fi

@@ -25,13 +25,45 @@ esac
 directory=/etc/tigervnc
 mapping=$directory/vncserver.users
 [ -d "$directory" ] && [ ! -L "$directory" ] || { echo 'The TigerVNC configuration directory is missing or unsafe.' >&2; exit 1; }
-[ ! -e "$mapping" ] && [ ! -L "$mapping" ] || { echo 'An existing TigerVNC mapping file needs manual review; it was not changed.' >&2; exit 1; }
+[ "$(find "$directory" -maxdepth 0 -user root ! -perm /022 -print)" = "$directory" ] ||
+    { echo 'TigerVNC configuration directory has unsafe ownership or permissions.' >&2; exit 1; }
 umask 077
+exec 9<"$directory"
+flock -x -w 5 9 || { echo 'TigerVNC mapping is busy; try again.' >&2; exit 1; }
 temp=$(mktemp "$directory/.server-launcher-vnc-map.XXXXXX")
 trap 'rm -f -- "$temp"' EXIT
 trap 'exit 1' HUP INT TERM
-printf ':%s=%s\n' 1 "$desktop_user" > "$temp"
-chown root:root "$temp"
-chmod 0644 "$temp"
-ln -T -- "$temp" "$mapping" || { echo 'Could not create the mapping without replacing an existing file.' >&2; exit 1; }
-printf 'Created TigerVNC display :1 mapping for the SSH user.\n'
+if [ -e "$mapping" ] || [ -L "$mapping" ]; then
+    [ ! -L "$mapping" ] &&
+        [ "$(find "$mapping" -maxdepth 0 -type f -user root ! -perm /022 -print)" = "$mapping" ] ||
+        { echo 'TigerVNC mapping file has an unsafe type, owner or permissions.' >&2; exit 1; }
+    backup=$(mktemp "$directory/.server-launcher-vnc-map-backup.XXXXXX")
+    cat -- "$mapping" > "$backup"
+    if ! awk '
+        /^[[:space:]]*($|#)/ { next }
+        !/^[[:space:]]*:[0-9]+[[:space:]]*=[[:space:]]*[a-zA-Z0-9_][a-zA-Z0-9_.-]*[[:space:]]*$/ { exit 1 }
+        {
+            display=$0
+            sub(/^[[:space:]]*/, "", display)
+            sub(/[[:space:]]*=.*/, "", display)
+            if (substr(display, 2) + 0 == 1 || seen[display]++) exit 1
+        }
+    ' "$backup"; then
+        rm -f -- "$backup"
+        echo 'Display :1 is occupied or the existing mapping file needs manual review.' >&2
+        exit 1
+    fi
+    printf 'TigerVNC mapping backup: %s\n' "$backup"
+    cp --preserve=all -- "$mapping" "$temp"
+    cat -- "$backup" > "$temp"
+    printf '\n:1=%s\n' "$desktop_user" >> "$temp"
+    [ ! -L "$mapping" ] && cmp -s -- "$mapping" "$backup" ||
+        { echo 'TigerVNC mapping changed during setup; retry after scanning again.' >&2; exit 1; }
+    mv -T -- "$temp" "$mapping"
+else
+    printf ':1=%s\n' "$desktop_user" > "$temp"
+    chown root:root "$temp"
+    chmod 0644 "$temp"
+    ln -T -- "$temp" "$mapping" || { echo 'Could not create the mapping without replacing an existing file.' >&2; exit 1; }
+fi
+printf 'Assigned TigerVNC display :1 to the SSH user.\n'

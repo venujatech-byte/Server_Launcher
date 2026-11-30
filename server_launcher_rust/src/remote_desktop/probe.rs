@@ -647,6 +647,15 @@ fn show_setup_inventory(
                             registry::Release::Unknown => "Release could not be identified",
                         });
                     });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(compact_tonal_button("Manual steps", palette.bg_button, palette.text_primary)).clicked() {
+                            *manual_protocol = Some(protocol);
+                            open_manual = true;
+                        }
+                        if ui.add_enabled(!busy, compact_tonal_button("Scan again", palette.bg_button, palette.text_primary)).clicked() {
+                            *request_scan = true;
+                        }
+                    });
                 });
                 ui.add_space(4.0);
                 let init = match report.init_system {
@@ -946,15 +955,6 @@ fn show_setup_inventory(
                         None => "Module status unconfirmed",
                     }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio), ("Uninstall", plan::Intent::RemoveAudio)]);
                 }
-                if protocol == DesktopProtocol::Vnc
-                    && report.vnc.installed == Some(true)
-                    && vnc_setup_status(report) != "Running"
-                    && vnc_next_step.is_none()
-                    && ui.button("TigerVNC setup instructions").clicked()
-                {
-                    *manual_protocol = Some(DesktopProtocol::Vnc);
-                    open_manual = true;
-                }
                 if protocol == DesktopProtocol::Rdp
                     && report.rdp.installed == Some(true)
                     && report.xrdp_audio_installed != Some(true)
@@ -967,16 +967,53 @@ fn show_setup_inventory(
                 }
             }
             open_manual |= manual_fallback_requested;
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(!busy, egui::Button::new("Scan again").stroke(Stroke::NONE)).clicked() {
-                    *request_scan = true;
+            let service = report.service(protocol);
+            let mut ports: Vec<_> = service.listeners.iter().map(|listener| listener.port).collect();
+            ports.sort_unstable();
+            ports.dedup();
+            let port_status = if ports.is_empty() {
+                if service.listener_scan_complete {
+                    "No listener detected".to_owned()
+                } else {
+                    "Unknown".to_owned()
                 }
-                if ui.add(egui::Button::new("Manual steps").stroke(Stroke::NONE)).clicked() {
-                    *manual_protocol = Some(protocol);
-                    open_manual = true;
+            } else {
+                ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")
+            };
+            let port_label = match protocol {
+                DesktopProtocol::Rdp => "RDP listening port",
+                DesktopProtocol::Vnc => "VNC listening port",
+            };
+            let guidance_id = ui.id().with(("cloud_port_guidance", protocol as u8));
+            let mut show_guidance = ui.data(|data| data.get_temp::<bool>(guidance_id)).unwrap_or(false);
+            component(ui, port_label, &port_status, true, &mut |ui| {
+                if ui.add(compact_tonal_button("Instructions", palette.bg_button, palette.text_primary)).clicked() {
+                    show_guidance = true;
                 }
             });
+            if show_guidance {
+                egui::Window::new("Cloud port instructions")
+                    .id(guidance_id)
+                    .order(Order::Foreground)
+                    .collapsible(false)
+                    .resizable(false)
+                    .default_width(360.0)
+                    .open(&mut show_guidance)
+                    .show(ui.ctx(), |ui| {
+                        ui.strong(format!("{port_label} · {port_status}"));
+                        ui.label("With Tunnel via SSH, allow only your configured SSH port from a trusted source. Keep the desktop listener on localhost.");
+                        ui.label("For direct access over a trusted private network, select the VM’s network rule and allow inbound TCP to the detected desktop port from your client IP or private subnet only. The service must listen on that private interface and the guest firewall must allow the same traffic.");
+                        for (provider, url) in [
+                            ("AWS EC2 · Edit inbound rules on the instance’s security group", "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/changing-security-group.html"),
+                            ("Google Cloud · Add a VPC ingress firewall rule targeting the VM", "https://docs.cloud.google.com/firewall/docs/firewalls"),
+                            ("Microsoft Azure · Add an inbound rule to the VM’s network security group", "https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-manage-nsg-arm-portal"),
+                            ("Oracle Cloud · Add an ingress rule to the VNIC’s network security group", "https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securityrules.htm"),
+                        ] {
+                            ui.hyperlink_to(provider, url);
+                        }
+                    });
+            }
+            ui.data_mut(|data| data.insert_temp(guidance_id, show_guidance));
             open_manual
         })
         .inner
@@ -3870,6 +3907,11 @@ HostDetails,
                             };
                             if present != Some(true) {
                                 return Err("The scan could not confirm the desktop startup file.".into());
+                            }
+                            if plan.steps.iter().any(|step| step.id == "vnc-display-one-mapping")
+                                && report.vnc_display_one_mapping != Some(super::setup::model::VncDisplayMapping::SshUser)
+                            {
+                                return Err("The scan could not confirm TigerVNC display :1 is mapped to the SSH user.".into());
                             }
                         } else if intent == Intent::SetVncPassword {
                             let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)

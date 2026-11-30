@@ -456,18 +456,18 @@ pub(crate) fn build_plan(
             ) {
                 match report.vnc_display_one_mapping {
                     Some(super::model::VncDisplayMapping::SshUser) => {}
-                    Some(super::model::VncDisplayMapping::Missing)
+                    Some(super::model::VncDisplayMapping::Missing | super::model::VncDisplayMapping::Unassigned)
                         if report.vnc_display_one_template_available == Some(true) =>
                     {
                         steps.insert(0, ActionStep {
                             id: "vnc-display-one-mapping",
                             title: "Map TigerVNC display :1 to the SSH user",
                             command: Cow::Borrowed("setup-vnc-display-one-mapping"),
-                            effect: "Creates a root-owned display :1 mapping for the regular SSH user without replacing an existing file.",
+                            effect: "Assigns free display :1 to the SSH user, preserving other mappings and backing up the existing file.",
                             needs_root: true,
                             undo_note: "Remove only the generated :1 mapping after confirming no TigerVNC service depends on it.",
                         });
-                        warnings.push("The mapping action creates /etc/tigervnc/vncserver.users only when it is missing; an existing mapping file is left untouched and needs manual review.".into());
+                        warnings.push("An existing /etc/tigervnc/vncserver.users is backed up beside the original as .server-launcher-vnc-map-backup.*. The action refuses occupied or unsafe mappings.".into());
                     }
                     _ => {
                         return Err("The existing TigerVNC display mapping is not confirmed for this SSH user. Review /etc/tigervnc/vncserver.users manually.");
@@ -2220,7 +2220,7 @@ mod tests {
     }
 
     #[test]
-    fn apt_vnc_setup_creates_only_a_missing_display_mapping() {
+    fn apt_vnc_setup_assigns_a_free_display_mapping() {
         let mut report = verified_ubuntu();
         report.uid = Some(1000);
         report.vnc.installed = Some(true);
@@ -2228,6 +2228,12 @@ mod tests {
         report.vnc_display_one_mapping = Some(super::super::model::VncDisplayMapping::Missing);
         report.vnc_display_one_template_available = Some(true);
         report.desktop_sessions.push("xfce".into());
+
+        let mut existing = report.clone();
+        existing.vnc_display_one_mapping = Some(super::super::model::VncDisplayMapping::Unassigned);
+        let existing_plan = build_plan(&existing, DesktopProtocol::Vnc, Intent::ConfigureSession)
+            .unwrap();
+        assert_eq!(existing_plan.steps[0].id, "vnc-display-one-mapping");
 
         let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).unwrap();
         assert_eq!(plan.steps.len(), 2);

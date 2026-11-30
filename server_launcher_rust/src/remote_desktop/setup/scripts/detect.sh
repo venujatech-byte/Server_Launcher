@@ -852,6 +852,7 @@ if [ "$vnc_managed_profile" -eq 1 ] && [ -d /run/systemd/system ] && command -v 
                     next
                 }
                 display=line
+                sub(/^[[:space:]]*/, "", display)
                 sub(/[[:space:]]*=.*/, "", display)
                 sub(/[[:space:]]*$/, "", display)
                 owner=line

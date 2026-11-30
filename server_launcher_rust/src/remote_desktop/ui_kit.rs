@@ -243,23 +243,26 @@ pub(crate) fn text_field_with_disabled_style(
         .rounding(Rounding::same(CONTROL_RADIUS))
         .stroke(Stroke::NONE)
         .inner_margin(egui::Margin::symmetric(12.0, 4.0));
-    let response = frame
-        .show(ui, |ui| {
-            let mut edit = egui::TextEdit::singleline(text)
-                .frame(false)
-                .hint_text(RichText::new(placeholder).color(hint_color))
-                .text_color(value_color)
-                .desired_width((width - 24.0).max(20.0))
-                .vertical_align(egui::Align::Center)
-                .min_size(Vec2::new(0.0, 18.0));
-            if password {
-                edit = edit.password(true);
-            }
-            ui.add(edit)
-        })
-        .inner;
-    focus_ring(ui, palette, &response, response.rect, CONTROL_RADIUS);
-    response
+    let field = frame.show(ui, |ui| {
+        let mut edit = egui::TextEdit::singleline(text)
+            .frame(false)
+            .hint_text(RichText::new(placeholder).color(hint_color))
+            .text_color(value_color)
+            .desired_width((width - 24.0).max(20.0))
+            .vertical_align(egui::Align::Center)
+            .min_size(Vec2::new(0.0, 18.0));
+        if password {
+            edit = edit.password(true);
+        }
+        ui.add(edit)
+    });
+    let (focus_rect, focus_radius) = if password {
+        (field.response.rect.shrink(2.0), CONTROL_RADIUS - 2.0)
+    } else {
+        (field.inner.rect, CONTROL_RADIUS)
+    };
+    focus_ring(ui, palette, &field.inner, focus_rect, focus_radius);
+    field.inner
 }
 
 fn apply_control_visuals(ui: &mut Ui, fill: Color32, text_color: Color32) {

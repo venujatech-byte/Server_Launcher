@@ -577,11 +577,11 @@ fn setup_button(
     } else {
         (palette.accent, palette.accent_text)
     };
-    egui::Button::new(egui::RichText::new(format!("{glyph}  {label}")).strong().color(text))
+    egui::Button::new(egui::RichText::new(format!("{glyph}  {label}")).size(11.0).strong().color(text))
         .fill(fill)
         .stroke(Stroke::NONE)
-        .rounding(Rounding::same(999.0))
-        .min_size(egui::vec2(0.0, 30.0))
+        .rounding(Rounding::same(8.0))
+        .min_size(egui::vec2(0.0, 28.0))
 }
 
 fn show_setup_inventory(
@@ -694,12 +694,11 @@ fn show_setup_inventory(
                     "Extra repositories" => crate::lucide::LAYERS,
                     "XFCE desktop" | "RDP desktop session" | "VNC desktop session" => crate::lucide::MONITOR,
                     "XRDP default TLS key" | "VNC password file" => crate::lucide::KEY,
-                    "XRDP session manager" => crate::lucide::USERS,
                     "RDP audio" => crate::lucide::VOLUME_2,
                     _ => crate::lucide::SERVER,
                 };
                 let (marker, color) = match status {
-                    "Running" | "Confirmed" | "Available" | "ssl-cert member"
+                    "Running" | "Installed" | "Confirmed" | "Available" | "ssl-cert member"
                     | "X11 session entry found" | "Present · owner-only permissions" =>
                         (crate::lucide::CHECK, palette.success),
                     "Stopped" | "Stopped or disabled" | "Not installed" | "Not running" =>
@@ -867,6 +866,16 @@ fn show_setup_inventory(
                     .flatten();
                 action_row(ui, "XFCE desktop", if owned_desktop.is_some() { "App-installed package recorded" } else if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &xfce_actions);
                 if protocol == DesktopProtocol::Rdp {
+                    action_row(ui, "xrdp server", match report.rdp.installed {
+                        Some(true) => "Installed",
+                        Some(false) => "Not installed",
+                        None => "Unknown",
+                    }, DesktopProtocol::Rdp, &package_actions);
+                    detail(ui, report.rdp.version.as_deref(), match report.init_system {
+                        Some(super::setup::model::InitSystem::Systemd) => "xrdp.service",
+                        Some(super::setup::model::InitSystem::OpenRc) => "xrdp (OpenRC)",
+                        _ => "Unknown",
+                    });
                     if let Some(member) = report.xrdp_ssl_cert_member {
                         action_row(ui, "XRDP default TLS key", if member { "ssl-cert member" } else { "ssl-cert membership missing" },
                             DesktopProtocol::Rdp, &[("Grant key access", plan::Intent::GrantXrdpKeyAccess)]);
@@ -932,27 +941,6 @@ fn show_setup_inventory(
                         Some(false) => "Module not installed",
                         None => "Module status unconfirmed",
                     }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio), ("Uninstall", plan::Intent::RemoveAudio)]);
-                    action_row(ui, "xrdp server", service_status(&report.rdp), DesktopProtocol::Rdp, &package_actions);
-                    detail(ui, report.rdp.version.as_deref(), match report.init_system {
-                        Some(super::setup::model::InitSystem::Systemd) => "xrdp.service",
-                        Some(super::setup::model::InitSystem::OpenRc) => "xrdp (OpenRC)",
-                        _ => "Unknown",
-                    });
-                    if report.init_system == Some(super::setup::model::InitSystem::Systemd) {
-                        row(
-                            ui,
-                            "XRDP session manager",
-                            match (
-                                report.xrdp_sesman_unit_present,
-                                report.xrdp_sesman_unit_active,
-                            ) {
-                                (Some(false), _) => "Unit not installed",
-                                (Some(true), Some(true)) => "Running",
-                                (Some(true), Some(false)) => "Stopped",
-                                _ => "Unknown",
-                            },
-                        );
-                    }
                 }
                 if protocol == DesktopProtocol::Vnc
                     && report.vnc.installed == Some(true)
@@ -1094,7 +1082,7 @@ fn footer_button(
     requested_intent: &mut Option<Intent>,
 ) {
     let glyph = match intent {
-        Intent::Start => crate::lucide::PLAY,
+        Intent::Start => "▶",
         Intent::Restart => crate::lucide::REFRESH_CW,
         Intent::Stop => "■",
         _ => crate::lucide::DOWNLOAD,
@@ -1135,19 +1123,29 @@ fn manual_install_button(
     }
 }
 
-/// Switch control: pill track with knob on the left, label + helper text right.
-/// Returns `true` if the toggle changed state this frame.
-fn open_desktop_button(
+fn desktop_connection_buttons(
     ui: &mut egui::Ui,
     protocol: DesktopProtocol,
     enabled: bool,
+    test_enabled: bool,
     palette: &crate::theme::ThemePalette,
-) -> bool {
+) -> (bool, bool) {
     let label = match protocol {
         DesktopProtocol::Rdp => "Open RDP",
         DesktopProtocol::Vnc => "Open VNC",
     };
-    ui.add_enabled(enabled, compact_tonal_button(label, palette.accent, palette.accent_text)).clicked()
+    let open = ui
+        .add_enabled(enabled, compact_tonal_button(label, palette.accent, palette.accent_text))
+        .clicked();
+    let test = ui
+        .add_enabled(
+            enabled && test_enabled,
+            compact_tonal_button("Test connection", palette.bg_button, palette.text_primary),
+        )
+        .on_hover_text("Check the protocol handshake using this profile")
+        .on_disabled_hover_text("Enable the desktop profile and wait for the current scan or action to finish.")
+        .clicked();
+    (open, test)
 }
 
 fn show_service_footer(
@@ -1161,6 +1159,8 @@ fn show_service_footer(
     requested_intent: &mut Option<Intent>,
     requested_manual_install: &mut bool,
     open_desktop: &mut bool,
+    test_enabled: bool,
+    test_connection: &mut bool,
 ) {
     let actions = footer_actions(report, protocol, checking);
     let mut maintenance = Vec::new();
@@ -1208,8 +1208,8 @@ fn show_service_footer(
                 requested_intent,
             );
         }
-        ui.add_space(8.0);
-        *open_desktop = open_desktop_button(ui, protocol, !busy && !checking, palette);
+        (*open_desktop, *test_connection) =
+            desktop_connection_buttons(ui, protocol, !busy && !checking, test_enabled, palette);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if needs_manual_install(report, protocol) {
                 manual_install_button(
@@ -1259,6 +1259,8 @@ fn show_vnc_footer(
     requested_intent: &mut Option<Intent>,
     requested_manual_install: &mut bool,
     open_desktop: &mut bool,
+    test_enabled: bool,
+    test_connection: &mut bool,
 ) {
     use super::setup::model::ServiceState;
     let running = report.is_some_and(|report| {
@@ -1290,7 +1292,7 @@ fn show_vnc_footer(
             let restart = ui.add_enabled(
                 enabled,
                 compact_tonal_button(
-                    "Restart VNC",
+                    &format!("{}  Restart VNC", crate::lucide::REFRESH_CW),
                     tonal_fill(palette.bg_card, palette.accent, 16.0),
                     palette.accent,
                 ),
@@ -1313,7 +1315,7 @@ fn show_vnc_footer(
             let start = ui.add_enabled(
                 enabled,
                 compact_tonal_button(
-                    "Start VNC",
+                    "▶  Start VNC",
                     tonal_fill(palette.bg_card, palette.success, 16.0),
                     palette.success,
                 ),
@@ -1336,7 +1338,8 @@ fn show_vnc_footer(
                     .color(palette.text_muted),
             );
         }
-        *open_desktop = open_desktop_button(ui, DesktopProtocol::Vnc, !busy && !checking, palette);
+        (*open_desktop, *test_connection) =
+            desktop_connection_buttons(ui, DesktopProtocol::Vnc, !busy && !checking, test_enabled, palette);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut maintenance = Vec::new();
             if not_installed {
@@ -1804,6 +1807,10 @@ impl ServerDetection {
             || self.vnc_stop_pending.is_some();
         let pending_intent = self.action_review.as_ref().map(|action| action.intent);
         let checking = self.pending.is_some();
+        let test_enabled = can_scan && match protocol {
+            DesktopProtocol::Rdp => host.rdp.as_ref().is_some_and(|profile| profile.enabled),
+            DesktopProtocol::Vnc => host.vnc.as_ref().is_some_and(|profile| profile.enabled),
+        };
         let auth_result = if protocol == DesktopProtocol::Vnc {
             self.vnc_auth_result
                 .as_ref()
@@ -1819,6 +1826,7 @@ impl ServerDetection {
         let mut requested_vnc_action = None;
         let mut requested_manual_install = false;
         let mut request_manual_scan = false;
+        let mut test_connection = false;
         let mut open = self.scan_window_open;
         if open {
             let window_title = match protocol {
@@ -1883,12 +1891,6 @@ impl ServerDetection {
                         });
                     });
                     ui.add_space(4.0);
-                    if host.key_path.trim().is_empty()
-                        && (!host.password.is_empty() || host.credential_ref.is_some())
-                    {
-                        ui.weak(super::setup::detect::SSH_SETUP_AUTH_GUIDANCE);
-                        ui.add_space(4.0);
-                    }
                     // Top tab bar: Status | Host details | Manual steps | Recent service changes.
                     egui::Frame::none()
                         .fill(tier_fill(palette, 1))
@@ -2169,6 +2171,8 @@ HostDetails,
                                 &mut requested_intent,
                                 &mut requested_manual_install,
                                 &mut open_desktop,
+                                test_enabled,
+                                &mut test_connection,
                             );
                         } else {
                             show_service_footer(
@@ -2182,6 +2186,8 @@ HostDetails,
                                 &mut requested_intent,
                                 &mut requested_manual_install,
                                 &mut open_desktop,
+                                test_enabled,
+                                &mut test_connection,
                             );
                         }
                         if self.action_review.is_none() {
@@ -2196,7 +2202,10 @@ HostDetails,
         if requested_manual_install {
             self.active_tab = ServiceTab::ManualSteps;
         }
-        if request_manual_scan && self.pending.is_none() {
+        if test_connection {
+            self.active_tab = ServiceTab::Status;
+            self.start_scan(host.clone(), key.clone(), timeout, ui.ctx().clone(), Some(protocol));
+        } else if request_manual_scan && self.pending.is_none() {
             self.start(host.clone(), key.clone(), timeout, ui.ctx().clone());
         }
 
@@ -3271,6 +3280,7 @@ HostDetails,
             .show(&ctx, |ui| {
                 apply_dialog_style(ui, palette);
                 kit::apply_text_styles(ui);
+                ui.spacing_mut().interact_size.y = 24.0;
                 ui.set_width(width);
                 let Some(action) = self.action_review.as_ref().filter(|action| action.key == key) else {
                     return;
@@ -3346,7 +3356,7 @@ HostDetails,
                     if let Some(warning) = &self.action_history_warning {
                         ui.colored_label(palette.warning, warning);
                     }
-                    let output_height = (screen.height() - 170.0).clamp(90.0, 340.0);
+                    let output_height = (screen.height() - 170.0).clamp(90.0, 280.0);
                     show_setup_terminal(ui, id.with("logs"), &mut self.action_logs, output_height, palette);
                     ui.add_space(6.0);
                     ui.allocate_ui_with_layout(
@@ -3376,20 +3386,19 @@ HostDetails,
                         )
                     })
                     .collect();
-                let credentials_height = if action.needs_password { 70.0 } else { 26.0 }
+                let credentials_height = if action.needs_password { 54.0 } else { 26.0 }
                     + if action.intent == Intent::SetVncPassword { 100.0 } else { 0.0 };
                 let footer_height = credentials_height
                     + if action.intent == Intent::RemoveDesktop { 58.0 } else { 0.0 }
                     + if offer_rdp_stop_choices { 76.0 } else { 42.0 }
                     + if self.action_status.starts_with("Sudo password was rejected") { 22.0 } else { 0.0 };
-                let steps_height = (screen.height() - 132.0 - footer_height).clamp(60.0, 400.0);
+                let steps_height = (screen.height() - 132.0 - footer_height).clamp(60.0, 310.0);
                 card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     egui::ScrollArea::vertical()
                         .id_salt(id.with("steps"))
                         .max_height(steps_height)
-                        .min_scrolled_height(steps_height)
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .show(ui, |ui| {
                             if offer_rdp_stop_choices {
                                 ui.colored_label(
@@ -3415,7 +3424,7 @@ HostDetails,
                                 }
                             }
                             for (idx, step) in action.plan.steps.iter().enumerate() {
-                                card_frame(palette, 2, 10.0).show(ui, |ui| {
+                                card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal_top(|ui| {
                                         let badge_color = if destructive { palette.danger } else { palette.accent };
@@ -3493,7 +3502,7 @@ HostDetails,
                 });
 
                 ui.add_space(8.0);
-                card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+                card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     if action.intent == Intent::RemoveDesktop {
                         ui.add_space(6.0);
@@ -3502,8 +3511,6 @@ HostDetails,
                             "I reviewed the XFCE package removal and want to remove this app-installed desktop package",
                         );
                     }
-
-                    ui.add_space(6.0);
 
                     // — sudo / password section —
                     if !action.sudo_available {
@@ -3520,8 +3527,6 @@ HostDetails,
                             ))
                             .size(12.0),
                         );
-                        ui.weak("Used only for this action.");
-                        ui.add_space(3.0);
                         let password_palette = crate::theme::ThemePalette {
                             accent: palette.text_muted,
                             ..palette.clone()
@@ -3597,16 +3602,14 @@ HostDetails,
                         return;
                     }
 
-                    ui.add_space(7.0);
                     ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), 34.0),
+                        egui::vec2(ui.available_width(), 28.0),
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
-                            let cancel_btn = kit::secondary_button(ui, "Cancel", palette);
+                            let cancel_btn = ui.add(compact_tonal_button("Cancel", palette.bg_button, palette.text_primary));
                             if cancel_btn.clicked() {
                                 cancel = true;
                             }
-                            ui.add_space(8.0);
                             let can_run = action.sudo_available
                                 && commands.iter().all(Result::is_ok)
                                 && (action.intent != Intent::RemoveDesktop || remove_desktop_confirmed)
@@ -3618,21 +3621,18 @@ HostDetails,
                             let run_text = if destructive { Color32::WHITE } else { palette.accent_text };
                             let run_btn = ui.add_enabled(
                                 can_run,
-                                egui::Button::new(
-                                    egui::RichText::new(if destructive { "Run destructive action".to_owned() } else { format!("{}  Run", crate::lucide::PLAY) })
-                                        .strong()
-                                        .color(run_text),
-                                )
-                                .fill(run_fill)
-                                .stroke(Stroke::NONE)
-                                .rounding(Rounding::same(8.0))
-                                .min_size(egui::vec2(130.0, 34.0)),
+                                compact_tonal_button(
+                                    if destructive { "Run destructive action" } else { "▶  Run" },
+                                    run_fill,
+                                    run_text,
+                                ),
                             );
-                            focus_lock(&ctx, &run_btn, id.with("run_focus"), focus_once);
+                            focus_lock(&ctx, &run_btn, id.with("run_focus"), focus_once && can_run && !action.needs_password);
                             if run_btn.clicked() {
                                 approve = true;
                             }
-                    });
+                        },
+                    );
                 });
             });
         if let Some(current) = self
@@ -4177,11 +4177,22 @@ HostDetails,
         timeout: Duration,
         ctx: egui::Context,
     ) {
+        self.start_scan(host, key, timeout, ctx, None);
+    }
+
+    fn start_scan(
+        &mut self,
+        host: crate::config::SshRemoteHost,
+        key: String,
+        timeout: Duration,
+        ctx: egui::Context,
+        test_protocol: Option<DesktopProtocol>,
+    ) {
         let (sender, receiver) = std::sync::mpsc::channel();
         self.vnc_auth_result = None;
         self.pending = Some((key, receiver));
         std::thread::spawn(move || {
-            let _ = sender.send(detect_servers(&host, timeout));
+            let _ = sender.send(detect_servers(&host, timeout, test_protocol));
             ctx.request_repaint();
         });
     }
@@ -4319,11 +4330,19 @@ fn detection_key(host: &crate::config::SshRemoteHost) -> String {
     )
 }
 
-fn detect_servers(host: &crate::config::SshRemoteHost, timeout: Duration) -> DetectionResult {
+fn detect_servers(
+    host: &crate::config::SshRemoteHost,
+    timeout: Duration,
+    test_protocol: Option<DesktopProtocol>,
+) -> DetectionResult {
     let scan_timeout = timeout.max(super::setup::detect::SERVICE_SCAN_TIMEOUT);
     let mut report = super::setup::detect::scan(host, scan_timeout)?;
     if let Some(profile) = host.rdp.as_ref().filter(|profile| profile.enabled) {
-        if let Some(port) = detected_port(&report.rdp, DesktopProtocol::Rdp, profile.port) {
+        if let Some(port) = if test_protocol == Some(DesktopProtocol::Rdp) {
+            Some(profile.port)
+        } else {
+            detected_port(&report.rdp, DesktopProtocol::Rdp, profile.port)
+        } {
             let mut ssh_host = host.clone();
             ssh_host.password.clear();
             let request = ProbeRequest {
@@ -4344,7 +4363,11 @@ fn detect_servers(host: &crate::config::SshRemoteHost, timeout: Duration) -> Det
         }
     }
     if let Some(profile) = host.vnc.as_ref().filter(|profile| profile.enabled) {
-        if let Some(port) = detected_port(&report.vnc, DesktopProtocol::Vnc, profile.port) {
+        if let Some(port) = if test_protocol == Some(DesktopProtocol::Vnc) {
+            Some(profile.port)
+        } else {
+            detected_port(&report.vnc, DesktopProtocol::Vnc, profile.port)
+        } {
             let mut ssh_host = host.clone();
             ssh_host.password.clear();
             let request = ProbeRequest {
@@ -4808,10 +4831,15 @@ fn show_check_strip(
     } else {
         None
     };
+    let (package_label, service_label) = match (protocol, report.os_id.as_deref()) {
+        (DesktopProtocol::Rdp, Some("windows")) => ("RDP package", "RDP service"),
+        (DesktopProtocol::Rdp, _) => ("xrdp package", "xrdp service"),
+        (DesktopProtocol::Vnc, _) => ("VNC package", "VNC service"),
+    };
     let items: &[(&str, Option<bool>, &str)] = &[
         ("SSH", Some(true), ssh_user),
-        ("Server package", service.installed.filter(|installed| *installed), &installed_val),
-        ("Service", service_status, if service.unit_failed == Some(true) { "Failed" } else { svc_val }),
+        (package_label, service.installed.filter(|installed| *installed), &installed_val),
+        (service_label, service_status, if service.unit_failed == Some(true) { "Failed" } else { svc_val }),
         ("Handshake", handshake.map(Result::is_ok), hs_val),
     ];
 

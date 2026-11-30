@@ -1175,8 +1175,9 @@ fn desktop_connection_buttons(
         DesktopProtocol::Rdp => "Open RDP",
         DesktopProtocol::Vnc => "Open VNC",
     };
+    let label = format!("{}  {label}", crate::lucide::EXTERNAL_LINK);
     let open = ui
-        .add_enabled(enabled, compact_tonal_button(label, palette.accent, palette.accent_text))
+        .add_enabled(enabled, compact_tonal_button(&label, palette.accent, palette.accent_text))
         .clicked();
     let test = ui
         .add_enabled(
@@ -1367,7 +1368,7 @@ fn show_vnc_footer(
         }
         let test = ui.add_enabled(
             enabled,
-            compact_tonal_button("Test login", tier_fill(palette, 4), palette.text_primary),
+            compact_tonal_button(&format!("{}  Test login", crate::lucide::KEY), tier_fill(palette, 4), palette.text_primary),
         );
         if test.clicked() {
             *requested_vnc_action = Some(VncFooterAction::TestLogin);
@@ -4494,13 +4495,12 @@ fn show_service_inventory(
     let service = report.service(protocol);
     let handshake = report.handshake(protocol);
 
-    // Status card: hero + check strip only. No borders; separation via tier fill.
-    card_frame(p, 1, 12.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+    card_frame(p, 2, 12.0).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         show_status_hero(ui, report, protocol, p);
         ui.add_space(5.0);
         egui::Frame::none()
-            .fill(tier_fill(p, 2))
+            .fill(tier_fill(p, 3))
             .rounding(Rounding::same(10.0))
             .stroke(Stroke::NONE)
             .inner_margin(egui::Margin::same(8.0))
@@ -4516,37 +4516,92 @@ fn show_service_inventory(
     if report.os_id.as_deref() != Some("windows") {
         let packages = super::setup::registry::status_packages(report, protocol);
         if !packages.is_empty() {
-            ui.add_space(4.0);
-            card_frame(p, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.strong("Setup prerequisites");
-                host_detail_row(
-                    ui, "XFCE desktop",
-                    if report.has_xfce_session() { "Detected" } else { "Session entry not detected" },
-                    p, None,
-                );
+            status_card(ui, p, crate::lucide::LAYERS, "Setup prerequisites", |ui| {
+                let mut prerequisite = |label: &str, status: &str, present: Option<bool>| {
+                    ui.horizontal_top(|ui| {
+                        let (mark, color) = match present {
+                            Some(true) => (crate::lucide::CHECK, p.success),
+                            Some(false) => (crate::lucide::CIRCLE_DOT, p.warning),
+                            None => (crate::lucide::INFO, p.text_muted),
+                        };
+                        ui.label(egui::RichText::new(mark).color(color));
+                        let label_width = (ui.available_width() * 0.48).min(200.0);
+                        ui.add_sized(
+                            [label_width, 0.0],
+                            egui::Label::new(label).wrap().halign(egui::Align::Min),
+                        );
+                        ui.add(egui::Label::new(status).wrap());
+                    });
+                };
+                let xfce = report.has_xfce_session().then_some(true);
+                prerequisite("XFCE desktop", if xfce.is_some() { "Detected" } else { "Session entry not detected" }, xfce);
                 for package in packages {
                     let installed = report.installed_packages.iter().find(|entry| entry.name == package);
-                    let status = installed.map_or_else(
-                        || if report.package_scan_complete == Some(true) { "Not installed".into() } else { "Unknown".into() },
-                        |entry| format!("Installed · {}", entry.version),
-                    );
-                    host_detail_row(ui, package, &status, p, None);
+                    let (status, present) = match installed {
+                        Some(entry) => (format!("Installed · {}", entry.version), Some(true)),
+                        None if report.package_scan_complete == Some(true) => ("Not installed".into(), Some(false)),
+                        None => ("Unknown".into(), None),
+                    };
+                    prerequisite(package, &status, present);
                 }
             });
         }
     }
 
-    ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        if ui.add(compact_tonal_button("Automatic setup", tonal_fill(p.bg_card, p.accent, 16.0), p.accent)).clicked() {
-            action = ExposureAction::Setup;
-        }
-        if ui.add(compact_tonal_button("Manual steps", tier_fill(p, 3), p.text_primary)).clicked() {
-            action = ExposureAction::ManualSteps;
-        }
+    status_card(ui, p, crate::lucide::SETTINGS, "Setup method", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            let automatic = format!("{}  Automatic setup", crate::lucide::ZAP);
+            if ui.add(compact_tonal_button(&automatic, p.accent, p.accent_text)).clicked() {
+                action = ExposureAction::Setup;
+            }
+            let manual = format!("{}  Manual steps", crate::lucide::CLIPBOARD);
+            if ui.add(compact_tonal_button(&manual, p.bg_button, p.text_primary)).clicked() {
+                action = ExposureAction::ManualSteps;
+            }
+        });
+        ui.weak("Review the available setup actions and their commands.");
     });
+
+    if !handshake.is_some_and(Result::is_ok) {
+        status_card(ui, p, crate::lucide::MONITOR, "Next steps", |ui| {
+            if service.installed != Some(true) {
+                ui.label("Review and install missing packages in Setup.");
+            }
+            if protocol == DesktopProtocol::Vnc && report.os_id.as_deref() != Some("windows") {
+                if report.vnc_session_file != Some(true) {
+                    ui.label("Configure the VNC desktop session in Setup.");
+                }
+                if report.vnc_password_file_status == Some(super::setup::model::VncPasswordFileStatus::Missing) {
+                    ui.label("Set a VNC password in Setup.");
+                }
+            }
+            if !matches!(service.state(), super::setup::model::ServiceState::RunningSystemd | super::setup::model::ServiceState::RunningManual) {
+                ui.label("Start the service when setup is complete.");
+            }
+            ui.label("Use Test connection to check the desktop handshake.");
+        });
+    }
     action
+}
+
+fn status_card(
+    ui: &mut egui::Ui,
+    palette: &crate::theme::ThemePalette,
+    icon: &str,
+    title: &str,
+    content: impl FnOnce(&mut egui::Ui),
+) {
+    ui.add_space(6.0);
+    card_frame(palette, 2, 12.0)
+        .inner_margin(egui::Margin::same(12.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(icon).size(15.0).color(palette.text_secondary));
+                ui.strong(title);
+            });
+            content(ui);
+        });
 }
 
 fn status_line(
@@ -4736,47 +4791,45 @@ fn show_status_hero(
         _ => report.os_pretty_name.as_deref().unwrap_or_default().to_owned(),
     };
 
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-        let pill_text = match protocol {
-            DesktopProtocol::Vnc => service_display_pill(report),
-            DesktopProtocol::Rdp => service_listener_pill(report),
-        };
-        if let Some(pill) = pill_text {
-            egui::Frame::none()
-                .fill(tier_fill(p, 3))
-                .rounding(Rounding::same(999.0))
-                .stroke(Stroke::NONE)
-                .inner_margin(egui::Margin::symmetric(10.0, 4.0))
-                .show(ui, |ui| {
-                    ui.label(egui::RichText::new(pill).small().color(p.text_secondary));
-                });
-            ui.add_space(8.0);
-        }
-
-        ui.horizontal_top(|ui| {
-            ui.set_min_width(0.0);
-            let (dot_rect, _dot_resp) =
-                ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-            let center = dot_rect.center();
-            ui.painter().circle_filled(center, 7.0, tier_fill(p, 2));
-            ui.painter().circle_filled(center, 3.0, dot_color);
-            ui.add_space(8.0);
-            ui.vertical(|ui| {
-                ui.set_min_width(0.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(headline)
-                            .size(18.0)
-                            .strong()
-                            .color(p.text_primary),
-                    )
-                    .wrap(),
-                );
-                if !subtitle.is_empty() {
-                    ui.label(egui::RichText::new(subtitle).small().color(p.text_muted));
-                }
-            });
+    let badge = match readiness {
+        Readiness::Ready | Readiness::RunningSystemd | Readiness::RunningManual => "Running",
+        Readiness::InstalledStopped => "Not running",
+        Readiness::Failed => "Failed",
+        Readiness::NotInstalled => "Not installed",
+        Readiness::RunningNotReachable | Readiness::NotReachable => "Unreachable",
+        Readiness::HandshakeSucceededUnconfirmed => "Handshake OK",
+        Readiness::LimitedDetection | Readiness::Unknown => "Unconfirmed",
+    };
+    ui.horizontal_wrapped(|ui| {
+        card_frame(p, 3, 9.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+            ui.label(egui::RichText::new(crate::lucide::MONITOR).size(18.0).color(p.text_secondary));
         });
+        ui.vertical(|ui| {
+            ui.add(egui::Label::new(egui::RichText::new(headline).size(18.0).strong()).wrap());
+            if !subtitle.is_empty() {
+                ui.add(egui::Label::new(egui::RichText::new(subtitle).small().color(p.text_muted)).wrap());
+            }
+        });
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 24.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                egui::Frame::none()
+                    .fill(tonal_fill(p.bg_card, dot_color, 14.0))
+                    .rounding(Rounding::same(999.0))
+                    .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new(format!("●  {badge}")).small().color(dot_color));
+                    });
+                let port = match protocol {
+                    DesktopProtocol::Vnc => service_display_pill(report),
+                    DesktopProtocol::Rdp => service_listener_pill(report),
+                };
+                if let Some(port) = port {
+                    ui.label(egui::RichText::new(port).small().color(p.text_muted));
+                }
+            },
+        );
     });
 }
 
@@ -4849,14 +4902,15 @@ fn show_check_strip(
     };
     let items: &[(&str, Option<bool>, &str)] = &[
         ("SSH", Some(true), ssh_user),
-        (package_label, service.installed.filter(|installed| *installed), &installed_val),
         (service_label, service_status, if service.unit_failed == Some(true) { "Failed" } else { svc_val }),
+        (package_label, service.installed.filter(|installed| *installed), &installed_val),
         ("Handshake", handshake.map(Result::is_ok), hs_val),
     ];
 
     let gap = 10.0;
-    let column_width = (ui.available_width() - gap) / 2.0;
-    for (index, chunk) in items.chunks(2).enumerate() {
+    let columns = if ui.available_width() >= 480.0 { 4 } else { 2 };
+    let column_width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
+    for (index, chunk) in items.chunks(columns).enumerate() {
         if index > 0 { ui.add_space(3.0); }
         ui.horizontal_top(|ui| {
             ui.set_width(ui.available_width());

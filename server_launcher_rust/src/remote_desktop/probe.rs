@@ -3332,6 +3332,7 @@ HostDetails,
                         });
                         if let Some((completed, total)) = self.action_progress.filter(|(_, total)| *total > 0) {
                             ui.add(egui::ProgressBar::new(completed as f32 / total as f32)
+                                .desired_height(5.0)
                                 .fill(palette.accent));
                         }
                     }
@@ -3344,7 +3345,10 @@ HostDetails,
                     let output_height = (screen.height() - 170.0).clamp(90.0, 340.0);
                     show_setup_terminal(ui, id.with("logs"), &mut self.action_logs, output_height, palette);
                     ui.add_space(6.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 30.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
                         if running {
                             if kit::secondary_button(ui, format!("{}  Cancel after step", crate::lucide::SQUARE), palette).clicked() {
                                 cancel_after_step = true;
@@ -3356,13 +3360,6 @@ HostDetails,
                     return;
                 }
 
-                if offer_rdp_stop_choices {
-                    ui.colored_label(
-                        palette.warning,
-                        "Stopping RDP + desktop sessions signs out active and disconnected XRDP desktops registered with systemd. Unsaved work may be lost.",
-                    );
-                    ui.weak("Stop RDP only stops the listener. The host’s service dependencies can also stop the session manager.");
-                }
                 let commands: Vec<Result<String, String>> = action
                     .plan
                     .steps
@@ -3375,229 +3372,255 @@ HostDetails,
                         )
                     })
                     .collect();
-                egui::ScrollArea::vertical()
-                    .id_salt(id.with("steps"))
-                    .max_height((screen.height() * 0.40).clamp(90.0, 220.0))
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        if let Some((_, Ok(report), _)) =
-                            self.last.as_ref().filter(|(tested, _, _)| tested == key)
-                        {
-                            let port = report.service(action.protocol).configured_port.unwrap_or(
-                                if action.protocol == DesktopProtocol::Rdp { 3389 } else { 5901 },
-                            );
-                            if let Some(instructions) = super::setup::manual::instructions(report, action.protocol, port) {
-                                ui.collapsing("Manual guidance", |ui| {
-                                    ui.label(&instructions.note);
-                                    if action.intent == Intent::InstallAndStart {
-                                        show_manual_commands(ui, "Install manually", &instructions.install, &mut review_copied, palette);
-                                    }
-                                    show_manual_commands(ui, "Verify", &instructions.verify, &mut review_copied, palette);
-                                });
+                let credentials_height = if action.needs_password { 70.0 } else { 26.0 }
+                    + if action.intent == Intent::SetVncPassword { 100.0 } else { 0.0 };
+                let footer_height = credentials_height
+                    + if action.intent == Intent::RemoveDesktop { 58.0 } else { 0.0 }
+                    + if offer_rdp_stop_choices { 76.0 } else { 42.0 }
+                    + if self.action_status.starts_with("Sudo password was rejected") { 22.0 } else { 0.0 };
+                let steps_height = (screen.height() - 132.0 - footer_height).clamp(60.0, 400.0);
+                card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .id_salt(id.with("steps"))
+                        .max_height(steps_height)
+                        .min_scrolled_height(steps_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if offer_rdp_stop_choices {
+                                ui.colored_label(
+                                    palette.warning,
+                                    "Stopping RDP + desktop sessions signs out active and disconnected XRDP desktops registered with systemd. Unsaved work may be lost.",
+                                );
+                                ui.weak("Stop RDP only stops the listener. The host’s service dependencies can also stop the session manager.");
                             }
-                        }
-                        for (idx, step) in action.plan.steps.iter().enumerate() {
-                            card_frame(palette, 2, 10.0).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal_top(|ui| {
-                                    let badge_color = if destructive { palette.danger } else { palette.accent };
-                                    egui::Frame::none()
-                                        .fill(tonal_fill(palette.bg_card, badge_color, 22.0))
-                                        .rounding(Rounding::same(6.0))
-                                        .inner_margin(egui::Margin::symmetric(7.0, 4.0))
-                                        .show(ui, |ui| {
-                                            ui.label(egui::RichText::new(format!("{:02}", idx + 1))
-                                                .small().strong().color(badge_color));
-                                        });
-                                    ui.label(
-                                        egui::RichText::new(step.title)
-                                            .strong()
-                                            .color(palette.text_primary),
-                                    );
-                                });
-                                if offer_rdp_stop_choices && step.id != "stop" {
-                                    ui.weak("Stop RDP + desktop sessions only");
-                                }
-                                ui.add_space(4.0);
-                                ui.label(
-                                    egui::RichText::new(step.effect)
-                                        .small()
-                                        .color(palette.text_secondary),
+                            if let Some((_, Ok(report), _)) =
+                                self.last.as_ref().filter(|(tested, _, _)| tested == key)
+                            {
+                                let port = report.service(action.protocol).configured_port.unwrap_or(
+                                    if action.protocol == DesktopProtocol::Rdp { 3389 } else { 5901 },
                                 );
-                                ui.label(
-                                    egui::RichText::new(format!("↩ {}", step.undo_note))
-                                        .small()
-                                        .color(palette.text_muted),
-                                );
-                                ui.add_space(6.0);
-                                if let Some(script) = super::setup::exec::reviewed_powershell(step) {
-                                    ui.collapsing("PowerShell script", |ui| {
-                                        modal_code_block(ui, script, id.with(("powershell", idx)), palette, &mut review_copied);
+                                if let Some(instructions) = super::setup::manual::instructions(report, action.protocol, port) {
+                                    ui.collapsing("Manual guidance", |ui| {
+                                        ui.label(&instructions.note);
+                                        if action.intent == Intent::InstallAndStart {
+                                            show_manual_commands(ui, "Install manually", &instructions.install, &mut review_copied, palette);
+                                        }
+                                        show_manual_commands(ui, "Verify", &instructions.verify, &mut review_copied, palette);
                                     });
                                 }
-                                match &commands[idx] {
-                                    Ok(command) if command.contains('\n') => {
-                                        ui.collapsing("View command", |ui| {
-                                            modal_code_block(ui, command, id.with(("command", idx)), palette, &mut review_copied);
+                            }
+                            for (idx, step) in action.plan.steps.iter().enumerate() {
+                                card_frame(palette, 2, 10.0).show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal_top(|ui| {
+                                        let badge_color = if destructive { palette.danger } else { palette.accent };
+                                        egui::Frame::none()
+                                            .fill(tonal_fill(palette.bg_card, badge_color, 22.0))
+                                            .rounding(Rounding::same(6.0))
+                                            .inner_margin(egui::Margin::symmetric(7.0, 4.0))
+                                            .show(ui, |ui| {
+                                                ui.label(egui::RichText::new(format!("{:02}", idx + 1))
+                                                    .small().strong().color(badge_color));
+                                            });
+                                        ui.label(
+                                            egui::RichText::new(step.title)
+                                                .strong()
+                                                .color(palette.text_primary),
+                                        );
+                                    });
+                                    if offer_rdp_stop_choices && step.id != "stop" {
+                                        ui.weak("Stop RDP + desktop sessions only");
+                                    }
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(step.effect)
+                                            .small()
+                                            .color(palette.text_secondary),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!("↩ {}", step.undo_note))
+                                            .small()
+                                            .color(palette.text_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    if let Some(script) = super::setup::exec::reviewed_powershell(step) {
+                                        ui.collapsing("PowerShell script", |ui| {
+                                            modal_code_block(ui, script, id.with(("powershell", idx)), palette, &mut review_copied);
                                         });
                                     }
-                                    Ok(command) => modal_code_block(
-                                        ui,
-                                        command,
-                                        id.with(("command", idx)),
-                                        palette,
-                                        &mut review_copied,
-                                    ),
-                                    Err(error) => {
-                                        ui.colored_label(palette.danger, error.as_str());
+                                    match &commands[idx] {
+                                        Ok(command) if command.contains('\n') => {
+                                            ui.collapsing("View command", |ui| {
+                                                modal_code_block(ui, command, id.with(("command", idx)), palette, &mut review_copied);
+                                            });
+                                        }
+                                        Ok(command) => modal_code_block(
+                                            ui,
+                                            command,
+                                            id.with(("command", idx)),
+                                            palette,
+                                            &mut review_copied,
+                                        ),
+                                        Err(error) => {
+                                            ui.colored_label(palette.danger, error.as_str());
+                                        }
                                     }
+                                });
+                                if idx + 1 < action.plan.steps.len() {
+                                    ui.add_space(8.0);
                                 }
-                            });
-                            if idx + 1 < action.plan.steps.len() {
-                                ui.add_space(8.0);
                             }
-                        }
-                    });
-
-                if !action.plan.warnings.is_empty() {
-                    ui.add_space(6.0);
-                    egui::Frame::none()
-                        .fill(tonal_fill(palette.bg_card, palette.warning, 14.0))
-                        .rounding(Rounding::same(8.0))
-                        .inner_margin(egui::Margin::same(8.0))
-                        .show(ui, |ui| {
-                            for warning in &action.plan.warnings {
-                                ui.add(egui::Label::new(
-                                    egui::RichText::new(format!("⚠  {warning}")).small().color(palette.warning),
-                                ).wrap());
+                            if !action.plan.warnings.is_empty() {
+                                ui.add_space(6.0);
+                                egui::Frame::none()
+                                    .fill(tonal_fill(palette.bg_card, palette.warning, 14.0))
+                                    .rounding(Rounding::same(8.0))
+                                    .inner_margin(egui::Margin::same(8.0))
+                                    .show(ui, |ui| {
+                                        for warning in &action.plan.warnings {
+                                            ui.add(egui::Label::new(
+                                                egui::RichText::new(format!("⚠  {warning}")).small().color(palette.warning),
+                                            ).wrap());
+                                        }
+                                    });
                             }
                         });
-                }
+                });
 
-                if action.intent == Intent::RemoveDesktop {
-                    ui.add_space(6.0);
-                    ui.checkbox(
-                        &mut remove_desktop_confirmed,
-                        "I reviewed the XFCE package removal and want to remove this app-installed desktop package",
-                    );
-                }
-
-                ui.add_space(6.0);
-
-                // — sudo / password section —
-                if !action.sudo_available {
-                    ui.colored_label(
-                        palette.danger,
-                        "sudo is not available for this SSH user. Use the manual instructions.",
-                    );
-                } else if action.needs_password {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "🔒 Administrator password — attempt {}/3 (used only for this action, never saved)",
-                            action.password_attempts + 1
-                        ))
-                        .size(12.0),
-                    );
-                    ui.add_space(3.0);
-                    let password_resp = kit::text_field(
-                        ui, &mut self.action_password, "Enter sudo password…", true, palette,
-                    );
-                    focus_lock(
-                        &ctx,
-                        &password_resp,
-                        id.with("password_focus"),
-                        focus_once && self.action_password.is_empty(),
-                    );
-                } else {
-                    ui.label(
-                        egui::RichText::new("✓ No administrator password required for this action.")
-                            .small()
-                            .weak(),
-                    );
-                }
-
-                if action.intent == Intent::SetVncPassword {
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new("TigerVNC uses the first eight password characters; enter 6–8 printable ASCII characters.").small());
-                    ui.add(egui::TextEdit::singleline(&mut *self.action_vnc_password)
-                        .password(true).hint_text("New VNC password…").desired_width(f32::INFINITY));
-                    ui.add(egui::TextEdit::singleline(&mut *self.action_vnc_password_confirm)
-                        .password(true).hint_text("Confirm VNC password…").desired_width(f32::INFINITY));
-                    if !self.action_vnc_password.is_empty()
-                        && !super::setup::plan::valid_vnc_password(&self.action_vnc_password)
-                    {
-                        ui.colored_label(palette.danger, "Use 6–8 printable ASCII characters.");
-                    } else if !self.action_vnc_password_confirm.is_empty()
-                        && self.action_vnc_password != self.action_vnc_password_confirm
-                    {
-                        ui.colored_label(palette.danger, "The passwords do not match.");
+                ui.add_space(8.0);
+                card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if action.intent == Intent::RemoveDesktop {
+                        ui.add_space(6.0);
+                        ui.checkbox(
+                            &mut remove_desktop_confirmed,
+                            "I reviewed the XFCE package removal and want to remove this app-installed desktop package",
+                        );
                     }
-                }
 
-                if self.action_status.starts_with("Sudo password was rejected") {
-                    ui.add_space(2.0);
-                    ui.colored_label(palette.danger, &self.action_status);
-                }
+                    ui.add_space(6.0);
 
-                if offer_rdp_stop_choices {
-                    let can_stop = action.sudo_available
-                        && (!action.needs_password || !self.action_password.is_empty());
-                    ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        let listener_only = ui.add_enabled(
-                            can_stop && commands.first().is_some_and(Result::is_ok),
-                            compact_tonal_button("Stop RDP only", tier_fill(palette, 3), palette.text_primary),
+                    // — sudo / password section —
+                    if !action.sudo_available {
+                        ui.colored_label(
+                            palette.danger,
+                            "sudo is not available for this SSH user. Use the manual instructions.",
                         );
-                        if listener_only.clicked() {
-                            stop_rdp_only = true;
-                            approve = true;
-                        }
-                        let all = ui.add_enabled(
-                            can_stop && commands.iter().all(Result::is_ok),
-                            compact_tonal_button("Stop RDP + desktop sessions", palette.danger_subtle, palette.danger),
+                    } else if action.needs_password {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}  Administrator password · attempt {}/3",
+                                crate::lucide::LOCK,
+                                action.password_attempts + 1
+                            ))
+                            .size(12.0),
                         );
-                        if all.clicked() {
-                            approve = true;
+                        ui.weak("Used only for this action.");
+                        ui.add_space(3.0);
+                        let password_resp = kit::text_field(
+                            ui, &mut self.action_password, "Enter sudo password…", true, palette,
+                        );
+                        focus_lock(
+                            &ctx,
+                            &password_resp,
+                            id.with("password_focus"),
+                            focus_once && self.action_password.is_empty(),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new("✓ No administrator password required for this action.")
+                                .small()
+                                .weak(),
+                        );
+                    }
+
+                    if action.intent == Intent::SetVncPassword {
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new("TigerVNC uses the first eight password characters; enter 6–8 printable ASCII characters.").small());
+                        ui.add(egui::TextEdit::singleline(&mut *self.action_vnc_password)
+                            .password(true).hint_text("New VNC password…").desired_width(f32::INFINITY));
+                        ui.add(egui::TextEdit::singleline(&mut *self.action_vnc_password_confirm)
+                            .password(true).hint_text("Confirm VNC password…").desired_width(f32::INFINITY));
+                        if !self.action_vnc_password.is_empty()
+                            && !super::setup::plan::valid_vnc_password(&self.action_vnc_password)
+                        {
+                            ui.colored_label(palette.danger, "Use 6–8 printable ASCII characters.");
+                        } else if !self.action_vnc_password_confirm.is_empty()
+                            && self.action_vnc_password != self.action_vnc_password_confirm
+                        {
+                            ui.colored_label(palette.danger, "The passwords do not match.");
                         }
-                        if kit::secondary_button(ui, "Cancel", palette).clicked() {
-                            cancel = true;
-                        }
+                    }
+
+                    if self.action_status.starts_with("Sudo password was rejected") {
+                        ui.add_space(2.0);
+                        ui.colored_label(palette.danger, &self.action_status);
+                    }
+
+                    if offer_rdp_stop_choices {
+                        let can_stop = action.sudo_available
+                            && (!action.needs_password || !self.action_password.is_empty());
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            let listener_only = ui.add_enabled(
+                                can_stop && commands.first().is_some_and(Result::is_ok),
+                                compact_tonal_button("Stop RDP only", tier_fill(palette, 3), palette.text_primary),
+                            );
+                            if listener_only.clicked() {
+                                stop_rdp_only = true;
+                                approve = true;
+                            }
+                            let all = ui.add_enabled(
+                                can_stop && commands.iter().all(Result::is_ok),
+                                compact_tonal_button("Stop RDP + desktop sessions", palette.danger_subtle, palette.danger),
+                            );
+                            if all.clicked() {
+                                approve = true;
+                            }
+                            if kit::secondary_button(ui, "Cancel", palette).clicked() {
+                                cancel = true;
+                            }
+                        });
+                        return;
+                    }
+
+                    ui.add_space(7.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 34.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let cancel_btn = kit::secondary_button(ui, "Cancel", palette);
+                            if cancel_btn.clicked() {
+                                cancel = true;
+                            }
+                            ui.add_space(8.0);
+                            let can_run = action.sudo_available
+                                && commands.iter().all(Result::is_ok)
+                                && (action.intent != Intent::RemoveDesktop || remove_desktop_confirmed)
+                                && (!action.needs_password || !self.action_password.is_empty())
+                                && (action.intent != Intent::SetVncPassword
+                                    || (super::setup::plan::valid_vnc_password(&self.action_vnc_password)
+                                        && self.action_vnc_password == self.action_vnc_password_confirm));
+                            let run_fill = if destructive { palette.danger } else { palette.accent };
+                            let run_text = if destructive { Color32::WHITE } else { palette.accent_text };
+                            let run_btn = ui.add_enabled(
+                                can_run,
+                                egui::Button::new(
+                                    egui::RichText::new(if destructive { "Run destructive action".to_owned() } else { format!("{}  Run", crate::lucide::PLAY) })
+                                        .strong()
+                                        .color(run_text),
+                                )
+                                .fill(run_fill)
+                                .stroke(Stroke::NONE)
+                                .rounding(Rounding::same(8.0))
+                                .min_size(egui::vec2(130.0, 34.0)),
+                            );
+                            focus_lock(&ctx, &run_btn, id.with("run_focus"), focus_once);
+                            if run_btn.clicked() {
+                                approve = true;
+                            }
                     });
-                    return;
-                }
-
-                ui.add_space(7.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
-                    if cancel_btn.clicked() {
-                        cancel = true;
-                    }
-                    ui.add_space(8.0);
-                    let can_run = action.sudo_available
-                        && commands.iter().all(Result::is_ok)
-                        && (action.intent != Intent::RemoveDesktop || remove_desktop_confirmed)
-                        && (!action.needs_password || !self.action_password.is_empty())
-                        && (action.intent != Intent::SetVncPassword
-                            || (super::setup::plan::valid_vnc_password(&self.action_vnc_password)
-                                && self.action_vnc_password == self.action_vnc_password_confirm));
-                    let run_fill = if destructive { palette.danger } else { palette.accent };
-                    let run_text = if destructive { Color32::WHITE } else { palette.accent_text };
-                    let run_btn = ui.add_enabled(
-                        can_run,
-                        egui::Button::new(
-                            egui::RichText::new(if destructive { "Run destructive action".to_owned() } else { format!("{}  Run", crate::lucide::PLAY) })
-                                .strong()
-                                .color(run_text),
-                        )
-                        .fill(run_fill)
-                        .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(8.0))
-                        .min_size(egui::vec2(130.0, 34.0)),
-                    );
-                    focus_lock(&ctx, &run_btn, id.with("run_focus"), focus_once);
-                    if run_btn.clicked() {
-                        approve = true;
-                    }
                 });
             });
         if let Some(current) = self

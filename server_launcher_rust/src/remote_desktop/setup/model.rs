@@ -220,7 +220,7 @@ pub(crate) struct ServiceInventoryReport {
     pub vnc_localhost_config: Option<VncLocalhostConfig>,
     pub vnc_xstartup_xdg: bool,
     pub vnc_xstartup_legacy: bool,
-    pub vnc_rpm_config: bool,
+    pub vnc_managed_session_config: bool,
     pub audio_stack: Option<String>,
     pub xrdp_audio_installed: Option<bool>,
     pub xrdp_audio_package: Option<String>,
@@ -480,7 +480,7 @@ fn set_field(
             "xrdp_ssl_cert_member" => report.xrdp_ssl_cert_member = Some(parse_bool(value)?),
             "vnc_xstartup_xdg" => report.vnc_xstartup_xdg = parse_bool(value)?,
             "vnc_xstartup_legacy" => report.vnc_xstartup_legacy = parse_bool(value)?,
-            "vnc_rpm_config" => report.vnc_rpm_config = parse_bool(value)?,
+            "vnc_managed_session_config" => report.vnc_managed_session_config = parse_bool(value)?,
             "vnc_display_one_mapping" => {
                 report.vnc_display_one_mapping = Some(match value {
                     "missing" => VncDisplayMapping::Missing,
@@ -896,12 +896,14 @@ mod tests {
             "SLD/1\tfield\thost\trdp_session_file\t1\n",
             "SLD/1\tfield\thost\tvnc_session_file\t1\n",
             "SLD/1\tfield\thost\tvnc_xstartup_xdg\t1\n",
+            "SLD/1\tfield\thost\tvnc_managed_session_config\t1\n",
             "SLD/1\tfield\thost\tvnc_display_one_mapping\tother-user\n",
             "SLD/1\tend\n",
         )).unwrap();
         assert_eq!(report.rdp_session_file, Some(true));
         assert_eq!(report.vnc_session_file, Some(true));
         assert!(report.vnc_xstartup_xdg);
+        assert!(report.vnc_managed_session_config);
         assert_eq!(report.vnc_display_one_mapping, Some(VncDisplayMapping::OtherUser));
         assert!(!report.vnc_xstartup_legacy);
     }

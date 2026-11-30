@@ -721,7 +721,9 @@ fn show_setup_inventory(
                     _ => "Unknown",
                 });
                 action_row(ui, "VNC desktop session", session_status(report.vnc_session_file, report.vnc_session_owned.as_ref()), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession), ("Uninstall", plan::Intent::RemoveSession)]);
-                if report.vnc.installed == Some(true) {
+                if report.vnc.installed == Some(true)
+                    && report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                {
                     use super::setup::model::VncDisplayMapping;
                     row(ui, "VNC service display :1", match report.vnc_display_one_mapping {
                         Some(VncDisplayMapping::Missing) => "Mapping file missing",
@@ -735,38 +737,44 @@ fn show_setup_inventory(
                         None => "Mapping unavailable",
                     });
                 }
-                if ((matches!(report.os_id.as_deref(), Some("debian" | "ubuntu"))
-                    && report.package_manager.as_deref() == Some("apt"))
+                let vnc_systemd_profile = ((matches!(
+                    report.os_id.as_deref(),
+                    Some("debian" | "ubuntu")
+                ) && report.package_manager.as_deref() == Some("apt"))
                     || (matches!(
                         report.os_id.as_deref(),
                         Some("fedora" | "almalinux" | "rocky" | "centos" | "ol")
                     ) && matches!(report.package_manager.as_deref(), Some("dnf" | "yum"))))
                     && report.init_system == Some(super::setup::model::InitSystem::Systemd)
-                    && registry::resolve(report) == registry::Release::Listed
-                {
+                    && registry::resolve(report) == registry::Release::Listed;
+                let alpine_vnc_profile = report.os_id.as_deref() == Some("alpine")
+                    && super::setup::plan::vnc_session_config_mode(report) == Some("rpm-xdg");
+                if vnc_systemd_profile || alpine_vnc_profile {
                     use super::setup::model::{VncLocalhostConfig, VncPasswordFileStatus};
-                    row(
-                        ui,
-                        "TigerVNC :1 service template",
-                        match report.vnc_display_one_template_available {
-                            Some(true) => "Available",
-                            Some(false) => "Not installed",
-                            None => "Unknown",
-                        },
-                    );
-                    row(
-                        ui,
-                        "TigerVNC :1 service",
-                        match (
-                            report.vnc_display_one_unit_present,
-                            report.vnc_display_one_unit_active,
-                        ) {
-                            (Some(false), _) => "Not installed",
-                            (Some(true), Some(true)) => "Running",
-                            (Some(true), Some(false)) => "Stopped",
-                            (Some(true), None) | (None, _) => "Unknown",
-                        },
-                    );
+                    if vnc_systemd_profile {
+                        row(
+                            ui,
+                            "TigerVNC :1 service template",
+                            match report.vnc_display_one_template_available {
+                                Some(true) => "Available",
+                                Some(false) => "Not installed",
+                                None => "Unknown",
+                            },
+                        );
+                        row(
+                            ui,
+                            "TigerVNC :1 service",
+                            match (
+                                report.vnc_display_one_unit_present,
+                                report.vnc_display_one_unit_active,
+                            ) {
+                                (Some(false), _) => "Not installed",
+                                (Some(true), Some(true)) => "Running",
+                                (Some(true), Some(false)) => "Stopped",
+                                (Some(true), None) | (None, _) => "Unknown",
+                            },
+                        );
+                    }
                     action_row(
                         ui,
                         "VNC password file",
@@ -3590,7 +3598,7 @@ HostDetails,
                                     "setup-vnc-xstartup legacy" => report.vnc_xstartup_legacy,
                                     "setup-vnc-xstartup fedora"
                                     | "setup-vnc-xstartup rpm-legacy"
-                                    | "setup-vnc-xstartup rpm-xdg" => report.vnc_rpm_config,
+                                    | "setup-vnc-xstartup rpm-xdg" => report.vnc_managed_session_config,
                                     _ => false,
                                 })),
                             };

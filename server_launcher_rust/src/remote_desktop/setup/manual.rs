@@ -202,7 +202,9 @@ pub(crate) fn instructions(
         instructions
             .verify
             .insert(0, "rc-service vncserver status".into());
-        instructions.note.push_str(" The tigervnc-openrc package provides /etc/init.d/vncserver and /etc/conf.d/vncserver. Review its settings and verify loopback binding before starting the service. Before removal, save session work, stop active instances and remove the service from runlevels only if enabled. The generated uninstall commands use only installed packages from the VNC registry set; inspect APK's simulation and stop if it proposes removing anything beyond this component or anything you still need.");
+        instructions.start.push("vncserver :1 -localhost yes -geometry 1920x1080 -depth 24".into());
+        instructions.verify.insert(1, "vncserver -list".into());
+        instructions.note.push_str(" The tigervnc-openrc package provides /etc/init.d/vncserver and /etc/conf.d/vncserver. Review the installed configuration before using its service; the manual fallback starts a per-user server directly, so do not run both methods for display :1. The generated user config requests session=xfce and localhost. Confirm `xfce.desktop` exists under /usr/share/xsessions, set a password as the regular desktop user, and verify that the listener binds only to loopback before connecting through SSH. Before removal, save session work, stop active instances and remove the service from runlevels only if enabled. The generated uninstall commands use only installed packages from the VNC registry set; inspect APK's simulation and stop if it proposes removing anything beyond this component or anything you still need.");
     }
     if resolve(report) == Release::Listed
         && protocol == DesktopProtocol::Rdp
@@ -742,6 +744,12 @@ mod tests {
         assert!(rdp.install[1].contains("add xrdp xrdp-openrc"));
         assert!(rdp.install.iter().all(|command| command.contains("/v3.24/")));
         assert_eq!(rdp.start, ["sudo rc-service xrdp start"]);
+        let vnc = instructions(&alpine, DesktopProtocol::Vnc, 5901).unwrap();
+        assert!(vnc
+            .start
+            .iter()
+            .any(|command| command == "vncserver :1 -localhost yes -geometry 1920x1080 -depth 24"));
+        assert!(vnc.note.contains("do not run both methods for display :1"));
         let arch = profile("arch", "pacman", InitSystem::Systemd);
         assert!(instructions(&arch, DesktopProtocol::Rdp, 3389)
             .unwrap()

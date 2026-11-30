@@ -151,6 +151,8 @@ profiles or **Install manually** for OS-specific guidance when automation is
 not available; VNC session actions appear after installation is detected.
 On listed Debian and Ubuntu releases, the Setup view can also configure a
 missing TigerVNC password for a regular SSH user without saving the secret.
+Alpine 3.24 also has experimental TigerVNC XFCE/localhost configuration and
+password actions; its OpenRC service start remains a manual step.
 Linux xrdp can offer a matching PipeWire or PulseAudio module from the
 configured APT repositories. Audio activates on a new xrdp desktop login.
 Classic VNC carries no audio. The app never changes firewall rules.

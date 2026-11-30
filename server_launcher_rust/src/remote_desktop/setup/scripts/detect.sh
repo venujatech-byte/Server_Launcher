@@ -656,6 +656,24 @@ case "$os_id:$os_version:$package_manager" in
         vnc_password_path=${HOME:-}/.config/tigervnc/passwd
         vnc_user_config=${HOME:-}/.config/tigervnc/config
         ;;
+    alpine:3.24:apk)
+        vnc_version_major=${vnc_version%%.*}
+        vnc_version_rest=${vnc_version#*.}
+        vnc_version_minor=${vnc_version_rest%%.*}
+        case "$vnc_version_major:$vnc_version_minor" in
+            *[!0-9:]*|:*|*:) ;;
+            *)
+                if [ "$vnc_version_major" -gt 1 ] ||
+                   { [ "$vnc_version_major" -eq 1 ] && [ "$vnc_version_minor" -ge 16 ]; }; then
+                    vnc_managed_profile=1
+                    vnc_xdg_profile=1
+                    vnc_allow_bare_localhost=1
+                    vnc_password_path=${HOME:-}/.config/tigervnc/passwd
+                    vnc_user_config=${HOME:-}/.config/tigervnc/config
+                fi
+                ;;
+        esac
+        ;;
     almalinux:8:dnf|almalinux:9:dnf|rocky:8:dnf|rocky:9:dnf|centos:9:dnf|ol:8:dnf|ol:9:dnf|almalinux:8:yum|almalinux:9:yum|rocky:8:yum|rocky:9:yum|centos:9:yum|ol:8:yum|ol:9:yum)
         vnc_version_major=${vnc_version%%.*}
         vnc_version_minor=${vnc_version#*.}
@@ -681,7 +699,7 @@ esac
 if [ "$vnc_managed_profile" -eq 1 ] && [ -n "$vnc_user_config" ] &&
    [ -f "$vnc_user_config" ] && [ ! -L "$vnc_user_config" ] &&
    printf '%s\n' 'session=xfce' 'localhost' | cmp -s - "$vnc_user_config"; then
-    field host vnc_rpm_config 1
+    field host vnc_managed_session_config 1
 fi
 vnc_home_valid=0
 case "${HOME:-}" in

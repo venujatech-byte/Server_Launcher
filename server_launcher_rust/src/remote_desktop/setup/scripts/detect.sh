@@ -280,15 +280,17 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
                     ;;
             esac
             backend_state=$(printf '%s\n' "$backend" | sed -n 's/^ActiveState=//p')
-            case "$backend_state" in
-                active) field host xrdp_sesman_unit_active 1 ;;
-                inactive|failed) field host xrdp_sesman_unit_active 0 ;;
-            esac
-            backend_file_state=$(printf '%s\n' "$backend" | sed -n 's/^UnitFileState=//p')
-            case "$backend_file_state" in
-                enabled|enabled-runtime) field host xrdp_sesman_unit_enabled 1 ;;
-                disabled|static|masked|masked-runtime) field host xrdp_sesman_unit_enabled 0 ;;
-            esac
+            if [ "$backend_load" != not-found ]; then
+                case "$backend_state" in
+                    active) field host xrdp_sesman_unit_active 1 ;;
+                    inactive|failed) field host xrdp_sesman_unit_active 0 ;;
+                esac
+                backend_file_state=$(printf '%s\n' "$backend" | sed -n 's/^UnitFileState=//p')
+                case "$backend_file_state" in
+                    enabled|enabled-runtime) field host xrdp_sesman_unit_enabled 1 ;;
+                    disabled|static|masked|masked-runtime) field host xrdp_sesman_unit_enabled 0 ;;
+                esac
+            fi
             case "$frontend_state:$backend_state" in
                 failed:*|*:failed)
                     field rdp unit_failed 1

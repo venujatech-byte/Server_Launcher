@@ -291,6 +291,12 @@ fn parse_registry(input: &str) -> Option<Registry> {
     for target in &registry.targets {
         if (target.apt_servers && !matches!(target.family, Family::Debian))
             || (target.rdp_yum_package.is_some() && !matches!(target.family, Family::Rhel))
+            || (!matches!(target.family, Family::Windows)
+                && target.rdp_support != "Manual only"
+                && target.rdp_package.is_none())
+            || (!matches!(target.family, Family::Windows)
+                && target.vnc_support != "Manual only"
+                && target.vnc_package.is_none())
             || [&target.rdp_package, &target.vnc_package]
                 .into_iter()
                 .flatten()
@@ -427,7 +433,7 @@ mod tests {
     #[test]
     fn registry_rejects_duplicate_targets_and_mixed_version_rules() {
         assert!(registry().is_some());
-        let fields = r#""priority":1,"rdp_difficulty":"Easy","vnc_difficulty":"Easy","rdp_service":"rdp","vnc_service":"vnc","rdp_audio":"unknown","rdp_support":"Experimental","vnc_support":"Experimental""#;
+        let fields = r#""priority":1,"rdp_difficulty":"Easy","vnc_difficulty":"Easy","rdp_service":"rdp","vnc_service":"vnc","rdp_audio":"unknown","rdp_support":"Experimental","vnc_support":"Experimental","rdp_package":"xrdp","vnc_package":"tigervnc""#;
         for targets in [
             format!(r#"{{"id":"arch","family":"arch","name":"Fixture","manual_note":"Fixture","rolling":true,"releases":["1"],{fields}}}"#),
             format!(r#"{{"id":"ubuntu","family":"debian","name":"Fixture","manual_note":"Fixture","releases":["24.04"],{fields}}},{{"id":"ubuntu","family":"debian","name":"Fixture","manual_note":"Fixture","releases":["26.04"],{fields}}}"#),
@@ -438,6 +444,13 @@ mod tests {
                 parse_registry(&format!(r#"{{"schema_version":2,"apt":{{"rdp":["xrdp"],"vnc":["tigervnc-standalone-server"]}},"targets":[{targets}]}}"#))
                     .is_none()
             );
+        }
+        for field in ["rdp_package", "vnc_package"] {
+            let registry = include_str!("installer_registry.json").replace(
+                &format!(r#""{field}":"{}""#, if field == "rdp_package" { "xrdp" } else { "tigervnc-standalone-server" }),
+                &format!(r#""{field}":null"#),
+            );
+            assert!(parse_registry(&registry).is_none(), "{field}");
         }
     }
 

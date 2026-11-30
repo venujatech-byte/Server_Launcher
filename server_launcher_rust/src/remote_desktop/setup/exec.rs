@@ -77,7 +77,8 @@ fn verify_apt_removal(
     for step in plan.steps.iter().filter(|step| {
         step.id == "uninstall" && step.command.split_whitespace().any(|arg| arg == "apt-get")
     }) {
-        let package = step.command.split_whitespace().last().ok_or("Missing APT package.")?;
+        let packages = apt_removal_packages(&step.command)?;
+        let display_packages = packages.join(", ");
         let mut simulation = step.clone();
         simulation.command = format!("{} --simulate", step.command).into();
         let command = command_for_step(&simulation, host.user == "root", secret.is_some())?;
@@ -86,7 +87,7 @@ fn verify_apt_removal(
             input.extend_from_slice(secret.as_bytes());
             input.push(b'\n');
         }
-        report(ActionEvent::Output(format!("Checking APT removal plan for {package}…")));
+        report(ActionEvent::Output(format!("Checking APT removal plan for {display_packages}…")));
         let command = crate::remote::build_ssh_command(host, &command);
         let mut lines = Vec::new();
         let result = output::run(command, Duration::from_secs(30), &input, secret, |line| {
@@ -97,19 +98,53 @@ fn verify_apt_removal(
             let detail = String::from_utf8_lossy(&result.stderr);
             return Err(format!("APT removal preview failed ({}): {detail}", result.status));
         }
-        check_apt_removal(package, lines.iter().map(String::as_str))?;
-        report(ActionEvent::Output(format!("APT preview confirms removal of {package} only.")));
+        check_apt_removal(&packages, lines.iter().map(String::as_str))?;
+        report(ActionEvent::Output(format!("APT preview confirms removal of {display_packages} only.")));
     }
     Ok(())
 }
 
-fn check_apt_removal<'a>(package: &str, lines: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
-    let mut removals = 0;
+fn apt_removal_packages(command: &str) -> Result<Vec<String>, String> {
+    let mut tokens = command.split_ascii_whitespace();
+    if !tokens.any(|token| token == "remove") {
+        return Err("The approved APT plan is missing its remove action.".into());
+    }
+    let mut tokens = command
+        .split_ascii_whitespace()
+        .skip_while(|token| *token != "remove");
+    tokens.next();
+    if tokens.next() != Some("-y") {
+        return Err("The approved APT removal has unexpected arguments.".into());
+    }
+    let packages = tokens.map(str::to_owned).collect::<Vec<_>>();
+    if packages.is_empty()
+        || packages.iter().any(|package| {
+            package.is_empty()
+                || !package.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || b"+._-".contains(&byte)
+                })
+        })
+    {
+        return Err("The approved APT removal has an invalid package list.".into());
+    }
+    Ok(packages)
+}
+
+fn check_apt_removal<'a>(packages: &[String], lines: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    let mut removals = std::collections::BTreeSet::new();
     for line in lines {
         let mut fields = line.split_ascii_whitespace();
         match fields.next() {
-            Some("Remv") if fields.next() == Some(package) => removals += 1,
-            Some("Remv" | "Purg" | "Inst" | "Conf") => {
+            Some("Remv") => {
+                let package = fields.next().unwrap_or_default();
+                if !packages.iter().any(|expected| expected == package)
+                    || !removals.insert(package.to_owned())
+                {
+                    let operation = line.escape_debug().take(200).collect::<String>();
+                    return Err(format!("APT preview includes an unapproved operation: {operation}"));
+                }
+            }
+            Some("Purg" | "Inst" | "Conf") => {
                 let operation = line.escape_debug().take(200).collect::<String>();
                 return Err(format!("APT preview includes an unapproved operation: {operation}"));
             }
@@ -119,10 +154,10 @@ fn check_apt_removal<'a>(package: &str, lines: impl IntoIterator<Item = &'a str>
             _ => {}
         }
     }
-    if removals == 1 {
+    if removals.len() == packages.len() && packages.iter().all(|package| removals.contains(package)) {
         Ok(())
     } else {
-        Err(format!("APT preview could not confirm removal of {package} only."))
+        Err(format!("APT preview could not confirm removal of {} only.", packages.join(", ")))
     }
 }
 
@@ -398,11 +433,25 @@ mod tests {
 
     #[test]
     fn apt_preview_requires_only_the_approved_removal() {
-        assert!(check_apt_removal("xrdp", ["Remv xrdp [1.0]"]).is_ok());
-        for extra in ["Remv xorgxrdp [1.0]", "Purg xrdp [1.0]", "Conf xfce4", "Output limit reached"] {
-            assert!(check_apt_removal("xrdp", ["Remv xrdp [1.0]", extra]).is_err());
+        let one = vec!["xrdp".to_owned()];
+        assert!(check_apt_removal(&one, ["Remv xrdp [1.0]"]).is_ok());
+        let several = vec!["xrdp".to_owned(), "xorgxrdp".to_owned()];
+        assert!(check_apt_removal(
+            &several,
+            ["Remv xrdp [1.0]", "Remv xorgxrdp [1.0]"]
+        )
+        .is_ok());
+        for extra in ["Remv xorgxrdp [1.0]", "Remv xfce4 [1.0]", "Purg xrdp [1.0]", "Conf xfce4", "Output limit reached"] {
+            assert!(check_apt_removal(&one, ["Remv xrdp [1.0]", extra]).is_err());
         }
-        assert!(check_apt_removal("xrdp", ["Nothing to do"]).is_err());
+        assert!(check_apt_removal(&one, ["Nothing to do"]).is_err());
+        assert_eq!(
+            apt_removal_packages(
+                "sudo apt-get -o DPkg::Lock::Timeout=60 remove -y xrdp xorgxrdp"
+            )
+            .unwrap(),
+            ["xrdp", "xorgxrdp"]
+        );
     }
 
     #[test]

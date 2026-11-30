@@ -469,7 +469,18 @@ fn setup_action_plan(
         return super::setup::plan::build_desktop_removal_plan(report, &package)
             .map_err(str::to_owned);
     }
-    super::setup::plan::build_plan(report, protocol, intent).map_err(str::to_owned)
+    let mut plan = super::setup::plan::build_plan(report, protocol, intent)
+        .map_err(str::to_owned)?;
+    if intent == super::setup::plan::Intent::Uninstall
+        && report.os_id.as_deref() != Some("windows")
+    {
+        if let Ok(packages) = super::setup::ownership::owned_component_companions(
+            host, report, protocol,
+        ) {
+            super::setup::ownership::append_owned_removal_packages(&mut plan, &packages);
+        }
+    }
+    Ok(plan)
 }
 
 fn setup_install_missing(

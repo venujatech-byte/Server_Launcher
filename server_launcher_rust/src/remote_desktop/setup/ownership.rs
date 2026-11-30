@@ -216,6 +216,126 @@ pub(crate) fn owned_desktop_package(
         .map(|_| package.to_owned()))
 }
 
+pub(crate) fn owned_component_companions(
+    host: &SshRemoteHost,
+    report: &ServiceInventoryReport,
+    protocol: super::super::credentials::DesktopProtocol,
+) -> Result<Vec<String>, String> {
+    use super::super::credentials::DesktopProtocol;
+
+    if report.package_scan_complete != Some(true) {
+        return Ok(Vec::new());
+    }
+    let primary = super::registry::linux_packages(report).and_then(|(rdp, vnc)| match protocol {
+        DesktopProtocol::Rdp => rdp,
+        DesktopProtocol::Vnc => Some(vnc),
+    });
+    let candidates = match report.package_manager.as_deref() {
+        Some("apt") => super::registry::apt_server_packages(report, protocol)
+            .map(|packages| packages.to_vec())
+            .unwrap_or_default(),
+        Some("apk") => super::registry::apk_server_packages(report, protocol)
+            .map(|packages| packages.to_vec())
+            .unwrap_or_default(),
+        Some("dnf" | "yum") if protocol == DesktopProtocol::Rdp => super::registry::rpm_rdp_packages(report)
+            .map(|packages| packages.split_ascii_whitespace().map(str::to_owned).collect())
+            .unwrap_or_default(),
+        _ => primary.into_iter().map(str::to_owned).collect(),
+    };
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let path = ownership_path()?;
+    let _guard = OWNERSHIP_LOCK
+        .lock()
+        .map_err(|_| "Local package ownership data is unavailable.".to_string())?;
+    let file = match fs::metadata(&path) {
+        Ok(metadata) if metadata.len() <= MAX_FILE_BYTES => serde_json::from_slice::<OwnershipFile>(
+            &fs::read(&path)
+                .map_err(|error| format!("Could not read local package ownership data: {error}"))?,
+        )
+        .map_err(|error| format!("Could not read local package ownership data: {error}"))?,
+        Ok(_) => return Err("Local package ownership data exceeds its safety limit.".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("Could not read local package ownership data: {error}")),
+    };
+    if file.version != 1 {
+        return Err("Local package ownership data uses an unsupported version.".into());
+    }
+    let Some(record) = file.hosts.iter().find(|entry| {
+        entry.host_id == host.id
+            && entry.host == host.host
+            && entry.ssh_port == host.port
+            && entry.ssh_user == host.user
+            && Some(entry.os_id.as_str()) == report.os_id.as_deref()
+            && Some(entry.os_version.as_str()) == report.os_version.as_deref()
+    }) else {
+        return Ok(Vec::new());
+    };
+    let other_protocol_absent = match protocol {
+        DesktopProtocol::Rdp => report.vnc.installed == Some(false),
+        DesktopProtocol::Vnc => report.rdp.installed == Some(false),
+    };
+    Ok(select_owned_companions(
+        &candidates,
+        primary,
+        &record.packages,
+        &report.installed_packages,
+        other_protocol_absent,
+    ))
+}
+
+fn select_owned_companions(
+    candidates: &[String],
+    primary: Option<&str>,
+    owned: &[InstalledPackage],
+    installed: &[InstalledPackage],
+    other_protocol_absent: bool,
+) -> Vec<String> {
+    candidates
+        .iter()
+        .filter(|package| Some(package.as_str()) != primary)
+        .filter(|package| package.as_str() != "dbus-x11" || other_protocol_absent)
+        .filter(|package| {
+            installed
+                .iter()
+                .any(|entry| entry.name.as_str() == package.as_str())
+                && owned
+                    .iter()
+                    .any(|entry| entry.name.as_str() == package.as_str())
+        })
+        .cloned()
+        .collect()
+}
+
+pub(crate) fn append_owned_removal_packages(
+    plan: &mut super::plan::ActionPlan,
+    packages: &[String],
+) {
+    let packages = packages
+        .iter()
+        .filter(|package| {
+            !package.is_empty()
+                && package.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || b"+._-".contains(&byte)
+                })
+        })
+        .collect::<Vec<_>>();
+    if packages.is_empty() {
+        return;
+    }
+    for step in plan.steps.iter_mut().filter(|step| {
+        matches!(step.id, "rpm-removal-check" | "uninstall")
+    }) {
+        let mut command = step.command.to_string();
+        for package in &packages {
+            command.push(' ');
+            command.push_str(package);
+        }
+        step.command = command.into();
+    }
+}
+
 pub(crate) fn requested_packages(command: &str) -> Vec<String> {
     // shortcut: group/pattern expansion has no explicit package list; track it after adding transaction inventory.
     let mut after_install = false;
@@ -303,12 +423,25 @@ pub(crate) fn uninstall_warning(
             )),
         }
     });
-    uninstall_notice(package, status)
+    let mut notice = uninstall_notice(package, status);
+    match owned_component_companions(host, report, protocol) {
+        Ok(companions) if !companions.is_empty() => {
+            notice.push_str(&format!(
+                " Also removing these still-installed packages recorded as installed by Server Launcher: {}.",
+                companions.join(", ")
+            ));
+        }
+        Err(error) => notice.push_str(&format!(
+            " Could not confirm ownership of companion packages: {error}. No companion packages are included in the removal command."
+        )),
+        _ => {}
+    }
+    notice
 }
 
 fn uninstall_notice(package: &str, status: Result<bool, String>) -> String {
     match status {
-        Ok(true) => format!("Package {package} is recorded as installed by Server Launcher. The removal command targets this package only."),
+        Ok(true) => format!("Package {package} is recorded as installed by Server Launcher and is the primary removal target."),
         Ok(false) => format!("Package {package} is not recorded as installed by Server Launcher. The removal command targets it explicitly; continue only if you choose to remove this package."),
         Err(error) => format!("Could not confirm ownership of {package}: {error}. Review the exact removal command and continue only if you explicitly choose to remove it."),
     }
@@ -399,6 +532,51 @@ mod tests {
             requested_packages("sudo apt-get remove -y xrdp"),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn component_removal_includes_only_owned_installed_non_shared_companions() {
+        let candidates = vec!["xrdp".into(), "xorgxrdp".into(), "dbus-x11".into()];
+        let owned = vec![
+            InstalledPackage { name: "xorgxrdp".into(), version: "1".into() },
+            InstalledPackage { name: "dbus-x11".into(), version: "1".into() },
+        ];
+        let installed = owned.clone();
+        assert_eq!(
+            select_owned_companions(&candidates, Some("xrdp"), &owned, &installed, false),
+            ["xorgxrdp"]
+        );
+        assert_eq!(
+            select_owned_companions(&candidates, Some("xrdp"), &owned, &installed, true),
+            ["xorgxrdp", "dbus-x11"]
+        );
+        assert!(select_owned_companions(&candidates, Some("xrdp"), &owned, &[], true).is_empty());
+    }
+
+    #[test]
+    fn owned_companions_are_appended_only_to_package_removal_steps() {
+        let mut plan = super::super::plan::ActionPlan {
+            summary: "Uninstall xrdp",
+            steps: vec![
+                super::super::plan::ActionStep {
+                    id: "rpm-removal-check", title: "Check", command: "sudo rpm -e --test xrdp".into(),
+                    effect: "Check", needs_root: true, undo_note: "No change",
+                },
+                super::super::plan::ActionStep {
+                    id: "stop", title: "Stop", command: "sudo systemctl stop xrdp.service".into(),
+                    effect: "Stop", needs_root: true, undo_note: "Start again",
+                },
+                super::super::plan::ActionStep {
+                    id: "uninstall", title: "Remove", command: "sudo rpm -e xrdp".into(),
+                    effect: "Remove", needs_root: true, undo_note: "Reinstall",
+                },
+            ],
+            warnings: Vec::new(),
+        };
+        append_owned_removal_packages(&mut plan, &["xorgxrdp".into(), "bad;token".into()]);
+        assert_eq!(plan.steps[0].command, "sudo rpm -e --test xrdp xorgxrdp");
+        assert_eq!(plan.steps[1].command, "sudo systemctl stop xrdp.service");
+        assert_eq!(plan.steps[2].command, "sudo rpm -e xrdp xorgxrdp");
     }
 
     #[test]

@@ -568,6 +568,7 @@ fn show_setup_inventory(
                 });
                 detail(ui, report.vnc.version.as_deref(), report.vnc.windows_service.as_deref().unwrap_or("Unknown"));
                 row(ui, "RDP audio", "Native redirection");
+                row(ui, "VNC audio", "Not supported over VNC");
             } else {
                 let package_actions = [
                     ("Install", plan::Intent::InstallAndStart),
@@ -672,6 +673,7 @@ fn show_setup_inventory(
                     Some(false) => "Module not installed",
                     None => "Unknown",
                 }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio), ("Uninstall", plan::Intent::RemoveAudio)]);
+                row(ui, "VNC audio", "Not supported over VNC");
             }
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {

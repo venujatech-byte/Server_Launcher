@@ -11,7 +11,7 @@ five-minute command deadline. Cancellation takes effect between steps.
 
 | Host profile | Reviewed actions currently exposed | Manual steps |
 |---|---|---|
-| Debian/Ubuntu with systemd and APT | xrdp install/start, start, stop, restart, update, and removal. TigerVNC package install, update and removal; control display `:1` only when the scan confirms its unit, SSH-user mapping, safe password metadata, release-specific XFCE startup, and localhost configuration. | TigerVNC password setup, mapping, binding, and unrecognized unit setup. |
+| Debian/Ubuntu with systemd and APT | xrdp install/start, start, stop, restart, update, and removal. TigerVNC package install, update and removal; create the SSH user's XFCE startup and a missing display `:1` mapping; control that display when the scan confirms its unit, safe password metadata, session, and localhost configuration. | TigerVNC password setup, existing mapping edits, binding, and unrecognized unit setup. |
 | Fedora/RHEL family or openSUSE/SLES with a recognized RPM package manager | Install and update the selected server package. Remove a stopped package after the scan confirms no matching activity. Start, stop and restart installed xrdp with detected systemd units. | Repository setup and per-user VNC configuration. |
 | Arch with Pacman | Install or remove the TigerVNC package. Control an existing xrdp installation if the scan confirms its systemd units. | Review the AUR xrdp package and handle full system upgrades manually. |
 | Alpine with APK/OpenRC | Install and update xrdp or TigerVNC. Remove xrdp after OpenRC state is confirmed; start, stop and restart a detected xrdp service. | TigerVNC removal and per-user VNC setup. |

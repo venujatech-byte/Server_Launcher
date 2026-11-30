@@ -1,7 +1,7 @@
 set -eu
 [ "$(id -u)" -ne 0 ] || { echo 'Use the regular desktop account.' >&2; exit 1; }
 case "${HOME:-}" in
-    /*) ;;
+    /*) [ -d "$HOME" ] && [ ! -L "$HOME" ] || { echo 'The desktop account home directory is missing or unsafe.' >&2; exit 1; } ;;
     *) echo 'The desktop account has no absolute home directory.' >&2; exit 1 ;;
 esac
 case "$1" in
@@ -14,29 +14,74 @@ case "${XDG_CONFIG_HOME:-}" in
     *) echo 'A custom XDG configuration path needs manual review.' >&2; exit 1 ;;
 esac
 for existing in "$HOME/.vnc/xstartup" "$HOME/.vnc/Xtigervnc-session" \
+    "$HOME/.vnc/tigervnc.conf" "$HOME/.vnc/config" \
     "$HOME/.config/tigervnc/xstartup" "$HOME/.config/tigervnc/config.pl" \
-    "$HOME/.vnc/tigervnc.conf" "$HOME/.config/tigervnc/config"; do
+    "$HOME/.config/tigervnc/config"; do
     if [ -e "$existing" ] || [ -L "$existing" ]; then
         echo 'Existing TigerVNC configuration needs manual review.' >&2
         exit 1
     fi
 done
+for directory in "$HOME/.vnc" "$HOME/.config" "$HOME/.config/tigervnc"; do
+    if [ -L "$directory" ]; then
+        echo 'A TigerVNC configuration directory is a symbolic link and needs manual review.' >&2
+        exit 1
+    fi
+done
 case "$1" in
-    legacy) directory="$HOME/.vnc" ;;
-    xdg|fedora) directory="$HOME/.config/tigervnc" ;;
+    legacy)
+        directory="$HOME/.vnc"
+        config_file="$directory/tigervnc.conf"
+        startup_file="$directory/xstartup"
+        config_contents='$localhost = "yes";'
+        ;;
+    xdg)
+        directory="$HOME/.config/tigervnc"
+        config_file="$directory/config.pl"
+        startup_file="$directory/xstartup"
+        config_contents='$localhost = "yes";'
+        ;;
+    fedora)
+        directory="$HOME/.config/tigervnc"
+        config_file="$directory/config"
+        startup_file="$directory/config"
+        config_contents=$(printf '%s\n' 'session=xfce' 'localhost')
+        ;;
     *) exit 1 ;;
 esac
 umask 077
 mkdir -p -- "$directory"
+cleanup() {
+    if [ "${config_created:-0}" = 1 ] && [ -n "${temp:-}" ] &&
+       [ -e "$startup_file" ] && [ ! -L "$startup_file" ] &&
+       [ "$temp" -ef "$startup_file" ]; then
+        config_created=0
+    fi
+    if [ "${config_created:-0}" = 1 ] && [ -n "${config_temp:-}" ] &&
+       [ -e "$config_file" ] && [ ! -L "$config_file" ] &&
+       [ "$config_temp" -ef "$config_file" ]; then
+        rm -f -- "$config_file"
+    fi
+    [ -z "${config_temp:-}" ] || rm -f -- "$config_temp"
+    [ -z "${temp:-}" ] || rm -f -- "$temp"
+}
+if [ "$1" != fedora ]; then
+    config_temp=$(mktemp "$directory/.server-launcher-vnc-config.XXXXXX")
+    trap cleanup EXIT
+    printf '%s\n' "$config_contents" > "$config_temp"
+    config_created=1
+    ln -T -- "$config_temp" "$config_file"
+fi
 temp=$(mktemp "$directory/.server-launcher-vnc.XXXXXX")
-trap 'rm -f -- "$temp"' EXIT
+trap cleanup EXIT
 if [ "$1" = fedora ]; then
-    printf '%s\n' 'session=xfce' 'localhost' > "$temp"
+    printf '%s\n' "$config_contents" > "$temp"
     ln -T -- "$temp" "$directory/config"
     printf '%s\n' 'Created TigerVNC user configuration. Review system overrides before starting the service.'
 else
     printf '%s\n' '#!/bin/sh' 'unset SESSION_MANAGER DBUS_SESSION_BUS_ADDRESS' 'exec startxfce4' > "$temp"
     chmod 755 "$temp"
     ln -T -- "$temp" "$directory/xstartup"
-    printf '%s\n' 'Created TigerVNC xstartup. Verify with a new loopback session through SSH.'
+    config_created=0
+    printf '%s\n' 'Created TigerVNC localhost config and XFCE xstartup. Verify with a new session through SSH.'
 fi

@@ -281,6 +281,21 @@ pub(crate) fn command_for_step(
             return Ok(format!("sh -c {} setup-vnc-xstartup {mode}", crate::remote::shell_quote(script)));
         }
     }
+    if step.command == "setup-vnc-display-one-mapping" {
+        if ssh_as_root || !step.needs_root {
+            return Err("Use a regular SSH account with sudo to create the TigerVNC user mapping.".into());
+        }
+        let script = include_str!("scripts/vnc-display-one-mapping.sh");
+        let command = format!(
+            "sh -c {} setup-vnc-display-one-mapping",
+            crate::remote::shell_quote(script)
+        );
+        return Ok(if has_sudo_password {
+            format!("sudo -k -S -p '' -- {command}")
+        } else {
+            format!("sudo -n -- {command}")
+        });
+    }
     if let Some(script) = reviewed_powershell(step) {
         return Ok(super::detect::powershell(script));
     }

@@ -108,4 +108,16 @@ mod tests {
         assert!(DETECTION_SCRIPT.contains("elif command -v netstat"));
         assert!(DETECTION_SCRIPT.contains("/proc/net/tcp /proc/net/tcp6"));
     }
+
+    #[test]
+    fn vnc_setup_preflight_counts_release_specific_user_config_files() {
+        for path in [
+            "$HOME/.vnc/tigervnc.conf",
+            "$HOME/.vnc/config",
+            "$HOME/.config/tigervnc/config.pl",
+            "$HOME/.config/tigervnc/config",
+        ] {
+            assert!(DETECTION_SCRIPT.contains(path));
+        }
+    }
 }

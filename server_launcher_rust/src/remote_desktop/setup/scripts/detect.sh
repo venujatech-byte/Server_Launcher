@@ -468,7 +468,10 @@ case "${HOME:-}" in
                 field host rdp_session_file 0
             fi
             vnc_session_file=0
-            for startup in "$HOME/.config/tigervnc/xstartup" "$HOME/.vnc/xstartup" "$HOME/.vnc/Xtigervnc-session"; do
+            for startup in "$HOME/.config/tigervnc/xstartup" "$HOME/.config/tigervnc/Xtigervnc-session" \
+                "$HOME/.config/tigervnc/config.pl" "$HOME/.config/tigervnc/config" \
+                "$HOME/.vnc/xstartup" "$HOME/.vnc/Xtigervnc-session" \
+                "$HOME/.vnc/tigervnc.conf" "$HOME/.vnc/config"; do
                 if [ -e "$startup" ] || [ -L "$startup" ]; then vnc_session_file=1; fi
             done
             if [ "$os_id" = fedora ]; then

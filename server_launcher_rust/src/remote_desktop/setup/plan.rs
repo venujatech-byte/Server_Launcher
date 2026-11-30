@@ -305,21 +305,44 @@ pub(crate) fn build_plan(
             {
                 return Err("Requires XFCE and TigerVNC for a regular SSH user without a detected startup file.");
             }
+            let mut steps = vec![ActionStep {
+                id: "vnc-xstartup",
+                title,
+                command: Cow::Borrowed(command),
+                effect: if fedora {
+                    "Creates a new TigerVNC user configuration requesting XFCE and localhost."
+                } else {
+                    "Creates a version-specific TigerVNC config requesting localhost and an executable XFCE startup file for the SSH user."
+                },
+                needs_root: false,
+                undo_note: "Review the generated TigerVNC config and startup file, then remove only files still matching the generated contents.",
+            }];
+            let mut warnings = vec!["Experimental. Review mandatory settings and service overrides before starting TigerVNC. Verify the next session through the SSH tunnel.".into()];
+            if matches!(report.os_id.as_deref(), Some("debian" | "ubuntu")) {
+                match report.vnc_display_one_mapping {
+                    Some(super::model::VncDisplayMapping::SshUser) => {}
+                    Some(super::model::VncDisplayMapping::Missing)
+                        if report.vnc_display_one_template_available == Some(true) =>
+                    {
+                        steps.insert(0, ActionStep {
+                            id: "vnc-display-one-mapping",
+                            title: "Map TigerVNC display :1 to the SSH user",
+                            command: Cow::Borrowed("setup-vnc-display-one-mapping"),
+                            effect: "Creates a root-owned display :1 mapping for the regular SSH user without replacing an existing file.",
+                            needs_root: true,
+                            undo_note: "Remove only the generated :1 mapping after confirming no TigerVNC service depends on it.",
+                        });
+                        warnings.push("The mapping action creates /etc/tigervnc/vncserver.users only when it is missing; an existing mapping file is left untouched and needs manual review.".into());
+                    }
+                    _ => {
+                        return Err("The existing TigerVNC display mapping is not confirmed for this SSH user. Review /etc/tigervnc/vncserver.users manually.");
+                    }
+                }
+            }
             return Ok(ActionPlan {
                 summary: "Configure TigerVNC XFCE startup",
-                steps: vec![ActionStep {
-                    id: "vnc-xstartup",
-                    title,
-                    command: Cow::Borrowed(command),
-                    effect: if fedora {
-                        "Sets session=xfce and localhost in a new TigerVNC user configuration file."
-                    } else {
-                        "Creates an XFCE startup file for the SSH user."
-                    },
-                    needs_root: false,
-                    undo_note: "Review the startup file and remove it manually if it is still the generated file.",
-                }],
-                warnings: vec!["Experimental. Review mandatory settings and service overrides before starting TigerVNC. Verify the next session through the SSH tunnel.".into()],
+                steps,
+                warnings,
             });
         }
         let rpm_systemd = super::manual::rpm_rdp_packages(report).is_some()
@@ -1618,6 +1641,7 @@ mod tests {
         report.uid = Some(1000);
         report.vnc.installed = Some(true);
         report.vnc_session_file = Some(false);
+        report.vnc_display_one_mapping = Some(super::super::model::VncDisplayMapping::SshUser);
         report.desktop_sessions.push("xfce".into());
         for (id, version, mode) in [
             ("debian", "12", "legacy"),
@@ -1629,8 +1653,11 @@ mod tests {
             report.os_id = Some(id.into());
             report.os_version = Some(version.into());
             let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).unwrap();
+            assert_eq!(plan.steps.len(), 1);
             assert!(plan.steps[0].command.ends_with(mode));
             assert!(!plan.steps[0].needs_root);
+            let reviewed = super::super::exec::command_for_step(&plan.steps[0], false, false).unwrap();
+            assert!(reviewed.contains("$localhost = \"yes\";"));
         }
         report.os_id = Some("kali".into());
         report.os_version = None;
@@ -1641,6 +1668,36 @@ mod tests {
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
         report.vnc.version = Some("1.16.2+dfsg-1".into());
         report.vnc_session_file = Some(true);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
+    }
+
+    #[test]
+    fn apt_vnc_setup_creates_only_a_missing_display_mapping() {
+        let mut report = verified_ubuntu();
+        report.uid = Some(1000);
+        report.vnc.installed = Some(true);
+        report.vnc_session_file = Some(false);
+        report.vnc_display_one_mapping = Some(super::super::model::VncDisplayMapping::Missing);
+        report.vnc_display_one_template_available = Some(true);
+        report.desktop_sessions.push("xfce".into());
+
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).unwrap();
+        assert_eq!(plan.steps.len(), 2);
+        assert_eq!(plan.steps[0].command, "setup-vnc-display-one-mapping");
+        assert_eq!(plan.steps[1].id, "vnc-xstartup");
+        assert!(plan.steps[0].needs_root);
+        assert!(super::super::exec::command_for_step(&plan.steps[0], false, false)
+            .unwrap()
+            .starts_with("sudo -n -- sh -c "));
+        assert!(super::super::exec::command_for_step(&plan.steps[0], false, true)
+            .unwrap()
+            .starts_with("sudo -k -S -p '' -- sh -c "));
+        assert!(super::super::exec::command_for_step(&plan.steps[0], true, false).is_err());
+
+        report.vnc_display_one_template_available = Some(false);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
+        report.vnc_display_one_mapping = Some(super::super::model::VncDisplayMapping::OtherUser);
+        report.vnc_display_one_template_available = Some(true);
         assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ConfigureSession).is_err());
     }
 

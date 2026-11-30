@@ -612,64 +612,80 @@ fn show_setup_inventory(
         }
     };
     let windows = report.os_id.as_deref() == Some("windows");
-    card_frame(palette, 2, 12.0)
-        .show(ui, |ui| {
+    ui
+        .vertical(|ui| {
             ui.set_width(ui.available_width());
             let mut open_manual = false;
-            ui.horizontal(|ui| {
-                egui::Frame::none()
-                    .fill(palette.accent_subtle)
-                    .rounding(Rounding::same(12.0))
-                    .inner_margin(egui::Margin::same(10.0))
-                    .show(ui, |ui| {
-                        let logo = report.os_id.as_deref()
-                            .and_then(|id| super::os_logo::texture(ui.ctx(), id));
-                        if let Some(texture) = logo {
-                            let size = egui::Vec2::splat(23.0);
-                            ui.image((texture.id(), size));
-                        } else {
-                            ui.label(egui::RichText::new(crate::lucide::TERMINAL).size(15.0).color(palette.accent));
-                        }
-                    });
-                ui.vertical(|ui| {
-                    let os = report.os_pretty_name.as_deref().or(report.os_id.as_deref())
-                        .unwrap_or("Unknown operating system");
-                    ui.label(egui::RichText::new(os).size(14.0).strong().color(palette.text_primary));
-                    ui.weak(match registry::resolve(report) {
-                        registry::Release::Listed => "Listed release · provisioning unverified",
-                        registry::Release::Unsupported => "Unsupported or unlisted release",
-                        registry::Release::Unknown => "Release could not be identified",
+            card_frame(palette, 2, 12.0).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    egui::Frame::none()
+                        .fill(palette.accent_subtle)
+                        .rounding(Rounding::same(12.0))
+                        .inner_margin(egui::Margin::same(10.0))
+                        .show(ui, |ui| {
+                            let logo = report.os_id.as_deref()
+                                .and_then(|id| super::os_logo::texture(ui.ctx(), id));
+                            if let Some(texture) = logo {
+                                let size = egui::Vec2::splat(23.0);
+                                ui.image((texture.id(), size));
+                            } else {
+                                ui.label(egui::RichText::new(crate::lucide::TERMINAL).size(15.0).color(palette.accent));
+                            }
+                        });
+                    ui.vertical(|ui| {
+                        let os = report.os_pretty_name.as_deref().or(report.os_id.as_deref())
+                            .unwrap_or("Unknown operating system");
+                        ui.label(egui::RichText::new(os).size(14.0).strong().color(palette.text_primary));
+                        ui.weak(match registry::resolve(report) {
+                            registry::Release::Listed => "Listed release · provisioning unverified",
+                            registry::Release::Unsupported => "Unsupported or unlisted release",
+                            registry::Release::Unknown => "Release could not be identified",
+                        });
                     });
                 });
+                ui.add_space(4.0);
+                let init = match report.init_system {
+                    Some(super::setup::model::InitSystem::Systemd) => "systemd",
+                    Some(super::setup::model::InitSystem::OpenRc) => "OpenRC",
+                    Some(super::setup::model::InitSystem::Other) => "other init",
+                    Some(super::setup::model::InitSystem::Unknown) | None => "init unknown",
+                };
+                let privilege = if windows {
+                    match report.windows_admin {
+                        Some(true) => "administrator",
+                        Some(false) => "not administrator",
+                        None => "admin unknown",
+                    }
+                } else {
+                    match report.passwordless_sudo {
+                        Some(true) => "passwordless sudo",
+                        Some(false) => "sudo password required",
+                        None => "sudo unknown",
+                    }
+                };
+                ui.horizontal_wrapped(|ui| {
+                    let package_manager = report.package_manager.as_deref().unwrap_or("Package manager unknown");
+                    let version = report.os_version.as_deref().unwrap_or("Version unknown");
+                    let user = report.user.as_deref().unwrap_or("unknown");
+                    for (glyph, label) in [
+                        (crate::lucide::PACKAGE, format!("{package_manager} · {version}")),
+                        (crate::lucide::SETTINGS, init.to_owned()),
+                        (crate::lucide::USER, format!("User: {user}")),
+                        (crate::lucide::LOCK, privilege.to_owned()),
+                    ] {
+                        egui::Frame::none().fill(tier_fill(palette, 3))
+                            .rounding(Rounding::same(999.0))
+                            .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new(format!("{glyph}  {label}"))
+                                    .small().color(palette.text_secondary));
+                            });
+                    }
+                });
             });
-            ui.add_space(4.0);
-            let init = match report.init_system {
-                Some(super::setup::model::InitSystem::Systemd) => "systemd",
-                Some(super::setup::model::InitSystem::OpenRc) => "OpenRC",
-                Some(super::setup::model::InitSystem::Other) => "other init",
-                Some(super::setup::model::InitSystem::Unknown) | None => "init unknown",
-            };
-            let privilege = if windows {
-                match report.windows_admin {
-                    Some(true) => "administrator",
-                    Some(false) => "not administrator",
-                    None => "admin unknown",
-                }
-            } else {
-                match report.passwordless_sudo {
-                    Some(true) => "passwordless sudo",
-                    Some(false) => "sudo password required",
-                    None => "sudo unknown",
-                }
-            };
-            ui.weak(format!(
-                "{} · {} · {init} · user {} · {privilege}",
-                report.package_manager.as_deref().unwrap_or("package manager unknown"),
-                report.os_version.as_deref().unwrap_or("version unknown"),
-                report.user.as_deref().unwrap_or("unknown")
-            ));
-            ui.add_space(12.0);
-            let row = |ui: &mut egui::Ui, label: &str, status: &str| {
+            let component = |ui: &mut egui::Ui, label: &str, status: &str, has_actions: bool,
+                             actions: &mut dyn FnMut(&mut egui::Ui)| {
                 let glyph = match label {
                     "Extra repositories" => crate::lucide::LAYERS,
                     "XFCE desktop" | "RDP desktop session" | "VNC desktop session" => crate::lucide::MONITOR,
@@ -678,25 +694,54 @@ fn show_setup_inventory(
                     "RDP audio" => crate::lucide::VOLUME_2,
                     _ => crate::lucide::SERVER,
                 };
-                ui.add_space(7.0);
-                ui.columns(2, |columns| {
-                    columns[0].horizontal(|ui| {
-                        ui.label(egui::RichText::new(glyph).size(13.0).color(palette.accent));
-                        ui.add(egui::Label::new(egui::RichText::new(label).strong()).wrap());
+                let (marker, color) = match status {
+                    "Running" | "Confirmed" | "Available" | "ssl-cert member"
+                    | "X11 session entry found" | "Present · owner-only permissions" =>
+                        (crate::lucide::CHECK, palette.success),
+                    "Stopped" | "Stopped or disabled" | "Not installed" | "Not running" =>
+                        (crate::lucide::CIRCLE_DOT, palette.warning),
+                    _ => (crate::lucide::INFO, palette.text_muted),
+                };
+                ui.add_space(6.0);
+                card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                    let width = ui.available_width();
+                    ui.set_width(width);
+                    let wide = width >= 440.0;
+                    let inline = has_actions && wide;
+                    ui.horizontal_top(|ui| {
+                        let label_width = width * if wide { 0.29 } else { 0.44 };
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(label_width, 0.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_width(label_width);
+                                ui.label(egui::RichText::new(glyph).size(15.0).color(palette.accent));
+                                ui.add(egui::Label::new(egui::RichText::new(label).strong()).wrap());
+                            },
+                        );
+                        let status_width = if inline { width * 0.31 } else { ui.available_width() };
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(status_width, 0.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_width(status_width);
+                                ui.label(egui::RichText::new(marker).color(color));
+                                ui.add(egui::Label::new(egui::RichText::new(status)
+                                    .color(palette.text_secondary)).wrap());
+                            },
+                        );
+                        if inline {
+                            actions(ui);
+                        }
                     });
-                    let (marker, color) = match status {
-                        "Running" | "Confirmed" | "Available" | "ssl-cert member"
-                        | "X11 session entry found" | "Present · owner-only permissions" =>
-                            (crate::lucide::CHECK, palette.success),
-                        "Stopped" | "Stopped or disabled" | "Not installed" | "Not running" =>
-                            (crate::lucide::CIRCLE_DOT, palette.warning),
-                        _ => (crate::lucide::INFO, palette.text_muted),
-                    };
-                    columns[1].horizontal(|ui| {
-                        ui.label(egui::RichText::new(marker).color(color));
-                        ui.add(egui::Label::new(egui::RichText::new(status).color(palette.text_secondary)).wrap());
-                    });
+                    if has_actions && !inline {
+                        ui.add_space(4.0);
+                        actions(ui);
+                    }
                 });
+            };
+            let row = |ui: &mut egui::Ui, label: &str, status: &str| {
+                component(ui, label, status, false, &mut |_| {});
             };
             let detail = |ui: &mut egui::Ui, version: Option<&str>, service: &str| {
                 ui.horizontal_wrapped(|ui| {
@@ -706,12 +751,8 @@ fn show_setup_inventory(
             };
             let mut manual_fallback_requested = false;
             let mut action_row = |ui: &mut egui::Ui, label, status, protocol, actions: &[(&str, plan::Intent)]| {
-                row(ui, label, status);
-                ui.columns(2, |columns| {
-                    if registry::protocol_manual_only(report, protocol) {
-                        columns[0].weak("Manual only");
-                    }
-                    columns[1].horizontal_wrapped(|ui| {
+                component(ui, label, status, true, &mut |ui| {
+                    ui.horizontal_wrapped(|ui| {
                         for &(label, intent) in actions {
                             let error = setup_action_plan(host, report, protocol, intent).err();
                             let manual_guidance = error.is_some()
@@ -1048,7 +1089,14 @@ fn footer_button(
     pending: bool,
     requested_intent: &mut Option<Intent>,
 ) {
-    let response = ui.add_enabled(enabled, compact_tonal_button(label, fill, text_color));
+    let glyph = match intent {
+        Intent::Start => crate::lucide::PLAY,
+        Intent::Restart => crate::lucide::REFRESH_CW,
+        Intent::Stop => crate::lucide::SQUARE,
+        _ => crate::lucide::DOWNLOAD,
+    };
+    let caption = format!("{glyph}  {label}");
+    let response = ui.add_enabled(enabled, compact_tonal_button(&caption, fill, text_color));
     let response = if !enabled {
         response.on_disabled_hover_text(disabled_reason)
     } else {
@@ -1096,8 +1144,6 @@ fn show_service_footer(
     requested_intent: &mut Option<Intent>,
     requested_manual_install: &mut bool,
 ) {
-    ui.separator();
-    ui.add_space(4.0);
     let actions = footer_actions(report, protocol, checking);
     let mut maintenance = Vec::new();
 
@@ -1127,16 +1173,16 @@ fn show_service_footer(
             } else {
                 plan_error.unwrap_or("Unavailable for this service state.")
             };
-            let color = match intent {
-                Intent::Stop => palette.warning,
-                Intent::Start | Intent::Restart => palette.success,
-                _ => palette.accent,
+            let (fill, color) = match intent {
+                Intent::Start | Intent::Restart => (palette.accent, palette.accent_text),
+                Intent::Stop => (palette.bg_button, palette.text_primary),
+                _ => (palette.accent_subtle, palette.accent),
             };
             footer_button(
                 ui,
                 label,
                 intent,
-                tonal_fill(palette.bg_card, color, 16.0),
+                fill,
                 color,
                 enabled,
                 reason,
@@ -1195,8 +1241,6 @@ fn show_vnc_footer(
     requested_manual_install: &mut bool,
 ) {
     use super::setup::model::ServiceState;
-    ui.separator();
-    ui.add_space(4.0);
     let running = report.is_some_and(|report| {
         matches!(
             report.vnc.state(),
@@ -1761,8 +1805,8 @@ impl ServerDetection {
                 DesktopProtocol::Vnc => "Service Manager — TigerVNC",
             };
             let screen = ui.ctx().screen_rect();
-            let window_w = 570.0_f32.min((screen.width() - 32.0).max(380.0));
-            let window_h = 680.0_f32.min((screen.height() - 48.0).max(380.0));
+            let window_w = 600.0_f32.min((screen.width() - 72.0).max(220.0));
+            let window_h = 680.0_f32.min((screen.height() - 64.0).max(260.0));
             egui::Window::new(window_title)
                 .id(egui::Id::new(("service_manager_window", protocol as u8)))
                 .title_bar(false)
@@ -1785,25 +1829,20 @@ impl ServerDetection {
                     // — compact custom title bar —
                     ui.horizontal(|ui| {
                         ui.add_space(2.0);
-                        // Protocol pill icon
-                        let proto_label = match protocol {
-                            DesktopProtocol::Rdp => "RDP",
-                            DesktopProtocol::Vnc => "VNC",
-                        };
                         egui::Frame::none()
-                            .fill(tonal_fill(palette.bg_card, palette.accent, 14.0))
-                            .rounding(egui::Rounding::same(999.0))
-                            .stroke(Stroke::NONE)
-                            .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                            .fill(palette.accent)
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(egui::Margin::same(9.0))
                             .show(ui, |ui| {
-                                ui.label(egui::RichText::new(proto_label).size(10.0).strong().color(palette.accent_text));
+                                ui.label(egui::RichText::new(crate::lucide::MONITOR)
+                                    .size(20.0).color(palette.accent_text));
                             });
                         ui.add_space(8.0);
                         ui.vertical(|ui| {
                             ui.label(egui::RichText::new(match protocol {
                                 DesktopProtocol::Rdp => "xrdp",
                                 DesktopProtocol::Vnc => "TigerVNC",
-                            }).size(13.0).strong().color(palette.text_primary));
+                            }).size(16.0).strong().color(palette.text_primary));
                             ui.label(egui::RichText::new("Service Manager").size(10.5).color(palette.text_muted));
                         });
                         if self.pending.is_some() {
@@ -1866,7 +1905,7 @@ impl ServerDetection {
                                                     }),
                                             )
                                             .fill(if active {
-                                                tonal_fill(palette.bg_card, palette.accent, 16.0)
+                                                palette.accent
                                             } else {
                                                 Color32::TRANSPARENT
                                             })
@@ -1880,7 +1919,8 @@ impl ServerDetection {
                                     });
                                 });
                         });
-                    let footer_height = if window_w - 40.0 < 460.0 { 92.0 } else { 58.0 };
+                    let footer_height = if window_w < 460.0 { 134.0 } else { 92.0 }
+                        + if self.desktop_sign_in_error.is_some() { 26.0 } else { 0.0 };
                     let content_height = (ui.available_height() - footer_height).max(80.0);
                     ui.style_mut().spacing.scroll.floating = false;
                     ui.style_mut().spacing.scroll.bar_width = 6.0;
@@ -2093,47 +2133,50 @@ HostDetails,
                         }
                     }
                         }); // end ScrollArea
-                    if protocol == DesktopProtocol::Vnc
-                        && !current_report.as_ref().is_some_and(|report| report.os_id.as_deref() == Some("windows"))
-                    {
-                        show_vnc_footer(
-                            ui,
-                            current_report.as_ref(),
-                            palette,
-                            busy,
-                            checking,
-                            &mut requested_vnc_action,
-                            &mut requested_intent,
-                            &mut requested_manual_install,
-                        );
-                    } else {
-                        show_service_footer(
-                            ui,
-                            current_report.as_ref(),
-                            protocol,
-                            palette,
-                            busy,
-                            checking,
-                            pending_intent,
-                            &mut requested_intent,
-                            &mut requested_manual_install,
-                        );
-                    }
-                    let label = match protocol {
-                        DesktopProtocol::Rdp => "Open RDP",
-                        DesktopProtocol::Vnc => "Open VNC",
-                    };
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        open_desktop = ui.add_enabled(
-                            !busy && !checking,
-                            compact_tonal_button(label, palette.accent, palette.accent_text),
-                        ).clicked();
-                        if self.action_review.is_none() {
-                            if let Some(error) = &self.desktop_sign_in_error {
-                                ui.colored_label(palette.warning, error);
-                            }
+                    ui.add_space(6.0);
+                    card_frame(palette, 2, 12.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                        if protocol == DesktopProtocol::Vnc
+                            && !current_report.as_ref().is_some_and(|report| report.os_id.as_deref() == Some("windows"))
+                        {
+                            show_vnc_footer(
+                                ui,
+                                current_report.as_ref(),
+                                palette,
+                                busy,
+                                checking,
+                                &mut requested_vnc_action,
+                                &mut requested_intent,
+                                &mut requested_manual_install,
+                            );
+                        } else {
+                            show_service_footer(
+                                ui,
+                                current_report.as_ref(),
+                                protocol,
+                                palette,
+                                busy,
+                                checking,
+                                pending_intent,
+                                &mut requested_intent,
+                                &mut requested_manual_install,
+                            );
                         }
+                        let label = match protocol {
+                            DesktopProtocol::Rdp => "Open RDP",
+                            DesktopProtocol::Vnc => "Open VNC",
+                        };
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            open_desktop = ui.add_enabled(
+                                !busy && !checking,
+                                compact_tonal_button(label, palette.accent, palette.accent_text),
+                            ).clicked();
+                            if self.action_review.is_none() {
+                                if let Some(error) = &self.desktop_sign_in_error {
+                                    ui.colored_label(palette.warning, error);
+                                }
+                            }
+                        });
                     });
                 });
             self.scan_window_open = open;

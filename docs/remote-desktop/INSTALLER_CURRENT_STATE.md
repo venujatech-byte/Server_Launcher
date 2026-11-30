@@ -22,8 +22,8 @@ P = Partial, M = Missing, U = Implemented, untested, — = N/A. No runtime suppo
 
 | OS / chart releases | OS | XFCE | XRDP | RDP session | TigerVNC | VNC session/service | Audio | Uninstall | Scan |
 |---|---|---|---|---|---|---|---|---|---|
-| Ubuntu 22.04 / 24.04 / 26.04 | P | P | U | P | U | P (startup file plus read-only service preflight) | P | U | P |
-| Debian 12 / 13 | P | P (experimental APT plan) | U | P (experimental guarded `.xsession`) | U | P (startup file plus read-only service preflight) | P | U | P |
+| Ubuntu 22.04 / 24.04 / 26.04 | P | P | U | P | U | P (session, mapping, password and :1 lifecycle actions; compile-checked, not VM-tested) | P | U | P |
+| Debian 12 / 13 | P | P (experimental APT plan) | U | P (experimental guarded `.xsession`) | U | P (session, mapping, password and :1 lifecycle actions; compile-checked, not VM-tested) | P | U | P |
 | AlmaLinux 8 / 9 | P | P (experimental XFCE discovery) | P | P (experimental `.Xclients`, runtime handoff checked) | P | M | M | P | P |
 | Rocky Linux 8 / 9 | P | P (experimental XFCE discovery) | P | P (experimental `.Xclients`, runtime handoff checked) | P | M | M | P | P |
 | Fedora supported releases | P | P (experimental DNF5 discovery) | P | P (experimental `.Xclients`, requires installed handoff check) | P | P (experimental user config) | M | P | P |
@@ -41,7 +41,7 @@ OS marked P means identity evidence exists without exact release resolution. Sca
 
 The Debian XFCE and XRDP session cells are P because the planner has listed-release APT plans and the session action checks the installed handoff and preserves existing startup files; these paths have not been verified in a Debian VM. Compile-checked planner coverage covers Debian 12/13 and rejects Debian 11.
 
-The Debian/Ubuntu VNC preflight reports only read-only evidence for the exact `tigervncserver@:1.service` template/instance, mapping-file validity and owner category, owner-only password-file readiness, and explicit localhost settings. It does not create mappings or start services. These facts are static implementation plus parser fixtures; no remote inventory or VNC login was executed.
+The Debian/Ubuntu VNC scan reports read-only evidence for the exact `tigervncserver@:1.service` template/instance, mapping-file validity and owner category, owner-only password-file readiness, and explicit localhost settings. Separate reviewed actions can create a missing mapping and session configuration, set a missing password for a regular SSH user, and start/stop/restart only display :1. Start/restart verify the active unit, localhost listener and tunneled handshake; Stop verifies the unit is inactive. Planner and parser fixtures compile, but no remote inventory, password action, service action or VNC login was executed.
 
 ## Reuse
 
@@ -52,3 +52,4 @@ Keep inventory framing, the approval and sudo UI, worker events, listener select
 - Windows RDP now has reviewed Enable and Disable actions for listed non-Home releases. Both require an elevated SSH session and reject a Group Policy managed connection setting. Enable additionally requires RDP disabled and NLA already enabled, starts TermService, then verifies RDP enabled, service running and NLA enabled. The action does not change firewall rules. OpenSSH remains status-only and must already be installed, running and reachable. Remote `cargo check --locked --all-targets` passed for the implementation. Windows VM execution and network reachability verification remain untested.
 - Listed Fedora 44/45, AlmaLinux/Rocky/Oracle 8/9 and CentOS Stream 9 now share an experimental regular-user XRDP session setup path. Inventory recognizes `.Xclients` and symlinks as existing session state. The action only creates `.Xclients` if no supported startup file exists and the installed xrdp/Xsession files confirm that handoff. Runtime desktop login remains unverified.
 - Listed openSUSE Leap 16.0/16.1 and Tumbleweed now have an experimental regular-user XRDP session action. It checks that xrdp's installed startup script sources an installed SUSE Xsession which contains the `~/.xsession` handoff before creating anything. Runtime desktop login remains unverified.
+- Debian 12/13 and Ubuntu 22.04/24.04/26.04 now have a guarded TigerVNC password action for the regular SSH user. It sends the confirmed secret over stdin, creates the version-specific owner-only file without replacement, and requires a post-action scan to confirm safe metadata. Service Start/Restart verify a localhost listener and tunnel handshake; Stop requires an inactive unit. Remote all-targets Cargo checks pass; these actions remain unverified on a disposable VM.

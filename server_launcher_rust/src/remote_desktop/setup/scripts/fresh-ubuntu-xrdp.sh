@@ -5,23 +5,32 @@ directory=/etc/systemd/system/xrdp.service.d
 guard=$directory/00-server-launcher-install.conf
 backup=$config.server-launcher-original
 
-if [ -e "$config" ] || [ -L "$config" ] ||
-   [ "$(systemctl show -p LoadState --value xrdp.service)" != not-found ]; then
-    printf '%s\n' 'Existing XRDP configuration or service detected. Scan again and use the manual instructions.' >&2
+mode=$1
+shift
+if [ "$mode" = install ]; then
+    if [ -e "$config" ] || [ -L "$config" ] ||
+       [ "$(systemctl show -p LoadState --value xrdp.service)" != not-found ]; then
+        printf '%s\n' 'Existing XRDP configuration or service detected. Scan again and use the manual instructions.' >&2
+        exit 1
+    fi
+
+    mkdir "$directory"
+    (
+        set -C
+        printf '[Unit]\nConditionPathExists=!%s\n' "$guard" > "$guard"
+    )
+    # Keep the persistent guard on failure so even a reboot cannot start an unconfigured XRDP.
+    printf 'XRDP startup blocked by %s until loopback is configured.\n' "$guard"
+    systemctl daemon-reload
+    "$@"
+    exit 0
+fi
+if [ "$mode" != bind ] || [ -L "$guard" ] ||
+   [ "$(cat -- "$guard")" != "$(printf '[Unit]\nConditionPathExists=!%s' "$guard")" ] ||
+   [ ! -f "$config" ] || [ -L "$config" ]; then
+    printf '%s\n' 'Expected XRDP startup guard or package configuration is missing. Review before starting XRDP.' >&2
     exit 1
 fi
-
-mkdir "$directory"
-(
-    set -C
-    printf '[Unit]\nConditionPathExists=!%s\n' "$guard" > "$guard"
-)
-# Keep the persistent guard on failure so even a reboot cannot start an unconfigured XRDP.
-printf 'XRDP startup blocked by %s until loopback is configured.\n' "$guard"
-systemctl daemon-reload
-"$@"
-
-[ -f "$config" ] && [ ! -L "$config" ]
 temporary=$(mktemp "$config.server-launcher.XXXXXX")
 trap 'rm -f -- "$temporary"' EXIT
 cp -p -- "$config" "$temporary"

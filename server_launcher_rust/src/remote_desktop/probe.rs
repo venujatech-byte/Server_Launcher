@@ -4253,16 +4253,14 @@ fn detected_port(
         })
         .flatten();
     detected_display.or_else(|| {
-        service
-            .listeners
-            .iter()
-            .find(|listener| listener.port == configured_port)
-            .or_else(|| {
-                service
-                    .listeners
-                    .iter()
-                    .min_by_key(|listener| listener.port)
+        let candidates = || service.listeners.iter().filter(|listener| {
+            protocol != DesktopProtocol::Vnc || listener.process.as_deref().is_none_or(|name| {
+                matches!(name, "Xtigervnc" | "Xvnc" | "tigervncserver" | "vncserver")
             })
+        });
+        candidates()
+            .find(|listener| listener.port == configured_port)
+            .or_else(|| candidates().min_by_key(|listener| listener.port))
             .map(|listener| listener.port)
     })
 }
@@ -5938,6 +5936,16 @@ mod tests {
             find_port_suggestion(&Default::default(), DesktopProtocol::Vnc, 5900),
             None
         );
+
+        let mut mixed = service.clone();
+        mixed.listeners.push(Listener {
+            address: "127.0.0.1".into(),
+            port: 5999,
+            process: Some("python3".into()),
+            pid: Some(21),
+            owner: None,
+        });
+        assert_eq!(detected_port(&mixed, DesktopProtocol::Vnc, 5999), Some(5901));
 
         let process_only = ServiceInventory {
             displays: vec![VncDisplay {

@@ -671,26 +671,45 @@ pub(crate) fn build_plan(
         if report.vnc.installed != Some(true) {
             return Err("TigerVNC installation is not confirmed. Scan again or use the manual steps.");
         }
+        let disable_managed_display = report.vnc_only_enabled_apt_display_one
+            && report.vnc.unit_enabled == Some(true)
+            && matches!(report.os_id.as_deref(), Some("debian" | "ubuntu"))
+            && report.vnc_display_one_mapping == Some(super::model::VncDisplayMapping::SshUser)
+            && report.vnc_display_one_unit_present == Some(true)
+            && report.vnc_display_one_unit_active == Some(false);
         if !report.vnc.listener_scan_complete
             || report.vnc.manual_process != Some(false)
             || !report.vnc.displays.is_empty()
             || !report.vnc.listeners.is_empty()
             || !(report.vnc.unit_present == Some(false)
-                || (report.vnc.unit_active == Some(false) && report.vnc.unit_enabled == Some(false)))
+                || (report.vnc.unit_active == Some(false)
+                    && (report.vnc.unit_enabled == Some(false) || disable_managed_display)))
         {
-            return Err("Stop TigerVNC sessions and stop and disable its service units before removing the package. Then scan again.");
+            return Err("Stop TigerVNC sessions and disable any unmanaged TigerVNC units before removing the package. Then scan again.");
+        }
+        let mut steps = Vec::new();
+        if disable_managed_display {
+            steps.push(ActionStep {
+                id: "disable-vnc",
+                title: "Disable the mapped TigerVNC display :1 service",
+                command: Cow::Borrowed("sudo systemctl disable tigervncserver@:1.service"),
+                effect: "Disables the confirmed SSH user's display :1 at boot.",
+                needs_root: true,
+                undo_note: "Re-enable the display manually if needed.",
+            });
         }
         let warnings = uninstall_warnings(report, DesktopProtocol::Vnc);
+        steps.push(ActionStep {
+            id: "uninstall",
+            title: "Uninstall TigerVNC",
+            command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y tigervnc-standalone-server"),
+            effect: "Removes the TigerVNC standalone server package and preserves its configuration.",
+            needs_root: true,
+            undo_note: "Reinstall with apt-get install tigervnc-standalone-server.",
+        });
         return Ok(ActionPlan {
             summary: "Uninstall TigerVNC",
-            steps: vec![ActionStep {
-                id: "uninstall",
-                title: "Uninstall TigerVNC",
-                command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y tigervnc-standalone-server"),
-                effect: "Removes the TigerVNC standalone server package and preserves its configuration.",
-                needs_root: true,
-                undo_note: "Reinstall with apt-get install tigervnc-standalone-server.",
-            }],
+            steps,
             warnings,
         });
     }
@@ -771,7 +790,7 @@ pub(crate) fn build_plan(
                     "Install xrdp",
                     apt_install.as_str(),
                     if fresh_ubuntu_xrdp {
-                        "Experimental. Blocks XRDP startup during installation, backs up the new package config and sets 127.0.0.1:3389 before releasing the startup guard. A failure may leave the guard in place."
+                        "Experimental. Blocks XRDP startup while installing the packages. The guard remains in place until loopback configuration succeeds."
                     } else {
                         "Installs xrdp, its Xorg backend and D-Bus support without prompts; waits up to 60 seconds for APT locks. Automatic undo does not remove packages."
                     },
@@ -827,24 +846,35 @@ pub(crate) fn build_plan(
         });
     }
 
+    let mut steps: Vec<_> = commands
+        .iter()
+        .map(|(id, title, command, effect)| ActionStep {
+            id,
+            title,
+            command: Cow::Owned((*command).to_owned()),
+            effect,
+            needs_root: true,
+            undo_note: match *id {
+                "start" | "restart" => "The service can be stopped again.",
+                "enable" => "The service can be disabled again.",
+                "install" => "Package removal is not part of automatic undo.",
+                _ => "No automatic undo is needed.",
+            },
+        })
+        .collect();
+    if fresh_ubuntu_xrdp {
+        steps.insert(2, ActionStep {
+            id: "bind-xrdp",
+            title: "Configure the new XRDP listener for loopback",
+            command: Cow::Borrowed("sudo setup-bind-ubuntu-xrdp"),
+            effect: "Backs up the package config and sets 127.0.0.1:3389 before releasing the startup guard.",
+            needs_root: true,
+            undo_note: "Review the backup before changing the listener.",
+        });
+    }
     Ok(ActionPlan {
         summary,
-        steps: commands
-            .iter()
-            .map(|(id, title, command, effect)| ActionStep {
-                id,
-                title,
-                command: Cow::Owned((*command).to_owned()),
-                effect,
-                needs_root: true,
-                undo_note: match *id {
-                    "start" | "restart" => "The service can be stopped again.",
-                    "enable" => "The service can be disabled again.",
-                    "install" => "Package removal is not part of automatic undo.",
-                    _ => "No automatic undo is needed.",
-                },
-            })
-            .collect(),
+        steps,
         warnings: [
             (report.uid == Some(0))
                 .then_some("SSH is connected as root; commands do not need sudo in that session."),
@@ -880,7 +910,8 @@ pub(crate) fn build_desktop_removal_plan(
             || !service.listeners.is_empty()
             || !service.displays.is_empty()
             || service.manual_process != Some(false)
-            || service.unit_active != Some(false)
+            || !(service.unit_active == Some(false)
+                || (service.unit_present == Some(false) && service.unit_active.is_none()))
     }) || report.xrdp_sesman_unit_active != Some(false)
     {
         return Err("Stop both remote desktop services and sessions, then scan again before removing XFCE.");
@@ -2105,6 +2136,10 @@ mod tests {
         assert!(plan.steps[0].command.contains("AutomaticRemove=false"));
         assert!(build_desktop_removal_plan(&report, "dbus-x11").is_err());
 
+        report.vnc.unit_present = Some(false);
+        report.vnc.unit_active = None;
+        assert!(build_desktop_removal_plan(&report, "xfce4").is_ok());
+
         report.vnc.unit_active = Some(true);
         assert!(build_desktop_removal_plan(&report, "xfce4").is_err());
         report.vnc.unit_active = Some(false);
@@ -2675,6 +2710,26 @@ mod tests {
     }
 
     #[test]
+    fn apt_vnc_uninstall_disables_only_the_confirmed_managed_display() {
+        let mut report = verified_ubuntu();
+        report.vnc.installed = Some(true);
+        report.vnc.unit_present = Some(true);
+        report.vnc.unit_active = Some(false);
+        report.vnc.unit_enabled = Some(true);
+        report.vnc.manual_process = Some(false);
+        report.vnc.listener_scan_complete = true;
+        report.vnc_display_one_mapping = Some(super::super::model::VncDisplayMapping::SshUser);
+        report.vnc_display_one_unit_present = Some(true);
+        report.vnc_display_one_unit_active = Some(false);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).is_err());
+
+        report.vnc_only_enabled_apt_display_one = true;
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::Uninstall).unwrap();
+        assert_eq!(plan.steps[0].command, "sudo systemctl disable tigervncserver@:1.service");
+        assert_eq!(plan.steps[1].id, "uninstall");
+    }
+
+    #[test]
     fn fresh_ubuntu_xrdp_installs_with_startup_guard_before_starting() {
         let mut report = verified_ubuntu();
         report.rdp.installed = Some(false);
@@ -2685,7 +2740,8 @@ mod tests {
         assert!(plan.steps[1].command.starts_with("sudo setup-fresh-ubuntu-xrdp "));
         let command = super::super::exec::command_for_step(&plan.steps[1], false, true).unwrap();
         assert!(command.starts_with("sudo -k -S -p '' -- sh -c "));
-        assert_eq!(plan.steps[2].command, "sudo systemctl start xrdp.service");
+        assert_eq!(plan.steps[2].command, "sudo setup-bind-ubuntu-xrdp");
+        assert_eq!(plan.steps[3].command, "sudo systemctl start xrdp.service");
         report.rdp.configured_loopback = Some(false);
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).is_err());
     }

@@ -389,6 +389,14 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
             else
                 field vnc unit_enabled 0
             fi
+            if printf '%s\n' "$vnc_files" | awk '
+                NF && $2 !~ /^(disabled|static|masked|masked-runtime)$/ {
+                    count++; if ($1 != "tigervncserver@:1.service" || $2 !~ /^enabled$/) other=1
+                }
+                END { exit !(count == 1 && !other) }
+            '; then
+                field host vnc_only_enabled_apt_display_one 1
+            fi
             failed_units=$(printf '%s\n' "$vnc_units" | awk '$3 == "failed" { print $1 }')
             if [ -n "$failed_units" ]; then
                 field vnc unit_failed 1
@@ -421,6 +429,14 @@ elif [ "$os_id" = alpine ] && [ -d /run/openrc ] && command -v rc-service >/dev/
             fi
         fi
     fi
+fi
+
+if command -v pgrep >/dev/null 2>&1 && [ -d /proc ]; then
+    pgrep -x xrdp >/dev/null 2>&1
+    case "$?" in
+        0) [ "${frontend_state:-unknown}" != active ] && field rdp manual_process 1 ;;
+        1) field rdp manual_process 0 ;;
+    esac
 fi
 
 vnc_ports=:
@@ -1139,6 +1155,8 @@ if [ -n "$listener_source" ]; then
                 pid = owner_parts[1]
                 process = owner_parts[2]
             }
+            if (process == "xrdp") rdp = 1
+            if (process == "Xtigervnc" || process == "Xvnc") vnc = 1
             gsub(/%/, "%25", address)
             gsub(/%/, "%25", process)
             if (rdp) printf "SLD/1\tlistener\trdp\t%s\t%d\t%s\t%s\t-\n", address, port, process, pid

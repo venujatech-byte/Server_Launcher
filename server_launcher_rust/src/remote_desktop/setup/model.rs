@@ -216,6 +216,7 @@ pub(crate) struct ServiceInventoryReport {
     pub vnc_display_one_template_available: Option<bool>,
     pub vnc_display_one_unit_present: Option<bool>,
     pub vnc_display_one_unit_active: Option<bool>,
+    pub vnc_only_enabled_apt_display_one: bool,
     pub vnc_password_file_status: Option<VncPasswordFileStatus>,
     pub vnc_localhost_config: Option<VncLocalhostConfig>,
     pub vnc_xstartup_xdg: bool,
@@ -500,6 +501,7 @@ fn set_field(
             "vnc_display_one_unit_present" => {
                 report.vnc_display_one_unit_present = Some(parse_bool(value)?);
             }
+            "vnc_only_enabled_apt_display_one" => report.vnc_only_enabled_apt_display_one = parse_bool(value)?,
             "vnc_display_one_unit_active" => {
                 report.vnc_display_one_unit_active = Some(parse_bool(value)?);
             }

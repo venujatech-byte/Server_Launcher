@@ -5,19 +5,19 @@ function Field($scope, $key, $value) {
 }
 function Flag($scope, $key, $value) { Field $scope $key ([int][bool]$value) }
 
-$current = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$current = gp 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
 $rdp = Get-Service TermService -ErrorAction SilentlyContinue
-$rdpService = Get-CimInstance Win32_Service -Filter "Name = 'TermService'" -ErrorAction SilentlyContinue
+$rdpService = gcim Win32_Service -Filter "Name = 'TermService'" -ErrorAction SilentlyContinue
 $services = @(Get-Service)
-$sshd = $services | Where-Object Name -EQ 'sshd'
-$vnc = @($services | Where-Object Name -Match '^(tvnserver|uvnc_service|vncserver|winvnc|TigerVNC)(?:$|[-_])')
-$rdpTcp = Get-ItemProperty "$ts\WinStations\RDP-Tcp" -ErrorAction SilentlyContinue
+$sshd = $services | ? Name -EQ 'sshd'
+$vnc = @($services | ? Name -Match '^(tvnserver|uvnc_service|vncserver|winvnc|TigerVNC)(?:$|[-_])')
+$rdpTcp = gp "$ts\WinStations\RDP-Tcp" -ErrorAction SilentlyContinue
 $port = $rdpTcp.PortNumber
 if (-not $port) { $port = 3389 }
-$policy = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction SilentlyContinue
+$policy = gp 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction SilentlyContinue
 $enabled = $policy.fDenyTSConnections
-if ($null -eq $enabled) { $enabled = (Get-ItemProperty $ts -ErrorAction SilentlyContinue).fDenyTSConnections }
+if ($null -eq $enabled) { $enabled = (gp $ts -ErrorAction SilentlyContinue).fDenyTSConnections }
 $nla = $policy.UserAuthentication
 if ($null -eq $nla) { $nla = $rdpTcp.UserAuthentication }
 $home = $current.EditionID -match '^(Core|Starter)'
@@ -48,8 +48,8 @@ if ($vnc.Count -eq 1) {
     Flag vnc unit_active ($vnc[0].Status -eq 'Running')
 }
 if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
-    $vncPids = @(Get-CimInstance Win32_Service | Where-Object { $_.Name -in $vnc.Name -and $_.ProcessId } | ForEach-Object ProcessId)
-    Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object {
+    $vncPids = @(gcim Win32_Service | ? { $_.Name -in $vnc.Name -and $_.ProcessId } | % ProcessId)
+    Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | % {
         $scope = if ($_.LocalPort -eq $port) { 'rdp' } elseif ($_.OwningProcess -in $vncPids -or $_.LocalPort -in (5900..5910)) { 'vnc' }
         if ($scope) { "SLD/1`tlistener`t$scope`t$($_.LocalAddress)`t$($_.LocalPort)`t-`t$($_.OwningProcess)`t-" }
     }

@@ -43,7 +43,7 @@ pub(crate) fn scan(
         if !output_is(&windows, "SLD-Windows") {
             return Err("Unsupported or unidentified SSH host OS. Check the remote desktop service using the host's system tools.".into());
         }
-        powershell(WINDOWS_INVENTORY)
+        windows_inventory_command()
     };
     let output = step(&inventory, timeout)?;
     if !output.status.success() {
@@ -56,6 +56,12 @@ pub(crate) fn scan(
     }
     let report = String::from_utf8_lossy(&output.stdout);
     parse_inventory(&report)
+}
+
+fn windows_inventory_command() -> String {
+    // The default Windows OpenSSH shell has a shorter limit than CreateProcess.
+    let script = WINDOWS_INVENTORY.lines().map(str::trim_start).collect::<Vec<_>>().join("\n");
+    powershell(&script)
 }
 
 fn linux_inventory_command(host: &crate::config::SshRemoteHost) -> String {
@@ -107,11 +113,11 @@ mod tests {
 
     #[test]
     fn windows_inventory_fits_the_default_cmd_shell() {
-        let command = powershell(WINDOWS_INVENTORY);
+        let command = windows_inventory_command();
         assert!(command.len() < 8000);
         let payload = STANDARD.decode(command.split_whitespace().last().unwrap()).unwrap();
         let units = payload.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect::<Vec<_>>();
-        assert_eq!(String::from_utf16(&units).unwrap(), WINDOWS_INVENTORY);
+        assert!(String::from_utf16(&units).unwrap().lines().eq(WINDOWS_INVENTORY.lines().map(str::trim_start)));
     }
 
     #[test]

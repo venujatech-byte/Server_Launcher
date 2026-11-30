@@ -1940,7 +1940,14 @@ HostDetails,
             if let Some((_, Ok(report), _)) =
                 self.last.as_ref().filter(|(tested, _, _)| tested == &key)
             {
-                if let Ok(plan) = super::setup::plan::build_plan(report, protocol, intent) {
+                if let Ok(mut plan) = super::setup::plan::build_plan(report, protocol, intent) {
+                    if intent == super::setup::plan::Intent::Uninstall
+                        && report.os_id.as_deref() != Some("windows")
+                    {
+                        plan.warnings.push(super::setup::ownership::uninstall_warning(
+                            host, report, protocol,
+                        ));
+                    }
                     self.action_password.clear();
                     self.action_vnc_password.clear();
                     self.action_vnc_password_confirm.clear();
@@ -3372,6 +3379,12 @@ HostDetails,
                                 .map_err(|error| format!("Could not verify package removal: {error}"))?;
                             if let Some(reason) = removal_verification_failure(&report, protocol) {
                                 return Err(format!("Removal could not be verified: {reason}"));
+                            }
+                            if let Err(error) = super::setup::ownership::forget_absent(&host, &report) {
+                                let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
+                                    format!("Package removal was verified, but local ownership records could not be updated: {error}."),
+                                ));
+                                ctx.request_repaint();
                             }
                         } else if intent == Intent::GrantXrdpKeyAccess {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))

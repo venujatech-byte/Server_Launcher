@@ -55,8 +55,7 @@ pub(crate) fn record_install(
     if newly_installed.len() > 32 {
         return Err("The package ownership result exceeded its safety limit.".into());
     }
-    let directory = super::history::state_directory()?;
-    let path = directory.join("remote-service-package-ownership.json");
+    let path = ownership_path()?;
     let _guard = OWNERSHIP_LOCK
         .lock()
         .map_err(|_| "Local package ownership data is unavailable.".to_string())?;
@@ -114,53 +113,63 @@ pub(crate) fn record_install(
             record.packages.push(package);
         }
     }
-    while ownership
+    if ownership
         .hosts
         .iter()
         .map(|entry| entry.packages.len())
         .sum::<usize>()
         > 512
     {
-        let Some(first) = ownership.hosts.first_mut() else {
-            break;
-        };
-        if first.packages.is_empty() {
-            ownership.hosts.remove(0);
-        } else {
-            first.packages.remove(0);
-        }
+        return Err("Local package ownership data reached its record limit.".into());
     }
-    fs::create_dir_all(&directory)
-        .map_err(|error| format!("Could not create package ownership folder: {error}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
-            .map_err(|error| format!("Could not protect package ownership folder: {error}"))?;
-    }
-    let mut temporary = tempfile::NamedTempFile::new_in(&directory)
-        .map_err(|error| format!("Could not stage package ownership data: {error}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        temporary
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(|error| format!("Could not protect package ownership data: {error}"))?;
-    }
-    let contents = serde_json::to_vec(&ownership)
-        .map_err(|error| format!("Could not encode package ownership data: {error}"))?;
-    if contents.len() as u64 > MAX_FILE_BYTES {
-        return Err("Local package ownership data reached its safety limit.".into());
-    }
-    temporary
-        .write_all(&contents)
-        .and_then(|()| temporary.as_file().sync_all())
-        .map_err(|error| format!("Could not write package ownership data: {error}"))?;
-    temporary
-        .persist(&path)
-        .map_err(|error| format!("Could not replace package ownership data: {}", error.error))?;
+    write_ownership(&path, &ownership)?;
     Ok(newly_installed_count)
+}
+
+pub(crate) fn forget_absent(
+    host: &SshRemoteHost,
+    report: &ServiceInventoryReport,
+) -> Result<usize, String> {
+    if report.package_scan_complete != Some(true) {
+        return Err(
+            "Could not update package ownership without a complete post-uninstall scan.".into(),
+        );
+    }
+    let path = ownership_path()?;
+    let _guard = OWNERSHIP_LOCK
+        .lock()
+        .map_err(|_| "Local package ownership data is unavailable.".to_string())?;
+    let mut ownership = match fs::read(&path) {
+        Ok(bytes) if bytes.len() as u64 <= MAX_FILE_BYTES => {
+            serde_json::from_slice::<OwnershipFile>(&bytes)
+                .map_err(|error| format!("Could not read local package ownership data: {error}"))?
+        }
+        Ok(_) => return Err("Local package ownership data exceeds its safety limit.".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => {
+            return Err(format!(
+                "Could not read local package ownership data: {error}"
+            ))
+        }
+    };
+    if ownership.version != 1 {
+        return Err("Local package ownership data uses an unsupported version.".into());
+    }
+    let Some(record) = ownership.hosts.iter_mut().find(|entry| {
+        entry.host_id == host.id
+            && entry.host == host.host
+            && entry.ssh_port == host.port
+            && entry.ssh_user == host.user
+            && Some(entry.os_id.as_str()) == report.os_id.as_deref()
+            && Some(entry.os_version.as_str()) == report.os_version.as_deref()
+    }) else {
+        return Ok(0);
+    };
+    let removed = forget_packages(&mut record.packages, &report.installed_packages);
+    if removed > 0 {
+        write_ownership(&path, &ownership)?;
+    }
+    Ok(removed)
 }
 
 pub(crate) fn requested_packages(command: &str) -> Vec<String> {
@@ -192,6 +201,115 @@ pub(crate) fn requested_packages(command: &str) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn uninstall_warning(
+    host: &SshRemoteHost,
+    report: &ServiceInventoryReport,
+    protocol: super::super::credentials::DesktopProtocol,
+) -> String {
+    let package = super::manual::linux_packages(report).and_then(|(rdp, vnc, _)| {
+        if protocol == super::super::credentials::DesktopProtocol::Rdp {
+            rdp
+        } else {
+            vnc
+        }
+    });
+    let Some(package) = package else {
+        return "Package ownership is unknown. Review the exact removal command and continue only if you explicitly choose to remove its target.".into();
+    };
+    let status = ownership_path().and_then(|path| {
+        let _guard = OWNERSHIP_LOCK
+            .lock()
+            .map_err(|_| "Local package ownership data is unavailable.".to_string())?;
+        match fs::metadata(&path) {
+            Ok(metadata) if metadata.len() <= MAX_FILE_BYTES => {
+                let file =
+                    serde_json::from_slice::<OwnershipFile>(&fs::read(path).map_err(|error| {
+                        format!("Could not read local package ownership data: {error}")
+                    })?)
+                    .map_err(|error| {
+                        format!("Could not read local package ownership data: {error}")
+                    })?;
+                if file.version != 1 {
+                    return Err("Local package ownership data uses an unsupported version.".into());
+                }
+                Ok(file
+                    .hosts
+                    .iter()
+                    .find(|entry| {
+                        entry.host_id == host.id
+                            && entry.host == host.host
+                            && entry.ssh_port == host.port
+                            && entry.ssh_user == host.user
+                            && Some(entry.os_id.as_str()) == report.os_id.as_deref()
+                            && Some(entry.os_version.as_str()) == report.os_version.as_deref()
+                    })
+                    .is_some_and(|entry| entry.packages.iter().any(|owned| owned.name == package)))
+            }
+            Ok(_) => Err("Local package ownership data exceeds its safety limit.".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(format!(
+                "Could not read local package ownership data: {error}"
+            )),
+        }
+    });
+    uninstall_notice(package, status)
+}
+
+fn uninstall_notice(package: &str, status: Result<bool, String>) -> String {
+    match status {
+        Ok(true) => format!("Package {package} is recorded as installed by Server Launcher. The removal command targets this package only."),
+        Ok(false) => format!("Package {package} is not recorded as installed by Server Launcher. The removal command targets it explicitly; continue only if you choose to remove this package."),
+        Err(error) => format!("Could not confirm ownership of {package}: {error}. Review the exact removal command and continue only if you explicitly choose to remove it."),
+    }
+}
+
+fn ownership_path() -> Result<std::path::PathBuf, String> {
+    Ok(super::history::state_directory()?.join("remote-service-package-ownership.json"))
+}
+
+fn write_ownership(path: &std::path::Path, ownership: &OwnershipFile) -> Result<(), String> {
+    let directory = path
+        .parent()
+        .ok_or("The package ownership path has no parent folder.")?;
+    fs::create_dir_all(directory)
+        .map_err(|error| format!("Could not create package ownership folder: {error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
+            .map_err(|error| format!("Could not protect package ownership folder: {error}"))?;
+    }
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|error| format!("Could not stage package ownership data: {error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        temporary
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|error| format!("Could not protect package ownership data: {error}"))?;
+    }
+    let contents = serde_json::to_vec(ownership)
+        .map_err(|error| format!("Could not encode package ownership data: {error}"))?;
+    if contents.len() as u64 > MAX_FILE_BYTES {
+        return Err("Local package ownership data reached its safety limit.".into());
+    }
+    temporary
+        .write_all(&contents)
+        .and_then(|()| temporary.as_file().sync_all())
+        .map_err(|error| format!("Could not write package ownership data: {error}"))?;
+    temporary
+        .persist(path)
+        .map_err(|error| format!("Could not replace package ownership data: {}", error.error))?;
+    Ok(())
+}
+
+fn forget_packages(owned: &mut Vec<InstalledPackage>, installed: &[InstalledPackage]) -> usize {
+    let previous = owned.len();
+    owned.retain(|package| installed.iter().any(|current| current.name == package.name));
+    previous - owned.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +327,41 @@ mod tests {
         assert_eq!(
             requested_packages("sudo apt-get remove -y xrdp"),
             Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn untracked_removal_requires_explicit_choice() {
+        assert!(uninstall_notice("xrdp", Ok(false))
+            .contains("continue only if you choose to remove this package"));
+        assert!(
+            uninstall_notice("xrdp", Ok(true)).contains("recorded as installed by Server Launcher")
+        );
+    }
+
+    #[test]
+    fn ownership_is_cleared_only_for_packages_absent_from_the_scan() {
+        let mut owned = vec![
+            InstalledPackage {
+                name: "xrdp".into(),
+                version: "1".into(),
+            },
+            InstalledPackage {
+                name: "xorgxrdp".into(),
+                version: "1".into(),
+            },
+        ];
+        let installed = vec![InstalledPackage {
+            name: "xorgxrdp".into(),
+            version: "1".into(),
+        }];
+        assert_eq!(forget_packages(&mut owned, &installed), 1);
+        assert_eq!(
+            owned
+                .iter()
+                .map(|package| package.name.as_str())
+                .collect::<Vec<_>>(),
+            ["xorgxrdp"]
         );
     }
 }

@@ -8,8 +8,10 @@ case "$mode" in
 esac
 [ "$(id -u)" -ne 0 ] || { echo 'Use a regular SSH account.' >&2; exit 2; }
 user=$(id -un)
-home=$(getent passwd "$user" | cut -d: -f6)
+home=${HOME-}
+account_home=$(getent passwd "$user" | cut -d: -f6)
 case "$home" in /*) ;; *) echo 'Could not determine the SSH user home.' >&2; exit 2 ;; esac
+[ "$home" = "$account_home" ] || { echo 'The SSH home does not match the account database.' >&2; exit 2; }
 [ -d "$home" ] && [ ! -L "$home" ] || { echo 'The SSH user home is unsafe.' >&2; exit 2; }
 target=$home/$relative_dir/$relative_file
 dir=${target%/*}

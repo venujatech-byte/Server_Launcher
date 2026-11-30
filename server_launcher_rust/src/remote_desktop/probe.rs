@@ -4000,6 +4000,17 @@ fn removal_verification_failure(
             None => reasons.push("the xrdp session-manager state is unknown".into()),
         }
     }
+    if protocol == DesktopProtocol::Vnc {
+        if service.manual_process.is_none() {
+            reasons.push("the VNC process scan is unknown".into());
+        }
+        match (service.unit_present, service.unit_active) {
+            (Some(false), _) | (Some(true), Some(false)) => {}
+            (Some(true), None) => reasons.push("the VNC service state is unknown".into()),
+            (None, _) => reasons.push("the VNC service inventory is unknown".into()),
+            (Some(true), Some(true)) => {}
+        }
+    }
     (!reasons.is_empty()).then(|| reasons.join("; "))
 }
 
@@ -5875,5 +5886,37 @@ mod tests {
         let failure = removal_verification_failure(&remaining, DesktopProtocol::Rdp).unwrap();
         assert!(failure.contains("installation state is unknown"));
         assert!(failure.contains("xrdp still listens on 0.0.0.0:3389 (PID: 456, owner: alice)"));
+
+        let vnc_removed = ServiceInventoryReport {
+            vnc: ServiceInventory {
+                installed: Some(false),
+                listener_scan_complete: true,
+                manual_process: Some(false),
+                unit_present: Some(false),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(removal_verification_failure(&vnc_removed, DesktopProtocol::Vnc), None);
+        let vnc_unknown = ServiceInventoryReport {
+            vnc: ServiceInventory {
+                unit_present: None,
+                ..vnc_removed.vnc.clone()
+            },
+            ..vnc_removed.clone()
+        };
+        assert!(removal_verification_failure(&vnc_unknown, DesktopProtocol::Vnc)
+            .unwrap()
+            .contains("VNC service inventory is unknown"));
+        let vnc_process_unknown = ServiceInventoryReport {
+            vnc: ServiceInventory {
+                manual_process: None,
+                ..vnc_removed.vnc.clone()
+            },
+            ..vnc_removed
+        };
+        assert!(removal_verification_failure(&vnc_process_unknown, DesktopProtocol::Vnc)
+            .unwrap()
+            .contains("VNC process scan is unknown"));
     }
 }

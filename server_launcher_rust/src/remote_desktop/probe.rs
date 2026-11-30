@@ -651,9 +651,13 @@ fn show_setup_inventory(
                     (_, Some(false)) => "Connections disabled",
                     _ => service_status(&report.rdp),
                 }, DesktopProtocol::Rdp, &[
-                    ("Enable", plan::Intent::EnableWindowsRdp),
                     ("Disable", plan::Intent::DisableWindowsRdp),
                 ]);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.weak("Enable and start manually after confirming tunnel-only access");
+                    open_manual |= ui.button("Enable instructions").clicked();
+                });
                 detail(ui, report.rdp.version.as_deref(), "TermService");
                 row(ui, "Network Level Authentication", match report.windows_rdp_nla {
                     Some(true) => "Enabled",
@@ -3428,7 +3432,7 @@ HostDetails,
                     let restore_exposure = intent == Intent::RestoreState
                         && plan.steps.iter().any(|step| matches!(step.id, "restore-start" | "restore-enable"));
                     let mut ownership_before = None;
-                    let preflight = if verify_xrdp_start || verify_vnc_start || verify_service_stop || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
+                    let preflight = if verify_xrdp_start || verify_vnc_start || verify_service_stop || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
                         super::setup::detect::scan(&host, Duration::from_secs(20))
                             .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
                             .and_then(|report| {
@@ -3448,18 +3452,6 @@ HostDetails,
                                         return Ok(());
                                     }
                                     return Err("XRDP service state or loopback configuration changed. Scan again and review the restore.".into());
-                                }
-                                if intent == Intent::EnableWindowsRdp {
-                                    if report.os_id.as_deref() == Some("windows")
-                                        && report.windows_home_edition == Some(false)
-                                        && report.windows_admin == Some(true)
-                                        && report.rdp.connection_enabled == Some(false)
-                                        && report.windows_rdp_nla == Some(true)
-                                        && report.rdp.unit_present == Some(true)
-                                    {
-                                        return Ok(());
-                                    }
-                                    return Err("Windows RDP enable prerequisites changed. Scan again and review the action.".into());
                                 }
                                 let current_plan = setup_action_plan(&host, &report, protocol, intent);
                                 match current_plan {
@@ -3544,16 +3536,10 @@ HostDetails,
                             {
                                 return Err("The scan did not confirm that the selected repository is enabled.".into());
                             }
-                        } else if intent == Intent::EnableWindowsRdp {
-                            let report = super::setup::detect::scan(&host, Duration::from_secs(20))
-                                .map_err(|error| format!("Could not verify Windows RDP enable: {error}"))?;
-                            if let Some(reason) = windows_rdp_verification_failure(&report, true) {
-                                return Err(reason.into());
-                            }
                         } else if intent == Intent::DisableWindowsRdp {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify Windows RDP disable: {error}"))?;
-                            if let Some(reason) = windows_rdp_verification_failure(&report, false) {
+                            if let Some(reason) = windows_rdp_disable_verification_failure(&report) {
                                 return Err(reason.into());
                             }
                         } else if intent == Intent::RemoveAudio {
@@ -3729,7 +3715,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!verify_xrdp_start && !verify_vnc_start && !verify_service_stop && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::RemoveDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::EnableWindowsRdp | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
+                                || (!verify_xrdp_start && !verify_vnc_start && !verify_service_stop && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::RemoveDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,
@@ -4229,21 +4215,15 @@ fn service_stop_verification_failure(
     }
 }
 
-fn windows_rdp_verification_failure(
+fn windows_rdp_disable_verification_failure(
     report: &super::setup::model::ServiceInventoryReport,
-    enabled: bool,
 ) -> Option<&'static str> {
     if report.os_id.as_deref() != Some("windows")
-        || report.rdp.connection_enabled != Some(enabled)
-        || report.rdp.unit_active != Some(enabled)
-        || report.rdp.unit_enabled != Some(enabled)
-        || (enabled && report.windows_rdp_nla != Some(true))
+        || report.rdp.connection_enabled != Some(false)
+        || report.rdp.unit_active != Some(false)
+        || report.rdp.unit_enabled != Some(false)
     {
-        return Some(if enabled {
-            "The scan did not confirm enabled RDP, automatic TermService startup, a running service, and NLA."
-        } else {
-            "The scan did not confirm disabled RDP connections, a stopped service, and disabled TermService startup."
-        });
+        return Some("The scan did not confirm disabled RDP connections, a stopped service, and disabled TermService startup.");
     }
     None
 }
@@ -5445,21 +5425,14 @@ mod tests {
             windows_rdp_nla: Some(true),
             ..Default::default()
         };
-        report.rdp.connection_enabled = Some(true);
-        report.rdp.unit_active = Some(true);
-        report.rdp.unit_enabled = Some(true);
-        assert_eq!(windows_rdp_verification_failure(&report, true), None);
-
-        report.rdp.unit_enabled = Some(false);
-        assert!(windows_rdp_verification_failure(&report, true).is_some());
         report.rdp.connection_enabled = Some(false);
         report.rdp.unit_active = Some(false);
         report.rdp.unit_enabled = Some(true);
-        assert!(windows_rdp_verification_failure(&report, false).is_some());
+        assert!(windows_rdp_disable_verification_failure(&report).is_some());
         report.rdp.unit_enabled = Some(false);
-        assert_eq!(windows_rdp_verification_failure(&report, false), None);
+        assert_eq!(windows_rdp_disable_verification_failure(&report), None);
         report.windows_rdp_nla = Some(false);
-        assert_eq!(windows_rdp_verification_failure(&report, false), None);
+        assert_eq!(windows_rdp_disable_verification_failure(&report), None);
     }
 
     #[test]

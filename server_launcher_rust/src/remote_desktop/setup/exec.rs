@@ -418,7 +418,6 @@ pub(crate) fn reviewed_powershell(step: &super::plan::ActionStep) -> Option<&'st
     }
     match step.command.as_ref() {
         "setup-windows-rdp-disable" => Some(include_str!("scripts/disable-windows-rdp.ps1")),
-        "setup-windows-rdp-enable" => Some(include_str!("scripts/enable-windows-rdp.ps1")),
         _ => None,
     }
 }
@@ -498,6 +497,9 @@ pub(crate) fn command_for_step(
     if let Some(spec) = step.command.strip_prefix("windows-service ") {
         let (verb, name) = spec.split_once(' ').ok_or("Invalid Windows service action.")?;
         let name = if name == "TermService" {
+            if verb != "stop" {
+                return Err("Starting Windows Remote Desktop requires manual review of tunnel-only access.".into());
+            }
             "TermService"
         } else {
             super::plan::windows_vnc_service(name).ok_or("Unsupported Windows service.")?

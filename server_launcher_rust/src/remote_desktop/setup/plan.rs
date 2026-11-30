@@ -669,6 +669,7 @@ pub(crate) fn build_plan(
         Intent::RestoreState => return Err("Use the reviewed restore-state planner."),
         Intent::InstallAudio | Intent::RemoveAudio => return Err("Use the xrdp audio planner."),
         Intent::ConfigureSession => return Err("Use the session planner."),
+        Intent::SetVncPassword => return Err("Use the TigerVNC password planner."),
         Intent::EnableBuilderRepository | Intent::InstallEpelRelease => return Err("Use the repository planner."),
         Intent::GrantXrdpKeyAccess => return Err("Use the XRDP key access planner."),
         Intent::InstallDesktop => return Err("Use the desktop planner."),

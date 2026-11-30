@@ -472,6 +472,26 @@ fn setup_action_plan(
     super::setup::plan::build_plan(report, protocol, intent).map_err(str::to_owned)
 }
 
+fn setup_install_missing(
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
+    intent: super::setup::plan::Intent,
+) -> bool {
+    use super::setup::plan::Intent;
+    match intent {
+        Intent::InstallAndStart => report.service(protocol).installed == Some(false),
+        Intent::InstallDesktop => {
+            report.package_scan_complete == Some(true) && !report.has_xfce_session()
+        }
+        Intent::ConfigureSession => match protocol {
+            DesktopProtocol::Rdp => report.rdp_session_file == Some(false),
+            DesktopProtocol::Vnc => report.vnc_session_file == Some(false),
+        },
+        Intent::InstallAudio => report.xrdp_audio_installed == Some(false),
+        _ => false,
+    }
+}
+
 fn show_setup_inventory(
     ui: &mut egui::Ui,
     host: &crate::config::SshRemoteHost,
@@ -566,19 +586,30 @@ fn show_setup_inventory(
                     ui.weak(support);
                     for &(label, intent) in actions {
                         let error = setup_action_plan(host, report, protocol, intent).err();
+                        let manual_install = label == "Install"
+                            && error.is_some()
+                            && setup_install_missing(report, protocol, intent);
                         let button = ui.add_enabled(
-                            !busy && error.is_none(),
+                            !busy && (error.is_none() || manual_install),
                             egui::Button::new(label).stroke(Stroke::NONE),
                         );
                         let button = if busy {
                             button.on_disabled_hover_text("Wait for the current scan or action to finish.")
                         } else if let Some(error) = error {
-                            button.on_disabled_hover_text(error)
+                            if manual_install {
+                                button.on_hover_text(format!("Automatic action unavailable: {error} Open Manual steps for the OS-specific commands."))
+                            } else {
+                                button.on_disabled_hover_text(error)
+                            }
                         } else {
                             button
                         };
                         if button.clicked() {
-                            *requested_action = Some((protocol, intent));
+                            if manual_install {
+                                open_manual = true;
+                            } else {
+                                *requested_action = Some((protocol, intent));
+                            }
                         }
                     }
                 });
@@ -5258,6 +5289,36 @@ impl ProbeControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_components_keep_a_manual_install_route_but_unknown_states_do_not() {
+        let mut report = crate::remote_desktop::setup::model::ServiceInventoryReport::default();
+        report.rdp.installed = Some(false);
+        assert!(setup_install_missing(
+            &report,
+            DesktopProtocol::Rdp,
+            Intent::InstallAndStart
+        ));
+        report.rdp.installed = None;
+        assert!(!setup_install_missing(
+            &report,
+            DesktopProtocol::Rdp,
+            Intent::InstallAndStart
+        ));
+
+        report.rdp_session_file = Some(false);
+        assert!(setup_install_missing(
+            &report,
+            DesktopProtocol::Rdp,
+            Intent::ConfigureSession
+        ));
+        report.rdp_session_file = None;
+        assert!(!setup_install_missing(
+            &report,
+            DesktopProtocol::Rdp,
+            Intent::ConfigureSession
+        ));
+    }
 
     #[test]
     fn service_stop_verification_requires_known_inactive_state() {

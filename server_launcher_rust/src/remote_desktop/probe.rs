@@ -3609,12 +3609,12 @@ HostDetails,
                         } else if intent == Intent::RemoveSession {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
                                 .map_err(|error| format!("Could not verify session-file removal: {error}"))?;
-                            let still_owned = match protocol {
-                                DesktopProtocol::Rdp => report.rdp_session_owned.is_some(),
-                                DesktopProtocol::Vnc => report.vnc_session_owned.is_some(),
-                            };
-                            if still_owned {
-                                return Err("The ownership marker still exists after the removal action.".into());
+                            if let Some(reason) =
+                                session_removal_verification_failure(&report, protocol)
+                            {
+                                return Err(format!(
+                                    "Session-file removal could not be verified: {reason}"
+                                ));
                             }
                         } else if intent == Intent::ConfigureSession {
                             let report = super::setup::detect::scan(&host, Duration::from_secs(20))
@@ -4327,6 +4327,25 @@ fn removal_verification_failure(
         }
     }
     (!reasons.is_empty()).then(|| reasons.join("; "))
+}
+
+fn session_removal_verification_failure(
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
+) -> Option<&'static str> {
+    let (owned, present) = match protocol {
+        DesktopProtocol::Rdp => (report.rdp_session_owned.is_some(), report.rdp_session_file),
+        DesktopProtocol::Vnc => (report.vnc_session_owned.is_some(), report.vnc_session_file),
+    };
+    if owned {
+        Some("the Server Launcher ownership marker remains")
+    } else {
+        match present {
+            Some(false) => None,
+            Some(true) => Some("a session file remains"),
+            None => Some("session-file state is unknown"),
+        }
+    }
 }
 
 fn show_status_hero(
@@ -6331,5 +6350,55 @@ mod tests {
         assert!(removal_verification_failure(&enabled_vnc, DesktopProtocol::Vnc)
             .unwrap()
             .contains("VNC service is still enabled"));
+    }
+
+    #[test]
+    fn session_removal_requires_confirmed_file_and_marker_absence() {
+        use crate::remote_desktop::setup::model::ServiceInventoryReport;
+
+        for protocol in [DesktopProtocol::Rdp, DesktopProtocol::Vnc] {
+            assert_eq!(
+                session_removal_verification_failure(
+                    &ServiceInventoryReport {
+                        rdp_session_file: (protocol == DesktopProtocol::Rdp).then_some(false),
+                        vnc_session_file: (protocol == DesktopProtocol::Vnc).then_some(false),
+                        ..Default::default()
+                    },
+                    protocol
+                ),
+                None
+            );
+            assert_eq!(
+                session_removal_verification_failure(
+                    &ServiceInventoryReport {
+                        rdp_session_file: (protocol == DesktopProtocol::Rdp).then_some(true),
+                        vnc_session_file: (protocol == DesktopProtocol::Vnc).then_some(true),
+                        ..Default::default()
+                    },
+                    protocol
+                ),
+                Some("a session file remains")
+            );
+            assert_eq!(
+                session_removal_verification_failure(&ServiceInventoryReport::default(), protocol),
+                Some("session-file state is unknown")
+            );
+            let owned = match protocol {
+                DesktopProtocol::Rdp => ServiceInventoryReport {
+                    rdp_session_owned: Some("debian".into()),
+                    rdp_session_file: Some(false),
+                    ..Default::default()
+                },
+                DesktopProtocol::Vnc => ServiceInventoryReport {
+                    vnc_session_owned: Some("legacy".into()),
+                    vnc_session_file: Some(false),
+                    ..Default::default()
+                },
+            };
+            assert_eq!(
+                session_removal_verification_failure(&owned, protocol),
+                Some("the Server Launcher ownership marker remains")
+            );
+        }
     }
 }

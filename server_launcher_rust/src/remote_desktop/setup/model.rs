@@ -446,6 +446,8 @@ fn set_field(
                         | "tigervnc-openrc"
                         | "xorg-x11-Xvnc"
                         | "dbus-x11"
+                        | "xfce4"
+                        | "kali-desktop-xfce"
                 ) || version.is_empty()
                 {
                     return Err("The inventory contains an unsupported installed package record.".into());
@@ -703,6 +705,26 @@ mod tests {
         .unwrap();
         assert_eq!(report.rpm_vnc_package_query_complete, Some(true));
         assert_eq!(report.rpm_vnc_available_packages, ["tigervnc-server", "tigervnc-x11-server"]);
+    }
+
+    #[test]
+    fn parses_package_inventory_used_for_ownership_tracking() {
+        let report = parse_inventory(concat!(
+            "SLD/1\tbegin\n",
+            "SLD/1\tfield\thost\tpackage_scan_complete\t1\n",
+            "SLD/1\tfield\thost\tinstalled_package\txfce4@4.20.0\n",
+            "SLD/1\tfield\thost\tinstalled_package\tdbus-x11@1.16.2\n",
+            "SLD/1\tend\n",
+        ))
+        .unwrap();
+        assert_eq!(report.package_scan_complete, Some(true));
+        assert_eq!(
+            report.installed_packages,
+            [
+                InstalledPackage { name: "xfce4".into(), version: "4.20.0".into() },
+                InstalledPackage { name: "dbus-x11".into(), version: "1.16.2".into() },
+            ]
+        );
     }
 
     #[test]

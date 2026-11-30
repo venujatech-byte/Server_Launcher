@@ -3309,7 +3309,7 @@ HostDetails,
                                 if report.os_id != os_id || report.os_version != os_version {
                                     return Err("The host OS release changed. Scan again and review a new plan.".into());
                                 }
-                                if intent == Intent::InstallAndStart {
+                                if matches!(intent, Intent::InstallAndStart | Intent::InstallDesktop) {
                                     ownership_before = Some(report.clone());
                                 }
                                 if restore_exposure {
@@ -3525,7 +3525,9 @@ HostDetails,
                         }
                         Ok(completed)
                     });
-                    if intent == Intent::InstallAndStart && completed_steps.iter().any(|step| step == "install") {
+                    if matches!(intent, Intent::InstallAndStart | Intent::InstallDesktop)
+                        && completed_steps.iter().any(|step| step == "install")
+                    {
                         let requested = plan.steps.iter()
                             .filter(|step| step.id == "install")
                             .flat_map(|step| super::setup::ownership::requested_packages(&step.command))

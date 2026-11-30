@@ -182,7 +182,7 @@ package_rows=$(
         manager == "apt" && $2 != "installed" { next }
         manager == "apk" && match($1, /-[0-9]/) { $2=substr($1, RSTART+1); $1=substr($1, 1, RSTART-1) }
         $1 == "tigervnc" && manager != "pacman" && manager != "apk" { next }
-        $1 ~ /^(epel-release|epel-next-release|oracle-epel-release-el[89]|xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11)$/ {
+        $1 ~ /^(epel-release|epel-next-release|oracle-epel-release-el[89]|xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|kali-desktop-xfce)$/ {
             version = manager == "apt" ? $3 : $2
             if (version != "") print $1, version
         }
@@ -192,7 +192,7 @@ package_scan_complete=0
 case "$package_rows" in *SLD-PACKAGES-OK) package_scan_complete=1 ;; esac
 field host package_scan_complete "$package_scan_complete"
 if [ "$package_scan_complete" -eq 1 ]; then
-    printf '%s\n' "$package_rows" | awk '$1 ~ /^(xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11)$/ && $2 != "" { print $1 "@" $2 }' |
+    printf '%s\n' "$package_rows" | awk '$1 ~ /^(xrdp|xorgxrdp|xrdp-selinux|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|kali-desktop-xfce)$/ && $2 != "" { print $1 "@" $2 }' |
     while IFS= read -r package; do field host installed_package "$package"; done
 fi
 if [ "$package_scan_complete" -eq 1 ]; then

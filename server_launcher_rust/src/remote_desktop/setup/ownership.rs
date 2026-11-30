@@ -173,6 +173,7 @@ pub(crate) fn forget_absent(
 }
 
 pub(crate) fn requested_packages(command: &str) -> Vec<String> {
+    // shortcut: group/pattern expansion has no explicit package list; track it after adding transaction inventory.
     let mut after_install = false;
     command
         .split_ascii_whitespace()
@@ -181,9 +182,10 @@ pub(crate) fn requested_packages(command: &str) -> Vec<String> {
                 after_install = true;
                 return None;
             }
+            let package = token.strip_prefix("extra/").unwrap_or(token);
             (after_install
                 && matches!(
-                    token,
+                    package,
                     "xrdp"
                         | "xorgxrdp"
                         | "xrdp-selinux"
@@ -195,8 +197,10 @@ pub(crate) fn requested_packages(command: &str) -> Vec<String> {
                         | "tigervnc-openrc"
                         | "xorg-x11-Xvnc"
                         | "dbus-x11"
+                        | "xfce4"
+                        | "kali-desktop-xfce"
                 ))
-            .then(|| token.to_owned())
+            .then(|| package.to_owned())
         })
         .collect()
 }
@@ -323,6 +327,14 @@ mod tests {
         assert_eq!(
             requested_packages("sudo dnf -y install xrdp xorgxrdp"),
             vec!["xrdp", "xorgxrdp"]
+        );
+        assert_eq!(
+            requested_packages("sudo apt-get install -y xfce4 dbus-x11"),
+            vec!["xfce4", "dbus-x11"]
+        );
+        assert_eq!(
+            requested_packages("sudo pacman -S --needed extra/xfce4"),
+            vec!["xfce4"]
         );
         assert_eq!(
             requested_packages("sudo apt-get remove -y xrdp"),

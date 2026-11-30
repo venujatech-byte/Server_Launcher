@@ -330,6 +330,30 @@ pub(super) fn apt_server_packages(
     (!packages.is_empty()).then_some(packages)
 }
 
+pub(in crate::remote_desktop) fn status_packages(
+    report: &ServiceInventoryReport,
+    protocol: super::super::credentials::DesktopProtocol,
+) -> Vec<&'static str> {
+    use super::super::credentials::DesktopProtocol;
+    if let Some(packages) = apt_server_packages(report, protocol)
+        .or_else(|| apk_server_packages(report, protocol))
+    {
+        return packages.iter().map(String::as_str).collect();
+    }
+    if protocol == DesktopProtocol::Rdp {
+        if let Some(packages) = rpm_rdp_packages(report) {
+            return packages.split_ascii_whitespace().collect();
+        }
+    }
+    let Some((rdp, vnc)) = linux_packages(report) else {
+        return Vec::new();
+    };
+    match protocol {
+        DesktopProtocol::Rdp => rdp.into_iter().collect(),
+        DesktopProtocol::Vnc => vec![vnc],
+    }
+}
+
 pub(super) fn apk_server_packages(
     report: &ServiceInventoryReport,
     protocol: super::super::credentials::DesktopProtocol,

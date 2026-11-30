@@ -1976,8 +1976,13 @@ impl ServerDetection {
                                             auth_result.as_ref(),
                                             palette,
                                         );
-                                        if exposure_action == ExposureAction::ManualSteps {
-                                            self.active_tab = ServiceTab::ManualSteps;
+                                        match exposure_action {
+                                            ExposureAction::Setup => self.active_tab = ServiceTab::Setup,
+                                            ExposureAction::ManualSteps => {
+                                                self.manual_protocol = Some(protocol);
+                                                self.active_tab = ServiceTab::ManualSteps;
+                                            }
+                                            ExposureAction::None => {}
                                         }
                                     }
                                     ServiceTab::Setup => {
@@ -4325,6 +4330,7 @@ fn find_port_suggestion(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExposureAction {
     None,
+    Setup,
     ManualSteps,
 }
 
@@ -4361,6 +4367,39 @@ fn show_service_inventory(
     if service.exposure() == super::setup::model::Exposure::AllInterfaces {
         action = show_exposure_warning(ui, report, protocol, p);
     }
+    if report.os_id.as_deref() != Some("windows") {
+        let packages = super::setup::registry::status_packages(report, protocol);
+        if !packages.is_empty() {
+            ui.add_space(8.0);
+            card_frame(p, 2, 12.0).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.strong("Setup prerequisites");
+                host_detail_row(
+                    ui, "XFCE desktop",
+                    if report.has_xfce_session() { "Detected" } else { "Session entry not detected" },
+                    p, None,
+                );
+                for package in packages {
+                    let installed = report.installed_packages.iter().find(|entry| entry.name == package);
+                    let status = installed.map_or_else(
+                        || if report.package_scan_complete == Some(true) { "Not installed".into() } else { "Unknown".into() },
+                        |entry| format!("Installed · {}", entry.version),
+                    );
+                    host_detail_row(ui, package, &status, p, None);
+                }
+            });
+        }
+    }
+
+    ui.add_space(10.0);
+    ui.horizontal_wrapped(|ui| {
+        if ui.add(compact_tonal_button("Automatic setup", tonal_fill(p.bg_card, p.accent, 16.0), p.accent)).clicked() {
+            action = ExposureAction::Setup;
+        }
+        if ui.add(compact_tonal_button("Manual steps", tier_fill(p, 3), p.text_primary)).clicked() {
+            action = ExposureAction::ManualSteps;
+        }
+    });
     action
 }
 
@@ -4538,7 +4577,7 @@ fn show_status_hero(
 
     let subtitle = match readiness {
         Readiness::Ready => format!("{} handshake succeeded on {host}", protocol_label(protocol)),
-        _ => headline.to_owned(),
+        _ => report.os_pretty_name.as_deref().unwrap_or_default().to_owned(),
     };
 
     ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
@@ -4577,10 +4616,9 @@ fn show_status_hero(
                     )
                     .wrap(),
                 );
-                ui.add(
-                    egui::Label::new(egui::RichText::new(subtitle).small().color(p.text_muted))
-                        .wrap(),
-                );
+                if !subtitle.is_empty() {
+                    ui.label(egui::RichText::new(subtitle).small().color(p.text_muted));
+                }
             });
         });
     });
@@ -4628,7 +4666,6 @@ fn show_check_strip(
     } else {
         "Unavailable"
     };
-    let hs_ok = matches!(handshake, Some(Ok(_)));
     let hs_val = match handshake {
         Some(Ok(_)) => {
             if protocol == DesktopProtocol::Vnc {
@@ -4642,11 +4679,18 @@ fn show_check_strip(
     };
     let ssh_user = report.user.as_deref().unwrap_or("unknown");
 
-    let items: &[(&str, bool, &str)] = &[
-        ("SSH", true, ssh_user),
-        ("Installed", service.installed == Some(true), &installed_val),
-        ("Service", svc_active && service.connection_enabled != Some(false), svc_val),
-        ("Handshake", hs_ok, hs_val),
+    let service_status = if service.unit_failed == Some(true) {
+        Some(false)
+    } else if svc_active && service.connection_enabled != Some(false) {
+        Some(true)
+    } else {
+        None
+    };
+    let items: &[(&str, Option<bool>, &str)] = &[
+        ("SSH", Some(true), ssh_user),
+        ("Server package", service.installed.filter(|installed| *installed), &installed_val),
+        ("Service", service_status, if service.unit_failed == Some(true) { "Failed" } else { svc_val }),
+        ("Handshake", handshake.map(Result::is_ok), hs_val),
     ];
 
     let gap = 10.0;
@@ -4669,42 +4713,32 @@ fn show_check_strip(
         ui.add_space(8.0);
     }
 
-    if service.unit_failed == Some(true) {
-        ui.add_space(8.0);
-        ui.colored_label(p.danger, "Service unit reports a failed state");
-    }
 }
 
-fn check_item(ui: &mut egui::Ui, title: &str, ok: bool, val: &str, p: &crate::theme::ThemePalette) {
-    let glyph = if ok { "✓" } else { "✗" };
-    let badge_fill = if ok { p.success } else { p.danger };
-    let (badge_rect, _badge_resp) =
-        ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
-    let center = badge_rect.center();
-    ui.painter().circle_filled(center, 9.0, badge_fill);
-    ui.painter().text(
-        center,
-        egui::Align2::CENTER_CENTER,
-        glyph,
-        egui::FontId::proportional(12.0),
-        Color32::WHITE,
-    );
-    ui.add_space(8.0);
-    ui.vertical(|ui| {
-        ui.set_min_width(0.0);
-        ui.add(egui::Label::new(egui::RichText::new(title).small().color(p.text_muted)).wrap());
-        let val_resp = ui.add(
-            egui::Label::new(
-                egui::RichText::new(val)
-                    .small()
-                    .strong()
-                    .color(p.text_primary),
-            )
-            .wrap(),
-        );
-        if val.len() > 22 {
-            val_resp.on_hover_text(val);
-        }
+fn check_item(ui: &mut egui::Ui, title: &str, ok: Option<bool>, val: &str, p: &crate::theme::ThemePalette) {
+    let (glyph, color) = match ok {
+        Some(true) => ("✓", p.success),
+        Some(false) => ("✗", p.danger),
+        None => ("–", p.text_muted),
+    };
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(glyph).strong().color(color));
+        ui.vertical(|ui| {
+            ui.set_min_width(0.0);
+            ui.add(egui::Label::new(egui::RichText::new(title).small().color(p.text_muted)).wrap());
+            let val_resp = ui.add(
+                egui::Label::new(
+                    egui::RichText::new(val)
+                        .small()
+                        .strong()
+                        .color(p.text_primary),
+                )
+                .wrap(),
+            );
+            if val.len() > 22 {
+                val_resp.on_hover_text(val);
+            }
+        });
     });
 }
 

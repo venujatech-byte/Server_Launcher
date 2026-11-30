@@ -80,6 +80,12 @@ pub(crate) fn build_plan(
     if super::registry::resolve(report) != super::registry::Release::Listed {
         return Err("This OS release is unsupported for automated actions. See the manual instructions.");
     }
+    if intent.changes_packages() && report.package_scan_complete != Some(true) {
+        return Err("The package inventory is incomplete. Scan again before changing packages.");
+    }
+    if intent == Intent::InstallAndStart && report.service(protocol).installed != Some(false) {
+        return Err("Install is available only when the scan confirms this server is not installed.");
+    }
     if intent == Intent::RemoveDesktop {
         return Err("Desktop removal requires a recorded app-owned package and an explicit confirmation.");
     }
@@ -238,6 +244,9 @@ pub(crate) fn build_plan(
         });
     }
     if intent == Intent::InstallDesktop {
+        if report.package_scan_complete != Some(true) {
+            return Err("The package inventory is incomplete. Scan again before installing the desktop.");
+        }
         if report.has_xfce_session() {
             return Err("An XFCE desktop session is already available.");
         }
@@ -1658,6 +1667,7 @@ mod tests {
             os_version: Some("24.04".into()),
             init_system: Some(InitSystem::Systemd),
             package_manager: Some("apt".into()),
+            package_scan_complete: Some(true),
             rdp: super::super::model::ServiceInventory {
                 installed: Some(true),
                 listener_scan_complete: true,
@@ -2707,7 +2717,27 @@ mod tests {
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).is_err());
 
         report.package_manager = Some("apt".into());
+        report.rdp.installed = Some(false);
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).is_ok());
+    }
+
+    #[test]
+    fn package_install_requires_a_complete_scan_and_confirmed_absence() {
+        let mut report = verified_ubuntu();
+        report.rdp.installed = None;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).is_err());
+
+        report.rdp.installed = Some(false);
+        report.package_scan_complete = None;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).is_err());
+
+        report.package_scan_complete = Some(true);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).is_ok());
+
+        report.package_scan_complete = None;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallDesktop).is_err());
+        report.package_scan_complete = Some(true);
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallDesktop).is_ok());
     }
 
     #[test]
@@ -2774,6 +2804,7 @@ mod tests {
                 },
                 enabled_extra_repositories: (distro == "ol").then(|| "ol9_developer_EPEL".into()),
                 package_manager: Some(manager.into()),
+                package_scan_complete: Some(true),
                 ..Default::default()
             };
             if protocol == Rdp && matches!(manager, "dnf" | "yum") {

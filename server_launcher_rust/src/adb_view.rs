@@ -177,6 +177,7 @@ impl LauncherApp {
                     let mut card_ui = ui.new_child(egui::UiBuilder::new().max_rect(ssh_rect.shrink(12.0)));
                     card_ui.set_clip_rect(ssh_rect.shrink(12.0));
                     let ui = &mut card_ui;
+                    ui.style_mut().interaction.selectable_labels = false;
                     ui.horizontal(|ui| {
                         Frame::none()
                             .fill(p.accent_subtle)
@@ -225,6 +226,7 @@ impl LauncherApp {
                     let mut card_ui = ui.new_child(egui::UiBuilder::new().max_rect(adb_rect.shrink(12.0)));
                     card_ui.set_clip_rect(adb_rect.shrink(12.0));
                     let ui = &mut card_ui;
+                    ui.style_mut().interaction.selectable_labels = false;
                     ui.horizontal(|ui| {
                         Frame::none()
                             .fill(Color32::from_rgb(14, 40, 58))

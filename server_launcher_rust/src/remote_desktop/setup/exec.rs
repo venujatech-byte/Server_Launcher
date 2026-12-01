@@ -82,20 +82,35 @@ fn verify_apt_removal(
         let purge = step.command.split_ascii_whitespace().any(|token| token == "purge");
         let display_packages = packages.join(", ");
         let mut simulation = step.clone();
-        simulation.command = format!("{} --simulate", step.command).into();
+        simulation.command = step.command
+            .replacen("sudo env ", "sudo env LC_ALL=C ", 1)
+            .replacen(" -o DPkg::Lock::Timeout=60", "", 1)
+            .replacen("apt-get ", "apt-get --simulate -o Debug::NoLocking=true ", 1)
+            .into();
         let command = command_for_step(&simulation, host.user == "root", secret.is_some())?;
         let mut input = Zeroizing::new(Vec::new());
         if let Some(secret) = secret {
             input.extend_from_slice(secret.as_bytes());
             input.push(b'\n');
         }
-        report(ActionEvent::Output(format!("Checking APT removal plan for {display_packages}…")));
+        const PREVIEW_TIMEOUT: Duration = Duration::from_secs(90);
+        report(ActionEvent::Output(format!(
+            "Previewing APT removal for {display_packages} without taking package locks (up to {} seconds)…",
+            PREVIEW_TIMEOUT.as_secs(),
+        )));
         let command = crate::remote::build_ssh_command(host, &command);
         let mut lines = Vec::new();
-        let result = output::run(command, Duration::from_secs(30), &input, secret, |line| {
+        let result = output::run(command, PREVIEW_TIMEOUT, &input, secret, |line| {
+            report(ActionEvent::Output(line.clone()));
             lines.push(line);
         })
-        .map_err(|error| format!("Could not preview APT removal: {error}"))?;
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                format!("APT removal preview timed out after {} seconds. No removal commands ran.", PREVIEW_TIMEOUT.as_secs())
+            } else {
+                format!("Could not preview APT removal: {error}")
+            }
+        })?;
         if !result.status.success() {
             let detail = String::from_utf8_lossy(&result.stderr);
             return Err(format!("APT removal preview failed ({}): {detail}", result.status));

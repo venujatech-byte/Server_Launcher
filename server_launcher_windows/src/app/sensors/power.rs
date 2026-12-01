@@ -59,6 +59,7 @@ impl LauncherApp {
                             format!("Battery {}", index + 1)
                         };
                         Frame::none().fill(p.bg_card).rounding(Rounding::same(12.0))
+                            .stroke(Stroke::new(1.0_f32, p.bg_button))
                             .inner_margin(egui::Margin::symmetric(16.0, 14.0)).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
@@ -67,9 +68,17 @@ impl LauncherApp {
                                     } else {
                                         crate::lucide::BATTERY
                                     };
-                                    ui.label(RichText::new(icon).size(32.0).color(accent));
-                                    ui.add_space(10.0);
-                                    ui.vertical(|ui| {
+                                    ui.add_sized([64.0, 48.0], egui::Label::new(RichText::new(icon)
+                                        .size(36.0).color(accent)));
+                                    ui.separator();
+                                    let has_voltage = battery.voltage_volts.is_some();
+                                    let reserve = if has_voltage { 132.0 } else { 0.0 };
+                                    let details_width = (ui.available_width() - reserve).max(0.0);
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(details_width, 0.0),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                        ui.set_width(details_width);
                                         ui.label(RichText::new(label).size(13.0).strong()).hover_tip(&battery.name);
                                         ui.horizontal_wrapped(|ui| {
                                             if let Some(charge) = battery.capacity_pct {
@@ -88,17 +97,20 @@ impl LauncherApp {
                                         });
                                     });
                                     if let Some(voltage) = battery.voltage_volts {
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.vertical(|ui| {
-                                                ui.label(RichText::new("Design voltage").size(11.0).color(p.text_muted));
-                                                ui.label(RichText::new(format!("{voltage:.2} V")).size(16.0).strong());
-                                            });
+                                        ui.separator();
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new("Design voltage").size(11.0).color(p.text_muted));
+                                            ui.label(RichText::new(format!("{voltage:.2} V")).size(16.0).strong());
                                         });
                                     }
                                 });
                                 if let Some(charge) = battery.capacity_pct {
                                     ui.add_space(6.0);
-                                    ui.add(egui::ProgressBar::new(charge / 100.0).desired_height(7.0).fill(accent));
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(72.0);
+                                        ui.add(egui::ProgressBar::new(charge / 100.0)
+                                            .desired_width(ui.available_width()).desired_height(8.0).fill(accent));
+                                    });
                                 }
                                 let metrics: Vec<_> = [
                                     (if battery.energy_estimated { "Remaining energy (estimate)" } else { "Remaining energy" }, battery.energy_wh.map(|value| format!("{value:.1} Wh"))),
@@ -140,11 +152,15 @@ impl LauncherApp {
                     }
                     ui.add_space(8.0);
                     Frame::none().fill(p.bg_card).rounding(Rounding::same(12.0))
+                        .stroke(Stroke::new(1.0_f32, p.bg_button))
                         .inner_margin(egui::Margin::symmetric(16.0, 12.0)).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             egui::CollapsingHeader::new("Estimated system power")
                                 .default_open(true)
-                                .show(ui, |ui| render_animated_power_estimate(ui, snap, accent));
+                                .show_unindented(ui, |ui| {
+                                    ui.separator();
+                                    render_animated_power_estimate(ui, snap, accent, &p);
+                                });
                         });
                 });
             return;

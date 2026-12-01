@@ -5264,55 +5264,60 @@ fn draw_estimated_power_waveform(ui: &mut Ui, height: f32, watts: f32, accent: C
     let y_bot = rect.bottom() - 12.0;
     let y_top = rect.top() + 12.0;
     let plot_h = y_bot - y_top;
+    let left = rect.left() + 46.0;
+    let right = rect.right() - 12.0;
+    if right - left < 72.0 {
+        return;
+    }
+    let intervals = if height >= 100.0 { 6 } else { 3 };
+    let step_watts = ((watts * 1.35 / 6.0).ceil().max(1.0) * 6.0) / intervals as f32;
+    let max_watts = step_watts * intervals as f32;
 
-    // Dotted guide grid lines at 25%, 50%, 75%
-    for ratio in [0.25_f32, 0.50_f32, 0.75_f32] {
-        let y = y_bot - ratio * plot_h;
+    for tick in 0..=intervals {
+        let y = y_bot - tick as f32 / intervals as f32 * plot_h;
+        painter.text(
+            egui::pos2(left - 8.0, y),
+            egui::Align2::RIGHT_CENTER,
+            format!("{:.0} W", tick as f32 * step_watts),
+            egui::FontId::proportional(10.0),
+            ui.visuals().weak_text_color(),
+        );
         draw_dotted_hline(
             &painter,
             y,
-            rect.left() + 10.0,
-            rect.right() - 10.0,
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 12)),
+            left,
+            right,
+            Stroke::new(1.0_f32, ui.visuals().weak_text_color().gamma_multiply(0.35)),
             4.0,
             4.0,
         );
     }
 
     let n = 48;
-    let step_x = (rect.width() - 20.0) / (n - 1) as f32;
+    let step_x = (right - left) / (n - 1) as f32;
     let time_sec = ui.input(|i| i.time as f32);
 
-    let max_watts = if watts > 60.0 {
-        150.0_f32
-    } else if watts > 30.0 {
-        65.0_f32
-    } else {
-        35.0_f32
-    };
     let to_y = |w: f32| -> f32 {
-        let norm = (w / max_watts).clamp(0.08, 0.92);
+        let norm = (w / max_watts).clamp(0.0, 1.0);
         y_bot - norm * plot_h
     };
 
     let pts: Vec<egui::Pos2> = (0..n)
         .map(|i| {
-            let x = rect.left() + 10.0 + i as f32 * step_x;
+            let x = left + i as f32 * step_x;
             let progress = i as f32 / (n - 1) as f32;
             // Animated smooth ripple
             let a = progress * std::f32::consts::TAU * 1.5 - time_sec * 1.8;
-            let ripple = (a.sin() * 0.12 + (a * 2.3).cos() * 0.05) * watts;
-            // Center bump / natural telemetry crest
-            let bell = (-(progress - 0.65).powi(2) / 0.08).exp() * (watts * 0.28);
-            let current_w = (watts * 0.85 + bell + ripple).max(1.0);
+            let ripple = (a.sin() * 0.045 + (a * 2.3).cos() * 0.015) * watts;
+            let current_w = (watts + (ripple - watts * 0.10) * (1.0 - progress)).max(0.0);
             egui::pos2(x, to_y(current_w))
         })
         .collect();
 
     // Gradient Mesh Fill under curve
     let mut mesh = egui::Mesh::default();
-    let c_top = accent_with_alpha(accent, 38);
-    let c_bot = accent_with_alpha(accent, 2);
+    let c_top = accent_with_alpha(accent, 92);
+    let c_bot = accent_with_alpha(accent, 14);
     for i in 0..(pts.len() - 1) {
         let p1 = pts[i];
         let p2 = pts[i + 1];
@@ -5386,6 +5391,7 @@ fn render_animated_power_estimate(
     ui: &mut Ui,
     snapshot: &crate::sensors::SystemSensorsSnapshot,
     accent: Color32,
+    palette: &crate::theme::ThemePalette,
 ) {
     // This user-requested model is illustrative; it never enters measured sensor histories.
     let profile = crate::power::tdp_profile_from_nominal_or_cpu(
@@ -5457,26 +5463,32 @@ fn render_animated_power_estimate(
     });
     ui.label(RichText::new("Illustrative chart · Component values are estimates.")
         .size(11.0).color(ui.visuals().weak_text_color()));
-    draw_estimated_power_waveform(ui, 124.0, total, accent);
+    draw_estimated_power_waveform(ui, 166.0, total, accent);
     ui.add_space(6.0);
     let icons = [crate::lucide::CPU, crate::lucide::MONITOR, crate::lucide::HARD_DRIVE];
-    let fill = ui.visuals().widgets.inactive.weak_bg_fill;
-    let tile_width = ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).max(138.0);
-    ui.horizontal_wrapped(|ui| {
-        for (index, (name, watts)) in components.into_iter().enumerate() {
-            Frame::none().fill(fill).rounding(Rounding::same(8.0))
-                .inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
-                    ui.set_min_width(tile_width - 20.0);
+    let columns = if ui.available_width() >= 450.0 { 3 } else { 1 };
+    let tile_width = (ui.available_width() - (columns - 1) as f32 * 10.0) / columns as f32;
+    egui::Grid::new("estimated_power_components").num_columns(columns)
+        .spacing([10.0, 8.0]).show(ui, |ui| {
+        for ((name, watts), icon) in components.into_iter().zip(icons) {
+            Frame::none().fill(palette.bg_subtle).stroke(Stroke::new(1.0_f32, palette.bg_button))
+                .rounding(Rounding::same(9.0))
+                .inner_margin(egui::Margin::symmetric(10.0, 8.0)).show(ui, |ui| {
+                    ui.set_width((tile_width - 22.0).max(0.0));
                     ui.horizontal(|ui| {
-                        if let Some(icon) = icons.get(index) {
-                            ui.label(RichText::new(*icon).size(16.0).color(accent));
-                        }
+                        Frame::none().fill(palette.bg_button).rounding(Rounding::same(8.0))
+                            .inner_margin(egui::Margin::same(7.0)).show(ui, |ui| {
+                                ui.label(RichText::new(icon).size(18.0).color(accent));
+                            });
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(name).size(11.0));
+                            ui.label(RichText::new(name).size(11.0).color(palette.text_secondary));
                             ui.label(RichText::new(format!("{watts:.1} W estimated")).size(12.0).strong());
                         });
                     });
                 });
+            if columns == 1 {
+                ui.end_row();
+            }
         }
     });
 }

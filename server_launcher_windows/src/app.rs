@@ -100,7 +100,7 @@ impl SidebarTab {
             SidebarTab::Servers => "\u{e153} Servers",
             SidebarTab::Scripts => "\u{e2ed} Scripts",
             SidebarTab::Commands => "\u{e181} Cmds",
-            SidebarTab::SystemMD => "\u{e245} SystemD",
+            SidebarTab::SystemMD => "\u{e245} Services",
             SidebarTab::Files => "Files",
             SidebarTab::Apps => "Apps",
             SidebarTab::Sensors => "\u{e186} Sensors",

@@ -215,7 +215,11 @@ impl AppsManagerState {
                 AppsEvent::UpdatesChecked { updates, status } => {
                     self.checking_updates = false;
                     for app in &mut self.apps {
-                        app.update_available = updates.get(&app.id).cloned();
+                        app.update_available = if cfg!(windows) && app.source != AppSource::Winget {
+                            None
+                        } else {
+                            updates.get(&app.id).cloned()
+                        };
                     }
                     self.status_text = status;
                     self.dirty_filter = true;

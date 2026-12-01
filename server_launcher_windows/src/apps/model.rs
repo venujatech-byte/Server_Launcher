@@ -43,6 +43,9 @@ impl AppSource {
                 AppSource::Desktop | AppSource::Flatpak | AppSource::Appx | AppSource::ChromePwa
             ),
             AppFilter::Flatpak => matches!(self, AppSource::Flatpak),
+            AppFilter::WindowsDesktop => matches!(self, AppSource::Win32),
+            AppFilter::MicrosoftStore => matches!(self, AppSource::Appx),
+            AppFilter::WindowsPackages => matches!(self, AppSource::Winget | AppSource::Scoop | AppSource::Choco),
             AppFilter::SystemPackages => matches!(
                 self,
                 AppSource::DnfRpm
@@ -66,12 +69,21 @@ pub enum AppFilter {
     GuiApps,
     Flatpak,
     SystemPackages,
+    WindowsDesktop,
+    MicrosoftStore,
+    WindowsPackages,
     WebApps,
     Repos,
 }
 
 impl AppFilter {
-    pub fn all() -> &'static [AppFilter] {
+    pub fn for_host(remote: bool) -> &'static [AppFilter] {
+        if remote {
+            return &[Self::All, Self::SystemPackages, Self::Flatpak];
+        }
+        if cfg!(windows) {
+            return &[Self::All, Self::WindowsDesktop, Self::MicrosoftStore, Self::WindowsPackages, Self::WebApps, Self::Repos];
+        }
         &[
             AppFilter::All,
             AppFilter::GuiApps,
@@ -88,6 +100,9 @@ impl AppFilter {
             AppFilter::GuiApps => "GUI Apps",
             AppFilter::Flatpak => "Flatpak",
             AppFilter::SystemPackages => "System Packages",
+            AppFilter::WindowsDesktop => "Desktop",
+            AppFilter::MicrosoftStore => "Microsoft Store",
+            AppFilter::WindowsPackages => "Package Managers",
             AppFilter::WebApps => "Web Apps (Chrome)",
             AppFilter::Repos => "Repos",
         }

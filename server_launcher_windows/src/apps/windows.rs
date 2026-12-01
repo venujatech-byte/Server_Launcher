@@ -31,7 +31,7 @@ fn cmd_exists(bin: &str) -> bool {
 
 fn run_powershell_json(script: &str) -> Option<serde_json::Value> {
     let out = hidden_cmd("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .args(["-NoProfile", "-NonInteractive", "-Command", &format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8; {script}")])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -59,35 +59,25 @@ fn json_str(v: &serde_json::Value, key: &str) -> String {
         .unwrap_or_default()
 }
 
-fn find_win32_data_paths(name: &str, publisher: &str) -> Vec<AppDataPath> {
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    let candidates: Vec<&str> = [name.trim(), publisher.trim()]
+fn discover_start_apps() -> Vec<(String, String)> {
+    run_powershell_json("Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress")
         .into_iter()
-        .filter(|s| {
-            !s.is_empty() && !s.contains('\\') && !s.contains('/') && *s != "." && *s != ".."
+        .flat_map(json_items)
+        .filter_map(|item| {
+            let name = json_str(&item, "Name");
+            let id = json_str(&item, "AppID");
+            (!name.is_empty() && !id.is_empty()).then_some((name, id))
         })
-        .collect();
+        .collect()
+}
 
-    for (env_key, label, is_cache) in [
-        ("LOCALAPPDATA", "Local AppData", false),
-        ("APPDATA", "Roaming AppData", false),
-    ] {
-        if let Some(base) = std::env::var_os(env_key).map(PathBuf::from) {
-            for cand in &candidates {
-                let p = base.join(cand);
-                if p.exists() && seen.insert(p.clone()) {
-                    out.push(AppDataPath {
-                        label: label.to_string(),
-                        path: p,
-                        is_cache,
-                        size_bytes: None,
-                    });
-                }
-            }
-        }
-    }
-    out
+fn unique_start_app<'a>(
+    apps: &'a [(String, String)],
+    matches: impl Fn(&(String, String)) -> bool,
+) -> Option<&'a (String, String)> {
+    let mut apps = apps.iter().filter(|entry| matches(entry));
+    let first = apps.next()?;
+    apps.all(|entry| entry.1 == first.1).then_some(first)
 }
 
 fn parse_win_install_date(raw: &str) -> (Option<String>, Option<i64>) {
@@ -104,7 +94,7 @@ fn parse_win_install_date(raw: &str) -> (Option<String>, Option<i64>) {
     (None, None)
 }
 
-fn discover_registry_win32() -> Vec<AppEntry> {
+fn discover_registry_win32(start_apps: &[(String, String)]) -> Vec<AppEntry> {
     let ps = r#"
 Add-Type -AssemblyName System.Drawing
 function Read-AppIcon($value) {
@@ -176,7 +166,10 @@ Get-ItemProperty $paths -ErrorAction SilentlyContinue |
         let (installed_date, installed_timestamp) =
             parse_win_install_date(&json_str(&item, "InstallDate"));
 
-        let data_paths = find_win32_data_paths(&name, &publisher);
+        let exec_cmd = unique_start_app(start_apps, |(label, id)| {
+            label.to_lowercase() == name.to_lowercase() && !id.contains('!')
+        })
+        .map(|(_, id)| format!("shell:AppsFolder\\{id}"));
         let can_uninstall = uninstall_str.is_some();
 
         apps.push(AppEntry {
@@ -196,8 +189,9 @@ Get-ItemProperty $paths -ErrorAction SilentlyContinue |
             description: "Installed Windows desktop application".to_string(),
             categories: "Win32".to_string(),
             install_location: install_loc,
-            data_paths,
-            exec_cmd: None,
+            data_paths: Vec::new(),
+            can_launch: exec_cmd.is_some(),
+            exec_cmd,
             uninstall_cmd: uninstall_str,
             desktop_file: None,
             icon: base64::engine::general_purpose::STANDARD
@@ -208,7 +202,6 @@ Get-ItemProperty $paths -ErrorAction SilentlyContinue |
             installed_timestamp,
             update_available: None,
             user_installed: true,
-            can_launch: false,
             can_update: false,
             can_uninstall,
         });
@@ -216,7 +209,7 @@ Get-ItemProperty $paths -ErrorAction SilentlyContinue |
     apps
 }
 
-fn discover_appx() -> Vec<AppEntry> {
+fn discover_appx(start_apps: &[(String, String)]) -> Vec<AppEntry> {
     let ps = r#"
 Get-AppxPackage |
   Where-Object { -not $_.IsFramework -and -not $_.NonRemovable } |
@@ -269,10 +262,17 @@ Get-AppxPackage |
             }
         }
 
-        let exec_cmd = if !family_name.is_empty() {
-            Some(format!("shell:AppsFolder\\{}!App", family_name))
-        } else {
+        let start_app = if family_name.is_empty() {
             None
+        } else {
+            unique_start_app(start_apps, |(_, id)| {
+                id.split_once('!')
+                    .is_some_and(|(family, _)| family.eq_ignore_ascii_case(&family_name))
+            })
+        };
+        let (name, exec_cmd) = match start_app {
+            Some((label, id)) => (label.clone(), Some(format!("shell:AppsFolder\\{id}"))),
+            None => (name, None),
         };
 
         let (installed_date, installed_timestamp) = install_loc
@@ -589,23 +589,23 @@ fn discover_repos() -> Vec<RepoEntry> {
 
 pub fn discover_all(tx: Sender<AppsEvent>, ctx: egui::Context) {
     std::thread::spawn(move || {
+        let start_apps = discover_start_apps();
         let mut batch = discover_windows_pwas();
-        batch.extend(discover_registry_win32());
-        let repos = discover_repos();
+        batch.extend(discover_registry_win32(&start_apps));
+        batch.extend(discover_appx(&start_apps));
         let _ = tx.send(AppsEvent::DiscoveryBatch {
             apps: batch,
-            repos,
+            repos: Vec::new(),
             done: false,
-            status: "Scanning Store & Winget packages…".to_string(),
+            status: "Scanning package managers…".to_string(),
         });
         ctx.request_repaint();
 
-        let mut batch2 = discover_appx();
-        batch2.extend(discover_winget());
+        let mut batch2 = discover_winget();
         batch2.extend(discover_scoop_and_choco());
         let _ = tx.send(AppsEvent::DiscoveryBatch {
             apps: batch2,
-            repos: Vec::new(),
+            repos: discover_repos(),
             done: true,
             status: "Ready".to_string(),
         });
@@ -615,40 +615,32 @@ pub fn discover_all(tx: Sender<AppsEvent>, ctx: egui::Context) {
 
 pub fn check_updates(tx: Sender<AppsEvent>, ctx: egui::Context) {
     std::thread::spawn(move || {
-        let mut updates: HashMap<String, String> = HashMap::new();
-        if cmd_exists("winget") {
-            if let Ok(out) = hidden_cmd("winget")
-                .args(["upgrade", "--accept-source-agreements"])
-                .output()
-            {
-                if out.status.success() {
-                    let mut past_sep = false;
-                    for line in String::from_utf8_lossy(&out.stdout).lines() {
-                        let t = line.trim();
-                        if t.starts_with("---") {
-                            past_sep = true;
-                            continue;
-                        }
-                        if !past_sep || t.is_empty() {
-                            continue;
-                        }
-                        let cols: Vec<&str> = t
-                            .split("  ")
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                        if cols.len() >= 4 {
-                            updates.insert(cols[1].to_string(), cols[3].to_string());
+        let mut updates = HashMap::new();
+        let status = match hidden_cmd("winget.exe")
+            .args(["upgrade", "--accept-source-agreements", "--disable-interactivity"])
+            .output()
+        {
+            Ok(output) if output.status.success() => {
+                let text = String::from_utf8_lossy(&output.stdout);
+                let mut rows = text.lines().skip_while(|line| !line.trim_start().starts_with("---"));
+                rows.next();
+                for row in rows {
+                    let columns: Vec<_> = row.trim().split("  ").map(str::trim)
+                        .filter(|column| !column.is_empty()).collect();
+                    if let [_, id, _, version, _] = columns.as_slice() {
+                        if !id.ends_with('…') && !id.ends_with("...") {
+                            updates.insert((*id).to_owned(), (*version).to_owned());
                         }
                     }
                 }
+                if updates.is_empty() {
+                    "No matching WinGet updates found.".into()
+                } else {
+                    format!("{} WinGet update(s) available.", updates.len())
+                }
             }
-        }
-        let count = updates.len();
-        let status = if count == 0 {
-            "All Winget packages are up to date.".to_string()
-        } else {
-            format!("{} update(s) available.", count)
+            Ok(output) => format!("WinGet update check failed ({})", output.status),
+            Err(error) => format!("Could not start WinGet: {error}"),
         };
         let _ = tx.send(AppsEvent::UpdatesChecked { updates, status });
         ctx.request_repaint();
@@ -673,37 +665,18 @@ pub fn resolve_details(app: AppEntry, tx: Sender<AppsEvent>, ctx: egui::Context)
 }
 
 pub fn launch_app(app: &AppEntry) -> Result<(), String> {
-    match app.source {
-        AppSource::Appx => {
-            if let Some(ref shell_uri) = app.exec_cmd {
-                hidden_cmd("explorer.exe")
-                    .arg(shell_uri)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map_err(|e| format!("Failed to launch Appx: {}", e))?;
-                Ok(())
-            } else {
-                Err("No AppsFolder URI available.".to_string())
-            }
-        }
-        AppSource::ChromePwa => {
-            if let Some(ref lnk) = app.exec_cmd {
-                hidden_cmd("cmd")
-                    .args(["/C", "start", "", lnk])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map_err(|e| format!("Failed to launch Web App: {}", e))?;
-                Ok(())
-            } else {
-                Err("No shortcut path available.".to_string())
-            }
-        }
-        _ => Err("Launch is not supported for this package type.".to_string()),
+    if !matches!(app.source, AppSource::Win32 | AppSource::Appx | AppSource::ChromePwa) {
+        return Err("Launch is unavailable for this item.".into());
     }
+    let target = app.exec_cmd.as_deref().ok_or("No Start menu registration or shortcut is available.")?;
+    hidden_cmd("explorer.exe")
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("Could not open {}: {error}", app.name))?;
+    Ok(())
 }
 
 pub fn open_app_location(app: &AppEntry) -> Result<(), String> {
@@ -777,14 +750,18 @@ pub fn run_update_all(apps: Vec<AppEntry>, tx: Sender<AppsEvent>, ctx: egui::Con
         });
         ctx.request_repaint();
 
-        let mut cmd = hidden_cmd("winget");
-        cmd.args([
-            "upgrade",
-            "--all",
-            "--accept-package-agreements",
-            "--accept-source-agreements",
-        ]);
-        let ok = matches!(stream_command_output(&mut cmd, &tx, &ctx), Ok(true));
+        let mut ok = true;
+        for app in apps {
+            let mut cmd = hidden_cmd("winget");
+            cmd.args([
+                "upgrade", "--id", &app.id, "--exact", "--disable-interactivity",
+                "--accept-package-agreements", "--accept-source-agreements",
+            ]);
+            if !matches!(stream_command_output(&mut cmd, &tx, &ctx), Ok(true)) {
+                ok = false;
+                let _ = tx.send(AppsEvent::TaskOutput(format!("Update failed for {}", app.name)));
+            }
+        }
         let _ = tx.send(AppsEvent::TaskFinished {
             success: ok,
             summary: if ok {

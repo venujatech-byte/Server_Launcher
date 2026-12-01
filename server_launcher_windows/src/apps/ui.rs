@@ -121,6 +121,7 @@ pub fn render_apps_page(
                                 |ui| {
                                     render_inspector_panel(
                                         state,
+                                        remote.is_some(),
                                         ui,
                                         p,
                                         inspector_w,
@@ -193,7 +194,7 @@ fn render_top_bar(
                     RichText::new(if remote.is_some() {
                         "SSH Apps & Packages"
                     } else {
-                        "Local Apps & Packages"
+                        if cfg!(windows) { "Installed Apps" } else { "Local Apps & Packages" }
                     })
                     .size(14.5)
                     .strong()
@@ -353,15 +354,7 @@ fn render_top_bar(
             // Row 2: Low-profile segmented filter tabs (no redundant Sort bar)
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                for &f in AppFilter::all() {
-                    if remote.is_some()
-                        && !matches!(
-                            f,
-                            AppFilter::All | AppFilter::SystemPackages | AppFilter::Flatpak
-                        )
-                    {
-                        continue;
-                    }
+                for &f in AppFilter::for_host(remote.is_some()) {
                     let active = state.filter == f;
                     let count = if f == AppFilter::Repos {
                         state.repos.len()
@@ -881,6 +874,7 @@ fn render_repos_table(state: &AppsManagerState, ui: &mut Ui, p: &ThemePalette, h
 
 fn render_inspector_empty_state(
     state: &AppsManagerState,
+    remote: bool,
     ui: &mut Ui,
     p: &ThemePalette,
     inner_w: f32,
@@ -930,7 +924,7 @@ fn render_inspector_empty_state(
         .inner_margin(egui::Margin::symmetric(12.0, 10.0))
         .show(ui, |ui| {
             ui.set_width((inner_w - 24.0).max(160.0));
-            for &f in AppFilter::all() {
+            for &f in AppFilter::for_host(remote) {
                 if f == AppFilter::All {
                     continue;
                 }
@@ -963,6 +957,7 @@ fn render_inspector_empty_state(
 
 fn render_inspector_panel(
     state: &mut AppsManagerState,
+    remote: bool,
     ui: &mut Ui,
     p: &ThemePalette,
     width: f32,
@@ -988,7 +983,7 @@ fn render_inspector_panel(
             ui.set_height((height - 32.0).max(120.0));
 
             let Some(app) = selected_app else {
-                render_inspector_empty_state(state, ui, p, inner_w);
+                render_inspector_empty_state(state, remote, ui, p, inner_w);
                 return;
             };
 

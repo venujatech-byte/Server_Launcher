@@ -4596,7 +4596,7 @@ fn status_card(
 }
 
 fn status_divider(palette: &crate::theme::ThemePalette) -> Stroke {
-    Stroke::new(1.0, tonal_fill(tier_fill(palette, 2), palette.text_muted, 22.0))
+    Stroke::new(1.0_f32, tonal_fill(tier_fill(palette, 2), palette.text_muted, 22.0))
 }
 
 fn status_line(

@@ -3669,7 +3669,7 @@ HostDetails,
                                         && self.action_vnc_password == self.action_vnc_password_confirm));
                             if reset_plan.is_some() {
                                 review_reset = ui.add(compact_tonal_button(
-                                    "Uninstall & Reset",
+                                    "Uninstall & Delete Data",
                                     palette.danger_subtle,
                                     palette.danger,
                                 )).on_hover_text("Review the package removal and cleanup commands before confirming.").clicked();
@@ -3682,7 +3682,7 @@ HostDetails,
                                     match action.intent {
                                         Intent::Uninstall if reset_plan.is_some() => "Uninstall",
                                         Intent::Uninstall => "Confirm uninstall",
-                                        Intent::UninstallReset => "Confirm uninstall & reset",
+                                        Intent::UninstallReset => "Confirm uninstall & delete data",
                                         _ if destructive => "Run destructive action",
                                         _ => "▶  Run",
                                     },

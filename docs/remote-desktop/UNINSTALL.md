@@ -103,7 +103,7 @@ For a remaining manually launched process, verify its executable and PID, then s
 
 **Targets:** Ubuntu 22.04/24.04/26.04 LTS; Debian 12/13; Kali Rolling.
 
-Server Launcher’s Linux package review offers **Uninstall** and **Uninstall & Reset** for XRDP and TigerVNC where automatic removal is available. Ordinary uninstall keeps the package manager’s normal configuration behavior. APT reset purges the selected server package after previewing the same target set. For example, XRDP reset uses:
+Server Launcher’s Linux package review offers **Uninstall** and **Uninstall & Delete Data** for XRDP and TigerVNC where automatic removal is available. Ordinary uninstall keeps the package manager’s normal configuration behavior. APT reset purges the selected server package after previewing the same target set. For example, XRDP reset uses:
 
 ```sh
 sudo -n -- env DEBIAN_FRONTEND=noninteractive \

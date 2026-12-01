@@ -1079,8 +1079,8 @@ fn reset_uninstall_plan(
     }
     let mut plan = build_plan(report, protocol, Intent::Uninstall)?;
     plan.summary = match protocol {
-        DesktopProtocol::Rdp => "Uninstall & Reset XRDP",
-        DesktopProtocol::Vnc => "Uninstall & Reset TigerVNC",
+        DesktopProtocol::Rdp => "Uninstall & Delete Data XRDP",
+        DesktopProtocol::Vnc => "Uninstall & Delete Data TigerVNC",
     };
     let apt = report.package_manager.as_deref() == Some("apt");
     if apt {

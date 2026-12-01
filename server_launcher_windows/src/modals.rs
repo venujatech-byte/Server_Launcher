@@ -1926,7 +1926,11 @@ pub fn render_ssh_host_modal(
     modal_backdrop(ctx, dialog_id);
     Window::new(RichText::new(title).size(14.0).strong())
         .id(dialog_id)
-        .order(egui::Order::Foreground)
+        .order(if parent_locked {
+            egui::Order::Middle
+        } else {
+            egui::Order::Foreground
+        })
         .open(&mut window_open)
         .collapsible(false)
         .resizable(false)

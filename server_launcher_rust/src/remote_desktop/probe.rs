@@ -2122,6 +2122,7 @@ impl ServerDetection {
             let window_h = 680.0_f32.min((screen.height() - 64.0).max(260.0));
             egui::Window::new(window_title)
                 .id(egui::Id::new(("service_manager_window", protocol as u8)))
+                .order(Order::Foreground)
                 .title_bar(false)
                 .resizable(false)
                 .fixed_size(egui::vec2(window_w, window_h))

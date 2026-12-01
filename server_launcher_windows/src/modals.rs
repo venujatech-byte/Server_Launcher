@@ -1060,6 +1060,19 @@ pub struct CommandPaletteState {
     pub selected_idx: usize,
 }
 
+pub(crate) fn modal_backdrop(ctx: &Context, dialog_id: egui::Id) -> egui::Response {
+    let screen = ctx.screen_rect();
+    egui::Area::new(dialog_id.with("backdrop"))
+        .fixed_pos(screen.min)
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            let (rect, response) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+            ui.painter().rect_filled(rect, Rounding::ZERO, Color32::from_black_alpha(150));
+            response
+        })
+        .inner
+}
+
 pub fn render_modal_titlebar(ui: &mut egui::Ui, title: &str, is_open: &mut bool) {
     // In every popup dialog, ensure inputs have clean light grey text and clearly visible hint text
     ui.visuals_mut().override_text_color = Some(Color32::from_rgb(215, 220, 230));
@@ -1223,8 +1236,11 @@ pub fn render_add_edit_modal(
     let max_h = 640.0_f32.min((screen.height() - 60.0).max(200.0));
     let mut window_open = state.open;
     let mut is_open = state.open;
+    let dialog_id = egui::Id::new("add_edit_server_modal_window");
+    modal_backdrop(ctx, dialog_id);
     Window::new(RichText::new(title).size(17.0).strong())
-        .id(egui::Id::new("add_edit_server_modal_window"))
+        .id(dialog_id)
+        .order(egui::Order::Foreground)
         .open(&mut window_open)
         .collapsible(false).resizable(false).movable(true)
         .default_pos(screen.center()).pivot(egui::Align2::CENTER_CENTER)
@@ -1885,13 +1901,6 @@ pub fn render_ssh_host_modal(
         }
     }
 
-    // Darken the background behind the open remote-pc modal so it reads as a modal dialog.
-    if state.open {
-        let screen_rect = ctx.screen_rect();
-        let painter = ctx.layer_painter(egui::LayerId::background());
-        painter.rect_filled(screen_rect, Rounding::ZERO, Color32::from_black_alpha(140));
-    }
-
     let saving = state.pending_save.is_some();
     let testing = state.pending_test.is_some();
     let parent_locked =
@@ -1912,8 +1921,11 @@ pub fn render_ssh_host_modal(
     let mut window_open = state.open;
     let mut is_open = state.open;
 
+    let dialog_id = egui::Id::new("add_edit_ssh_host_modal_window");
+    modal_backdrop(ctx, dialog_id);
     Window::new(RichText::new(title).size(14.0).strong())
-        .id(egui::Id::new("add_edit_ssh_host_modal_window"))
+        .id(dialog_id)
+        .order(egui::Order::Foreground)
         .open(&mut window_open)
         .collapsible(false)
         .resizable(false)
@@ -3295,8 +3307,11 @@ pub fn render_script_modal(
     let max_h = 560.0_f32.min((screen.height() - 96.0).max(200.0));
     let mut window_open = state.open;
     let mut is_open = state.open;
+    let dialog_id = egui::Id::new("script_modal_dialog");
+    modal_backdrop(ctx, dialog_id);
     Window::new(RichText::new(title).size(17.0).strong())
-        .id(egui::Id::new("script_modal_dialog"))
+        .id(dialog_id)
+        .order(egui::Order::Foreground)
         .open(&mut window_open)
         .collapsible(false)
         .resizable(false)
@@ -3556,8 +3571,11 @@ pub fn render_command_modal(
     let max_h = 480.0_f32.min((screen.height() - 96.0).max(200.0));
     let mut window_open = state.open;
     let mut is_open = state.open;
+    let dialog_id = egui::Id::new("command_modal_dialog");
+    modal_backdrop(ctx, dialog_id);
     Window::new(RichText::new(title).size(17.0).strong())
-        .id(egui::Id::new("command_modal_dialog"))
+        .id(dialog_id)
+        .order(egui::Order::Foreground)
         .open(&mut window_open)
         .collapsible(false).resizable(false).movable(true)
         .default_pos(screen.center()).pivot(egui::Align2::CENTER_CENTER)
@@ -3711,8 +3729,11 @@ pub fn render_new_service_modal(
     let max_h = 560.0_f32.min((screen.height() - 96.0).max(200.0));
     let mut window_open = state.open;
     let mut is_open = state.open;
+    let dialog_id = egui::Id::new("new_systemd_service_modal_dialog");
+    modal_backdrop(ctx, dialog_id);
     Window::new(RichText::new("New systemd service").size(17.0).strong())
-        .id(egui::Id::new("new_systemd_service_modal_dialog"))
+        .id(dialog_id)
+        .order(egui::Order::Foreground)
         .open(&mut window_open)
         .collapsible(false)
         .resizable(false)

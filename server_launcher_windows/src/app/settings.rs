@@ -211,8 +211,10 @@ impl LauncherApp {
         let mut close_requested = false;
 
         let window_id = egui::Id::new("settings_modal_dialog");
+        crate::modals::modal_backdrop(ctx, window_id);
         egui::Window::new("Settings & Preferences")
             .id(window_id)
+            .order(egui::Order::Foreground)
             .title_bar(false)
             .collapsible(false)
             .resizable(false)

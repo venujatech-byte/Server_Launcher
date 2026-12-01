@@ -102,20 +102,14 @@ impl LauncherApp {
         let option_height = if compact { 82.0 } else { 100.0 };
 
         // 1. Semi-transparent backdrop overlay with click-outside dismissal
-        let backdrop_area = egui::Area::new(egui::Id::new("add_device_selector_backdrop"))
-            .fixed_pos(screen.min)
-            .order(egui::Order::Background);
-        let bg_resp = backdrop_area.show(ctx, |ui| {
-            let (rect, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-            ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(150));
-            resp
-        }).inner;
+        let dialog_id = egui::Id::new("add_device_selector_dialog");
+        let bg_resp = crate::modals::modal_backdrop(ctx, dialog_id);
         if bg_resp.clicked() {
             self.add_device_selector_modal_open = false;
         }
 
         egui::Window::new("Add Connection or Device")
-            .id(egui::Id::new("add_device_selector_dialog"))
+            .id(dialog_id)
             .order(egui::Order::Foreground)
             .title_bar(false)
             .collapsible(false)
@@ -291,23 +285,14 @@ impl LauncherApp {
         let modal_w = 600.0_f32.min(screen.width() - 32.0);
 
         // Backdrop overlay
-        let backdrop_area = egui::Area::new(egui::Id::new("adb_add_modal_backdrop"))
-            .fixed_pos(screen.min)
-            .order(egui::Order::Middle);
-        let bg_resp = backdrop_area
-            .show(ctx, |ui| {
-                let (rect, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-                ui.painter()
-                    .rect_filled(rect, 0.0, Color32::from_black_alpha(150));
-                resp
-            })
-            .inner;
+        let dialog_id = egui::Id::new("adb_add_device_dialog");
+        let bg_resp = crate::modals::modal_backdrop(ctx, dialog_id);
         if bg_resp.clicked() {
             self.adb_add_modal_open = false;
         }
 
         egui::Window::new("Connect Android Device (ADB)")
-            .id(egui::Id::new("adb_add_device_dialog"))
+            .id(dialog_id)
             .order(egui::Order::Foreground)
             .title_bar(false)
             .collapsible(false)

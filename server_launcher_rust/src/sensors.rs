@@ -2684,10 +2684,8 @@ fn parse_process_tcp_counters(output: &str) -> HashMap<u32, (u64, u64)> {
 
 use crate::config::SshRemoteHost;
 use crate::remote::build_ssh_command;
-fn remote_windows_sensor_command(include_processes: bool, include_network_details: bool, include_gpu_engines: bool, include_ram_modules: bool, include_network_rates: bool, include_cpu_cores: bool, include_disk_rates: bool, include_thermals: bool) -> String {
-    use base64::Engine;
-
-    let script = include_str!("../../shared/remote_windows_sensors.ps1")
+fn remote_windows_sensor_script(include_processes: bool, include_network_details: bool, include_gpu_engines: bool, include_ram_modules: bool, include_network_rates: bool, include_cpu_cores: bool, include_disk_rates: bool, include_thermals: bool) -> String {
+    include_str!("../../shared/remote_windows_sensors.ps1")
         .replace("__COLLECT_NETWORK_DETAILS__", if include_network_details { "$true" } else { "$false" })
         .replace("__COLLECT_PROCESSES__", if include_processes { "$true" } else { "$false" })
         .replace("__COLLECT_GPU_ENGINES__", if include_gpu_engines { "$true" } else { "$false" })
@@ -2695,10 +2693,8 @@ fn remote_windows_sensor_command(include_processes: bool, include_network_detail
         .replace("__COLLECT_NETWORK_RATES__", if include_network_rates { "$true" } else { "$false" })
         .replace("__COLLECT_CPU_CORES__", if include_cpu_cores { "$true" } else { "$false" })
         .replace("__COLLECT_DISK_RATES__", if include_disk_rates { "$true" } else { "$false" })
-        .replace("__COLLECT_THERMALS__", if include_thermals { "$true" } else { "$false" });
-    let utf16le: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let encoded = base64::engine::general_purpose::STANDARD.encode(utf16le);
-    format!("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand {encoded}")
+        .replace("__COLLECT_THERMALS__", if include_thermals { "$true" } else { "$false" })
+
 }
 
 // shortcut: cache Windows by endpoint; a non-Windows response evicts it, while transient SSH errors keep it.
@@ -2711,11 +2707,45 @@ fn remote_sensor_host_key(host: &SshRemoteHost) -> String {
     format!("{}@{}:{}", host.user.trim(), host.host.trim(), host.port)
 }
 
-fn query_remote_windows_sensors(host: &SshRemoteHost, include_processes: bool, include_network_details: bool, include_gpu_engines: bool, include_ram_modules: bool, include_network_rates: bool, include_cpu_cores: bool, include_disk_rates: bool, include_thermals: bool) -> Result<Option<serde_json::Value>, String> {
+fn run_remote_sensor_script(
+    host: &SshRemoteHost,
+    remote_command: &str,
+    script: &str,
+) -> Result<std::process::Output, String> {
     let mut host = host.clone();
     host.remote_cwd.clear();
-    let mut cmd = build_ssh_command(&host, &remote_windows_sensor_command(include_processes, include_network_details, include_gpu_engines, include_ram_modules, include_network_rates, include_cpu_cores, include_disk_rates, include_thermals));
-    let out = cmd.output().map_err(|error| format!("SSH command execution error: {error}"))?;
+    let command = build_ssh_command(&host, remote_command);
+    let script = script.replace("\r\n", "\n");
+    crate::remote::ssh_probe_output_with_diagnostics(
+        command,
+        Duration::from_secs(30),
+        Some(script.as_bytes()),
+        &mut (Vec::new(), Vec::new()),
+    )
+    .map_err(|error| format!("SSH sensor query failed: {error}"))
+}
+
+fn remote_windows_sensor_command() -> String {
+    use base64::Engine as _;
+    // Only the bootstrap travels in argv. Read the collector as UTF-8 from SSH stdin.
+    let bootstrap = "[Console]::InputEncoding=[Text.Encoding]::UTF8; & ([ScriptBlock]::Create([Console]::In.ReadToEnd()))";
+    let bytes: Vec<_> = bootstrap.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand {encoded}")
+}
+
+fn query_remote_windows_sensors(host: &SshRemoteHost, include_processes: bool, include_network_details: bool, include_gpu_engines: bool, include_ram_modules: bool, include_network_rates: bool, include_cpu_cores: bool, include_disk_rates: bool, include_thermals: bool) -> Result<Option<serde_json::Value>, String> {
+    let script = remote_windows_sensor_script(
+        include_processes,
+        include_network_details,
+        include_gpu_engines,
+        include_ram_modules,
+        include_network_rates,
+        include_cpu_cores,
+        include_disk_rates,
+        include_thermals,
+    );
+    let out = run_remote_sensor_script(host, &remote_windows_sensor_command(), &script)?;
     if !out.status.success() {
         let error = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if remote_python_is_missing(&error) {
@@ -2738,8 +2768,8 @@ fn remote_python_is_missing(error: &str) -> bool {
         || error.contains("not recognized as the name of a cmdlet") || error.contains("not recognized")
 }
 
-fn remote_sensor_command(script: &str, include_processes: bool, include_process_network: bool, include_network_details: bool) -> String {
-    format!("{} {} {} {}", script.trim_end(), if include_processes { "1" } else { "0" }, if include_processes && include_process_network { "1" } else { "0" }, if include_network_details { "1" } else { "0" })
+fn remote_sensor_command(include_processes: bool, include_process_network: bool, include_network_details: bool) -> String {
+    format!("python3 - {} {} {}", if include_processes { "1" } else { "0" }, if include_processes && include_process_network { "1" } else { "0" }, if include_network_details { "1" } else { "0" })
 }
 
 fn apply_windows_gpu_engine_counters(gpus: &mut [GpuSensorInfo], counters: &serde_json::Value) {
@@ -2935,18 +2965,13 @@ fn parse_remote_process_rows(parsed: &serde_json::Value, include_processes: bool
 mod remote_sensor_command_tests {
     #[test]
     fn scan_flag_is_an_argument_to_the_python_command() {
-        assert_eq!(super::remote_sensor_command("python3 -c 'pass'\n", true, true, false), "python3 -c 'pass' 1 1 0");
-        assert_eq!(super::remote_sensor_command("python3 -c 'pass'\n", false, true, true), "python3 -c 'pass' 0 0 1");
+        assert_eq!(super::remote_sensor_command(true, true, false), "python3 - 1 1 0");
+        assert_eq!(super::remote_sensor_command(false, true, true), "python3 - 0 0 1");
     }
 
     #[test]
-    fn windows_sensor_command_encodes_utf16_powershell_without_shell_payload() {
-        use base64::Engine;
-        let command = super::remote_windows_sensor_command(true, true, true, true, true, true, true, true);
-        let encoded = command.strip_prefix("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ").unwrap();
-        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
-        let words = bytes.chunks_exact(2).map(|word| u16::from_le_bytes([word[0], word[1]])).collect::<Vec<_>>();
-        let script = String::from_utf16(&words).unwrap();
+    fn windows_sensor_flags_are_applied_to_the_streamed_script() {
+        let script = super::remote_windows_sensor_script(true, true, true, true, true, true, true, true);
         assert!(script.contains("$collectNetworkDetails = $true"));
         assert!(script.contains("$collectProcesses = $true"));
         assert!(script.contains("function Read-ProcessSample"));
@@ -2982,17 +3007,12 @@ mod remote_sensor_command_tests {
         assert!(script.contains("wlan_text = $wlanText"));
         assert!(script.contains("Get-NetIPInterface -InterfaceIndex $adapter.ifIndex"));
         assert!(script.contains("mtu = $mtu"));
-        assert!(!command.contains("Get-CimInstance"));
+        assert!(super::remote_windows_sensor_command().len() < 1024);
     }
 
     #[test]
     fn remote_gpu_counter_collection_is_opt_in() {
-        use base64::Engine;
-        let command = super::remote_windows_sensor_command(false, false, false, false, false, false, false, false);
-        let encoded = command.strip_prefix("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ").unwrap();
-        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
-        let words = bytes.chunks_exact(2).map(|word| u16::from_le_bytes([word[0], word[1]])).collect::<Vec<_>>();
-        let script = String::from_utf16(&words).unwrap();
+        let script = super::remote_windows_sensor_script(false, false, false, false, false, false, false, false);
         assert!(script.contains("$collectGpuEngines = $false"));
         assert!(script.contains("$collectRamModules = $false"));
         assert!(script.contains("$collectNetworkRates = $false"));
@@ -3027,7 +3047,7 @@ mod remote_fan_sensor_tests {
 }
 
 pub fn query_remote_sensors(host: &SshRemoteHost, include_processes: bool, include_process_network: bool, include_network_details: bool, include_gpu_engines: bool, include_ram_modules: bool, include_network_rates: bool, include_cpu_cores: bool, include_disk_rates: bool, include_thermals: bool) -> Result<SystemSensorsSnapshot, String> {
-    let script = r#"python3 -c '
+    let script = r#"
 import os, glob, json, time, sys, math, subprocess, ipaddress, platform
 remote_system = platform.system() or "unknown"
 if remote_system != "Linux":
@@ -4103,7 +4123,6 @@ data = {
     "physical_disks": phys_disks
 }
 print(json.dumps(data))
-'
 "#;
 
     let host_key = remote_sensor_host_key(host);
@@ -4117,11 +4136,12 @@ print(json.dumps(data))
             }
         }
     } else {
-        let script = remote_sensor_command(script, include_processes, include_process_network, include_network_details);
-        let mut sensor_host = host.clone();
-        sensor_host.remote_cwd.clear();
-        let mut cmd = build_ssh_command(&sensor_host, &script);
-        let out = cmd.output().map_err(|e| format!("SSH command execution error: {}", e))?;
+        let command = remote_sensor_command(
+            include_processes,
+            include_process_network,
+            include_network_details,
+        );
+        let out = run_remote_sensor_script(host, &command, script)?;
         let python_failure = format!("{} {}", String::from_utf8_lossy(&out.stderr).trim(), String::from_utf8_lossy(&out.stdout).trim());
         let mut python_error = if out.status.success() { None } else {
             Some(format!("Remote sensor query failed: {}", python_failure.trim()))

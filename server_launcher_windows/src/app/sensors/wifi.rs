@@ -128,6 +128,16 @@ impl LauncherApp {
 
                             ui.label(RichText::new(title).size(18.0).strong().color(p.text_primary));
                             ui.add_space(6.0);
+                            if !is_remote && wifi_snap.details_access_denied {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(RichText::new("Windows blocked access-point details. Check Location permissions.")
+                                        .size(11.0).color(p.text_secondary));
+                                    if ui.button("Location settings").clicked() {
+                                        let _ = std::process::Command::new("explorer.exe")
+                                            .arg("ms-settings:privacy-location").spawn();
+                                    }
+                                });
+                            }
                             ui.horizontal_wrapped(|ui| {
                                 Frame::none().fill(p.bg_button).rounding(Rounding::same(6.0))
                                     .inner_margin(egui::Margin::symmetric(8.0, 4.0))

@@ -48,6 +48,7 @@ pub struct WifiSnapshot {
     pub signal_pct: Option<u8>,
     pub signal_dbm: i32,
     pub security: String,
+    pub details_access_denied: bool,
     pub ip_v4: String,
     pub subnet_mask: String,
     pub gateway: String,
@@ -84,6 +85,7 @@ impl Default for WifiSnapshot {
             signal_pct: None,
             signal_dbm: 0,
             security: String::new(),
+            details_access_denied: false,
             ip_v4: String::new(),
             subnet_mask: String::new(),
             gateway: String::new(),
@@ -195,6 +197,18 @@ mod wifi_selection_tests {
             "00:11:22:33:44:FF"
         );
         assert!(super::WINDOWS_WIFI_QUERY.contains("guid=[string]$adapter.InterfaceGuid"));
+    }
+
+    #[test]
+    fn access_denied_keeps_the_fallback_adapter_connected() {
+        let data = serde_json::json!({"adapters": [{"name": "Wi-Fi", "status": "Up"}]});
+        let mut snapshot = super::parse_windows_wifi_snapshot(&data, None);
+        super::apply_windows_wlan_details(&mut snapshot, super::WindowsWlanInterface {
+            access_denied: true,
+            ..Default::default()
+        });
+        assert_eq!(snapshot.interface, "Wi-Fi");
+        assert!(snapshot.is_connected && snapshot.details_access_denied);
     }
 
     #[test]
@@ -583,7 +597,7 @@ pub fn query_wifi_status(selected: Option<&str>) -> WifiSnapshot {
 
 #[cfg(any(windows, test))]
 const WINDOWS_WIFI_QUERY: &str = r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new();
-$adapters=@(Get-NetAdapter -IncludeHidden -ErrorAction Stop | Where-Object { $_.ifType -eq 71 });
+$adapters=@(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $_.ifType -eq 71 });
 $items=@(foreach($adapter in $adapters) {
   $ip=Get-NetIPConfiguration -InterfaceIndex $adapter.ifIndex -ErrorAction SilentlyContinue | Select-Object -First 1;
   $ipif=Get-NetIPInterface -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1;
@@ -599,7 +613,26 @@ $items=@(foreach($adapter in $adapters) {
     sent=$stats.SentBytes; received=$stats.ReceivedBytes
   }
 });
-$wlan=(netsh wlan show interfaces 2>$null | Out-String);
+if ($items.Count -eq 0) {
+  $items=@(foreach ($adapter in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+    if ($adapter.NetworkInterfaceType -ne 'Wireless80211') { continue }
+    $ip=$adapter.GetIPProperties()
+    $ipv4=$ip.GetIPv4Properties()
+    [pscustomobject]@{
+      name=$adapter.Name; description=$adapter.Description; guid=$adapter.Id; status=[string]$adapter.OperationalStatus;
+      mac=$adapter.GetPhysicalAddress().ToString(); mtu=$ipv4.Mtu;
+      ipv4=@($ip.UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } |
+        ForEach-Object { @{address=$_.Address.ToString(); prefix=$_.PrefixLength} });
+      ipv6=@($ip.UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetworkV6' } |
+        ForEach-Object { $_.Address.ToString() });
+      gateway=@($ip.GatewayAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' } |
+        ForEach-Object { $_.Address.ToString() });
+      dns=@($ip.DnsAddresses | ForEach-Object { $_.ToString() });
+      sent=$adapter.GetIPStatistics().BytesSent
+    }
+  })
+}
+$wlan=try { netsh wlan show interfaces 2>$null | Out-String } catch { '' };
 [pscustomobject]@{adapters=$items; wlan=$wlan} | ConvertTo-Json -Depth 6 -Compress"#;
 
 #[cfg(any(windows, test))]
@@ -653,9 +686,9 @@ fn parse_windows_wifi_snapshot(data: &serde_json::Value, selected: Option<&str>)
         .unwrap_or(0);
     snapshot.tx_bytes = adapter["sent"].as_u64().unwrap_or(0);
     snapshot.state = wlan.state.unwrap_or_else(|| {
-        if profile_connected {
+        if profile_connected || adapter_status.eq_ignore_ascii_case("up") {
             "CONNECTED".into()
-        } else if adapter_status.eq_ignore_ascii_case("disconnected") {
+        } else if adapter_status.eq_ignore_ascii_case("disconnected") || adapter_status.eq_ignore_ascii_case("down") {
             "DISCONNECTED".into()
         } else {
             "UNKNOWN".into()
@@ -710,6 +743,7 @@ fn parse_windows_wifi_snapshot(data: &serde_json::Value, selected: Option<&str>)
 #[cfg(any(windows, test))]
 #[derive(Default)]
 struct WindowsWlanInterface {
+    access_denied: bool,
     state: Option<String>,
     ssid: Option<String>,
     bssid: Option<String>,
@@ -768,6 +802,7 @@ fn parse_windows_wlan_interface(text: &str, adapter: &str) -> WindowsWlanInterfa
     let rate = (rx.is_some() || tx.is_some())
         .then(|| format!("RX {} / TX {} Mbps", rx.unwrap_or("—"), tx.unwrap_or("—")));
     WindowsWlanInterface {
+        access_denied: false,
         state,
         ssid: get("ssid")
             .filter(|value| !value.is_empty())
@@ -782,6 +817,7 @@ fn parse_windows_wlan_interface(text: &str, adapter: &str) -> WindowsWlanInterfa
 
 #[cfg(any(windows, test))]
 fn apply_windows_wlan_details(snapshot: &mut WifiSnapshot, wlan: WindowsWlanInterface) {
+    snapshot.details_access_denied = wlan.access_denied;
     if let Some(state) = wlan.state {
         snapshot.state = state;
         snapshot.is_connected = snapshot.state == "CONNECTED";
@@ -797,6 +833,12 @@ fn apply_windows_wlan_details(snapshot: &mut WifiSnapshot, wlan: WindowsWlanInte
     }
     if let Some(channel) = wlan.channel {
         snapshot.channel = channel;
+    }
+    if let Some(rate) = wlan.rate {
+        snapshot.rate = rate;
+    }
+    if let Some(security) = wlan.security {
+        snapshot.security = security;
     }
 }
 
@@ -831,7 +873,10 @@ fn query_windows_wlan_interface(guid: &WindowsWifiGuid) -> WindowsWlanInterface 
                     WlanFreeMemory(data);
                 }
             }
-            return None;
+            return (status == 5).then(|| WindowsWlanInterface {
+                access_denied: true,
+                ..Default::default()
+            });
         }
         let connection = if data_size as usize >= size_of::<WindowsWlanConnectionAttributes>() {
             Some(unsafe { ptr::read_unaligned(data.cast::<WindowsWlanConnectionAttributes>()) })

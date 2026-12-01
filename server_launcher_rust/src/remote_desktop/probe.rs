@@ -2811,17 +2811,6 @@ HostDetails,
         }
         let id = egui::Id::new("vnc_login_dialog");
         let ctx = ui.ctx().clone();
-        let allow_cancel = self
-            .vnc_login_dialog
-            .as_ref()
-            .is_some_and(|dialog| dialog.pending.is_none());
-        let mut cancel = false;
-        let mut test = false;
-        if allow_cancel && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-            cancel = true;
-        }
-        subdialog_backdrop(&ctx, id, palette, &mut cancel, allow_cancel);
-
         let results = self
             .vnc_login_dialog
             .as_ref()
@@ -2837,128 +2826,124 @@ HostDetails,
             self.vnc_auth_result = Some((key, result));
         }
 
+        let allow_cancel = self
+            .vnc_login_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.pending.is_none());
+        let mut cancel = false;
+        let mut test = false;
+        if allow_cancel && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            cancel = true;
+        }
+        subdialog_backdrop(&ctx, id, palette, &mut cancel, allow_cancel);
+
+        let width = (ctx.screen_rect().width() - 64.0).clamp(220.0, 440.0);
         dialog_window("Test VNC login", id.with("window"), palette, ctx.screen_rect())
+            .min_width(width)
+            .max_width(width)
             .show(&ctx, |ui| {
                 apply_dialog_style(ui, palette);
+                ui.set_width(width);
                 let Some(dialog) = self.vnc_login_dialog.as_mut() else {
                     return;
                 };
+                let pending = dialog.pending.is_some();
+                let local_port = 5900u16.saturating_add(dialog.display as u16);
+
                 ui.horizontal(|ui| {
-                    ui.strong("Test VNC login");
+                    ui.label(egui::RichText::new(crate::lucide::LOCK).size(17.0).color(palette.accent));
+                    ui.label(egui::RichText::new("Test VNC login").size(17.0).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let close = dialog_button(ui, crate::lucide::X, "Close", palette);
-                        focus_lock(&ctx, &close, id.with("close_focus"), false);
-                        if allow_cancel && close.clicked() {
-                            cancel = true;
-                        }
+                        let close = ui.add_enabled_ui(!pending, |ui| {
+                            dialog_button(ui, crate::lucide::X, "Close", palette)
+                        }).inner;
+                        cancel |= close.clicked();
                     });
+                });
+
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(&dialog.host.name).size(12.0).color(palette.text_secondary));
+                    ui.label(egui::RichText::new(format!("Display :{} · Local port {local_port}", dialog.display))
+                        .monospace().small().color(palette.text_muted));
                 });
                 ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Display :{} · local port {}",
-                        dialog.display,
-                        5900u16.saturating_add(dialog.display as u16)
-                    ))
-                    .small()
-                    .color(palette.text_muted),
-                );
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new("VNC password").small().color(palette.text_muted));
-                ui.add_space(4.0);
-                let mut input = (*dialog.password).clone();
-                let editor = egui::TextEdit::singleline(&mut input)
-                    .password(!dialog.visible)
-                    .desired_width(ui.available_width() - 40.0)
-                    .min_size(egui::vec2(ui.available_width() - 40.0, 34.0))
-                    .hint_text("Password used by the VNC server");
-                let password_resp = ui.add(editor);
-                focus_lock(
-                    &ctx,
-                    &password_resp,
-                    id.with("password_focus"),
-                    !ctx.data(|data| data.get_temp::<bool>(id.with("password_focus"))).unwrap_or(false),
-                );
-                if password_resp.changed() {
-                    dialog.password = zeroize::Zeroizing::new(input);
-                }
-                let eye_icon = if dialog.visible {
-                    crate::lucide::EYE_OFF
-                } else {
-                    crate::lucide::EYE
-                };
-                let eye = dialog_button(ui, eye_icon, "Show or hide password", palette);
-                if eye.clicked() {
-                    dialog.visible = !dialog.visible;
-                }
-                ui.label(
-                    egui::RichText::new("Classic VNC passwords use 6–8 characters; username authentication can be longer.")
-                        .small()
-                        .color(palette.text_muted),
-                );
-                if let Some(status) = &dialog.status {
-                    ui.add_space(8.0);
+
+                ui.label(egui::RichText::new("VNC password").size(12.0).strong());
+                let enter_pressed = ui.add_enabled_ui(!pending, |ui| {
                     ui.horizontal(|ui| {
-                        let color = if status.is_ok() { palette.success } else { palette.danger };
-                        ui.painter().circle_filled(ui.cursor().min + egui::vec2(5.0, 7.0), 4.0, color);
-                        ui.add_space(10.0);
-                        ui.label(egui::RichText::new(match status {
-                            Ok(message) => message.as_str(),
-                            Err(error) => error.as_str(),
-                        }).small().color(color));
-                    });
-                }
-                ui.add_space(6.0);
-                ui.collapsing("Raw details", |ui| {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "SSH tunnel → 127.0.0.1:{} → VNC authentication",
-                            5900u16.saturating_add(dialog.display as u16)
-                        ))
-                        .monospace()
-                        .small()
-                        .color(palette.text_muted),
-                    );
-                    if let Some(status) = &dialog.status {
-                        ui.label(
-                            egui::RichText::new(match status {
-                                Ok(message) => message.as_str(),
-                                Err(error) => error.as_str(),
-                            })
-                            .monospace()
-                            .small()
-                            .color(palette.text_muted),
+                        let field_width = (ui.available_width() - 34.0 - ui.spacing().item_spacing.x).max(0.0);
+                        let password = ui.add_sized(
+                            [field_width, 34.0],
+                            egui::TextEdit::singleline(&mut *dialog.password)
+                                .password(!dialog.visible)
+                                .hint_text("Enter your VNC password"),
                         );
-                    }
+                        focus_lock(&ctx, &password, id.with("password_focus"), true);
+                        let (icon, hint) = if dialog.visible {
+                            (crate::lucide::EYE_OFF, "Hide password")
+                        } else {
+                            (crate::lucide::EYE, "Show password")
+                        };
+                        if ui.add_sized([34.0, 34.0], compact_tonal_button(icon, palette.bg_button, palette.text_secondary))
+                            .on_hover_text(hint).clicked()
+                        {
+                            dialog.visible = !dialog.visible;
+                        }
+                        password.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                    }).inner
+                }).inner;
+                ui.label(egui::RichText::new("Classic VNC passwords are limited to 8 bytes.")
+                    .small().color(palette.text_muted));
+
+                if pending || dialog.status.is_some() {
+                    ui.add_space(6.0);
+                    let (label, color, detail) = match &dialog.status {
+                        Some(Ok(message)) => ("Login verified", palette.success, message.as_str()),
+                        Some(Err(error)) => ("Login test failed", palette.danger, error.as_str()),
+                        None => ("Testing login…", palette.accent, "Connecting through SSH and checking VNC authentication."),
+                    };
+                    egui::Frame::none()
+                        .fill(tonal_fill(palette.bg_subtle, color, 9.0))
+                        .rounding(Rounding::same(10.0))
+                        .inner_margin(egui::Margin::symmetric(12.0, 9.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                if pending {
+                                    ui.add(egui::Spinner::new().size(13.0));
+                                }
+                                ui.label(egui::RichText::new(label).size(12.0).strong().color(color));
+                            });
+                            ui.label(egui::RichText::new(detail).size(11.5).color(palette.text_secondary));
+                        });
+                }
+
+                ui.collapsing("Connection details", |ui| {
+                    ui.label(egui::RichText::new(format!(
+                        "SSH tunnel → 127.0.0.1:{local_port} → VNC authentication"
+                    )).monospace().small().color(palette.text_muted));
                 });
                 ui.separator();
-                ui.add_space(8.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
-                    if allow_cancel && cancel_btn.clicked() {
-                        cancel = true;
-                    }
-                    ui.add_space(8.0);
-                    let text = if dialog.pending.is_some() {
-                        "Testing…"
-                    } else {
-                        "Test login"
-                    };
+                    let can_test = !pending && !dialog.password.is_empty();
                     let test_btn = ui.add_enabled(
-                        allow_cancel && !dialog.password.is_empty(),
-                        egui::Button::new(egui::RichText::new(text).strong().color(palette.accent_text))
+                        can_test,
+                        egui::Button::new(egui::RichText::new(if pending { "Testing…" } else { "Test login" })
+                            .strong().color(palette.accent_text))
                             .fill(palette.accent)
                             .stroke(Stroke::NONE)
                             .rounding(Rounding::same(8.0))
                             .min_size(egui::vec2(104.0, 34.0)),
                     );
-                    focus_lock(&ctx, &test_btn, id.with("test_focus"), false);
-                    if test_btn.clicked() {
-                        test = true;
-                    }
+                    test |= test_btn.clicked() || (can_test && enter_pressed);
+                    let cancel_btn = ui.add_enabled_ui(!pending, |ui| {
+                        dialog_button(ui, "Cancel", "Cancel", palette)
+                    }).inner;
+                    cancel |= cancel_btn.clicked();
                 });
             });
         if cancel && allow_cancel {
+            ctx.data_mut(|data| data.remove::<bool>(id.with("password_focus")));
             self.vnc_login_dialog = None;
             return;
         }
@@ -2981,6 +2966,7 @@ HostDetails,
             dialog.status = None;
             dialog.pending = Some(rx);
             dialog.password.clear();
+            dialog.visible = false;
         }
         let ctx = ctx.clone();
         std::thread::spawn(move || {

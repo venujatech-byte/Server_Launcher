@@ -14,33 +14,65 @@ impl LauncherApp {
     pub(in crate::app) fn render_servers_right_panel(&mut self, ui: &mut Ui) {
         let p = self.palette();
         ui.vertical(|ui| {
-            let online_count = self.services.iter().filter(|s| s.state == ServiceState::Running).count();
+            let online_count = self
+                .services
+                .iter()
+                .filter(|s| s.state == ServiceState::Running)
+                .count();
             let total_count = self.services.len();
             let keys: Vec<_> = self.services.iter().map(|s| s.config.key.clone()).collect();
             sync_server_tab_order(&mut self.server_tab_order, &keys);
-            let ordered: Vec<_> = self.server_tab_order.iter()
-                .filter_map(|key| self.services.iter().find(|s| s.config.key == *key)).collect();
+            let ordered: Vec<_> = self
+                .server_tab_order
+                .iter()
+                .filter_map(|key| self.services.iter().find(|s| s.config.key == *key))
+                .collect();
             let mut to_switch_tab: Option<String> = None;
             let mut reorder: Option<(String, String, bool)> = None;
-            let (tab_width, tab_gap) = notebook_tab_metrics(ui.available_width(), ordered.len() + 1);
+            let (tab_width, tab_gap) =
+                notebook_tab_metrics(ui.available_width(), ordered.len() + 1);
 
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = tab_gap;
                 let overview_active = self.active_tab == "overview";
                 let mut label = egui::text::LayoutJob::default();
-                label.append(&format!("{} Overview", crate::lucide::SERVER), 0.0, egui::TextFormat {
-                    font_id: egui::FontId::proportional(12.0),
-                    color: if overview_active { p.text_primary } else { p.text_secondary },
-                    ..Default::default()
-                });
-                label.append(&format!("  {online_count}/{total_count}"), 0.0, egui::TextFormat {
-                    font_id: egui::FontId::proportional(10.5),
-                    color: if online_count > 0 { p.success } else { p.text_muted },
-                    ..Default::default()
-                });
-                let response = ui.push_id("tab_overview", |ui| render_notebook_tab(ui, label, tab_width, overview_active, &p))
-                    .inner.hover_tip(format!("Overview · {online_count} running · {total_count} configured"));
-                if response.clicked() { to_switch_tab = Some("overview".to_string()); }
+                label.append(
+                    &format!("{} Overview", crate::lucide::SERVER),
+                    0.0,
+                    egui::TextFormat {
+                        font_id: egui::FontId::proportional(12.0),
+                        color: if overview_active {
+                            p.text_primary
+                        } else {
+                            p.text_secondary
+                        },
+                        ..Default::default()
+                    },
+                );
+                label.append(
+                    &format!("  {online_count}/{total_count}"),
+                    0.0,
+                    egui::TextFormat {
+                        font_id: egui::FontId::proportional(10.5),
+                        color: if online_count > 0 {
+                            p.success
+                        } else {
+                            p.text_muted
+                        },
+                        ..Default::default()
+                    },
+                );
+                let response = ui
+                    .push_id("tab_overview", |ui| {
+                        render_notebook_tab(ui, label, tab_width, overview_active, &p)
+                    })
+                    .inner
+                    .hover_tip(format!(
+                        "Overview · {online_count} running · {total_count} configured"
+                    ));
+                if response.clicked() {
+                    to_switch_tab = Some("overview".to_string());
+                }
 
                 for server in &ordered {
                     let active = self.active_tab == server.config.key;
@@ -56,56 +88,116 @@ impl LauncherApp {
                         }
                     };
                     let mut label = egui::text::LayoutJob::default();
-                    label.append(&format!("{dot}  "), 0.0, egui::TextFormat {
-                        font_id: egui::FontId::proportional(10.5), color, ..Default::default()
+                    label.append(
+                        &format!("{dot}  "),
+                        0.0,
+                        egui::TextFormat {
+                            font_id: egui::FontId::proportional(10.5),
+                            color,
+                            ..Default::default()
+                        },
+                    );
+                    label.append(
+                        &server.config.name,
+                        0.0,
+                        egui::TextFormat {
+                            font_id: egui::FontId::proportional(12.0),
+                            color: if active {
+                                p.text_primary
+                            } else {
+                                p.text_secondary
+                            },
+                            ..Default::default()
+                        },
+                    );
+                    let response = ui
+                        .push_id(("server_tab", &server.config.key), |ui| {
+                            render_notebook_tab(ui, label, tab_width, active, &p)
+                        })
+                        .inner
+                        .hover_tip(format!(
+                            "{} · {}\nDrag to reorder",
+                            server.config.name, state
+                        ));
+                    response.dnd_set_drag_payload(ServerTabDrag {
+                        key: server.config.key.clone(),
                     });
-                    label.append(&server.config.name, 0.0, egui::TextFormat {
-                        font_id: egui::FontId::proportional(12.0),
-                        color: if active { p.text_primary } else { p.text_secondary },
-                        ..Default::default()
-                    });
-                    let response = ui.push_id(("server_tab", &server.config.key), |ui| render_notebook_tab(ui, label, tab_width, active, &p))
-                        .inner.hover_tip(format!("{} · {}\nDrag to reorder", server.config.name, state));
-                    response.dnd_set_drag_payload(ServerTabDrag { key: server.config.key.clone() });
                     if let Some(payload) = response.dnd_hover_payload::<ServerTabDrag>() {
                         if payload.key != server.config.key {
-                            let after = ui.input(|i| i.pointer.interact_pos()).is_some_and(|pos| pos.x >= response.rect.center().x);
-                            let x = if after { response.rect.right() } else { response.rect.left() };
-                            ui.painter().line_segment([
-                                egui::pos2(x, response.rect.top() + 3.0),
-                                egui::pos2(x, response.rect.bottom() - 3.0),
-                            ], Stroke::new(2.0_f32, p.accent));
+                            let after = ui
+                                .input(|i| i.pointer.interact_pos())
+                                .is_some_and(|pos| pos.x >= response.rect.center().x);
+                            let x = if after {
+                                response.rect.right()
+                            } else {
+                                response.rect.left()
+                            };
+                            ui.painter().line_segment(
+                                [
+                                    egui::pos2(x, response.rect.top() + 3.0),
+                                    egui::pos2(x, response.rect.bottom() - 3.0),
+                                ],
+                                Stroke::new(2.0_f32, p.accent),
+                            );
                             if let Some(payload) = response.dnd_release_payload::<ServerTabDrag>() {
-                                reorder = Some((payload.key.clone(), server.config.key.clone(), after));
+                                reorder =
+                                    Some((payload.key.clone(), server.config.key.clone(), after));
                             }
                         }
                     }
-                    if response.clicked() { to_switch_tab = Some(server.config.key.clone()); }
+                    if response.clicked() {
+                        to_switch_tab = Some(server.config.key.clone());
+                    }
                 }
             });
             if let Some(payload) = egui::DragAndDrop::payload::<ServerTabDrag>(ui.ctx()) {
-                if let (Some(pos), Some(server)) = (ui.input(|i| i.pointer.interact_pos()), self.services.iter().find(|s| s.config.key == payload.key)) {
-                    egui::Area::new(egui::Id::new("dragged_server_tab")).order(egui::Order::Tooltip)
-                        .fixed_pos(pos + egui::vec2(10.0, 12.0)).interactable(false).show(ui.ctx(), |ui| {
-                            Frame::none().fill(p.bg_card_active).rounding(Rounding::same(6.0))
-                                .inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
+                if let (Some(pos), Some(server)) = (
+                    ui.input(|i| i.pointer.interact_pos()),
+                    self.services.iter().find(|s| s.config.key == payload.key),
+                ) {
+                    egui::Area::new(egui::Id::new("dragged_server_tab"))
+                        .order(egui::Order::Tooltip)
+                        .fixed_pos(pos + egui::vec2(10.0, 12.0))
+                        .interactable(false)
+                        .show(ui.ctx(), |ui| {
+                            Frame::none()
+                                .fill(p.bg_card_active)
+                                .rounding(Rounding::same(6.0))
+                                .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                                .show(ui, |ui| {
                                     ui.set_max_width(200.0);
-                                    ui.add(egui::Label::new(RichText::new(&server.config.name).size(12.0).color(p.text_primary)).truncate());
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&server.config.name)
+                                                .size(12.0)
+                                                .color(p.text_primary),
+                                        )
+                                        .truncate(),
+                                    );
                                 });
                         });
                 }
             }
             if let Some((source, target, after)) = reorder {
-                if move_server_tab(&mut self.server_tab_order, &source, &target, after) { self.persist_config(); }
+                if move_server_tab(&mut self.server_tab_order, &source, &target, after) {
+                    self.persist_config();
+                }
             }
 
-            if let Some(target) = to_switch_tab { self.active_tab = target; }
+            if let Some(target) = to_switch_tab {
+                self.active_tab = target;
+            }
 
             // Outer Frame for the tab content (FILLS 100% OF REMAINING SPACE!)
             Frame::none()
                 .fill(p.bg_main)
                 .stroke(Stroke::NONE)
-                .rounding(Rounding { nw: 0.0, ne: 6.0, sw: 6.0, se: 6.0 })
+                .rounding(Rounding {
+                    nw: 0.0,
+                    ne: 6.0,
+                    sw: 6.0,
+                    se: 6.0,
+                })
                 .inner_margin(egui::Margin::symmetric(8.0, 6.0))
                 .show(ui, |ui| {
                     ui.set_height(ui.available_height().max(100.0));
@@ -438,21 +530,32 @@ impl LauncherApp {
         // Section B: Terminal Output Area (Recessed Monospace Code Well)
         // ─────────────────────────────────────────────────────────────────────
         let cache_id = egui::Id::new("active_server_log_snapshot");
-        let mut cache = ui.ctx().data(|data| data.get_temp::<ServerLogViewCache>(cache_id)).unwrap_or_default();
-        let q = self.search_queries.get(key).cloned().unwrap_or_default().to_lowercase();
+        let mut cache = ui
+            .ctx()
+            .data(|data| data.get_temp::<ServerLogViewCache>(cache_id))
+            .unwrap_or_default();
+        let q = self
+            .search_queries
+            .get(key)
+            .cloned()
+            .unwrap_or_default()
+            .to_lowercase();
         let filter_active = self.filter_lines.get(key).copied().unwrap_or(false) && !q.is_empty();
         let filter = if filter_active { q.as_str() } else { "" };
-        let snapshot = self.find_service(key)
+        let snapshot = self
+            .find_service(key)
             .and_then(|service| service.logs.lock().ok())
             .map(|logs| {
                 // Entries are immutable and writers only append, evict from the front, or clear.
-                let same_entry = |left: Option<&crate::service::LogEntry>, right: Option<&crate::service::LogEntry>| {
-                    match (left, right) {
-                        (Some(left), Some(right)) => Arc::ptr_eq(&left.text, &right.text),
-                        (None, None) => true,
-                        _ => false,
-                    }
-                };
+                let same_entry =
+                    |left: Option<&crate::service::LogEntry>,
+                     right: Option<&crate::service::LogEntry>| {
+                        match (left, right) {
+                            (Some(left), Some(right)) => Arc::ptr_eq(&left.text, &right.text),
+                            (None, None) => true,
+                            _ => false,
+                        }
+                    };
                 let unchanged = logs.len() == cache.logs.len()
                     && same_entry(logs.front(), cache.logs.first())
                     && same_entry(logs.back(), cache.logs.last());
@@ -465,10 +568,20 @@ impl LauncherApp {
         }
         if logs_changed || cache.filter != filter {
             cache.filter = filter.into();
-            cache.matches = filter_active.then(|| Arc::new(cache.logs.iter().enumerate()
-                .filter_map(|(index, entry)| entry.text.to_lowercase().contains(filter).then_some(index))
-                .collect()));
-            ui.ctx().data_mut(|data| data.insert_temp(cache_id, cache.clone()));
+            cache.matches = filter_active.then(|| {
+                Arc::new(
+                    cache
+                        .logs
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, entry)| {
+                            entry.text.to_lowercase().contains(filter).then_some(index)
+                        })
+                        .collect(),
+                )
+            });
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(cache_id, cache.clone()));
         }
         let logs_vec = &cache.logs;
 
@@ -478,7 +591,10 @@ impl LauncherApp {
         let inner_terminal_height = (terminal_available_height - frame_v_margin).max(80.0);
         let auto_scroll_enabled = self.auto_scroll.get(key).copied().unwrap_or(true);
         let row_height = 17.0_f32;
-        let total_rows = cache.matches.as_ref().map_or(logs_vec.len(), |matches| matches.len());
+        let total_rows = cache
+            .matches
+            .as_ref()
+            .map_or(logs_vec.len(), |matches| matches.len());
 
         Frame::none()
             .fill(p.terminal_bg)
@@ -492,9 +608,25 @@ impl LauncherApp {
                 if total_rows == 0 {
                     ui.vertical_centered(|ui| {
                         ui.add_space(((inner_terminal_height - 76.0) * 0.4).max(8.0));
-                        ui.label(RichText::new(crate::lucide::TERMINAL).size(16.0).color(p.text_muted));
-                        let title = if filter_active { "No matching log lines" } else if is_running { "Waiting for output" } else { "No output yet" };
-                        let detail = if filter_active { "Try another search or turn off Filter lines." } else if is_running { "Server output will appear here." } else { "Start this server above, or run a command below." };
+                        ui.label(
+                            RichText::new(crate::lucide::TERMINAL)
+                                .size(16.0)
+                                .color(p.text_muted),
+                        );
+                        let title = if filter_active {
+                            "No matching log lines"
+                        } else if is_running {
+                            "Waiting for output"
+                        } else {
+                            "No output yet"
+                        };
+                        let detail = if filter_active {
+                            "Try another search or turn off Filter lines."
+                        } else if is_running {
+                            "Server output will appear here."
+                        } else {
+                            "Start this server above, or run a command below."
+                        };
                         ui.label(RichText::new(title).size(13.0).color(p.text_secondary));
                         ui.label(RichText::new(detail).size(11.0).color(p.text_muted));
                     });
@@ -509,7 +641,8 @@ impl LauncherApp {
                             ui.set_width(ui.available_width());
                             for idx in row_range {
                                 if idx < total_rows {
-                                    let index = cache.matches.as_ref().map_or(idx, |matches| matches[idx]);
+                                    let index =
+                                        cache.matches.as_ref().map_or(idx, |matches| matches[idx]);
                                     if let Some(entry) = logs_vec.get(index) {
                                         let base_color = match entry.kind {
                                             LogKind::Launcher => p.log_launcher,
@@ -519,14 +652,20 @@ impl LauncherApp {
                                             LogKind::Stdout => p.log_stdout,
                                         };
 
-                                        let contains_query = !q.is_empty() && entry.text.to_lowercase().contains(&q);
-                                        let mut rt = RichText::new(format!("[{}] {}", entry.timestamp, entry.text))
-                                            .color(base_color)
-                                            .monospace()
-                                            .size(11.0);
+                                        let contains_query =
+                                            !q.is_empty() && entry.text.to_lowercase().contains(&q);
+                                        let mut rt = RichText::new(format!(
+                                            "[{}] {}",
+                                            entry.timestamp, entry.text
+                                        ))
+                                        .color(base_color)
+                                        .monospace()
+                                        .size(11.0);
 
                                         if contains_query {
-                                            rt = rt.background_color(Color32::from_rgb(180, 80, 0)).color(Color32::WHITE);
+                                            rt = rt
+                                                .background_color(Color32::from_rgb(180, 80, 0))
+                                                .color(Color32::WHITE);
                                         }
 
                                         ui.add(egui::Label::new(rt));
@@ -720,55 +859,137 @@ impl LauncherApp {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
                 ui.spacing_mut().interact_size.y = 24.0;
-                let edit_resp = ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.label(RichText::new(">").monospace().color(p.accent).size(12.0))
-                        .hover_tip(format!("Working directory: {cwd}"));
-                    if is_running {
-                        ui.menu_button(RichText::new(crate::lucide::ZAP).size(11.0).color(p.text_secondary), |ui| {
-                            for (label, command, tip) in [
-                                ("Help (h)", "h", "Show dev server help and shortcuts"),
-                                ("Restart (r)", "r", "Restart the dev server"),
-                                ("Open browser (o)", "o", "Open the server in a browser"),
-                                ("Show URLs (u)", "u", "Show the server URLs"),
-                                ("Clear console (c)", "c", "Clear the dev server console"),
-                                ("Quit (q)", "q", "Quit the dev server"),
-                            ] {
-                                if ui.button(label).hover_tip(tip).clicked() {
-                                    if let Some(server) = self.find_service(key) { server.send_input(command); }
-                                    ui.close_menu();
-                                }
+                let edit_resp = ui
+                    .horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.label(RichText::new(">").monospace().color(p.accent).size(12.0))
+                            .hover_tip(format!("Working directory: {cwd}"));
+                        if is_running {
+                            ui.menu_button(
+                                RichText::new(crate::lucide::ZAP)
+                                    .size(11.0)
+                                    .color(p.text_secondary),
+                                |ui| {
+                                    for (label, command, tip) in [
+                                        ("Help (h)", "h", "Show dev server help and shortcuts"),
+                                        ("Restart (r)", "r", "Restart the dev server"),
+                                        ("Open browser (o)", "o", "Open the server in a browser"),
+                                        ("Show URLs (u)", "u", "Show the server URLs"),
+                                        ("Clear console (c)", "c", "Clear the dev server console"),
+                                        ("Quit (q)", "q", "Quit the dev server"),
+                                    ] {
+                                        if ui.button(label).hover_tip(tip).clicked() {
+                                            if let Some(server) = self.find_service(key) {
+                                                server.send_input(command);
+                                            }
+                                            ui.close_menu();
+                                        }
+                                    }
+                                },
+                            )
+                            .response
+                            .hover_tip("Dev server shortcuts");
+                        }
+                        let hint = if is_running {
+                            "Send input… · / commands"
+                        } else {
+                            "Run a command… · / commands"
+                        };
+                        let input_width = (ui.available_width()
+                            - 48.0
+                            - 3.0 * 24.0
+                            - 4.0 * ui.spacing().item_spacing.x)
+                            .max(48.0);
+                        let edit_resp = ui
+                            .add_sized(
+                                [input_width, 24.0],
+                                egui::TextEdit::singleline(&mut input_val)
+                                    .font(egui::FontId::monospace(11.5))
+                                    .hint_text(hint)
+                                    .desired_width(input_width),
+                            )
+                            .hover_tip("Enter to submit · Type / for available commands");
+                        if edit_resp.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
+                        {
+                            do_send = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                !input_val.trim().is_empty(),
+                                egui::Button::new(
+                                    RichText::new("Send").size(11.0).color(p.accent_text),
+                                )
+                                .fill(p.accent)
+                                .rounding(Rounding::same(4.0))
+                                .min_size(egui::vec2(48.0, 24.0)),
+                            )
+                            .clicked()
+                        {
+                            do_send = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                pid.is_some() || is_running,
+                                egui::Button::new(
+                                    RichText::new(crate::lucide::STOP)
+                                        .size(11.0)
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(p.danger)
+                                .rounding(Rounding::same(4.0))
+                                .min_size(egui::vec2(24.0, 24.0)),
+                            )
+                            .hover_tip("Send Ctrl+C to the server")
+                            .clicked()
+                        {
+                            if let Some(server) = self.find_service(key) {
+                                server.send_interrupt();
                             }
-                        }).response.hover_tip("Dev server shortcuts");
-                    }
-                    let hint = if is_running { "Send input… · / commands" } else { "Run a command… · / commands" };
-                    let input_width = (ui.available_width() - 48.0 - 3.0 * 24.0 - 4.0 * ui.spacing().item_spacing.x).max(48.0);
-                    let edit_resp = ui.add_sized([input_width, 24.0], egui::TextEdit::singleline(&mut input_val)
-                        .font(egui::FontId::monospace(11.5)).hint_text(hint).desired_width(input_width))
-                        .hover_tip("Enter to submit · Type / for available commands");
-                    if edit_resp.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) { do_send = true; }
-                    if ui.add_enabled(!input_val.trim().is_empty(), egui::Button::new(RichText::new("Send").size(11.0).color(p.accent_text))
-                        .fill(p.accent).rounding(Rounding::same(4.0)).min_size(egui::vec2(48.0, 24.0))).clicked() { do_send = true; }
-                    if ui.add_enabled(pid.is_some() || is_running, egui::Button::new(RichText::new(crate::lucide::STOP).size(11.0).color(Color32::WHITE))
-                        .fill(p.danger).rounding(Rounding::same(4.0)).min_size(egui::vec2(24.0, 24.0)))
-                        .hover_tip("Send Ctrl+C to the server").clicked() {
-                        if let Some(server) = self.find_service(key) { server.send_interrupt(); }
-                    }
-                    if ui.add_enabled(!logs_vec.is_empty(), egui::Button::new(RichText::new(crate::lucide::TRASH).size(11.0).color(p.text_secondary))
-                        .fill(p.bg_button).rounding(Rounding::same(4.0)).min_size(egui::vec2(24.0, 24.0)))
-                        .hover_tip("Clear output").clicked() {
-                        if let Some(server) = self.find_service(key) { server.clear_logs(); }
-                    }
-                    if ui.add_sized([24.0, 24.0], egui::Button::new(RichText::new(crate::lucide::EXTERNAL_LINK).size(11.0).color(p.text_secondary))
-                        .fill(p.bg_button).rounding(Rounding::same(4.0)))
-                        .hover_tip("Open external console").clicked() {
-                        if let Some(server) = self.find_service(key) { server.open_console(); }
-                    }
-                    edit_resp
-                }).inner;
+                        }
+                        if ui
+                            .add_enabled(
+                                !logs_vec.is_empty(),
+                                egui::Button::new(
+                                    RichText::new(crate::lucide::TRASH)
+                                        .size(11.0)
+                                        .color(p.text_secondary),
+                                )
+                                .fill(p.bg_button)
+                                .rounding(Rounding::same(4.0))
+                                .min_size(egui::vec2(24.0, 24.0)),
+                            )
+                            .hover_tip("Clear output")
+                            .clicked()
+                        {
+                            if let Some(server) = self.find_service(key) {
+                                server.clear_logs();
+                            }
+                        }
+                        if ui
+                            .add_sized(
+                                [24.0, 24.0],
+                                egui::Button::new(
+                                    RichText::new(crate::lucide::EXTERNAL_LINK)
+                                        .size(11.0)
+                                        .color(p.text_secondary),
+                                )
+                                .fill(p.bg_button)
+                                .rounding(Rounding::same(4.0)),
+                            )
+                            .hover_tip("Open external console")
+                            .clicked()
+                        {
+                            if let Some(server) = self.find_service(key) {
+                                server.open_console();
+                            }
+                        }
+                        edit_resp
+                    })
+                    .inner;
 
                 edit_resp
-            }).inner;
+            })
+            .inner;
 
         if show_autocomplete {
             let popup_id = egui::Id::new(format!("slash_autocomplete_area_{}", key));
@@ -776,7 +997,8 @@ impl LauncherApp {
             let visible_count = filtered.len().min(6);
             let total_h = (visible_count as f32 * item_h) + 42.0;
             let popup_w = (resp.rect.width() + 60.0).max(480.0);
-            let popup_pos = egui::pos2(resp.rect.min.x, (resp.rect.min.y - total_h - 6.0).max(40.0));
+            let popup_pos =
+                egui::pos2(resp.rect.min.x, (resp.rect.min.y - total_h - 6.0).max(40.0));
 
             egui::Area::new(popup_id)
                 .fixed_pos(popup_pos)
@@ -878,11 +1100,17 @@ impl LauncherApp {
                     }
                 } else if trimmed.starts_with('/') {
                     if trimmed.starts_with("/run ") || trimmed.starts_with("/sh ") {
-                        let sub = trimmed.trim_start_matches("/run ").trim_start_matches("/sh ").trim();
+                        let sub = trimmed
+                            .trim_start_matches("/run ")
+                            .trim_start_matches("/sh ")
+                            .trim();
                         execute_action = Some(SlashAction::RunAction(sub.to_string()));
                     } else {
                         let first_token = trimmed.split_whitespace().next().unwrap_or(&trimmed);
-                        if let Some(cmd) = all_commands.iter().find(|c| c.name.eq_ignore_ascii_case(first_token)) {
+                        if let Some(cmd) = all_commands
+                            .iter()
+                            .find(|c| c.name.eq_ignore_ascii_case(first_token))
+                        {
                             execute_action = Some(cmd.action.clone());
                         } else {
                             if let Some(s) = self.find_service(key) {
@@ -895,7 +1123,10 @@ impl LauncherApp {
                     }
                 } else {
                     // Regular command or stdin
-                    let is_active = self.find_service(key).map(|s| s.is_active()).unwrap_or(false);
+                    let is_active = self
+                        .find_service(key)
+                        .map(|s| s.is_active())
+                        .unwrap_or(false);
 
                     if is_active {
                         if let Some(s) = self.find_service(key) {
@@ -911,7 +1142,13 @@ impl LauncherApp {
                                     LogKind::Launcher,
                                 );
                             }
-                        } else if lower == "start" || lower == "s" || s_cmd.as_deref().map(|c| c.to_lowercase() == lower).unwrap_or(false) {
+                        } else if lower == "start"
+                            || lower == "s"
+                            || s_cmd
+                                .as_deref()
+                                .map(|c| c.to_lowercase() == lower)
+                                .unwrap_or(false)
+                        {
                             if let Some(s) = self.find_service_mut(key) {
                                 s.start();
                             }
@@ -921,7 +1158,10 @@ impl LauncherApp {
                             }
                         } else if lower == "q" || lower == "quit" || lower == "exit" {
                             if let Some(s) = self.find_service(key) {
-                                s.append_log("[hint] Server is already stopped.".to_string(), LogKind::Launcher);
+                                s.append_log(
+                                    "[hint] Server is already stopped.".to_string(),
+                                    LogKind::Launcher,
+                                );
                             }
                         } else if lower == "o" || lower == "u" || lower == "c" {
                             if let Some(s) = self.find_service(key) {
@@ -992,9 +1232,13 @@ impl LauncherApp {
                         help.push_str("• /stop     - Stop this server\n");
                         help.push_str("• /restart  - Restart this server\n");
                         help.push_str("• /clear    - Clear terminal logs\n");
-                        help.push_str("• /status   - Show status, PID, port, uptime and resource usage\n");
+                        help.push_str(
+                            "• /status   - Show status, PID, port, uptime and resource usage\n",
+                        );
                         help.push_str("• /edit     - Open configuration modal for this server\n");
-                        help.push_str("• /console  - Open server in external console / terminal window\n");
+                        help.push_str(
+                            "• /console  - Open server in external console / terminal window\n",
+                        );
                         help.push_str("• /help     - Show this command reference\n");
                         if !s.config.actions.is_empty() {
                             help.push_str("\nCustom Actions:\n");

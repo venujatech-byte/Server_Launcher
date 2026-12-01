@@ -68,8 +68,13 @@ struct ProcessIdentity {
 
 impl ProcessIdentity {
     fn matches(&self, config: &ServerConfig, pid: u32, start_time: u64) -> bool {
-        self.pid == pid && pid > 0 && self.start_time > 0 && self.start_time == start_time
-            && self.key == config.key && self.command == config.command && self.cwd == config.cwd
+        self.pid == pid
+            && pid > 0
+            && self.start_time > 0
+            && self.start_time == start_time
+            && self.key == config.key
+            && self.command == config.command
+            && self.cwd == config.cwd
     }
 }
 
@@ -82,15 +87,25 @@ enum ProcessRecord {
 
 impl ProcessRecord {
     fn pid(&self) -> u32 {
-        match self { Self::Identity(identity) => identity.pid, Self::Legacy(pid) => *pid }
+        match self {
+            Self::Identity(identity) => identity.pid,
+            Self::Legacy(pid) => *pid,
+        }
     }
 }
 
 fn validate_server_key(key: &str) -> std::io::Result<()> {
-    if key.is_empty() || key == "." || key == ".." || key.chars().any(|c| {
-        c.is_control() || matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
-    }) {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid server key for process record"));
+    if key.is_empty()
+        || key == "."
+        || key == ".."
+        || key.chars().any(|c| {
+            c.is_control() || matches!(c, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
+        })
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Invalid server key for process record",
+        ));
     }
     Ok(())
 }
@@ -106,12 +121,23 @@ fn read_process_record(config: &ServerConfig) -> Option<ProcessRecord> {
 
 fn write_process_record(config: &ServerConfig, pid: u32) -> std::io::Result<()> {
     let mut sys = System::new();
-    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), false, sysinfo::ProcessRefreshKind::nothing());
-    let process = sys.process(Pid::from_u32(pid)).filter(|p| p.start_time() > 0)
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Process identity unavailable"))?;
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[Pid::from_u32(pid)]),
+        false,
+        sysinfo::ProcessRefreshKind::nothing(),
+    );
+    let process = sys
+        .process(Pid::from_u32(pid))
+        .filter(|p| p.start_time() > 0)
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "Process identity unavailable")
+        })?;
     let identity = ProcessIdentity {
-        key: config.key.clone(), command: config.command.clone(), cwd: config.cwd.clone(),
-        pid, start_time: process.start_time(),
+        key: config.key.clone(),
+        command: config.command.clone(),
+        cwd: config.cwd.clone(),
+        pid,
+        start_time: process.start_time(),
     };
     write_identity(config, &identity)
 }
@@ -140,7 +166,9 @@ fn process_tree_pids(root: Pid, parents: impl IntoIterator<Item = (Pid, Option<P
     let mut index = 0;
     while index < tree.len() {
         for &(pid, parent) in &parents {
-            if parent == Some(tree[index]) && !tree.contains(&pid) { tree.push(pid); }
+            if parent == Some(tree[index]) && !tree.contains(&pid) {
+                tree.push(pid);
+            }
         }
         index += 1;
     }
@@ -151,50 +179,108 @@ fn refresh_process_alive(pid: u32) -> bool {
     // Keep liveness probes separate so they cannot overwrite the CPU sampling baseline.
     let mut sys = System::new();
     // Targeted sysinfo refreshes retain dead entries, so presence in the cache is not enough.
-    let updated = sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), false, sysinfo::ProcessRefreshKind::nothing());
-    updated > 0 && sys.process(Pid::from_u32(pid)).is_some_and(|p| p.status() != sysinfo::ProcessStatus::Zombie)
+    let updated = sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[Pid::from_u32(pid)]),
+        false,
+        sysinfo::ProcessRefreshKind::nothing(),
+    );
+    updated > 0
+        && sys
+            .process(Pid::from_u32(pid))
+            .is_some_and(|p| p.status() != sysinfo::ProcessStatus::Zombie)
 }
 
-fn legacy_process_matches(config: &ServerConfig, command: &[std::ffi::OsString], cwd: Option<&std::path::Path>) -> bool {
-    if config.command.trim().is_empty() { return false; }
+fn legacy_process_matches(
+    config: &ServerConfig,
+    command: &[std::ffi::OsString],
+    cwd: Option<&std::path::Path>,
+) -> bool {
+    if config.command.trim().is_empty() {
+        return false;
+    }
     let expected_cwd = std::fs::canonicalize(&config.cwd).ok();
     let actual_cwd = cwd.and_then(|path| std::fs::canonicalize(path).ok());
-    if expected_cwd.is_none() || expected_cwd != actual_cwd { return false; }
+    if expected_cwd.is_none() || expected_cwd != actual_cwd {
+        return false;
+    }
     let args: Vec<_> = command.iter().map(|arg| arg.to_string_lossy()).collect();
     let shell_command = args.windows(2).any(|pair| {
-        (pair[0] == "-c" || pair[0].eq_ignore_ascii_case("/C") || pair[0].eq_ignore_ascii_case("/K"))
+        (pair[0] == "-c"
+            || pair[0].eq_ignore_ascii_case("/C")
+            || pair[0].eq_ignore_ascii_case("/K"))
             && pair[1] == config.command
     });
     let wrapper = std::env::temp_dir().join(format!("launcher_{}.sh", config.key));
-    shell_command || args.join(" ") == config.command
-        || (config.own_console && command.iter().any(|arg| std::path::Path::new(arg) == wrapper))
+    shell_command
+        || args.join(" ") == config.command
+        || (config.own_console
+            && command
+                .iter()
+                .any(|arg| std::path::Path::new(arg) == wrapper))
 }
 
 // A port describes availability, never which config owns a process.
 // Reject ambiguous legacy records rather than assigning the same PID to multiple configs.
 pub fn reconnect_services(services: &mut [Service]) {
-    let records: Vec<_> = services.iter().map(|service| {
-        if service.state == ServiceState::Stopped { read_process_record(&service.config) } else { None }
-    }).collect();
-    let pids: Vec<_> = records.iter().flatten().map(ProcessRecord::pid).filter(|&pid| pid > 0).map(Pid::from_u32).collect();
-    if pids.is_empty() { return; }
+    let records: Vec<_> = services
+        .iter()
+        .map(|service| {
+            if service.state == ServiceState::Stopped {
+                read_process_record(&service.config)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let pids: Vec<_> = records
+        .iter()
+        .flatten()
+        .map(ProcessRecord::pid)
+        .filter(|&pid| pid > 0)
+        .map(Pid::from_u32)
+        .collect();
+    if pids.is_empty() {
+        return;
+    }
     let mut sys = System::new();
-    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), false, sysinfo::ProcessRefreshKind::nothing()
-        .with_cmd(sysinfo::UpdateKind::Always).with_cwd(sysinfo::UpdateKind::Always));
-    let candidates: Vec<_> = records.iter().zip(services.iter()).map(|(record, service)| {
-        let record = record.as_ref()?;
-        let process = sys.process(Pid::from_u32(record.pid()))?;
-        if process.status() == sysinfo::ProcessStatus::Zombie { return None; }
-        let matches = match record {
-            ProcessRecord::Identity(identity) => identity.matches(&service.config, record.pid(), process.start_time()),
-            ProcessRecord::Legacy(_) => legacy_process_matches(&service.config, process.cmd(), process.cwd()),
-        };
-        matches.then_some((record.pid(), process.start_time()))
-    }).collect();
-    let claimed: std::collections::HashSet<_> = services.iter().filter_map(|service| service.pid).collect();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&pids),
+        false,
+        sysinfo::ProcessRefreshKind::nothing()
+            .with_cmd(sysinfo::UpdateKind::Always)
+            .with_cwd(sysinfo::UpdateKind::Always),
+    );
+    let candidates: Vec<_> = records
+        .iter()
+        .zip(services.iter())
+        .map(|(record, service)| {
+            let record = record.as_ref()?;
+            let process = sys.process(Pid::from_u32(record.pid()))?;
+            if process.status() == sysinfo::ProcessStatus::Zombie {
+                return None;
+            }
+            let matches = match record {
+                ProcessRecord::Identity(identity) => {
+                    identity.matches(&service.config, record.pid(), process.start_time())
+                }
+                ProcessRecord::Legacy(_) => {
+                    legacy_process_matches(&service.config, process.cmd(), process.cwd())
+                }
+            };
+            matches.then_some((record.pid(), process.start_time()))
+        })
+        .collect();
+    let claimed: std::collections::HashSet<_> =
+        services.iter().filter_map(|service| service.pid).collect();
     for (service, candidate) in services.iter_mut().zip(candidates.iter()) {
         if let Some((pid, start_time)) = candidate {
-            if !claimed.contains(pid) && candidates.iter().filter(|candidate| candidate.is_some_and(|(other, _)| other == *pid)).count() == 1 {
+            if !claimed.contains(pid)
+                && candidates
+                    .iter()
+                    .filter(|candidate| candidate.is_some_and(|(other, _)| other == *pid))
+                    .count()
+                    == 1
+            {
                 service.attach_existing(*pid, *start_time);
             } else {
                 service.append_log(format!("[launcher] Cannot reconnect: PID {} is claimed by multiple server configs. Start this server explicitly to record its identity.", pid), LogKind::Warning);
@@ -343,7 +429,9 @@ fn spawn_child(mut cmd: Command) -> std::io::Result<(Child, SpawnedIo)> {
                 ));
             }
             Err(e) => {
-                unsafe { libc::close(master); }
+                unsafe {
+                    libc::close(master);
+                }
                 return Err(e);
             }
         }
@@ -356,7 +444,14 @@ fn spawn_child(mut cmd: Command) -> std::io::Result<(Child, SpawnedIo)> {
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    Ok((child, SpawnedIo::Piped { stdin, stdout, stderr }))
+    Ok((
+        child,
+        SpawnedIo::Piped {
+            stdin,
+            stdout,
+            stderr,
+        },
+    ))
 }
 
 #[cfg(not(unix))]
@@ -369,7 +464,14 @@ fn spawn_child(mut cmd: Command) -> std::io::Result<(Child, SpawnedIo)> {
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    Ok((child, SpawnedIo::Piped { stdin, stdout, stderr }))
+    Ok((
+        child,
+        SpawnedIo::Piped {
+            stdin,
+            stdout,
+            stderr,
+        },
+    ))
 }
 
 impl Service {
@@ -384,7 +486,9 @@ impl Service {
             LogKind::Launcher,
         );
         self.state = ServiceState::Starting;
-        if let Ok(path) = pid_file(&self.config) { let _ = std::fs::remove_file(path); }
+        if let Ok(path) = pid_file(&self.config) {
+            let _ = std::fs::remove_file(path);
+        }
 
         let cmd_str = self.config.command.clone();
         let cwd_str = self.config.cwd.clone();
@@ -479,7 +583,11 @@ impl Service {
                             LogKind::Stdout,
                         );
                     }
-                    SpawnedIo::Piped { stdin, stdout, stderr } => {
+                    SpawnedIo::Piped {
+                        stdin,
+                        stdout,
+                        stderr,
+                    } => {
                         if let Some(sin) = stdin {
                             self.stdin_writer = Some(Arc::new(Mutex::new(Box::new(sin))));
                         }
@@ -516,7 +624,10 @@ impl Service {
 
     fn save_process_identity(&self, pid: u32) {
         if let Err(error) = write_process_record(&self.config, pid) {
-            self.append_log(format!("[launcher] Could not save process identity: {}", error), LogKind::Warning);
+            self.append_log(
+                format!("[launcher] Could not save process identity: {}", error),
+                LogKind::Warning,
+            );
         }
     }
 
@@ -535,11 +646,17 @@ impl Service {
 
         // Preserve the start time we verified; a fresh lookup could observe a reused PID.
         let identity = ProcessIdentity {
-            key: self.config.key.clone(), command: self.config.command.clone(), cwd: self.config.cwd.clone(),
-            pid, start_time,
+            key: self.config.key.clone(),
+            command: self.config.command.clone(),
+            cwd: self.config.cwd.clone(),
+            pid,
+            start_time,
         };
         if let Err(error) = write_identity(&self.config, &identity) {
-            self.append_log(format!("[launcher] Could not save process identity: {}", error), LogKind::Warning);
+            self.append_log(
+                format!("[launcher] Could not save process identity: {}", error),
+                LogKind::Warning,
+            );
         }
         let reason = "verified process identity from previous session";
 
@@ -561,7 +678,14 @@ impl Service {
             let max_logs = self.max_logs;
             thread::spawn(move || {
                 if let Ok(mut journal) = Command::new("journalctl")
-                    .args(["-q", "-b", &format!("_PID={}", pid), "-n", "25", "--no-pager"])
+                    .args([
+                        "-q",
+                        "-b",
+                        &format!("_PID={}", pid),
+                        "-n",
+                        "25",
+                        "--no-pager",
+                    ])
                     .stdin(Stdio::null())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::null())
@@ -606,7 +730,9 @@ impl Service {
             });
         }
 
-        if let Ok(path) = pid_file(&self.config) { let _ = std::fs::remove_file(path); }
+        if let Ok(path) = pid_file(&self.config) {
+            let _ = std::fs::remove_file(path);
+        }
 
         if let Some(pid) = self.pid {
             #[cfg(target_os = "windows")]
@@ -692,7 +818,10 @@ impl Service {
         }
 
         self.append_log(
-            format!("[warning] Cannot send '{}': server is not running or stdin is closed.", input_text),
+            format!(
+                "[warning] Cannot send '{}': server is not running or stdin is closed.",
+                input_text
+            ),
             LogKind::Warning,
         );
     }
@@ -708,7 +837,15 @@ impl Service {
                 // Pipes cannot deliver console control events; terminate the owned tree.
                 crate::commands::stop_process_tree(pid);
             }
-            self.append_log(if cfg!(windows) { "[launcher] Stopped process tree" } else { "[launcher] Sent interrupt (SIGINT)" }.to_string(), LogKind::Launcher);
+            self.append_log(
+                if cfg!(windows) {
+                    "[launcher] Stopped process tree"
+                } else {
+                    "[launcher] Sent interrupt (SIGINT)"
+                }
+                .to_string(),
+                LogKind::Launcher,
+            );
         }
     }
 
@@ -725,7 +862,11 @@ impl Service {
 
     pub fn poll_status(&mut self, sys: &System) {
         // Fast path: if service is completely stopped and no restart scheduled, do nothing
-        if self.state == ServiceState::Stopped && self.child_handle.is_none() && self.pid.is_none() && self.restart_at.is_none() {
+        if self.state == ServiceState::Stopped
+            && self.child_handle.is_none()
+            && self.pid.is_none()
+            && self.restart_at.is_none()
+        {
             self.port_open = false;
             self.cpu_usage = 0.0;
             self.memory_mb = 0.0;
@@ -769,7 +910,9 @@ impl Service {
                         self.cpu_usage = 0.0;
                         self.memory_mb = 0.0;
                         self.port_open = false;
-                        if let Some(path) = &pid_file { let _ = std::fs::remove_file(path); }
+                        if let Some(path) = &pid_file {
+                            let _ = std::fs::remove_file(path);
+                        }
 
                         self.append_log(
                             "[launcher] Console process terminated.".to_string(),
@@ -778,7 +921,8 @@ impl Service {
 
                         if self.config.auto_restart {
                             let now = std::time::Instant::now();
-                            self.crash_timestamps.retain(|&t| now.duration_since(t) < Duration::from_secs(10));
+                            self.crash_timestamps
+                                .retain(|&t| now.duration_since(t) < Duration::from_secs(10));
                             self.crash_timestamps.push(now);
 
                             if self.crash_timestamps.len() > 5 {
@@ -830,7 +974,8 @@ impl Service {
 
                     if self.config.auto_restart {
                         let now = std::time::Instant::now();
-                        self.crash_timestamps.retain(|&t| now.duration_since(t) < Duration::from_secs(10));
+                        self.crash_timestamps
+                            .retain(|&t| now.duration_since(t) < Duration::from_secs(10));
                         self.crash_timestamps.push(now);
 
                         if self.crash_timestamps.len() > 5 {
@@ -866,7 +1011,9 @@ impl Service {
                 self.cpu_usage = 0.0;
                 self.memory_mb = 0.0;
                 self.port_open = false;
-                if let Ok(path) = pid_file(&self.config) { let _ = std::fs::remove_file(path); }
+                if let Ok(path) = pid_file(&self.config) {
+                    let _ = std::fs::remove_file(path);
+                }
 
                 self.append_log(
                     "[launcher] Attached process terminated.".to_string(),
@@ -875,7 +1022,8 @@ impl Service {
 
                 if self.config.auto_restart {
                     let now = std::time::Instant::now();
-                    self.crash_timestamps.retain(|&t| now.duration_since(t) < Duration::from_secs(10));
+                    self.crash_timestamps
+                        .retain(|&t| now.duration_since(t) < Duration::from_secs(10));
                     self.crash_timestamps.push(now);
 
                     if self.crash_timestamps.len() > 5 {
@@ -887,7 +1035,8 @@ impl Service {
                     } else {
                         self.state = ServiceState::Errored;
                         self.append_log(
-                            "[launcher] Auto-restart on crash enabled. Restarting in 2 seconds...".to_string(),
+                            "[launcher] Auto-restart on crash enabled. Restarting in 2 seconds..."
+                                .to_string(),
                             LogKind::Warning,
                         );
                         self.restart_at = Some(now + Duration::from_millis(2000));
@@ -901,18 +1050,33 @@ impl Service {
 
         // Poll stats across main pid and child processes (ONLY when active)
         if let Some(pid) = self.pid {
-            let pids = process_tree_pids(Pid::from_u32(pid), sys.processes().iter()
-                .filter(|(_, process)| process.thread_kind().is_none())
-                .map(|(&pid, process)| (pid, process.parent())));
-            self.cpu_usage = pids.iter().filter_map(|pid| sys.process(*pid)).map(|process| process.cpu_usage()).sum();
+            let pids = process_tree_pids(
+                Pid::from_u32(pid),
+                sys.processes()
+                    .iter()
+                    .filter(|(_, process)| process.thread_kind().is_none())
+                    .map(|(&pid, process)| (pid, process.parent())),
+            );
+            self.cpu_usage = pids
+                .iter()
+                .filter_map(|pid| sys.process(*pid))
+                .map(|process| process.cpu_usage())
+                .sum();
             #[cfg(target_os = "linux")]
             {
-                let total_rss_kb: u64 = pids.iter().map(|pid| get_proc_rss_kb_linux(pid.as_u32())).sum();
+                let total_rss_kb: u64 = pids
+                    .iter()
+                    .map(|pid| get_proc_rss_kb_linux(pid.as_u32()))
+                    .sum();
                 self.memory_mb = (total_rss_kb as f32) / 1024.0;
             }
             #[cfg(not(target_os = "linux"))]
             {
-                let total_mem_bytes: u64 = pids.iter().filter_map(|pid| sys.process(*pid)).map(|process| process.memory()).sum();
+                let total_mem_bytes: u64 = pids
+                    .iter()
+                    .filter_map(|pid| sys.process(*pid))
+                    .map(|process| process.memory())
+                    .sum();
                 self.memory_mb = (total_mem_bytes as f32) / (1024.0 * 1024.0);
             }
 
@@ -920,7 +1084,8 @@ impl Service {
             if self.config.port > 0 {
                 if self.last_port_check.elapsed() >= Duration::from_secs(5) {
                     let addr = SocketAddr::from(([127, 0, 0, 1], self.config.port));
-                    self.port_open = TcpStream::connect_timeout(&addr, Duration::from_millis(20)).is_ok();
+                    self.port_open =
+                        TcpStream::connect_timeout(&addr, Duration::from_millis(20)).is_ok();
                     self.last_port_check = std::time::Instant::now();
                 }
             }
@@ -1020,7 +1185,9 @@ pub fn open_folder(cwd: &str) {
     } else {
         let p = std::path::Path::new(cwd.trim());
         if p.is_relative() {
-            std::env::current_dir().map(|cd| cd.join(p)).unwrap_or_else(|_| p.to_path_buf())
+            std::env::current_dir()
+                .map(|cd| cd.join(p))
+                .unwrap_or_else(|_| p.to_path_buf())
         } else {
             p.to_path_buf()
         }
@@ -1048,7 +1215,9 @@ pub fn open_in_vscode(cwd: &str) {
     } else {
         let p = std::path::Path::new(cwd.trim());
         if p.is_relative() {
-            std::env::current_dir().map(|cd| cd.join(p)).unwrap_or_else(|_| p.to_path_buf())
+            std::env::current_dir()
+                .map(|cd| cd.join(p))
+                .unwrap_or_else(|_| p.to_path_buf())
         } else {
             p.to_path_buf()
         }
@@ -1095,15 +1264,24 @@ pub fn launch_external_terminal(
         let cwd_path = std::path::absolute(cwd_path)
             .map_err(|error| format!("Failed to resolve terminal directory: {error}"))?;
         use std::io::Write;
-        let mut script = tempfile::Builder::new().prefix("launcher-term-").suffix(".sh").tempfile()
+        let mut script = tempfile::Builder::new()
+            .prefix("launcher-term-")
+            .suffix(".sh")
+            .tempfile()
             .map_err(|error| format!("Failed to create terminal script: {error}"))?;
-        script.write_all(external_terminal_script(name, pid_num, port, &cwd_path.to_string_lossy(), cmd_str).as_bytes())
+        script
+            .write_all(
+                external_terminal_script(name, pid_num, port, &cwd_path.to_string_lossy(), cmd_str)
+                    .as_bytes(),
+            )
             .map_err(|error| format!("Failed to write terminal script: {error}"))?;
 
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            script.as_file().set_permissions(std::fs::Permissions::from_mode(0o700))
+            script
+                .as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o700))
                 .map_err(|error| format!("Failed to set terminal script permissions: {error}"))?;
         }
 
@@ -1114,7 +1292,8 @@ pub fn launch_external_terminal(
         {
             let mut cmd = Command::new("open");
             cmd.args(&["-a", "Terminal", &script_str]);
-            cmd.spawn().map_err(|e| format!("Failed to spawn Terminal: {}", e))?;
+            cmd.spawn()
+                .map_err(|e| format!("Failed to spawn Terminal: {}", e))?;
         }
 
         #[cfg(not(target_os = "macos"))]
@@ -1154,7 +1333,8 @@ pub fn launch_external_terminal(
                 use std::os::unix::process::CommandExt;
                 cmd.process_group(0);
             }
-            cmd.spawn().map_err(|e| format!("Failed to spawn terminal: {}", e))?;
+            cmd.spawn()
+                .map_err(|e| format!("Failed to spawn terminal: {}", e))?;
         }
         script_path.keep().map_err(|error| error.to_string())?;
         Ok(())
@@ -1171,7 +1351,8 @@ pub fn launch_external_terminal(
 #[cfg(not(target_os = "windows"))]
 fn external_terminal_script(name: &str, pid: u32, port: u16, cwd: &str, command: &str) -> String {
     let quote = crate::remote::shell_quote;
-    format!(r#"#!/usr/bin/env bash
+    format!(
+        r#"#!/usr/bin/env bash
 rm -f -- "$0"
 if ! cd -- {cwd_operand}; then
     printf '%s\n' 'Could not open the requested directory.'
@@ -1219,8 +1400,13 @@ fn spawn_own_console(
 
         let pid_path = std::env::temp_dir().join(format!("launcher_{key}.pid"));
         let quote = crate::remote::shell_quote;
-        let mut script = tempfile::Builder::new().prefix("launcher-server-").suffix(".sh").tempfile()?;
-        write!(script, r#"#!/usr/bin/env bash
+        let mut script = tempfile::Builder::new()
+            .prefix("launcher-server-")
+            .suffix(".sh")
+            .tempfile()?;
+        write!(
+            script,
+            r#"#!/usr/bin/env bash
 rm -f -- "$0"
 pid_file={pid_path}
 if (umask 077; set -o noclobber; printf '%s\n' "$$" > "$pid_file") 2>/dev/null; then
@@ -1240,7 +1426,9 @@ exit "$status"
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            script.as_file().set_permissions(std::fs::Permissions::from_mode(0o700))?;
+            script
+                .as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o700))?;
         }
 
         let script_path = script.into_temp_path();
@@ -1407,7 +1595,8 @@ pub fn spawn_stream_reader_with_repaint<R: Read + Send + 'static>(
                             }
                         }
 
-                        let complete_part = String::from_utf8_lossy(&pending[..last_delim]).to_string();
+                        let complete_part =
+                            String::from_utf8_lossy(&pending[..last_delim]).to_string();
                         for line in complete_part.split(|c| c == '\n' || c == '\r') {
                             push_log_line(line, &logs, max_logs, default_kind.clone());
                         }
@@ -1497,13 +1686,19 @@ mod tests {
     fn test_openpty() {
         #[cfg(unix)]
         unsafe {
+            use std::io::{Read, Write};
             use std::os::unix::io::FromRawFd;
             use std::process::Stdio;
-            use std::io::{Read, Write};
 
             let mut master = 0;
             let mut slave = 0;
-            let res = libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+            let res = libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
             assert_eq!(res, 0);
 
             // Configure termios to disable echo
@@ -1545,7 +1740,9 @@ mod tests {
             let mut output = String::new();
             let mut buf = [0u8; 1024];
             while let Ok(n) = master_reader.read(&mut buf) {
-                if n == 0 { break; }
+                if n == 0 {
+                    break;
+                }
                 output.push_str(&String::from_utf8_lossy(&buf[..n]));
             }
             let _ = child.wait();
@@ -1564,7 +1761,13 @@ mod tests {
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn external_terminal_quotes_display_values() {
-        let script = external_terminal_script("Pat’s server", 0, 80, "/tmp/Pat's files", "printf '%s' hello");
+        let script = external_terminal_script(
+            "Pat’s server",
+            0,
+            80,
+            "/tmp/Pat's files",
+            "printf '%s' hello",
+        );
         assert!(script.contains("cd -- '/tmp/Pat'\\''s files'"));
         assert!(script.contains("' Command : printf '\\''%s'\\'' hello'"));
     }
@@ -1583,8 +1786,18 @@ mod tests {
     #[test]
     fn test_push_log_line_classification() {
         let logs = Arc::new(Mutex::new(VecDeque::new()));
-        push_log_line("\x1b[31mError: connection refused\x1b[0m", &logs, 100, LogKind::Stdout);
-        push_log_line("\x1b[33mWarning: low disk space\x1b[0m", &logs, 100, LogKind::Stdout);
+        push_log_line(
+            "\x1b[31mError: connection refused\x1b[0m",
+            &logs,
+            100,
+            LogKind::Stdout,
+        );
+        push_log_line(
+            "\x1b[33mWarning: low disk space\x1b[0m",
+            &logs,
+            100,
+            LogKind::Stdout,
+        );
         push_log_line("Server ready on port 3000", &logs, 100, LogKind::Stdout);
 
         let locked = logs.lock().unwrap();
@@ -1631,13 +1844,24 @@ mod tests {
         let logs = s.logs.lock().unwrap();
         assert_eq!(logs.len(), 1);
         assert_eq!(logs[0].kind, LogKind::Warning);
-        assert!(logs[0].text.contains("Cannot send 'h': server is not running or stdin is closed."));
+        assert!(logs[0]
+            .text
+            .contains("Cannot send 'h': server is not running or stdin is closed."));
     }
 
     fn identity_test_config() -> ServerConfig {
         ServerConfig {
-            key: format!("identity_test_{}_{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()),
-            command: "python run.py".into(), cwd: ".".into(), port: 5173,
+            key: format!(
+                "identity_test_{}_{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ),
+            command: "python run.py".into(),
+            cwd: ".".into(),
+            port: 5173,
             ..Default::default()
         }
     }
@@ -1648,28 +1872,57 @@ mod tests {
         for key in ["../outside", "..", "bad/key", "bad\\key", "C:drive"] {
             config.key = key.into();
             assert!(pid_file(&config).is_err());
-            assert!(write_identity(&config, &ProcessIdentity { key: key.into(), command: String::new(), cwd: String::new(), pid: 1, start_time: 1 }).is_err());
+            assert!(write_identity(
+                &config,
+                &ProcessIdentity {
+                    key: key.into(),
+                    command: String::new(),
+                    cwd: String::new(),
+                    pid: 1,
+                    start_time: 1
+                }
+            )
+            .is_err());
             assert!(read_process_record(&config).is_none());
         }
 
         config.key = format!("legacy_record_{}", std::process::id());
         let path = pid_file(&config).unwrap();
         std::fs::write(&path, std::process::id().to_string()).unwrap();
-        assert!(matches!(read_process_record(&config), Some(ProcessRecord::Legacy(pid)) if pid == std::process::id()));
+        assert!(
+            matches!(read_process_record(&config), Some(ProcessRecord::Legacy(pid)) if pid == std::process::id())
+        );
 
         let mut interrupted = tempfile::NamedTempFile::new_in(std::env::temp_dir()).unwrap();
         std::io::Write::write_all(&mut interrupted, b"{\"partial\":").unwrap();
         drop(interrupted);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), std::process::id().to_string());
-        assert!(matches!(read_process_record(&config), Some(ProcessRecord::Legacy(_))));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            std::process::id().to_string()
+        );
+        assert!(matches!(
+            read_process_record(&config),
+            Some(ProcessRecord::Legacy(_))
+        ));
 
-        let identity = ProcessIdentity { key: config.key.clone(), command: config.command.clone(), cwd: config.cwd.clone(), pid: 1, start_time: 1 };
+        let identity = ProcessIdentity {
+            key: config.key.clone(),
+            command: config.command.clone(),
+            cwd: config.cwd.clone(),
+            pid: 1,
+            start_time: 1,
+        };
         write_identity(&config, &identity).unwrap();
-        assert!(matches!(read_process_record(&config), Some(ProcessRecord::Identity(record)) if record.key == config.key));
+        assert!(
+            matches!(read_process_record(&config), Some(ProcessRecord::Identity(record)) if record.key == config.key)
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
         let _ = std::fs::remove_file(path);
     }
@@ -1678,9 +1931,12 @@ mod tests {
     fn process_tree_includes_nested_children_once_and_ignores_other_roots() {
         let pid = Pid::from_u32;
         let parents = [
-            (pid(3), Some(pid(2))), (pid(2), Some(pid(1))),
-            (pid(4), Some(pid(3))), (pid(2), Some(pid(1))),
-            (pid(9), None), (pid(10), Some(pid(9))),
+            (pid(3), Some(pid(2))),
+            (pid(2), Some(pid(1))),
+            (pid(4), Some(pid(3))),
+            (pid(2), Some(pid(1))),
+            (pid(9), None),
+            (pid(10), Some(pid(9))),
             (pid(1), Some(pid(4))),
         ];
         let mut tree = process_tree_pids(pid(1), parents);
@@ -1696,7 +1952,9 @@ mod tests {
         refresh_process_metrics(&mut sys);
         // The first interval can still be warmup for a process whose initial CPU ticks were zero.
         for _ in 0..2 {
-            let until = std::time::Instant::now() + sysinfo::MINIMUM_CPU_UPDATE_INTERVAL + Duration::from_millis(100);
+            let until = std::time::Instant::now()
+                + sysinfo::MINIMUM_CPU_UPDATE_INTERVAL
+                + Duration::from_millis(100);
             let mut value = 1_u64;
             while std::time::Instant::now() < until {
                 value = std::hint::black_box(value.wrapping_mul(3).wrapping_add(1));
@@ -1724,16 +1982,37 @@ mod tests {
     #[test]
     fn process_identity_rejects_reused_pids_and_changed_configs() {
         let config = identity_test_config();
-        let record = ProcessIdentity { key: config.key.clone(), command: config.command.clone(), cwd: config.cwd.clone(), pid: 123, start_time: 456 };
+        let record = ProcessIdentity {
+            key: config.key.clone(),
+            command: config.command.clone(),
+            cwd: config.cwd.clone(),
+            pid: 123,
+            start_time: 456,
+        };
         assert!(record.matches(&config, 123, 456));
         assert!(!record.matches(&config, 124, 456));
         assert!(!record.matches(&config, 123, 457));
-        assert!(!ProcessIdentity { start_time: 0, ..record.clone() }.matches(&config, 123, 0));
+        assert!(!ProcessIdentity {
+            start_time: 0,
+            ..record.clone()
+        }
+        .matches(&config, 123, 0));
         for other in [
-            ServerConfig { key: "another config".into(), ..config.clone() },
-            ServerConfig { command: "npm run dev".into(), ..config.clone() },
-            ServerConfig { cwd: "another directory".into(), ..config.clone() },
-        ] { assert!(!record.matches(&other, 123, 456)); }
+            ServerConfig {
+                key: "another config".into(),
+                ..config.clone()
+            },
+            ServerConfig {
+                command: "npm run dev".into(),
+                ..config.clone()
+            },
+            ServerConfig {
+                cwd: "another directory".into(),
+                ..config.clone()
+            },
+        ] {
+            assert!(!record.matches(&other, 123, 456));
+        }
     }
 
     #[test]
@@ -1753,7 +2032,11 @@ mod tests {
         reconnect_services(&mut services);
         assert_eq!(services[0].state, ServiceState::Stopped);
         assert_eq!(services[1].pid, Some(pid));
-        for service in services { if let Ok(path) = pid_file(&service.config) { let _ = std::fs::remove_file(path); } }
+        for service in services {
+            if let Ok(path) = pid_file(&service.config) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 
     #[test]
@@ -1765,36 +2048,67 @@ mod tests {
         write_process_record(&second, pid).unwrap();
         let mut services = vec![Service::new(first), Service::new(second)];
         reconnect_services(&mut services);
-        assert!(services.iter().all(|service| service.state == ServiceState::Stopped));
-        let ProcessRecord::Identity(mut identity) = read_process_record(&services[0].config).unwrap() else { panic!("Expected identity record"); };
+        assert!(services
+            .iter()
+            .all(|service| service.state == ServiceState::Stopped));
+        let ProcessRecord::Identity(mut identity) =
+            read_process_record(&services[0].config).unwrap()
+        else {
+            panic!("Expected identity record");
+        };
         identity.start_time += 1;
         write_identity(&services[0].config, &identity).unwrap();
         reconnect_services(&mut services[..1]);
         assert_eq!(services[0].state, ServiceState::Stopped);
-        for service in services { if let Ok(path) = pid_file(&service.config) { let _ = std::fs::remove_file(path); } }
+        for service in services {
+            if let Ok(path) = pid_file(&service.config) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 
     #[test]
     fn legacy_records_migrate_but_duplicate_pid_claims_are_rejected() {
         let pid = std::process::id();
         let mut sys = System::new();
-        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), false, sysinfo::ProcessRefreshKind::nothing()
-            .with_cmd(sysinfo::UpdateKind::Always).with_cwd(sysinfo::UpdateKind::Always));
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[Pid::from_u32(pid)]),
+            false,
+            sysinfo::ProcessRefreshKind::nothing()
+                .with_cmd(sysinfo::UpdateKind::Always)
+                .with_cwd(sysinfo::UpdateKind::Always),
+        );
         let process = sys.process(Pid::from_u32(pid)).unwrap();
         let mut config = identity_test_config();
-        config.command = process.cmd().iter().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>().join(" ");
+        config.command = process
+            .cmd()
+            .iter()
+            .map(|arg| arg.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(" ");
         config.cwd = process.cwd().unwrap().to_string_lossy().into_owned();
         let mut duplicate = config.clone();
         duplicate.key = identity_test_config().key;
-        for config in [&config, &duplicate] { std::fs::write(pid_file(config).unwrap(), pid.to_string()).unwrap(); }
+        for config in [&config, &duplicate] {
+            std::fs::write(pid_file(config).unwrap(), pid.to_string()).unwrap();
+        }
         let mut services = vec![Service::new(config), Service::new(duplicate)];
         reconnect_services(&mut services);
-        assert!(services.iter().all(|service| service.state == ServiceState::Stopped));
+        assert!(services
+            .iter()
+            .all(|service| service.state == ServiceState::Stopped));
         // With only one claim, a validated old integer PID file becomes an identity record.
         reconnect_services(&mut services[..1]);
         assert_eq!(services[0].pid, Some(pid));
-        assert!(matches!(read_process_record(&services[0].config), Some(ProcessRecord::Identity(_))));
-        for service in services { if let Ok(path) = pid_file(&service.config) { let _ = std::fs::remove_file(path); } }
+        assert!(matches!(
+            read_process_record(&services[0].config),
+            Some(ProcessRecord::Identity(_))
+        ));
+        for service in services {
+            if let Ok(path) = pid_file(&service.config) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 
     #[test]
@@ -1804,12 +2118,26 @@ mod tests {
         let args = ["sh".into(), "-c".into(), config.command.clone().into()];
         assert!(legacy_process_matches(&config, &args, Some(&cwd)));
         assert!(!legacy_process_matches(&config, &args, None));
-        assert!(!legacy_process_matches(&config, &["node".into(), "other.js".into()], Some(&cwd)));
-        assert!(matches!(serde_json::from_str::<ProcessRecord>("123\n").unwrap(), ProcessRecord::Legacy(123)));
+        assert!(!legacy_process_matches(
+            &config,
+            &["node".into(), "other.js".into()],
+            Some(&cwd)
+        ));
+        assert!(matches!(
+            serde_json::from_str::<ProcessRecord>("123\n").unwrap(),
+            ProcessRecord::Legacy(123)
+        ));
         assert!(serde_json::from_str::<ProcessRecord>("not a pid").is_err());
-        let console = ServerConfig { own_console: true, ..config.clone() };
+        let console = ServerConfig {
+            own_console: true,
+            ..config.clone()
+        };
         let wrapper = std::env::temp_dir().join(format!("launcher_{}.sh", config.key));
-        assert!(legacy_process_matches(&console, &["bash".into(), wrapper.into_os_string()], Some(&cwd)));
+        assert!(legacy_process_matches(
+            &console,
+            &["bash".into(), wrapper.into_os_string()],
+            Some(&cwd)
+        ));
     }
 
     #[test]
@@ -1837,8 +2165,15 @@ mod tests {
         // Attach to current test process PID
         let current_pid = std::process::id();
         let mut sys = System::new();
-        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[Pid::from_u32(current_pid)]), false, sysinfo::ProcessRefreshKind::nothing());
-        let start_time = sys.process(Pid::from_u32(current_pid)).unwrap().start_time();
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[Pid::from_u32(current_pid)]),
+            false,
+            sysinfo::ProcessRefreshKind::nothing(),
+        );
+        let start_time = sys
+            .process(Pid::from_u32(current_pid))
+            .unwrap()
+            .start_time();
         s.attach_existing(current_pid, start_time);
 
         assert_eq!(s.state, ServiceState::Running);
@@ -1847,8 +2182,12 @@ mod tests {
         assert!(s.is_active());
 
         let logs = s.logs.lock().unwrap();
-        assert!(logs.iter().any(|entry| entry.text.contains("Reconnected to previously running process")));
-        assert!(logs.iter().any(|entry| entry.text.contains("Terminal session re-attached")));
+        assert!(logs.iter().any(|entry| entry
+            .text
+            .contains("Reconnected to previously running process")));
+        assert!(logs
+            .iter()
+            .any(|entry| entry.text.contains("Terminal session re-attached")));
         drop(logs);
 
         // Check that PID file was written
@@ -1857,4 +2196,3 @@ mod tests {
         let _ = std::fs::remove_file(&pid_file);
     }
 }
-

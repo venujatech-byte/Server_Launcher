@@ -1,5 +1,5 @@
 use super::{model, transfers, SshRemoteHost};
-use crate::remote::{build_ssh_command, shell_quote, ssh_probe_output};
+use crate::remote::{build_ssh_command, shell_quote, ssh_probe_output_cancellable};
 use std::{
     sync::{mpsc, Arc, Mutex},
     time::Duration,
@@ -18,6 +18,8 @@ pub(super) enum Job {
     Compress(Vec<String>, String),
     Extract(String, String, bool),
     Transfer(transfers::Transfer),
+    DesktopUploadTo(Vec<std::path::PathBuf>, String),
+    DesktopClipboardDownload(Vec<String>, std::path::PathBuf),
 }
 
 #[derive(Debug)]
@@ -51,6 +53,46 @@ pub(super) fn start(host: &SshRemoteHost, job: Job, ctx: egui::Context) -> Worke
                     message,
                     moved: false,
                 }),
+            Job::DesktopUploadTo(paths, directory) => (|| {
+                let mut host = host;
+                if let Some(reference) = &host.credential_ref {
+                    host.password = crate::ssh_credentials::load(
+                        reference,
+                        &crate::ssh_credentials::binding(&host),
+                    )?;
+                }
+                transfers::run(
+                    &host,
+                    transfers::Transfer::Dropped(directory, paths),
+                    &tx,
+                    &ctx,
+                    &worker_cancel,
+                )
+                .map(|message| Outcome::Changed {
+                    message,
+                    moved: false,
+                })
+            })(),
+            Job::DesktopClipboardDownload(paths, directory) => (|| {
+                let mut host = host;
+                if let Some(reference) = &host.credential_ref {
+                    host.password = crate::ssh_credentials::load(
+                        reference,
+                        &crate::ssh_credentials::binding(&host),
+                    )?;
+                }
+                transfers::run(
+                    &host,
+                    transfers::Transfer::ClipboardDownload(paths, directory),
+                    &tx,
+                    &ctx,
+                    &worker_cancel,
+                )
+                .map(|message| Outcome::Changed {
+                    message,
+                    moved: false,
+                })
+            })(),
             job => run(&host, job),
         };
         let _ = tx.send(Event::Finished(outcome));
@@ -162,9 +204,19 @@ pub(super) fn execute(
     command: &str,
     timeout: u64,
 ) -> Result<Vec<u8>, String> {
-    let output = ssh_probe_output(
+    execute_cancellable(host, command, timeout, None)
+}
+
+pub(super) fn execute_cancellable(
+    host: &SshRemoteHost,
+    command: &str,
+    timeout: u64,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<u8>, String> {
+    let output = ssh_probe_output_cancellable(
         build_ssh_command(host, command),
         Duration::from_secs(timeout),
+        cancel,
     )
     .map_err(|error| error.to_string())?;
     if output.status.success() {
@@ -311,6 +363,8 @@ done"#,
         | Job::Micro(_, _)
         | Job::RunPython(_)
         | Job::RunShell(_, _)
-        | Job::Transfer(_) => unreachable!(),
+        | Job::Transfer(_)
+        | Job::DesktopUploadTo(_, _)
+        | Job::DesktopClipboardDownload(_, _) => unreachable!(),
     })
 }

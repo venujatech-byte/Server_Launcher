@@ -120,7 +120,9 @@ pub fn stream_command_output(
     ctx: &egui::Context,
 ) -> Result<bool, String> {
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("Failed to spawn command: {}", e))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn command: {}", e))?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -149,7 +151,9 @@ pub fn stream_command_output(
         }
     });
 
-    let status = child.wait().map_err(|e| format!("Failed waiting for process: {}", e))?;
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed waiting for process: {}", e))?;
     let _ = out_handle.join();
     let _ = err_handle.join();
 
@@ -227,16 +231,25 @@ pub fn clear_app_data(
     if errors.is_empty() {
         let _ = tx.send(AppsEvent::TaskFinished {
             success: true,
-            summary: format!("Cleared {} for {} (freed {}).", match mode {
-                ClearDataMode::CacheOnly => "cache",
-                ClearDataMode::AllAppData => "app data",
-            }, app.name, format_bytes(freed)),
+            summary: format!(
+                "Cleared {} for {} (freed {}).",
+                match mode {
+                    ClearDataMode::CacheOnly => "cache",
+                    ClearDataMode::AllAppData => "app data",
+                },
+                app.name,
+                format_bytes(freed)
+            ),
             refresh_needed: false,
         });
     } else {
         let _ = tx.send(AppsEvent::TaskFinished {
             success: false,
-            summary: format!("Completed with {} error(s); freed {}.", errors.len(), format_bytes(freed)),
+            summary: format!(
+                "Completed with {} error(s); freed {}.",
+                errors.len(),
+                format_bytes(freed)
+            ),
             refresh_needed: false,
         });
     }
@@ -245,7 +258,9 @@ pub fn clear_app_data(
 
 pub(super) fn decode_app_icon(bytes: &[u8]) -> Option<eframe::egui::ColorImage> {
     use image::ImageReader;
-    let mut reader = ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut reader = ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(2048);
     limits.max_image_height = Some(2048);

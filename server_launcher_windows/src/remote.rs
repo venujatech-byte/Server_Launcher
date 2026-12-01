@@ -52,7 +52,11 @@ pub fn clean_service_name(name: &str) -> String {
     } else if lower.starts_with("port_") {
         String::new()
     } else {
-        name.split_whitespace().next().unwrap_or("").trim().to_string()
+        name.split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string()
     }
 }
 
@@ -61,7 +65,10 @@ pub fn guess_remote_start_cmd(name: &str, port: u16) -> String {
         format!("sudo -n -- systemctl start -- {unit} || sudo -n -- service {unit} start")
     } else {
         match port {
-            80 | 8080 => "sudo systemctl start nginx 2>/dev/null || sudo systemctl start apache2 2>/dev/null".to_string(),
+            80 | 8080 => {
+                "sudo systemctl start nginx 2>/dev/null || sudo systemctl start apache2 2>/dev/null"
+                    .to_string()
+            }
             3000 => "npm start".to_string(),
             5173 => "npm run dev".to_string(),
             _ => format!("echo 'Please specify start command for port {}'", port),
@@ -74,13 +81,18 @@ pub fn build_remote_restart_cmd(listener: &RemoteListener, ssh_port: u16) -> Opt
     let marker = listener.start_marker?;
     let name = listener.name.to_ascii_lowercase();
     if !listener.proto.eq_ignore_ascii_case("tcp")
-        || matches!(listener.port, 22) || listener.port == ssh_port
-        || name == "ssh" || name.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| part == "sshd")
+        || matches!(listener.port, 22)
+        || listener.port == ssh_port
+        || name == "ssh"
+        || name
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|part| part == "sshd")
     {
         return None;
     }
     let unit = remote_service_operand(&listener.name)?;
-    Some(format!(r#"set -f
+    Some(format!(
+        r#"set -f
 if [ "$(systemctl show --property=MainPID --value -- {unit})" != "{pid}" ]; then
     echo '[launcher] Restart requires a systemd service whose main process owns this listener.' >&2
     exit 1
@@ -93,20 +105,29 @@ if [ "${{20}}" != "{marker}" ]; then
     echo '[launcher] Process changed or exited. Scan again before restarting.' >&2
     exit 1
 fi
-sudo -n -- systemctl restart -- {unit}"#))
+sudo -n -- systemctl restart -- {unit}"#
+    ))
 }
 
 pub fn remote_service_operand(name: &str) -> Option<String> {
     let unit = clean_service_name(name);
-    if unit.is_empty() || unit.starts_with('-')
-        || !unit.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_.@-".contains(&byte))
+    if unit.is_empty()
+        || unit.starts_with('-')
+        || !unit
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.@-".contains(&byte))
     {
         return None;
     }
     Some(shell_quote(&unit))
 }
 
-pub fn build_remote_start_cmd(name: &str, port: u16, custom_cmd: Option<&str>, cwd: &str) -> String {
+pub fn build_remote_start_cmd(
+    name: &str,
+    port: u16,
+    custom_cmd: Option<&str>,
+    cwd: &str,
+) -> String {
     if let Some(command) = custom_cmd.filter(|command| !command.trim().is_empty()) {
         let command = shell_quote(command);
         let message = shell_quote(&format!("[launcher] Launch requested for {name}."));
@@ -127,7 +148,9 @@ pub fn build_remote_start_cmd(name: &str, port: u16, custom_cmd: Option<&str>, c
     if let Some(unit) = remote_service_operand(name) {
         return format!("sudo -n -- systemctl start -- {unit}");
     }
-    let message = shell_quote(&format!("[launcher] No start command configured for port {port}."));
+    let message = shell_quote(&format!(
+        "[launcher] No start command configured for port {port}."
+    ));
     format!("printf '%s\\n' {message} >&2; exit 1")
 }
 
@@ -146,7 +169,7 @@ pub fn is_sshpass_available() -> bool {
     }
 }
 
-fn ssh_policy_args(host: &SshRemoteHost) -> Vec<&'static str> {
+pub(crate) fn ssh_policy_args(host: &SshRemoteHost) -> Vec<&'static str> {
     let host_key = if host.strict_host_key {
         "StrictHostKeyChecking=yes"
     } else {
@@ -160,8 +183,82 @@ fn ssh_policy_args(host: &SshRemoteHost) -> Vec<&'static str> {
 }
 
 // OpenSSH's ConnectTimeout covers the handshake, not the remote command.
-pub(crate) fn ssh_probe_output(command: Command, timeout: std::time::Duration) -> std::io::Result<std::process::Output> {
+pub(crate) fn ssh_probe_output(
+    command: Command,
+    timeout: std::time::Duration,
+) -> std::io::Result<std::process::Output> {
     ssh_probe_output_cancellable(command, timeout, None)
+}
+
+pub(crate) fn ssh_probe_output_with_stdin(
+    mut command: Command,
+    timeout: std::time::Duration,
+    input: &[u8],
+) -> std::io::Result<std::process::Output> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let mut stdout = tempfile::tempfile()?;
+    let mut stderr = tempfile::tempfile()?;
+    command
+        .stdin(Stdio::piped())
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+
+    let mut child = command.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        if let Err(error) = stdin.write_all(input) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+    }
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            result => {
+                #[cfg(unix)]
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(result.err().unwrap_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "SSH command exceeded its deadline",
+                    )
+                }));
+            }
+        }
+    };
+
+    const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
+    let read_output = |file: &mut std::fs::File| -> std::io::Result<Vec<u8>> {
+        file.seek(SeekFrom::Start(0))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_OUTPUT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_OUTPUT {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "SSH command output exceeded 4 MiB",
+            ));
+        }
+        Ok(bytes)
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: read_output(&mut stdout)?,
+        stderr: read_output(&mut stderr)?,
+    })
 }
 
 pub(crate) fn ssh_probe_output_cancellable(
@@ -176,7 +273,8 @@ pub(crate) fn ssh_probe_output_cancellable(
     // Files avoid pipe backpressure and can be read even if a descendant inherited a handle.
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
-    command.stdin(Stdio::null())
+    command
+        .stdin(Stdio::null())
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
     #[cfg(unix)]
@@ -187,14 +285,19 @@ pub(crate) fn ssh_probe_output_cancellable(
 
     let cancelled = || cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
     if cancelled() {
-        return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            "Transfer cancelled",
+        ));
     }
     let mut child = command.spawn()?;
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline && !cancelled() => std::thread::sleep(Duration::from_millis(25)),
+            Ok(None) if Instant::now() < deadline && !cancelled() => {
+                std::thread::sleep(Duration::from_millis(25))
+            }
             result => {
                 #[cfg(unix)]
                 unsafe {
@@ -207,7 +310,10 @@ pub(crate) fn ssh_probe_output_cancellable(
                     if cancelled() {
                         std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled")
                     } else {
-                        std::io::Error::new(std::io::ErrorKind::TimedOut, "SSH probe exceeded its deadline")
+                        std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "SSH probe exceeded its deadline",
+                        )
                     }
                 }));
             }
@@ -220,11 +326,18 @@ pub(crate) fn ssh_probe_output_cancellable(
         let mut bytes = Vec::new();
         file.take(MAX_OUTPUT + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_OUTPUT {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "SSH probe output exceeded 4 MiB"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "SSH probe output exceeded 4 MiB",
+            ));
         }
         Ok(bytes)
     };
-    Ok(std::process::Output { status, stdout: read_output(&mut stdout)?, stderr: read_output(&mut stderr)? })
+    Ok(std::process::Output {
+        status,
+        stdout: read_output(&mut stdout)?,
+        stderr: read_output(&mut stderr)?,
+    })
 }
 
 /// Test connection to remote SSH host with timeout
@@ -243,24 +356,36 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
         }
     }
 
-    cmd.args(ssh_policy_args(host)).arg("-o").arg("ConnectTimeout=5")
-        .arg("-p").arg(host.port.to_string());
+    cmd.args(ssh_policy_args(host))
+        .arg("-o")
+        .arg("ConnectTimeout=5")
+        .arg("-p")
+        .arg(host.port.to_string());
 
     if !host.key_path.trim().is_empty() {
         cmd.arg("-i").arg(host.key_path.trim());
     }
 
     let target = format!("{}@{}", host.user.trim(), host.host.trim());
-    cmd.arg("--").arg(&target).arg("echo __LAUNCHER_SSH_OK__ && uname -s -r -m");
+    cmd.arg("--")
+        .arg(&target)
+        .arg("echo __LAUNCHER_SSH_OK__ && uname -s -r -m");
 
     crate::commands::hide_console(&mut cmd);
-    match ssh_probe_output(cmd, std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120)))) {
+    match ssh_probe_output(
+        cmd,
+        std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120))),
+    ) {
         Ok(out) => {
             if out.status.success() {
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 if stdout.contains("__LAUNCHER_SSH_OK__") {
                     let info = stdout.replace("__LAUNCHER_SSH_OK__", "").trim().to_string();
-                    let sys_info = if info.is_empty() { "Linux/Unix".to_string() } else { info };
+                    let sys_info = if info.is_empty() {
+                        "Linux/Unix".to_string()
+                    } else {
+                        info
+                    };
                     Ok(format!("Connected successfully! ({})", sys_info))
                 } else {
                     Ok("Connected successfully!".to_string())
@@ -283,16 +408,27 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
 pub(crate) fn build_scp_command(host: &SshRemoteHost) -> Command {
     let mut command = if !host.password.trim().is_empty() && is_sshpass_available() {
         let mut command = Command::new("sshpass");
-        command.args(["-e", "scp"]).env("SSHPASS", host.password.trim());
+        command
+            .args(["-e", "scp"])
+            .env("SSHPASS", host.password.trim());
         command
     } else {
         let mut command = Command::new("scp");
         command.arg("-B");
         command
     };
-    command.args(ssh_policy_args(host))
-        .args(["-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2"])
-        .arg("-P").arg(host.port.to_string());
+    command
+        .args(ssh_policy_args(host))
+        .args([
+            "-o",
+            "ConnectTimeout=5",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=2",
+        ])
+        .arg("-P")
+        .arg(host.port.to_string());
     if !host.key_path.trim().is_empty() {
         command.arg("-i").arg(host.key_path.trim());
     }
@@ -315,10 +451,15 @@ pub fn build_ssh_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {
         }
     }
 
-    cmd.args(ssh_policy_args(host)).arg("-o").arg("ConnectTimeout=5")
-        .arg("-o").arg("ServerAliveInterval=15")
-        .arg("-o").arg("ServerAliveCountMax=2")
-        .arg("-p").arg(host.port.to_string());
+    cmd.args(ssh_policy_args(host))
+        .arg("-o")
+        .arg("ConnectTimeout=5")
+        .arg("-o")
+        .arg("ServerAliveInterval=15")
+        .arg("-o")
+        .arg("ServerAliveCountMax=2")
+        .arg("-p")
+        .arg(host.port.to_string());
 
     if !host.key_path.trim().is_empty() {
         cmd.arg("-i").arg(host.key_path.trim());
@@ -328,7 +469,11 @@ pub fn build_ssh_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {
     cmd.arg("--").arg(&target);
 
     let full_remote_cmd = if !host.remote_cwd.trim().is_empty() {
-        format!("cd {} 2>/dev/null || true; {}", shell_quote(host.remote_cwd.trim()), remote_cmd)
+        format!(
+            "cd {} 2>/dev/null || true; {}",
+            shell_quote(host.remote_cwd.trim()),
+            remote_cmd
+        )
     } else {
         remote_cmd.to_string()
     };
@@ -343,7 +488,10 @@ pub(crate) fn shell_quote(value: &str) -> String {
 }
 
 /// Fetch listening ports and processes on the remote PC
-pub fn fetch_remote_listeners(host: &SshRemoteHost, timeout_seconds: u32) -> Result<Vec<RemoteListener>, String> {
+pub fn fetch_remote_listeners(
+    host: &SshRemoteHost,
+    timeout_seconds: u32,
+) -> Result<Vec<RemoteListener>, String> {
     // Run ss -tulpn or lsof or netstat on the remote host, plus ps for CPU & RAM metrics
     let remote_script = r#"
 set -f
@@ -370,11 +518,19 @@ printf '%s\n' "$metrics"
 "#;
 
     let cmd = build_ssh_command(host, remote_script);
-    let out = ssh_probe_output(cmd, std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120)))).map_err(|e| format!("SSH error: {}", e))?;
+    let out = ssh_probe_output(
+        cmd,
+        std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120))),
+    )
+    .map_err(|e| format!("SSH error: {}", e))?;
 
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        return Err(if err.trim().is_empty() { "Failed to query remote ports".to_string() } else { err.trim().to_string() });
+        return Err(if err.trim().is_empty() {
+            "Failed to query remote ports".to_string()
+        } else {
+            err.trim().to_string()
+        });
     }
 
     let text = String::from_utf8_lossy(&out.stdout);
@@ -402,7 +558,8 @@ pub fn parse_remote_listeners_str(text: &str) -> Vec<RemoteListener> {
         }
     }
 
-    let mut metrics: std::collections::HashMap<u32, (f32, f32, Option<u64>)> = std::collections::HashMap::new();
+    let mut metrics: std::collections::HashMap<u32, (f32, f32, Option<u64>)> =
+        std::collections::HashMap::new();
     for line in ps_lines {
         let parts: Vec<&str> = line.split_whitespace().collect();
         if parts.len() >= 3 {
@@ -410,7 +567,14 @@ pub fn parse_remote_listeners_str(text: &str) -> Vec<RemoteListener> {
                 let cpu = parts[1].parse::<f32>().unwrap_or(0.0);
                 let rss_kb = parts[2].parse::<f32>().unwrap_or(0.0);
                 let mem_mb = (rss_kb / 1024.0 * 10.0).round() / 10.0;
-                metrics.insert(pid, (cpu, mem_mb, parts.get(3).and_then(|marker| marker.parse().ok())));
+                metrics.insert(
+                    pid,
+                    (
+                        cpu,
+                        mem_mb,
+                        parts.get(3).and_then(|marker| marker.parse().ok()),
+                    ),
+                );
             }
         }
     }
@@ -430,7 +594,9 @@ pub fn parse_remote_listeners_str(text: &str) -> Vec<RemoteListener> {
         }
 
         let proto = parts[0].to_uppercase();
-        let addr_col = parts.iter().find(|p| p.contains(':') && !p.starts_with("users:"));
+        let addr_col = parts
+            .iter()
+            .find(|p| p.contains(':') && !p.starts_with("users:"));
 
         if let Some(addr) = addr_col {
             let port_str = addr.rsplit(':').next().unwrap_or("");
@@ -444,7 +610,10 @@ pub fn parse_remote_listeners_str(text: &str) -> Vec<RemoteListener> {
                 let mut proc_name = "remote_process".to_string();
                 let mut pid: Option<u32> = None;
 
-                if let Some(user_part) = parts.iter().find(|p| p.contains("users:") || p.contains("pid=")) {
+                if let Some(user_part) = parts
+                    .iter()
+                    .find(|p| p.contains("users:") || p.contains("pid="))
+                {
                     if let Some(start) = user_part.find('"') {
                         if let Some(end) = user_part[start + 1..].find('"') {
                             proc_name = user_part[start + 1..start + 1 + end].to_string();
@@ -452,7 +621,8 @@ pub fn parse_remote_listeners_str(text: &str) -> Vec<RemoteListener> {
                     }
                     if let Some(pid_idx) = user_part.find("pid=") {
                         let sub = &user_part[pid_idx + 4..];
-                        let num_str: String = sub.chars().take_while(|c| c.is_ascii_digit()).collect();
+                        let num_str: String =
+                            sub.chars().take_while(|c| c.is_ascii_digit()).collect();
                         if let Ok(p) = num_str.parse::<u32>() {
                             pid = Some(p);
                         }
@@ -511,14 +681,15 @@ pub fn launch_external_ssh_command(host: &SshRemoteHost, cmd_to_run: &str) -> Re
 }
 
 fn launch_ssh_in_terminal(host: &SshRemoteHost, command: Option<&str>) -> Result<(), String> {
-    let mut args = vec![
-        "-t".to_owned(), "-p".to_owned(), host.port.to_string(),
-    ];
+    let mut args = vec!["-t".to_owned(), "-p".to_owned(), host.port.to_string()];
     args.extend(ssh_policy_args(host).into_iter().map(str::to_owned));
     if !host.key_path.trim().is_empty() {
         args.extend(["-i".to_owned(), host.key_path.trim().to_owned()]);
     }
-    args.extend(["--".to_owned(), format!("{}@{}", host.user.trim(), host.host.trim())]);
+    args.extend([
+        "--".to_owned(),
+        format!("{}@{}", host.user.trim(), host.host.trim()),
+    ]);
     match (host.remote_cwd.trim(), command) {
         ("", None) => {}
         ("", Some(command)) => args.push(command.to_owned()),
@@ -530,8 +701,11 @@ fn launch_ssh_in_terminal(host: &SshRemoteHost, command: Option<&str>) -> Result
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        Command::new("ssh.exe").args(args).creation_flags(0x00000010)
-            .spawn().map_err(|e| format!("Failed to open SSH terminal: {e}"))?;
+        Command::new("ssh.exe")
+            .args(args)
+            .creation_flags(0x00000010)
+            .spawn()
+            .map_err(|e| format!("Failed to open SSH terminal: {e}"))?;
     }
 
     #[cfg(not(windows))]
@@ -540,17 +714,30 @@ fn launch_ssh_in_terminal(host: &SshRemoteHost, command: Option<&str>) -> Result
         use std::os::unix::{fs::PermissionsExt, process::CommandExt};
         let mut script = tempfile::NamedTempFile::new()
             .map_err(|e| format!("Could not create SSH launcher: {e}"))?;
-        let args = args.iter().map(|arg| shell_quote(arg)).collect::<Vec<_>>().join(" ");
+        let args = args
+            .iter()
+            .map(|arg| shell_quote(arg))
+            .collect::<Vec<_>>()
+            .join(" ");
         writeln!(script, "#!/bin/sh\nrm -f -- \"$0\"\nssh {args}\nprintf '\\nPress Enter to close… '\nread -r ignored")
             .map_err(|e| format!("Could not write SSH launcher: {e}"))?;
-        script.as_file().set_permissions(std::fs::Permissions::from_mode(0o700))
+        script
+            .as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o700))
             .map_err(|e| format!("Could not make SSH launcher executable: {e}"))?;
-        let (terminal, terminal_args) = crate::service::find_terminal()
-            .unwrap_or(("x-terminal-emulator", &["-e"]));
+        let (terminal, terminal_args) =
+            crate::service::find_terminal().unwrap_or(("x-terminal-emulator", &["-e"]));
         // Close the writable handle before executing the script.
-        let path = script.into_temp_path().keep()
+        let path = script
+            .into_temp_path()
+            .keep()
             .map_err(|e| format!("Could not retain SSH launcher: {e}"))?;
-        if let Err(error) = Command::new(terminal).args(terminal_args).arg(&path).process_group(0).spawn() {
+        if let Err(error) = Command::new(terminal)
+            .args(terminal_args)
+            .arg(&path)
+            .process_group(0)
+            .spawn()
+        {
             let _ = std::fs::remove_file(&path);
             return Err(format!("Failed to open SSH terminal: {error}"));
         }
@@ -581,10 +768,19 @@ pub fn parse_ssh_config_str(content: &str, home: &std::path::Path) -> Vec<SshRem
     let mut current_port: u16 = 22;
     let mut current_key = String::new();
 
-    let flush = |hosts: &mut Vec<SshRemoteHost>, name: &mut Option<String>, host: &mut String, user: &mut String, port: &mut u16, key: &mut String| {
+    let flush = |hosts: &mut Vec<SshRemoteHost>,
+                 name: &mut Option<String>,
+                 host: &mut String,
+                 user: &mut String,
+                 port: &mut u16,
+                 key: &mut String| {
         if let Some(n) = name.take() {
             if n != "*" && !n.contains('?') {
-                let actual_host = if host.is_empty() { n.clone() } else { host.clone() };
+                let actual_host = if host.is_empty() {
+                    n.clone()
+                } else {
+                    host.clone()
+                };
                 let id = format!("ssh_{}", n.to_lowercase().replace([' ', '.', '-'], "_"));
                 hosts.push(SshRemoteHost {
                     id,
@@ -598,6 +794,8 @@ pub fn parse_ssh_config_str(content: &str, home: &std::path::Path) -> Vec<SshRem
                     remote_cwd: String::new(),
                     use_agent: true,
                     strict_host_key: false,
+                    rdp: None,
+                    vnc: None,
                 });
             }
         }
@@ -618,7 +816,14 @@ pub fn parse_ssh_config_str(content: &str, home: &std::path::Path) -> Vec<SshRem
         let val = parts.next().unwrap_or("").to_string();
 
         if key == "host" {
-            flush(&mut hosts, &mut current_name, &mut current_host, &mut current_user, &mut current_port, &mut current_key);
+            flush(
+                &mut hosts,
+                &mut current_name,
+                &mut current_host,
+                &mut current_user,
+                &mut current_port,
+                &mut current_key,
+            );
             current_name = Some(val);
         } else if key == "hostname" {
             current_host = val;
@@ -638,7 +843,14 @@ pub fn parse_ssh_config_str(content: &str, home: &std::path::Path) -> Vec<SshRem
         }
     }
 
-    flush(&mut hosts, &mut current_name, &mut current_host, &mut current_user, &mut current_port, &mut current_key);
+    flush(
+        &mut hosts,
+        &mut current_name,
+        &mut current_host,
+        &mut current_user,
+        &mut current_port,
+        &mut current_key,
+    );
     hosts
 }
 
@@ -652,25 +864,49 @@ pub fn shutdown_remote_device(host: &SshRemoteHost, sudo_password: &str) -> Resu
     run_remote_power_action(host, sudo_password, "poweroff")
 }
 
-fn run_remote_power_action(host: &SshRemoteHost, password: &str, action: &str) -> Result<String, String> {
+fn run_remote_power_action(
+    host: &SshRemoteHost,
+    password: &str,
+    action: &str,
+) -> Result<String, String> {
     use std::io::Write;
     use std::process::Stdio;
     debug_assert!(matches!(action, "reboot" | "poweroff"));
-    let password = if password.is_empty() { &host.password } else { password };
+    let password = if password.is_empty() {
+        &host.password
+    } else {
+        password
+    };
     if password.contains(['\r', '\n']) {
         return Err("The sudo password contains a line break.".into());
     }
-    let sudo = if password.is_empty() { "sudo -n --" } else { "sudo -S -p '' --" };
+    let sudo = if password.is_empty() {
+        "sudo -n --"
+    } else {
+        "sudo -S -p '' --"
+    };
     let mut command = build_ssh_command(host, &format!("{sudo} {action}"));
-    command.stdin(if password.is_empty() { Stdio::null() } else { Stdio::piped() })
-        .stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|e| format!("Could not start SSH: {e}"))?;
+    command
+        .stdin(if password.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("Could not start SSH: {e}"))?;
     let write_result = if let Some(mut input) = child.stdin.take() {
-        input.write_all(password.as_bytes()).and_then(|()| input.write_all(b"\n"))
+        input
+            .write_all(password.as_bytes())
+            .and_then(|()| input.write_all(b"\n"))
     } else {
         Ok(())
     };
-    let output = child.wait_with_output().map_err(|e| format!("SSH failed: {e}"))?;
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("SSH failed: {e}"))?;
     if output.status.success() {
         return Ok(format!("Remote {action} command accepted."));
     }
@@ -783,7 +1019,6 @@ tcp    LISTEN  0       128            0.0.0.0:3000        0.0.0.0:*      users:(
         assert!(start_custom.contains("nohup sh -c 'python3 main.py'"));
         assert!(remote_service_operand("-option").is_none());
         assert!(remote_service_operand("app;id").is_none());
-
     }
 
     #[test]

@@ -1,27 +1,28 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-#[path = "../../shared/updater.rs"]
-mod updater;
-#[path = "../../shared/ssh_credentials.rs"]
-mod ssh_credentials;
-mod app;
-mod config;
-mod modals;
-mod remote;
-mod scanner;
-mod service;
-mod tauri_app;
 pub mod adb;
+mod app;
 pub mod apps;
 pub mod autostart;
 pub mod bluetooth;
 pub mod commands;
+mod config;
 pub mod lucide;
+mod modals;
 pub mod power;
 pub mod procmgr;
+mod remote;
+pub mod remote_desktop;
+mod scanner;
 pub mod scripts;
 pub mod sensors;
+mod service;
+#[path = "../../shared/ssh_credentials.rs"]
+mod ssh_credentials;
 pub mod systemd;
+mod tauri_app;
 pub mod theme;
+#[path = "../../shared/updater.rs"]
+mod updater;
 pub mod wifi;
 
 use app::LauncherApp;
@@ -83,18 +84,24 @@ pub fn ensure_linux_desktop_integration() {
     }
 
     // Primary absolute icon path for guaranteed loading across all desktop environments
-    let primary_icon_path = home.join(".local/share/icons/hicolor/512x512/apps/server_launcher.png");
+    let primary_icon_path =
+        home.join(".local/share/icons/hicolor/512x512/apps/server_launcher.png");
 
     // Refresh icon cache
     let _ = std::process::Command::new("gtk-update-icon-cache")
-        .args(["-f", "-t", &home.join(".local/share/icons/hicolor").to_string_lossy()])
+        .args([
+            "-f",
+            "-t",
+            &home.join(".local/share/icons/hicolor").to_string_lossy(),
+        ])
         .output();
 
     // 2. Determine target binary path.
     // When the user runs the downloaded GitHub release binary from Downloads or a temporary folder,
     // copy it cleanly to ~/.local/bin/server_launcher so the desktop entry and desktop shortcut
     // remain permanently valid even if the user deletes or moves their Downloads folder.
-    let current_exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("server_launcher"));
+    let current_exe =
+        std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("server_launcher"));
     let local_bin_dir = home.join(".local/bin");
     let target_bin = local_bin_dir.join("server_launcher");
 
@@ -107,7 +114,8 @@ pub fn ensure_linux_desktop_integration() {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&target_bin, std::fs::Permissions::from_mode(0o755));
+                let _ =
+                    std::fs::set_permissions(&target_bin, std::fs::Permissions::from_mode(0o755));
             }
             target_bin
         } else {
@@ -147,7 +155,8 @@ X-GNOME-UsesNotifications=true\n",
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&app_desktop_file, std::fs::Permissions::from_mode(0o755));
+            let _ =
+                std::fs::set_permissions(&app_desktop_file, std::fs::Permissions::from_mode(0o755));
         }
 
         let _ = std::process::Command::new("update-desktop-database")
@@ -169,7 +178,12 @@ X-GNOME-UsesNotifications=true\n",
         // On GNOME Shell, desktop entries require gio set metadata::trusted true
         // so the launcher icon activates and can be opened without warning prompts.
         let _ = std::process::Command::new("gio")
-            .args(["set", &desktop_file.to_string_lossy(), "metadata::trusted", "true"])
+            .args([
+                "set",
+                &desktop_file.to_string_lossy(),
+                "metadata::trusted",
+                "true",
+            ])
             .output();
     }
 }
@@ -178,8 +192,42 @@ X-GNOME-UsesNotifications=true\n",
 pub fn ensure_linux_desktop_integration() {}
 
 fn main() -> eframe::Result<()> {
+    let mut session_args = std::env::args_os().skip(1);
+    if session_args
+        .next()
+        .is_some_and(|arg| arg == "--remote-session")
+    {
+        use remote_desktop::credentials::DesktopProtocol;
+        let host = session_args.next().and_then(|arg| arg.into_string().ok());
+        let protocol = match session_args
+            .next()
+            .as_deref()
+            .and_then(std::ffi::OsStr::to_str)
+        {
+            Some("RDP") => Some(DesktopProtocol::Rdp),
+            Some("VNC") => Some(DesktopProtocol::Vnc),
+            _ => None,
+        };
+        let path = session_args.next().map(std::path::PathBuf::from);
+        let theme = session_args.next().and_then(|arg| arg.into_string().ok());
+        if let (Some(host), Some(protocol), Some(path), Some(theme)) = (host, protocol, path, theme)
+        {
+            let test_pattern = session_args
+                .next()
+                .is_some_and(|arg| arg == "--test-pattern");
+            #[cfg(target_os = "linux")]
+            remote_desktop::prepare_viewer_display_backend();
+            return remote_desktop::viewer::run(&host, protocol, &path, &theme, test_pattern);
+        }
+        eprintln!("Invalid remote desktop session arguments.");
+        return Ok(());
+    }
+
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(index) = args.iter().position(|arg| arg == "--adb-cockpit" || arg.starts_with("--adb-cockpit=")) {
+    if let Some(index) = args
+        .iter()
+        .position(|arg| arg == "--adb-cockpit" || arg.starts_with("--adb-cockpit="))
+    {
         if let Some(serial) = args[index].strip_prefix("--adb-cockpit=") {
             std::env::set_var("SERVER_LAUNCHER_ADB_SERIAL", serial);
         } else if let Some(serial) = args.get(index + 1) {
@@ -220,7 +268,8 @@ fn main() -> eframe::Result<()> {
                 .as_deref()
                 .map(ThemeMode::from_id_str)
                 .unwrap_or_default();
-            cc.egui_ctx.set_visuals(initial_theme.palette().egui_visuals());
+            cc.egui_ctx
+                .set_visuals(initial_theme.palette().egui_visuals());
 
             // Initialize Lucide icon pack font for crisp, reliable vector icon rendering
             lucide::setup_lucide_font(&cc.egui_ctx);
@@ -230,13 +279,32 @@ fn main() -> eframe::Result<()> {
 
             let mut style = (*cc.egui_ctx.style()).clone();
             style.text_styles = [
-                (egui::TextStyle::Heading, egui::FontId::new(20.0, egui::FontFamily::Proportional)),
-                (egui::TextStyle::Name("Subheading".into()), egui::FontId::new(16.0, egui::FontFamily::Proportional)),
-                (egui::TextStyle::Body, egui::FontId::new(14.0, egui::FontFamily::Proportional)),
-                (egui::TextStyle::Button, egui::FontId::new(13.5, egui::FontFamily::Proportional)),
-                (egui::TextStyle::Monospace, egui::FontId::new(13.0, egui::FontFamily::Monospace)),
-                (egui::TextStyle::Small, egui::FontId::new(11.5, egui::FontFamily::Proportional)),
-            ].into();
+                (
+                    egui::TextStyle::Heading,
+                    egui::FontId::new(20.0, egui::FontFamily::Proportional),
+                ),
+                (
+                    egui::TextStyle::Name("Subheading".into()),
+                    egui::FontId::new(16.0, egui::FontFamily::Proportional),
+                ),
+                (
+                    egui::TextStyle::Body,
+                    egui::FontId::new(14.0, egui::FontFamily::Proportional),
+                ),
+                (
+                    egui::TextStyle::Button,
+                    egui::FontId::new(13.5, egui::FontFamily::Proportional),
+                ),
+                (
+                    egui::TextStyle::Monospace,
+                    egui::FontId::new(13.0, egui::FontFamily::Monospace),
+                ),
+                (
+                    egui::TextStyle::Small,
+                    egui::FontId::new(11.5, egui::FontFamily::Proportional),
+                ),
+            ]
+            .into();
             style.spacing.item_spacing = egui::vec2(8.0, 7.0);
             style.spacing.button_padding = egui::vec2(9.0, 5.0);
             cc.egui_ctx.set_style(style);
@@ -257,7 +325,12 @@ mod tests {
         let icon = load_app_icon();
         assert!(icon.is_some(), "Icon failed to load from memory!");
         let icon = icon.unwrap();
-        println!("Loaded icon: {}x{}, bytes: {}", icon.width, icon.height, icon.rgba.len());
+        println!(
+            "Loaded icon: {}x{}, bytes: {}",
+            icon.width,
+            icon.height,
+            icon.rgba.len()
+        );
         assert_eq!(icon.width, 512);
         assert_eq!(icon.height, 512);
     }

@@ -8,6 +8,7 @@ mod commands;
 mod systemd;
 mod settings;
 mod ssh;
+pub(crate) use ssh::{DesktopDirectoryPicker, DesktopTransfer};
 mod sensors;
 
 use crate::config::{ConfigFile, CustomScript, SavedCommand, ServerConfig, SshRemoteHost};
@@ -306,6 +307,7 @@ pub enum SettingsTab {
     Autostart,
     Backup,
     Shortcuts,
+    RemoteDesktop,
     About,
 }
 
@@ -316,6 +318,7 @@ impl SettingsTab {
             SettingsTab::Autostart,
             SettingsTab::Backup,
             SettingsTab::Shortcuts,
+            SettingsTab::RemoteDesktop,
             SettingsTab::About,
         ]
     }
@@ -326,6 +329,7 @@ impl SettingsTab {
             SettingsTab::Autostart => "Startup",
             SettingsTab::Backup => "Data & Backup",
             SettingsTab::Shortcuts => "Shortcuts",
+            SettingsTab::RemoteDesktop => "Remote Desktop",
             SettingsTab::About => "About",
         }
     }
@@ -336,6 +340,7 @@ impl SettingsTab {
             SettingsTab::Autostart => crate::lucide::ROCKET,
             SettingsTab::Backup => crate::lucide::PACKAGE,
             SettingsTab::Shortcuts => crate::lucide::KEYBOARD,
+            SettingsTab::RemoteDesktop => crate::lucide::MONITOR,
             SettingsTab::About => crate::lucide::INFO,
         }
     }
@@ -427,14 +432,16 @@ pub struct LauncherApp {
     selected_machine: String, // "local" or host.id
     ssh_hosts: Vec<SshRemoteHost>,
     remote_host_lifetimes: Arc<Mutex<HashMap<String, Arc<()>>>>,
-    saved_ssh_refs: BTreeSet<String>,
+    saved_host_credential_refs: BTreeSet<String>,
     ssh_host_modal: SshHostModalState,
+    desktop_sessions: crate::remote_desktop::session::Sessions,
     remote_listeners: Arc<Mutex<HashMap<String, RemoteListenerSnapshot>>>,
     remote_scanning: Arc<Mutex<HashMap<String, Option<(Instant, u32)>>>>,
     remote_terminal_logs: Arc<Mutex<HashMap<String, Arc<Mutex<VecDeque<crate::service::LogEntry>>>>>>,
     remote_command_activity: Arc<Mutex<HashMap<String, RemoteCommandActivity>>>,
     ssh_idle: crate::config::SshIdleSettings,
     ssh_probe_timeouts: crate::config::SshProbeTimeouts,
+    remote_desktop_settings: crate::config::RemoteDesktopSettings,
     remote_terminal_inputs: HashMap<String, String>,
     remote_connection_status: Arc<Mutex<HashMap<String, Result<String, String>>>>,
     remote_connecting: Arc<Mutex<BTreeSet<String>>>,
@@ -669,6 +676,7 @@ pub struct LauncherApp {
 
     // Import status notification: (message, is_error, timestamp)
     pub import_status_msg: Option<(String, bool, Instant)>,
+    notified_ssh_error: Option<(String, String)>,
 
     // Settings window open state
     pub settings_modal_open: bool,
@@ -904,7 +912,7 @@ impl LauncherApp {
                 }
             }
         }
-        let saved_ssh_refs = ssh_hosts.iter().filter_map(|host| host.credential_ref.clone()).collect();
+        let saved_host_credential_refs = ssh_hosts.iter().flat_map(crate::remote_desktop::credentials::references).cloned().collect();
         let migrate_credentials = ssh_hosts.iter().any(|host| !host.password.is_empty() && host.credential_ref.is_none());
         let adb_devices = config_file.adb_devices;
         let scripts = config_file.scripts;
@@ -974,14 +982,16 @@ impl LauncherApp {
             selected_machine,
             ssh_hosts,
             remote_host_lifetimes: Arc::new(Mutex::new(HashMap::new())),
-            saved_ssh_refs,
+            saved_host_credential_refs,
             ssh_host_modal,
+            desktop_sessions: Default::default(),
             remote_listeners,
             remote_scanning,
             remote_terminal_logs,
             remote_command_activity: Arc::default(),
             ssh_idle: config_file.ssh_idle,
             ssh_probe_timeouts: config_file.ssh_probe_timeouts,
+            remote_desktop_settings: config_file.remote_desktop,
             remote_terminal_inputs,
             remote_connection_status,
             remote_connecting,
@@ -1128,6 +1138,7 @@ impl LauncherApp {
             sudo_popup: SudoPopupState::default(),
             local_sudo_password: String::new(),
             import_status_msg: credential_warning,
+            notified_ssh_error: None,
             settings_modal_open: false,
 
             proc_properties_modal_open: false,
@@ -1420,10 +1431,15 @@ impl LauncherApp {
             journal_refresh_interval: Some(self.journal_refresh_interval),
             ssh_idle: self.ssh_idle,
             ssh_probe_timeouts: self.ssh_probe_timeouts,
+            remote_desktop: self.remote_desktop_settings.clone(),
         }
     }
 
     fn persist_config(&mut self) {
+        self.try_persist_config();
+    }
+
+    fn try_persist_config(&mut self) -> bool {
         let mut ssh_hosts = self.ssh_hosts.clone();
         let mut staged_refs = Vec::new();
         for host in &mut ssh_hosts {
@@ -1436,7 +1452,7 @@ impl LauncherApp {
                     Err(error) => {
                         crate::ssh_credentials::discard(staged_refs);
                         self.import_status_msg = Some((format!("Could not protect the SSH password for {}: {error}", host.name), true, Instant::now()));
-                        return;
+                        return false;
                     }
                 }
             }
@@ -1447,14 +1463,16 @@ impl LauncherApp {
             crate::ssh_credentials::discard(staged_refs);
             eprintln!("Configuration save failed: {error}");
             self.import_status_msg = Some((format!("Could not save settings: {error}"), true, Instant::now()));
+            false
         } else {
-            let saved_refs = cfg.ssh_hosts.iter().filter_map(|host| host.credential_ref.clone()).collect();
-            let removed = self.saved_ssh_refs.difference(&saved_refs).cloned().collect();
-            self.saved_ssh_refs = saved_refs;
+            let saved_refs = cfg.ssh_hosts.iter().flat_map(crate::remote_desktop::credentials::references).cloned().collect();
+            let removed = self.saved_host_credential_refs.difference(&saved_refs).cloned().collect();
+            self.saved_host_credential_refs = saved_refs;
             crate::ssh_credentials::discard(removed);
             for (host, stored) in self.ssh_hosts.iter_mut().zip(cfg.ssh_hosts) {
                 host.credential_ref = stored.credential_ref;
             }
+            true
         }
     }
 
@@ -2138,6 +2156,24 @@ impl LauncherApp {
     }
 
 
+    fn open_remote_desktop(
+        &mut self,
+        ctx: &Context,
+        host: &SshRemoteHost,
+        protocol: crate::remote_desktop::credentials::DesktopProtocol,
+    ) {
+        use crate::remote_desktop::credentials::DesktopProtocol;
+        let configured = match protocol {
+            DesktopProtocol::Rdp => host.rdp.as_ref().is_some_and(|profile| profile.enabled),
+            DesktopProtocol::Vnc => host.vnc.as_ref().is_some_and(|profile| profile.enabled),
+        };
+        if !configured {
+            self.ssh_host_modal.open_desktop(host, protocol);
+        } else if let Err(error) = self.desktop_sessions.open(&host.id, protocol, &self.config_path, self.theme.id_str(), ctx) {
+            self.import_status_msg = Some((format!("Could not open {} viewer: {error}", protocol.label()), true, Instant::now()));
+        }
+    }
+
     fn collect_palette_actions(&self) -> Vec<(String, PaletteAction)> {
         let mut items = Vec::new();
 
@@ -2242,6 +2278,14 @@ impl LauncherApp {
             ));
         }
 
+        for host in &self.ssh_hosts {
+            for protocol in crate::remote_desktop::credentials::DesktopProtocol::ALL {
+                items.push((
+                    format!("Connect {}: {}", protocol.label(), host.name),
+                    PaletteAction::OpenRemoteDesktop(host.id.clone(), protocol),
+                ));
+            }
+        }
         items
     }
 
@@ -3023,6 +3067,22 @@ impl eframe::App for LauncherApp {
                             (s, c)
                         };
 
+                        if let (false, Some(Err(error))) = (is_connecting, status.as_ref()) {
+                            let already_notified = self.notified_ssh_error.as_ref().is_some_and(
+                                |(id, previous)| id == &host.id && previous == error,
+                            );
+                            if !already_notified {
+                                self.notified_ssh_error = Some((host.id.clone(), error.clone()));
+                                self.import_status_msg = Some((
+                                    format!("SSH connection to {} failed: {error}", host.name),
+                                    true,
+                                    Instant::now(),
+                                ));
+                            }
+                        } else {
+                            self.notified_ssh_error = None;
+                        }
+
                         ui.vertical(|ui| {
                             ui.horizontal(|ui| {
                                 let name_width = ui.available_width().min(220.0);
@@ -3056,23 +3116,14 @@ impl eframe::App for LauncherApp {
                                             );
                                             badge_lbl.hover_tip(format!("Online: {}", info));
                                         });
-                                } else if let Some(Err(ref err)) = status {
+                                } else if matches!(status, Some(Err(_))) {
                                     Frame::none()
                                         .fill(p.danger_subtle)
                                         .stroke(Stroke::NONE)
                                         .rounding(Rounding::same(999.0))
                                         .inner_margin(egui::Margin::symmetric(6.0, 2.0))
                                         .show(ui, |ui| {
-                                            let err_chars = err.chars().count();
-                                            let err_short = if err_chars > 24 {
-                                                format!("{}...", err.chars().take(21).collect::<String>())
-                                            } else {
-                                                err.clone()
-                                            };
-                                            let badge_lbl = ui.label(
-                                                RichText::new(format!("● Error: {}", err_short)).size(10.0).color(p.danger),
-                                            );
-                                            badge_lbl.hover_tip(format!("Connection Error:\n{}", err));
+                                            ui.label(RichText::new("○ Offline").size(10.0).color(p.danger));
                                         });
                                 } else {
                                     Frame::none()
@@ -3135,22 +3186,6 @@ impl eframe::App for LauncherApp {
                                 .color(p.text_muted),
                             );
 
-                            if let Some((ref msg, is_err, time)) = self.import_status_msg {
-                                if time.elapsed() < Duration::from_secs(6) {
-                                    ui.add_space(2.0);
-                                    let color = if is_err { p.danger } else { Color32::from_rgb(16, 185, 129) };
-                                    Frame::none()
-                                        .fill(p.bg_subtle)
-                                        .stroke(Stroke::NONE)
-                                        .rounding(Rounding::same(999.0))
-                                        .inner_margin(egui::Margin::symmetric(8.0, 2.0))
-                                        .show(ui, |ui| {
-                                            ui.label(RichText::new(msg).size(10.5).color(color));
-                                        });
-                                } else {
-                                    self.import_status_msg = None;
-                                }
-                            }
                         });
                     }
 
@@ -3174,8 +3209,10 @@ impl eframe::App for LauncherApp {
                         }
 
                         if let Some(ref host) = remote_host_opt {
+                            let open_count = self.desktop_sessions.open_count(&host.id);
+                            let gui_label = if open_count == 0 { "GUI".to_owned() } else { format!("GUI ({open_count})") };
                             let gui = egui::Button::new(
-                                RichText::new(format!("{} GUI", crate::lucide::MONITOR))
+                                RichText::new(format!("{} {gui_label} {}", crate::lucide::MONITOR, crate::lucide::CHEVRON_DOWN))
                                     .size(10.5)
                                     .strong()
                                     .color(p.text_secondary),
@@ -3184,8 +3221,122 @@ impl eframe::App for LauncherApp {
                             .stroke(Stroke::NONE)
                             .rounding(Rounding::same(999.0))
                             .min_size(egui::vec2(0.0, 22.0));
-                            ui.add_enabled(false, gui)
-                                .on_disabled_hover_text("Remote GUI is not available yet.");
+                            let gui = ui.add(gui).hover_tip(match open_count {
+                                0 => "Remote desktop".to_owned(),
+                                1 => "1 remote desktop session open".to_owned(),
+                                count => format!("{count} remote desktop sessions open"),
+                            });
+                            let gui_popup = ui.make_persistent_id(("ssh_gui", &host.id));
+                            if gui.clicked() {
+                                ui.memory_mut(|memory| memory.toggle_popup(gui_popup));
+                            }
+                            egui::popup::popup_below_widget(
+                                ui,
+                                gui_popup,
+                                &gui,
+                                egui::popup::PopupCloseBehavior::CloseOnClickOutside,
+                                |ui| {
+                                    use crate::remote_desktop::{credentials::DesktopProtocol, probe};
+                                        ui.set_min_width(300.0);
+                                        Frame::none()
+                                            .fill(p.bg_card)
+                                            .rounding(Rounding::same(10.0))
+                                            .inner_margin(egui::Margin::same(8.0))
+                                            .show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(RichText::new(crate::lucide::MONITOR).size(12.0).color(p.info));
+                                                    ui.label(RichText::new("Remote Desktop").size(12.0).strong().color(p.text_primary));
+                                                    if open_count > 0 {
+                                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                            ui.label(RichText::new(format!("{open_count} open")).size(9.0).color(p.info));
+                                                        });
+                                                    }
+                                                });
+                                                ui.add_space(6.0);
+                                                for protocol in DesktopProtocol::ALL {
+                                                    let (status, detail) = probe::menu_status(
+                                                        ui.ctx(),
+                                                        host,
+                                                        protocol,
+                                                        &self.config_path,
+                                                    );
+                                                    let label = protocol.label();
+                                                    let action_hint = if status == "○ Not configured" {
+                                                        format!("Configure {label} to connect")
+                                                    } else {
+                                                        format!("Connect via {label}")
+                                                    };
+                                                    let (color, fill) = match status {
+                                                        "● Reachable" => (p.success, p.success_subtle),
+                                                        "◐ Unreachable" => (p.danger, p.danger_subtle),
+                                                        _ => (p.text_muted, p.bg_button),
+                                                    };
+                                                    Frame::none()
+                                                        .fill(p.bg_subtle)
+                                                        .rounding(Rounding::same(8.0))
+                                                        .inner_margin(egui::Margin::symmetric(7.0, 6.0))
+                                                        .show(ui, |ui| {
+                                                            ui.horizontal(|ui| {
+                                                                ui.spacing_mut().item_spacing.x = 6.0;
+                                                                let action = egui::Button::new(
+                                                                    RichText::new(format!("{}  Open {label}", crate::lucide::MONITOR))
+                                                                        .size(11.0).strong().color(p.text_primary),
+                                                                )
+                                                                .fill(p.bg_button)
+                                                                .stroke(Stroke::NONE)
+                                                                .rounding(Rounding::same(7.0))
+                                                                .min_size(egui::vec2(87.0, 27.0));
+                                                                let connect = ui.add(action).hover_tip(action_hint).clicked();
+
+                                                                let (test_label, tooltip) = match status {
+                                                                    "○ Not configured" => ("Not configured", format!("Enable {label} in Edit to test the connection.")),
+                                                                    "Checking…" => ("Checking…", format!("Checking the {label} handshake.")),
+                                                                    "○ Not tested" => ("Test", format!("Check the {label} handshake.")),
+                                                                    _ => (status, detail.map_or_else(
+                                                                        || format!("Test {label} again"),
+                                                                        |detail| format!("{detail}\nClick to test again."),
+                                                                    )),
+                                                                };
+                                                                let test = ui.add_enabled(
+                                                                    !matches!(status, "○ Not configured" | "Checking…"),
+                                                                    egui::Button::new(RichText::new(test_label).size(10.5).color(color))
+                                                                        .fill(fill)
+                                                                        .stroke(Stroke::NONE)
+                                                                        .rounding(Rounding::same(7.0))
+                                                                        .min_size(egui::vec2(91.0, 27.0)),
+                                                                ).on_disabled_hover_text(tooltip.as_str()).on_hover_text(tooltip.clone());
+                                                                if test.clicked() {
+                                                                    probe::test_from_menu(
+                                                                        ui.ctx(), host, protocol, &self.config_path,
+                                                                        Duration::from_secs(u64::from(self.ssh_probe_timeouts.connection_test_seconds.clamp(5, 120))),
+                                                                    );
+                                                                }
+
+                                                                let settings = egui::Button::new(
+                                                                    RichText::new(format!("{} Edit", crate::lucide::SETTINGS))
+                                                                        .size(10.0).color(p.text_secondary),
+                                                                )
+                                                                .fill(p.bg_button)
+                                                                .stroke(Stroke::NONE)
+                                                                .rounding(Rounding::same(7.0))
+                                                                .min_size(egui::vec2(50.0, 27.0));
+                                                                let edit = ui.add(settings)
+                                                                    .hover_tip(format!("Edit {label} connection settings"))
+                                                                    .clicked();
+                                                                if edit {
+                                                                    self.ssh_host_modal.open_desktop(host, protocol);
+                                                                    ui.memory_mut(|memory| memory.close_popup());
+                                                                } else if connect {
+                                                                    self.open_remote_desktop(ctx, host, protocol);
+                                                                    ui.memory_mut(|memory| memory.close_popup());
+                                                                }
+                                                            });
+                                                        });
+                                                    ui.add_space(4.0);
+                                                }
+                                            });
+                                },
+                            );
 
                             let btn_ext = egui::Button::new(
                                 RichText::new(format!("{} Terminal", crate::lucide::EXTERNAL_LINK))
@@ -3444,6 +3595,11 @@ impl eframe::App for LauncherApp {
         let palette_items = self.collect_palette_actions();
         let palette_action = render_command_palette(ctx, &mut self.palette_modal, &palette_items, &p);
         match palette_action {
+            ModalAction::ExecutePaletteAction(PaletteAction::OpenRemoteDesktop(id, protocol)) => {
+                if let Some(host) = self.ssh_hosts.iter().find(|host| host.id == id).cloned() {
+                    self.open_remote_desktop(ctx, &host, protocol);
+                }
+            }
             ModalAction::ExecutePaletteAction(PaletteAction::StartServer(k)) => {
                 if let Some(s) = self.find_service_mut(&k) {
                     s.start();
@@ -3503,38 +3659,106 @@ impl eframe::App for LauncherApp {
             _ => {}
         }
 
-        let ssh_modal_action = render_ssh_host_modal(ctx, &mut self.ssh_host_modal, &p, self.ssh_probe_timeouts.connection_test_seconds);
+        if let Some((host_id, protocol)) = self.desktop_sessions.take_edit_request() {
+            if let Some(host) = self.ssh_hosts.iter().find(|host| host.id == host_id) {
+                self.ssh_host_modal.open_desktop(host, protocol);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
+        let ssh_modal_action = render_ssh_host_modal(
+            ctx,
+            &mut self.ssh_host_modal,
+            &p,
+            self.ssh_probe_timeouts.connection_test_seconds,
+            &self.remote_desktop_settings,
+            &self.config_path,
+        );
         match ssh_modal_action {
-            ModalAction::SaveSshHost(mut new_host, old_id) => {
-                self.ssh_host_modal.open = false;
-                if let Some(old) = old_id {
-                    if let Some(pos) = self.ssh_hosts.iter().position(|h| h.id == old) {
+            ModalAction::SaveSshHost(mut new_host, old_id, mut staged) => {
+                let previous_hosts = self.ssh_hosts.clone();
+                let mut changed = false;
+                let host_id = new_host.id.clone();
+                if let Some(old) = &old_id {
+                    if let Some(pos) = self.ssh_hosts.iter().position(|host| host.id == *old) {
                         let previous = &self.ssh_hosts[pos];
-                        let host_changed = new_host != *previous;
+                        crate::remote_desktop::credentials::retain_matching(previous, &mut new_host);
                         if new_host.password == previous.password
                             && crate::ssh_credentials::binding(&new_host) == crate::ssh_credentials::binding(previous)
                         {
                             new_host.credential_ref.clone_from(&previous.credential_ref);
                         }
-                        if host_changed {
-                            self.cancel_remote_commands(&old);
-                            self.invalidate_remote_host(&old);
-                        }
-                        self.ssh_hosts[pos] = new_host.clone();
-                        self.remote_host_lifetime(&new_host);
-                    }
-                    if self.selected_machine == old {
-                        self.selected_machine = new_host.id.clone();
+                        changed = new_host != *previous;
+                        self.ssh_hosts[pos] = new_host;
+                    } else {
+                        self.import_status_msg = Some(("The host was removed before its settings could be saved.".into(), true, Instant::now()));
+                        ctx.request_repaint();
+                        return;
                     }
                 } else {
-                    self.selected_machine = new_host.id.clone();
                     self.ssh_hosts.push(new_host);
                 }
-                self.persist_config();
+                if self.try_persist_config() {
+                    staged.keep();
+                    if let Some(saved) = self.ssh_hosts.iter().find(|host| host.id == host_id) {
+                        self.ssh_host_modal.refresh_saved_profiles(saved);
+                    }
+                    self.ssh_host_modal.clear_desktop_passwords();
+                    if let Some(old) = &old_id {
+                        if changed {
+                            self.cancel_remote_commands(old);
+                            self.invalidate_remote_host(old);
+                            if let Some(host) = self.ssh_hosts.iter().find(|host| host.id == host_id) {
+                                self.remote_host_lifetime(host);
+                            }
+                        }
+                    }
+                    if old_id.as_ref().is_none_or(|old| self.selected_machine == *old) {
+                        self.selected_machine = host_id;
+                    }
+                } else {
+                    self.ssh_hosts = previous_hosts;
+                    self.ssh_host_modal.open = true;
+                }
+            }
+            ModalAction::OpenSavedDesktop { target, protocol, verified_listener } => {
+                use crate::remote_desktop::credentials::DesktopProtocol;
+                let saved_host = self.ssh_hosts.iter().find(|host| {
+                    host.id == target.id
+                        && host.host.trim() == target.host.trim()
+                        && host.port == target.port
+                        && host.user.trim() == target.user.trim()
+                });
+                let result = match saved_host {
+                    Some(host) if match protocol {
+                        DesktopProtocol::Rdp => host.rdp.as_ref().is_some_and(|profile| {
+                            profile.enabled && verified_listener.is_none_or(|(port, loopback)| {
+                                profile.port == port && profile.gateway.trim().is_empty()
+                                    && (!loopback || profile.tunnel_via_ssh)
+                            })
+                        }),
+                        DesktopProtocol::Vnc => host.vnc.as_ref().is_some_and(|profile| profile.enabled),
+                    } => {
+                        self.desktop_sessions.open(&host.id, protocol, &self.config_path, self.theme.id_str(), ctx)
+                            .map_err(|error| format!("Could not open the {} viewer: {error}", protocol.label()))
+                    }
+                    _ => Err(if let Some((port, loopback)) = verified_listener {
+                        format!("Save an enabled RDP profile with port {port}{}, then open RDP.",
+                            if loopback { " and Tunnel via SSH enabled" } else { "" })
+                    } else {
+                        format!("Save this host with an enabled {} profile before opening the viewer.", protocol.label())
+                    }),
+                };
+                self.ssh_host_modal.report_desktop_sign_in_error(result.err());
+                ctx.request_repaint();
             }
             ModalAction::DeleteSshHost(id) => {
                 self.ssh_host_modal.open = false;
                 self.delete_ssh_host(&id);
+            }
+            ModalAction::NotifyError(error) => {
+                self.import_status_msg = Some((error, true, Instant::now()));
+                ctx.request_repaint();
             }
             _ => {}
         }
@@ -3670,6 +3894,44 @@ impl eframe::App for LauncherApp {
         self.render_proc_affinity_modal(ctx, &p);
         self.render_add_device_selector_modal(ctx);
         self.render_adb_add_modal(ctx);
+
+        if let Some((message, is_error, shown_at)) = &self.import_status_msg {
+            let remaining = Duration::from_secs(6).saturating_sub(shown_at.elapsed());
+            if !*is_error && remaining.is_zero() {
+                self.import_status_msg = None;
+            } else {
+                if !*is_error {
+                    ctx.request_repaint_after(remaining);
+                }
+                let width = (ctx.screen_rect().width() - 52.0).clamp(120.0, 330.0);
+                let dismissed = egui::Area::new(egui::Id::new("launcher_notification"))
+                    .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-14.0, 82.0))
+                    .order(egui::Order::Foreground)
+                    .movable(false)
+                    .show(ctx, |ui| {
+                        *ui.visuals_mut() = p.egui_visuals();
+                        Frame::popup(ui.style())
+                            .fill(p.bg_card)
+                            .inner_margin(egui::Margin::same(12.0))
+                            .show(ui, |ui| {
+                                ui.set_width(width);
+                                let color = if *is_error { p.danger } else { p.success };
+                                let dismiss = ui.horizontal(|ui| {
+                                    let title = if *is_error { "Error" } else { "Server Launcher" };
+                                    ui.label(RichText::new(title).size(12.0).strong().color(color));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.small_button(crate::lucide::X).hover_tip("Dismiss notification").clicked()
+                                    }).inner
+                                }).inner;
+                                ui.add(egui::Label::new(RichText::new(message).size(11.5).color(p.text_primary)).wrap());
+                                dismiss
+                            }).inner
+                    }).inner;
+                if dismissed {
+                    self.import_status_msg = None;
+                }
+            }
+        }
 
         let is_scanning = self.scanner.is_scanning.lock().map(|s| *s).unwrap_or(false);
         {

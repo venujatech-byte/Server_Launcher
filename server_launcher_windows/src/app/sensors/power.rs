@@ -4,7 +4,12 @@ impl LauncherApp {
     // ─────────────────────────────────────────────────────────────────────────
     // SENSORS PAGE: Power Dashboard
     // ─────────────────────────────────────────────────────────────────────────
-    pub(in crate::app) fn render_sensors_power_page(&mut self, ui: &mut Ui, snap: &crate::sensors::SystemSensorsSnapshot, host_id: Option<&str>) {
+    pub(in crate::app) fn render_sensors_power_page(
+        &mut self,
+        ui: &mut Ui,
+        snap: &crate::sensors::SystemSensorsSnapshot,
+        host_id: Option<&str>,
+    ) {
         // An initial empty snapshot is still loading, not evidence that the host has no battery.
         if snap.timestamp.is_none() {
             if host_id.is_none() {

@@ -94,7 +94,8 @@ pub fn scan_system_listening_ports() -> Vec<ListenerInfo> {
                             // parse users:(("name",pid=123,...))
                             if let Some(idx) = line.find("pid=") {
                                 let rem = &line[idx + 4..];
-                                let pid_digits: String = rem.chars().take_while(|c| c.is_ascii_digit()).collect();
+                                let pid_digits: String =
+                                    rem.chars().take_while(|c| c.is_ascii_digit()).collect();
                                 if let Ok(p) = pid_digits.parse::<u32>() {
                                     pid = Some(p);
                                     if let Some(n_idx) = line.find("users:((\"") {
@@ -231,7 +232,8 @@ pub fn scan_system_listening_ports() -> Vec<ListenerInfo> {
 pub fn listener_process_start(pid: u32) -> Option<u64> {
     #[cfg(target_os = "linux")]
     return std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok().and_then(|stat| crate::sensors::parse_proc_start_marker(&stat));
+        .ok()
+        .and_then(|stat| crate::sensors::parse_proc_start_marker(&stat));
     #[cfg(windows)]
     return crate::procmgr::windows_process_start_marker(pid);
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -242,7 +244,9 @@ pub fn listener_process_start(pid: u32) -> Option<u64> {
 }
 
 pub fn stop_listener(listener: &ListenerInfo) -> Result<(), String> {
-    let pid = listener.pid.ok_or("Process identity is unavailable; refresh the listener list.")?;
+    let pid = listener
+        .pid
+        .ok_or("Process identity is unavailable; refresh the listener list.")?;
     #[cfg(windows)]
     return crate::procmgr::force_stop_windows_process(pid, listener.start_marker);
     #[cfg(not(windows))]

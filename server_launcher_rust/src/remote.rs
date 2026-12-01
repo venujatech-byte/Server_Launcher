@@ -146,7 +146,7 @@ pub fn is_sshpass_available() -> bool {
     }
 }
 
-fn ssh_policy_args(host: &SshRemoteHost) -> Vec<&'static str> {
+pub(crate) fn ssh_policy_args(host: &SshRemoteHost) -> Vec<&'static str> {
     let host_key = if host.strict_host_key {
         "StrictHostKeyChecking=yes"
     } else {
@@ -165,9 +165,26 @@ pub(crate) fn ssh_probe_output(command: Command, timeout: std::time::Duration) -
 }
 
 pub(crate) fn ssh_probe_output_cancellable(
+    command: Command,
+    timeout: std::time::Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> std::io::Result<std::process::Output> {
+    ssh_probe_output_inner(command, timeout, cancel, None)
+}
+
+pub(crate) fn ssh_probe_output_with_diagnostics(
+    command: Command,
+    timeout: std::time::Duration,
+    partial: &mut (Vec<u8>, Vec<u8>),
+) -> std::io::Result<std::process::Output> {
+    ssh_probe_output_inner(command, timeout, None, Some(partial))
+}
+
+fn ssh_probe_output_inner(
     mut command: Command,
     timeout: std::time::Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
+    partial: Option<&mut (Vec<u8>, Vec<u8>)>,
 ) -> std::io::Result<std::process::Output> {
     use std::io::{Read, Seek, SeekFrom};
     use std::process::Stdio;
@@ -193,7 +210,7 @@ pub(crate) fn ssh_probe_output_cancellable(
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => break Ok(status),
             Ok(None) if Instant::now() < deadline && !cancelled() => std::thread::sleep(Duration::from_millis(25)),
             result => {
                 #[cfg(unix)]
@@ -203,7 +220,7 @@ pub(crate) fn ssh_probe_output_cancellable(
                 }
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(result.err().unwrap_or_else(|| {
+                break Err(result.err().unwrap_or_else(|| {
                     if cancelled() {
                         std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled")
                     } else {
@@ -224,7 +241,21 @@ pub(crate) fn ssh_probe_output_cancellable(
         }
         Ok(bytes)
     };
-    Ok(std::process::Output { status, stdout: read_output(&mut stdout)?, stderr: read_output(&mut stderr)? })
+    let output = status.and_then(|status| {
+        Ok(std::process::Output { status, stdout: read_output(&mut stdout)?, stderr: read_output(&mut stderr)? })
+    });
+    if let (true, Some(partial)) = (output.is_err(), partial) {
+        let tail = |file: &mut std::fs::File| -> std::io::Result<Vec<u8>> {
+            const LIMIT: u64 = 8193;
+            let length = file.metadata()?.len();
+            file.seek(SeekFrom::Start(length.saturating_sub(LIMIT)))?;
+            let mut bytes = Vec::new();
+            file.take(LIMIT).read_to_end(&mut bytes)?;
+            Ok(bytes)
+        };
+        *partial = (tail(&mut stdout).unwrap_or_default(), tail(&mut stderr).unwrap_or_default());
+    }
+    output
 }
 
 /// Test connection to remote SSH host with timeout
@@ -299,6 +330,14 @@ pub(crate) fn build_scp_command(host: &SshRemoteHost) -> Command {
 }
 
 pub fn build_ssh_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {
+    build_ssh_command_with_connect_timeout(host, remote_cmd, 5)
+}
+
+pub(crate) fn build_ssh_command_with_connect_timeout(
+    host: &SshRemoteHost,
+    remote_cmd: &str,
+    connect_timeout_seconds: u64,
+) -> Command {
     let has_password = !host.password.trim().is_empty();
     let mut cmd;
 
@@ -313,7 +352,7 @@ pub fn build_ssh_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {
         }
     }
 
-    cmd.args(ssh_policy_args(host)).arg("-o").arg("ConnectTimeout=5")
+    cmd.args(ssh_policy_args(host)).arg("-o").arg(format!("ConnectTimeout={connect_timeout_seconds}"))
         .arg("-o").arg("ServerAliveInterval=15")
         .arg("-o").arg("ServerAliveCountMax=2")
         .arg("-p").arg(host.port.to_string());
@@ -595,6 +634,8 @@ pub fn parse_ssh_config_str(content: &str, home: &std::path::Path) -> Vec<SshRem
                     remote_cwd: String::new(),
                     use_agent: true,
                     strict_host_key: false,
+                    rdp: None,
+                    vnc: None,
                 });
             }
         }
@@ -691,9 +732,13 @@ mod tests {
     #[test]
     fn stalled_ssh_probe_times_out() {
         let mut command = Command::new("sh");
-        command.args(["-c", "sleep 30"]);
-        let error = ssh_probe_output(command, std::time::Duration::from_millis(50)).unwrap_err();
+        command.args(["-c", "printf partial; printf warning >&2; sleep 30"]);
+        let mut partial = (Vec::new(), Vec::new());
+        let error = ssh_probe_output_with_diagnostics(
+            command, std::time::Duration::from_millis(250), &mut partial,
+        ).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert_eq!(partial, (b"partial".to_vec(), b"warning".to_vec()));
     }
 
     #[test]

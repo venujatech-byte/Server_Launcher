@@ -4,7 +4,12 @@ impl LauncherApp {
     // ─────────────────────────────────────────────────────────────────────────
     // SENSORS PAGE: Application Data Usage Dashboard
     // ─────────────────────────────────────────────────────────────────────────
-    pub(in crate::app) fn render_sensors_data_usage_page(&mut self, ui: &mut Ui, snap: &crate::sensors::SystemSensorsSnapshot, host_id: Option<&str>) {
+    pub(in crate::app) fn render_sensors_data_usage_page(
+        &mut self,
+        ui: &mut Ui,
+        snap: &crate::sensors::SystemSensorsSnapshot,
+        host_id: Option<&str>,
+    ) {
         let p = self.palette();
         let accent = self.sensors_accent_color(&p);
         let mut interfaces: Vec<_> = snap.networks.iter().collect();

@@ -59,6 +59,112 @@ Engineered for modern developer cockpits, server orchestrators, and technical to
 - **Remote Files**: Browse folders, transfer files, and manage files on the selected SSH host.
 - **Remote Apps & Packages**: Browse and filter installed packages. **Uninstall** opens the host's package manager in an SSH terminal for supported packages. Refresh the Apps tab after the package manager finishes.
 
+#### Remote Desktop (RDP and VNC)
+
+The Rust desktop app can open an RDP or VNC viewer from an SSH host's **GUI**
+menu. Configure each protocol with the gear button beside its menu item. RDP
+credentials and VNC passwords are stored in the operating system credential
+store; protocol passwords are not saved in `servers.json`.
+
+- RDP supports NLA by default, explicit TLS, certificate fingerprint prompts,
+  keyboard and mouse input, text and bounded image clipboard sync, screenshots,
+  recording, local audio playback, and dynamic resize when the server supports
+  Display Control. Saved certificate fingerprints can be reviewed or removed in
+  Settings → Remote Desktop. The RDP profile can request two side-by-side remote
+  displays using the selected combined resolution, and it composites the remote
+  pointer into the displayed framebuffer. Display controls include
+  smooth/fast texture filtering, incremental/full-frame repainting, Automatic and RemoteFX
+  profiles, 32/24-bit true color, 16/15-bit high color, left-handed mouse mapping, and an
+  option to disable smooth scrolling. The profiles include GFX AVC420 and
+  AVC444. To use them, select a supported Cisco OpenH264 library in Settings →
+  Remote Desktop; the app does not bundle that library. Without it, AVC is not
+  advertised and the server can use another supported codec. The 256-color
+  (8 bpp) profile uses legacy bitmap updates. The server negotiates the codec;
+  these options do not guarantee a specific frame rate or speedup.
+- VNC supports classic password authentication, Tight (fill, copy, palette,
+  gradient, JPEG, and PNG), Raw, CopyRect, and ZRLE framebuffer updates,
+  keyboard and mouse input, text clipboard sync, screenshots,
+  recording, and server-supported resolution changes. Its TCP user timeout setting
+  applies only to direct Linux connections; zero uses the OS default, and SSH tunnels
+  ignore it. The profile can close the viewer after connection retries fail.
+  Classic VNC is not
+  encrypted; the viewer warns before a direct connection to public or unknown
+  hosts. Use the SSH tunnel option on untrusted networks.
+- Both viewers offer Fit, native-size, and Fill scaling, a live received display
+  update-rate display, and a statistics menu. The FPS value counts update batches
+  delivered by the remote server; it is not the server's capture rate or the
+  local display's rendered frame rate. Local clipboard text is read only
+  while the connected viewer window is focused. Classic VNC text is limited to
+  Latin-1; VNC clipboard images and file contents are not supported. Smooth-scroll
+  accumulation can be disabled in either protocol's profile.
+- Screenshot and recording folders can be set separately under Settings →
+  Remote Desktop. Recording supports MP4 (H.264), WebM (VP9), or PNG sequence,
+  at 15, 24, 30, or 60 FPS, and can use an explicitly selected FFmpeg executable or
+  `ffmpeg` from `PATH`. Quality, clipboard, scaling, and reconnect defaults
+  apply to newly created RDP/VNC profiles; existing profiles keep their choices.
+  Screenshot clipboard copying can be set as the viewer default.
+  By default, captures are saved under Pictures/ServerLauncher. Linux DEB and
+  RPM packages recommend FFmpeg for MP4 recording; it remains optional because
+  recordings can fall back to PNG sequences.
+
+RDP microphone capture is available as an opt-in profile setting. When enabled,
+the remote PC can request audio from the local default input device while the
+session is connected; it is off by default and has only been compile-checked,
+not tested against a live RDP server or microphone. RDP drive redirection can
+share selected local folders. Each share is read-only by default, and the app
+asks before sharing a folder or allowing remote changes. Linux/macOS uses
+separate filesystem roots and blocks write requests for read-only shares;
+Windows uses IronRDP's native drive backend. This needs real-server validation.
+RDP profiles can route through Microsoft RD Gateway over HTTPS. The gateway
+uses the saved RDP username/password, requires a system-trusted gateway
+certificate, and cannot be combined with Tunnel via SSH. This path still needs
+live gateway validation. Right Ctrl host-key shortcuts (fullscreen, screenshot,
+recording, disconnect, and Send keys) are available on Linux/X11. Focused
+keyboard capture supports Linux/X11 and Windows; Windows reserves
+Ctrl+Alt+Delete, which remains available from Send keys. Wayland without
+XWayland cannot guarantee capture of system-reserved shortcuts. Keyboard-layout-specific IME is not implemented; committed
+non-ASCII IME text is forwarded on platforms that provide egui commit events,
+while Linux relies on its keyboard text events. Linux source builds
+need the ALSA development package
+(`libasound2-dev` on Ubuntu/Debian, `alsa-lib-devel` on Fedora/RHEL) for local
+RDP audio playback. RDP dual-display layout is best-effort: the server must
+support two monitors, and the viewer presents their combined desktop in one
+window. VNC username/password authentication supports VeNCrypt Plain only
+through an SSH tunnel; direct VNC connections do not send username/password
+credentials. VeNCrypt TLS subtypes are not supported. VNC cursor shapes can be
+toggled in the VNC profile; they are enabled by default and need server support
+for RichCursor or XCursor shapes and PointerPos. SSH desktop tunnels support Unix
+and Windows key/agent credentials. Windows password-only SSH tunnels use the
+OS credential store through OpenSSH askpass and still need runtime validation.
+Protocol interoperation and performance still
+need testing against real servers on Windows, Linux X11, and Linux Wayland.
+
+The RDP and VNC tabs in **Edit Remote PC** identify the remote OS over SSH,
+then use a Linux or Windows inventory. The scan shows package and service
+state, listeners, exposure, and protocol handshake separately. The primary Rust
+client offers reviewed actions based on the detected package manager, init
+system, or Windows service. Windows OpenSSH must already be installed and
+reachable. Listed non-Home Windows editions have reviewed RDP Enable and Disable
+actions that preserve NLA and leave firewall rules unchanged. Windows VNC
+installation remains manual. A confirmed not-installed state shows **Install** for reviewed automatic
+profiles or **Install manually** for OS-specific guidance when automation is
+not available; VNC session actions appear after installation is detected.
+On listed Debian and Ubuntu releases, the Setup view can also configure a
+missing TigerVNC password for a regular SSH user without saving the secret.
+Alpine 3.24 also has experimental TigerVNC XFCE/localhost configuration and
+password actions; its OpenRC service start remains a manual step.
+Linux xrdp can offer a matching PipeWire or PulseAudio module from the
+configured APT repositories. Audio activates on a new xrdp desktop login.
+Classic VNC carries no audio. The app never changes firewall rules.
+
+The viewer shows **Upload copied file** for local clipboard file lists when
+clipboard sending is enabled. Clicking starts an SSH upload. **Download copied
+file** appears when the viewer receives a supported remote file offer. It opens
+a destination picker. Both depend on the server and clipboard capabilities.
+
+See [`docs/remote-desktop/SERVICE_MANAGER.md`](docs/remote-desktop/SERVICE_MANAGER.md)
+for the supported scope and verification limits.
+
 ### Local Apps & Packages
 
 Browse and filter the installed apps and packages on **This PC**. The list
@@ -125,6 +231,7 @@ Server_Launcher/
 │       ├── commands.rs            # Saved command vault & integrated terminal sessions
 │       ├── scanner.rs             # Local port scanner & sysinfo monitor
 │       ├── remote.rs              # Remote SSH connector & port inspector
+│       ├── remote_desktop/         # RDP/VNC profiles, viewers, input, clipboard, capture, tunnels
 │       ├── modals.rs              # Add/edit dialogs, SSH modal, Command Palette
 │       ├── autostart.rs           # System boot/login autostart (XDG & Windows)
 │       └── config.rs              # Configuration schema & JSON persistence

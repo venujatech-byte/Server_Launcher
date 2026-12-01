@@ -50,7 +50,12 @@ impl SensorCategory {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn parse_proc_start_marker(stat: &str) -> Option<u64> {
-    stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
+    stat.rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -189,8 +194,11 @@ pub struct GpuSensorInfo {
 }
 
 pub(crate) fn single_gpu_load(gpus: &[GpuSensorInfo]) -> Option<f32> {
-    let [gpu] = gpus else { return None; };
-    gpu.load_pct.filter(|load| load.is_finite() && (0.0..=100.0).contains(load))
+    let [gpu] = gpus else {
+        return None;
+    };
+    gpu.load_pct
+        .filter(|load| load.is_finite() && (0.0..=100.0).contains(load))
 }
 
 #[cfg(test)]
@@ -199,11 +207,20 @@ mod single_gpu_load_tests {
 
     #[test]
     fn only_reports_a_valid_reading_for_one_adapter() {
-        let gpu = GpuSensorInfo { load_pct: Some(42.0), ..Default::default() };
+        let gpu = GpuSensorInfo {
+            load_pct: Some(42.0),
+            ..Default::default()
+        };
         assert_eq!(super::single_gpu_load(&[gpu.clone()]), Some(42.0));
         assert_eq!(super::single_gpu_load(&[gpu.clone(), gpu]), None);
         assert_eq!(super::single_gpu_load(&[GpuSensorInfo::default()]), None);
-        assert_eq!(super::single_gpu_load(&[GpuSensorInfo { load_pct: Some(f32::NAN), ..Default::default() }]), None);
+        assert_eq!(
+            super::single_gpu_load(&[GpuSensorInfo {
+                load_pct: Some(f32::NAN),
+                ..Default::default()
+            }]),
+            None
+        );
     }
 }
 
@@ -237,13 +254,20 @@ pub struct BatteryInfo {
 
 fn reported_battery_charge(batteries: &[BatteryInfo]) -> Option<f32> {
     if batteries.len() == 1 {
-        return batteries[0].capacity_pct.filter(|value| value.is_finite() && (0.0..=100.0).contains(value));
+        return batteries[0]
+            .capacity_pct
+            .filter(|value| value.is_finite() && (0.0..=100.0).contains(value));
     }
     let mut weighted = 0.0_f64;
     let mut capacity = 0.0_f64;
     for battery in batteries {
-        let percent = battery.capacity_pct.filter(|value| value.is_finite() && (0.0..=100.0).contains(value))? as f64;
-        let full = battery.energy_full_wh.filter(|value| value.is_finite() && *value > 0.0)? as f64;
+        let percent = battery
+            .capacity_pct
+            .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))?
+            as f64;
+        let full = battery
+            .energy_full_wh
+            .filter(|value| value.is_finite() && *value > 0.0)? as f64;
         weighted += percent * full;
         capacity += full;
     }
@@ -356,14 +380,20 @@ pub struct SystemSensorsSnapshot {
 impl SystemSensorsSnapshot {
     pub fn hardware_history_timestamp(&self) -> Option<Instant> {
         #[cfg(windows)]
-        { self.windows_hardware_attempted_at.or(self.timestamp) }
+        {
+            self.windows_hardware_attempted_at.or(self.timestamp)
+        }
         #[cfg(not(windows))]
-        { self.timestamp }
+        {
+            self.timestamp
+        }
     }
 }
 
 fn counter_rates(previous: Option<(u64, u64)>, current: (u64, u64), elapsed: f64) -> (f64, f64) {
-    if !elapsed.is_finite() || elapsed <= 0.0 { return (0.0, 0.0); }
+    if !elapsed.is_finite() || elapsed <= 0.0 {
+        return (0.0, 0.0);
+    }
     match previous {
         Some((read, written)) => (
             current.0.saturating_sub(read) as f64 / elapsed,
@@ -382,7 +412,9 @@ fn process_rate_available(has_previous_sample: bool, elapsed_secs: f64) -> bool 
 }
 
 fn normalize_total_cpu_percent(total_usage: f32, logical_cpus: usize) -> Option<f32> {
-    if logical_cpus == 0 || !total_usage.is_finite() || total_usage < 0.0 { return None; }
+    if logical_cpus == 0 || !total_usage.is_finite() || total_usage < 0.0 {
+        return None;
+    }
     let usage = total_usage / logical_cpus as f32;
     (usage <= 100.0).then_some(usage)
 }
@@ -392,32 +424,62 @@ fn network_rate_sample_available(previous: Option<(u64, u64)>, current: (u64, u6
 }
 
 fn parse_socket_stats(content: &str) -> Option<(usize, usize, usize)> {
-    let value = |prefix: &str, key: &str| content.lines().find_map(|line| {
-        if !line.starts_with(prefix) { return None; }
-        let mut fields = line.split_whitespace().skip(1);
-        while let (Some(field), Some(value)) = (fields.next(), fields.next()) {
-            if field == key { return value.parse::<usize>().ok(); }
-        }
-        None
-    });
-    let (total, tcp, udp) = (value("sockets:", "used")?, value("TCP:", "inuse")?, value("UDP:", "inuse")?);
+    let value = |prefix: &str, key: &str| {
+        content.lines().find_map(|line| {
+            if !line.starts_with(prefix) {
+                return None;
+            }
+            let mut fields = line.split_whitespace().skip(1);
+            while let (Some(field), Some(value)) = (fields.next(), fields.next()) {
+                if field == key {
+                    return value.parse::<usize>().ok();
+                }
+            }
+            None
+        })
+    };
+    let (total, tcp, udp) = (
+        value("sockets:", "used")?,
+        value("TCP:", "inuse")?,
+        value("UDP:", "inuse")?,
+    );
     Some((total.max(tcp.saturating_add(udp)), tcp, udp))
 }
 
 fn parse_active_sockets(value: &serde_json::Value) -> Option<Vec<crate::wifi::WifiActiveSocket>> {
     let rows = value.as_array()?;
-    let parsed: Vec<_> = rows.iter().filter_map(|row| {
-        let (Some(process), Some(proto), Some(port), Some(status)) = (
-            row["process"].as_str().filter(|value| !value.trim().is_empty()),
-            row["proto"].as_str().filter(|value| !value.trim().is_empty()),
-            row["port"].as_str().filter(|value| !value.trim().is_empty()),
-            row["status"].as_str().filter(|value| !value.trim().is_empty()),
-        ) else { return None; };
-        Some(crate::wifi::WifiActiveSocket {
-            process: process.to_string(), proto: proto.to_string(), port: port.to_string(), status: status.to_string(),
+    let parsed: Vec<_> = rows
+        .iter()
+        .filter_map(|row| {
+            let (Some(process), Some(proto), Some(port), Some(status)) = (
+                row["process"]
+                    .as_str()
+                    .filter(|value| !value.trim().is_empty()),
+                row["proto"]
+                    .as_str()
+                    .filter(|value| !value.trim().is_empty()),
+                row["port"]
+                    .as_str()
+                    .filter(|value| !value.trim().is_empty()),
+                row["status"]
+                    .as_str()
+                    .filter(|value| !value.trim().is_empty()),
+            ) else {
+                return None;
+            };
+            Some(crate::wifi::WifiActiveSocket {
+                process: process.to_string(),
+                proto: proto.to_string(),
+                port: port.to_string(),
+                status: status.to_string(),
+            })
         })
-    }).collect();
-    if !rows.is_empty() && parsed.is_empty() { None } else { Some(parsed) }
+        .collect();
+    if !rows.is_empty() && parsed.is_empty() {
+        None
+    } else {
+        Some(parsed)
+    }
 }
 
 #[cfg(test)]
@@ -425,9 +487,18 @@ mod process_disk_rate_tests {
     #[test]
     fn handles_first_sample_interval_and_counter_reset() {
         assert_eq!(super::counter_rates(None, (200, 400), 2.0), (0.0, 0.0));
-        assert_eq!(super::counter_rates(Some((100, 200)), (300, 500), 2.0), (100.0, 150.0));
-        assert_eq!(super::counter_rates(Some((300, 500)), (20, 600), 2.0), (0.0, 50.0));
-        assert_eq!(super::counter_rates(Some((100, 200)), (300, 500), 0.0), (0.0, 0.0));
+        assert_eq!(
+            super::counter_rates(Some((100, 200)), (300, 500), 2.0),
+            (100.0, 150.0)
+        );
+        assert_eq!(
+            super::counter_rates(Some((300, 500)), (20, 600), 2.0),
+            (0.0, 50.0)
+        );
+        assert_eq!(
+            super::counter_rates(Some((100, 200)), (300, 500), 0.0),
+            (0.0, 0.0)
+        );
         assert!(!super::process_rate_available(false, 2.0));
         assert!(!super::process_rate_available(true, 0.0));
         assert!(super::process_rate_available(true, 2.0));
@@ -460,9 +531,18 @@ mod network_rate_availability_tests {
     #[test]
     fn first_and_reset_counters_are_unavailable() {
         assert!(!super::network_rate_sample_available(None, (100, 200)));
-        assert!(super::network_rate_sample_available(Some((100, 200)), (110, 230)));
-        assert!(!super::network_rate_sample_available(Some((100, 200)), (10, 230)));
-        assert!(!super::network_rate_sample_available(Some((100, 200)), (110, 20)));
+        assert!(super::network_rate_sample_available(
+            Some((100, 200)),
+            (110, 230)
+        ));
+        assert!(!super::network_rate_sample_available(
+            Some((100, 200)),
+            (10, 230)
+        ));
+        assert!(!super::network_rate_sample_available(
+            Some((100, 200)),
+            (110, 20)
+        ));
     }
 }
 
@@ -511,8 +591,14 @@ impl SystemSensorsCollector {
         let networks = Networks::new_with_refreshed_list();
         let components = Components::new_with_refreshed_list();
         let now = Instant::now();
-        let prev_net_rx = networks.iter().map(|(name, net)| (name.clone(), net.total_received())).collect();
-        let prev_net_tx = networks.iter().map(|(name, net)| (name.clone(), net.total_transmitted())).collect();
+        let prev_net_rx = networks
+            .iter()
+            .map(|(name, net)| (name.clone(), net.total_received()))
+            .collect();
+        let prev_net_tx = networks
+            .iter()
+            .map(|(name, net)| (name.clone(), net.total_transmitted()))
+            .collect();
 
         Self {
             sys,
@@ -550,7 +636,11 @@ impl SystemSensorsCollector {
     }
 
     #[cfg(not(windows))]
-    pub fn collect_with_top_apps(&mut self, include_top_apps: bool, include_process_network: bool) -> SystemSensorsSnapshot {
+    pub fn collect_with_top_apps(
+        &mut self,
+        include_top_apps: bool,
+        include_process_network: bool,
+    ) -> SystemSensorsSnapshot {
         // 1. Refresh System
         self.sys.refresh_cpu_all();
         self.sys.refresh_memory();
@@ -576,40 +666,65 @@ impl SystemSensorsCollector {
             .unwrap_or_else(|| "Unknown CPU".to_string());
         let cpu_cores_physical = System::physical_core_count().unwrap_or(0);
         let cpu_cores_logical = self.sys.cpus().len();
-        let cpu_global_usage = normalize_total_cpu_percent(self.sys.global_cpu_usage(), cpu_cores_logical);
+        let cpu_global_usage =
+            normalize_total_cpu_percent(self.sys.global_cpu_usage(), cpu_cores_logical);
         #[cfg(target_os = "linux")]
         let cpu_core_usages: Vec<Option<f32>> = {
             let mut values = Vec::new();
             for cpu in self.sys.cpus() {
                 if let Some(index) = linux_cpu_index(cpu.name()) {
-                    if values.len() <= index { values.resize(index + 1, None); }
+                    if values.len() <= index {
+                        values.resize(index + 1, None);
+                    }
                     values[index] = Some(cpu.cpu_usage());
                 }
             }
             values
         };
         #[cfg(not(target_os = "linux"))]
-        let cpu_core_usages: Vec<Option<f32>> = self.sys.cpus().iter().map(|cpu| Some(cpu.cpu_usage())).collect();
-        let (mut cpu_frequencies_mhz, mut cpu_power_watts, cpu_power_cap_watts) = collect_cpu_frequencies_and_power();
+        let cpu_core_usages: Vec<Option<f32>> = self
+            .sys
+            .cpus()
+            .iter()
+            .map(|cpu| Some(cpu.cpu_usage()))
+            .collect();
+        let (mut cpu_frequencies_mhz, mut cpu_power_watts, cpu_power_cap_watts) =
+            collect_cpu_frequencies_and_power();
         let energy = read_rapl_package_energy();
-        let rapl_watts = self.prev_cpu_energy_at.and_then(|sampled_at| rapl_total_power_watts(&self.prev_cpu_energy, &energy, sampled_at.elapsed().as_secs_f64()));
+        let rapl_watts = self.prev_cpu_energy_at.and_then(|sampled_at| {
+            rapl_total_power_watts(
+                &self.prev_cpu_energy,
+                &energy,
+                sampled_at.elapsed().as_secs_f64(),
+            )
+        });
         self.prev_cpu_energy = energy;
         self.prev_cpu_energy_at = (!self.prev_cpu_energy.is_empty()).then_some(now);
-        if let Some(watts) = rapl_watts { cpu_power_watts.get_or_insert(watts); }
+        if let Some(watts) = rapl_watts {
+            cpu_power_watts.get_or_insert(watts);
+        }
         if cpu_frequencies_mhz.is_empty() {
             #[cfg(target_os = "linux")]
             for cpu in self.sys.cpus() {
-                if let Some(index) = linux_cpu_index(cpu.name()) { insert_cpu_frequency(&mut cpu_frequencies_mhz, index, cpu.frequency()); }
+                if let Some(index) = linux_cpu_index(cpu.name()) {
+                    insert_cpu_frequency(&mut cpu_frequencies_mhz, index, cpu.frequency());
+                }
             }
             #[cfg(not(target_os = "linux"))]
-            { cpu_frequencies_mhz = self.sys.cpus().iter().map(|cpu| cpu.frequency()).collect(); }
+            {
+                cpu_frequencies_mhz = self.sys.cpus().iter().map(|cpu| cpu.frequency()).collect();
+            }
         }
         let cpu_frequency_mhz = average_cpu_frequency(&cpu_frequencies_mhz);
 
         // 3. Memory
         let mem_total_bytes = self.sys.total_memory();
         let mem_used_bytes = self.sys.used_memory();
-        let mem_free_bytes = if cfg!(target_os = "linux") { Some(self.sys.free_memory()) } else { None };
+        let mem_free_bytes = if cfg!(target_os = "linux") {
+            Some(self.sys.free_memory())
+        } else {
+            None
+        };
         let mem_available_bytes = self.sys.available_memory();
         let mem_usage_pct = if mem_total_bytes > 0 {
             (mem_used_bytes as f32 / mem_total_bytes as f32) * 100.0
@@ -628,7 +743,8 @@ impl SystemSensorsCollector {
         // 4. Storage / Disks
         let disk_elapsed_secs = self.prev_disk_time.elapsed().as_secs_f64().max(0.001);
         let current_diskstats = collect_proc_diskstats();
-        let disk_rates = disk_stat_rates(&self.prev_disk_stats, &current_diskstats, disk_elapsed_secs);
+        let disk_rates =
+            disk_stat_rates(&self.prev_disk_stats, &current_diskstats, disk_elapsed_secs);
         self.prev_disk_stats = current_diskstats.clone();
 
         let mut disks = Vec::new();
@@ -646,8 +762,12 @@ impl SystemSensorsCollector {
             };
 
             let raw_name = d.name().to_string_lossy().to_string();
-            let clean_dev = fs::canonicalize(&raw_name).ok()
-                .and_then(|p| p.file_name().map(|name| name.to_string_lossy().into_owned()))
+            let clean_dev = fs::canonicalize(&raw_name)
+                .ok()
+                .and_then(|p| {
+                    p.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                })
                 .unwrap_or_else(|| raw_name.trim_start_matches("/dev/").to_string());
             let fs_type = d.file_system().to_string_lossy().to_string();
             let mount_point = d.mount_point().to_string_lossy().to_string();
@@ -670,14 +790,23 @@ impl SystemSensorsCollector {
             }
 
             // Deduplicate: if this block device was already registered, keep root "/" or shortest mount point
-            if let Some(existing) = disks.iter_mut().find(|existing_d: &&mut DiskInfo| existing_d.name == raw_name) {
-                if mount_point == "/" || (existing.mount_point != "/" && mount_point.len() < existing.mount_point.len()) {
+            if let Some(existing) = disks
+                .iter_mut()
+                .find(|existing_d: &&mut DiskInfo| existing_d.name == raw_name)
+            {
+                if mount_point == "/"
+                    || (existing.mount_point != "/"
+                        && mount_point.len() < existing.mount_point.len())
+                {
                     existing.mount_point = mount_point;
                 }
                 continue;
             }
 
-            let (read_bytes, write_bytes) = current_diskstats.get(&clean_dev).copied().unwrap_or_default();
+            let (read_bytes, write_bytes) = current_diskstats
+                .get(&clean_dev)
+                .copied()
+                .unwrap_or_default();
             let (read_rate, write_rate) = disk_rates.get(&clean_dev).copied().unwrap_or_default();
 
             disks.push(DiskInfo {
@@ -716,7 +845,8 @@ impl SystemSensorsCollector {
             let mut seen = std::collections::HashSet::new();
             let mut available = true;
             for disk in &disks {
-                let device = fs::canonicalize(&disk.name).unwrap_or_else(|_| std::path::PathBuf::from(&disk.name));
+                let device = fs::canonicalize(&disk.name)
+                    .unwrap_or_else(|_| std::path::PathBuf::from(&disk.name));
                 if seen.insert(device) {
                     available &= disk.disk_rates_available;
                     total_disk_read_rate_bps += disk.read_rate_bps;
@@ -735,7 +865,11 @@ impl SystemSensorsCollector {
             let rx = net.total_received();
             let tx = net.total_transmitted();
 
-            let previous = self.prev_net_rx.get(name).copied().zip(self.prev_net_tx.get(name).copied());
+            let previous = self
+                .prev_net_rx
+                .get(name)
+                .copied()
+                .zip(self.prev_net_tx.get(name).copied());
             network_rates_available &= network_rate_sample_available(previous, (rx, tx));
             let (prev_rx, prev_tx) = previous.unwrap_or((rx, tx));
 
@@ -748,8 +882,9 @@ impl SystemSensorsCollector {
             let is_wireless = {
                 #[cfg(target_os = "linux")]
                 {
-                    Some(Path::new(&format!("/sys/class/net/{}/wireless", name)).exists()
-                        || Path::new(&format!("/sys/class/net/{}/phy80211", name)).exists()
+                    Some(
+                        Path::new(&format!("/sys/class/net/{}/wireless", name)).exists()
+                            || Path::new(&format!("/sys/class/net/{}/phy80211", name)).exists(),
                     )
                 }
                 #[cfg(not(target_os = "linux"))]
@@ -766,10 +901,13 @@ impl SystemSensorsCollector {
                 ..Default::default()
             });
         }
-        self.prev_net_rx.retain(|name, _| self.networks.iter().any(|(current, _)| current == name));
-        self.prev_net_tx.retain(|name, _| self.networks.iter().any(|(current, _)| current == name));
+        self.prev_net_rx
+            .retain(|name, _| self.networks.iter().any(|(current, _)| current == name));
+        self.prev_net_tx
+            .retain(|name, _| self.networks.iter().any(|(current, _)| current == name));
         networks.sort_by(|a, b| a.name.cmp(&b.name));
-        let (total_rx_bytes, total_tx_bytes, total_rx_rate_bps, total_tx_rate_bps) = network_totals(&networks);
+        let (total_rx_bytes, total_tx_bytes, total_rx_rate_bps, total_tx_rate_bps) =
+            network_totals(&networks);
         let network_stats_available = !networks.is_empty();
         self.prev_net_time = now;
 
@@ -780,7 +918,9 @@ impl SystemSensorsCollector {
         // If hwmon didn't find anything, fallback to sysinfo components
         if temp_sensors.is_empty() {
             for c in &self.components {
-                let Some(temp) = c.temperature() else { continue; };
+                let Some(temp) = c.temperature() else {
+                    continue;
+                };
                 let label = c.label().to_string();
                 let cat = categorize_sensor(&label, "sysinfo");
                 temp_sensors.push(TempSensor {
@@ -801,7 +941,9 @@ impl SystemSensorsCollector {
 
         for s in &temp_sensors {
             match s.category {
-                SensorCategory::Cpu if cpu_temp.is_none() || s.name.contains("Package") || s.name == "CPU" => {
+                SensorCategory::Cpu
+                    if cpu_temp.is_none() || s.name.contains("Package") || s.name == "CPU" =>
+                {
                     cpu_temp = Some(s.temp);
                 }
                 SensorCategory::Memory => ram_temp = hottest_temperature(ram_temp, s.temp),
@@ -821,7 +963,11 @@ impl SystemSensorsCollector {
         let mut top_apps = Vec::new();
         if include_top_apps {
             let proc_net_elapsed_secs = (now - self.prev_proc_net_time).as_secs_f64().max(0.1);
-            let current_proc_net = if include_process_network { collect_process_tcp_counters() } else { HashMap::new() };
+            let current_proc_net = if include_process_network {
+                collect_process_tcp_counters()
+            } else {
+                HashMap::new()
+            };
             self.sys.refresh_processes_specifics(
                 sysinfo::ProcessesToUpdate::All,
                 true,
@@ -833,7 +979,10 @@ impl SystemSensorsCollector {
                     .with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
             );
             let proc_disk_now = Instant::now();
-            let proc_disk_elapsed = self.prev_proc_disk_time.map(|time| proc_disk_now.duration_since(time).as_secs_f64()).unwrap_or(0.0);
+            let proc_disk_elapsed = self
+                .prev_proc_disk_time
+                .map(|time| proc_disk_now.duration_since(time).as_secs_f64())
+                .unwrap_or(0.0);
             let mut current_proc_disk = HashMap::new();
             let mut current_identified_net = HashMap::new();
 
@@ -858,26 +1007,48 @@ impl SystemSensorsCollector {
                 let read_b = disk_usage.total_read_bytes;
                 let written_b = disk_usage.total_written_bytes;
                 let identity = (pid_u32, proc.start_time());
-                let cpu_usage_available = process_cpu_sample_available(self.prev_proc_disk.contains_key(&identity), cpu_usage);
-                let disk_rate_available = process_rate_available(self.prev_proc_disk.contains_key(&identity), proc_disk_elapsed);
+                let cpu_usage_available = process_cpu_sample_available(
+                    self.prev_proc_disk.contains_key(&identity),
+                    cpu_usage,
+                );
+                let disk_rate_available = process_rate_available(
+                    self.prev_proc_disk.contains_key(&identity),
+                    proc_disk_elapsed,
+                );
                 current_proc_disk.insert(identity, (read_b, written_b));
-                let (r_rate, w_rate) = counter_rates(self.prev_proc_disk.get(&identity).copied(), (read_b, written_b), proc_disk_elapsed);
+                let (r_rate, w_rate) = counter_rates(
+                    self.prev_proc_disk.get(&identity).copied(),
+                    (read_b, written_b),
+                    proc_disk_elapsed,
+                );
                 let disk_rate_bps = r_rate + w_rate;
 
                 let start_marker = {
                     #[cfg(target_os = "linux")]
-                    { fs::read_to_string(format!("/proc/{pid_u32}/stat")).ok().and_then(|stat| parse_proc_start_marker(&stat)) }
+                    {
+                        fs::read_to_string(format!("/proc/{pid_u32}/stat"))
+                            .ok()
+                            .and_then(|stat| parse_proc_start_marker(&stat))
+                    }
                     #[cfg(not(target_os = "linux"))]
-                    { Some(proc.start_time()) }
+                    {
+                        Some(proc.start_time())
+                    }
                 };
-                let (proc_net_rx, proc_net_tx) = current_proc_net.get(&pid_u32).copied().unwrap_or_default();
-                let net_counters_available = include_process_network && current_proc_net.contains_key(&pid_u32);
-                let previous = start_marker.filter(|_| include_process_network).and_then(|start| {
-                    current_identified_net.insert((pid_u32, start), (proc_net_rx, proc_net_tx));
-                    self.prev_proc_net.get(&(pid_u32, start)).copied()
-                });
-                let net_rate_available = process_rate_available(previous.is_some(), proc_net_elapsed_secs);
-                let (rx_rate, tx_rate) = counter_rates(previous, (proc_net_rx, proc_net_tx), proc_net_elapsed_secs);
+                let (proc_net_rx, proc_net_tx) =
+                    current_proc_net.get(&pid_u32).copied().unwrap_or_default();
+                let net_counters_available =
+                    include_process_network && current_proc_net.contains_key(&pid_u32);
+                let previous = start_marker
+                    .filter(|_| include_process_network)
+                    .and_then(|start| {
+                        current_identified_net.insert((pid_u32, start), (proc_net_rx, proc_net_tx));
+                        self.prev_proc_net.get(&(pid_u32, start)).copied()
+                    });
+                let net_rate_available =
+                    process_rate_available(previous.is_some(), proc_net_elapsed_secs);
+                let (rx_rate, tx_rate) =
+                    counter_rates(previous, (proc_net_rx, proc_net_tx), proc_net_elapsed_secs);
                 let net_rate_bps = rx_rate + tx_rate;
 
                 let status = format!("{:?}", proc.status());
@@ -913,7 +1084,9 @@ impl SystemSensorsCollector {
                 b.cpu_usage
                     .partial_cmp(&a.cpu_usage)
                     .unwrap_or(std::cmp::Ordering::Equal)
-                    .then_with(|| (b.net_rx_bytes + b.net_tx_bytes).cmp(&(a.net_rx_bytes + a.net_tx_bytes)))
+                    .then_with(|| {
+                        (b.net_rx_bytes + b.net_tx_bytes).cmp(&(a.net_rx_bytes + a.net_tx_bytes))
+                    })
                     .then_with(|| b.memory_bytes.cmp(&a.memory_bytes))
             };
             top_apps.sort_unstable_by(compare_apps);
@@ -924,7 +1097,11 @@ impl SystemSensorsCollector {
             {
                 fs::read_to_string("/proc/uptime")
                     .ok()
-                    .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()))
+                    .and_then(|s| {
+                        s.split_whitespace()
+                            .next()
+                            .and_then(|v| v.parse::<f64>().ok())
+                    })
                     .map(|s| s as u64)
                     .unwrap_or(0)
             }
@@ -933,7 +1110,9 @@ impl SystemSensorsCollector {
         };
         let (socket_total, socket_tcp, socket_udp, socket_stats_available) = {
             #[cfg(target_os = "linux")]
-            let stats = fs::read_to_string("/proc/net/sockstat").ok().and_then(|content| parse_socket_stats(&content));
+            let stats = fs::read_to_string("/proc/net/sockstat")
+                .ok()
+                .and_then(|content| parse_socket_stats(&content));
             #[cfg(not(target_os = "linux"))]
             let stats: Option<(usize, usize, usize)> = None;
             match stats {
@@ -954,12 +1133,20 @@ impl SystemSensorsCollector {
                 let mut found = false;
                 for line in meminfo.lines() {
                     if line.starts_with("Dirty:") {
-                        if let Some(val) = line.split_whitespace().nth(1).and_then(|s| s.parse::<u64>().ok()) {
+                        if let Some(val) = line
+                            .split_whitespace()
+                            .nth(1)
+                            .and_then(|s| s.parse::<u64>().ok())
+                        {
                             dirty_kb = val;
                             found = true;
                         }
                     } else if line.starts_with("Writeback:") {
-                        if let Some(val) = line.split_whitespace().nth(1).and_then(|s| s.parse::<u64>().ok()) {
+                        if let Some(val) = line
+                            .split_whitespace()
+                            .nth(1)
+                            .and_then(|s| s.parse::<u64>().ok())
+                        {
                             writeback_kb = val;
                             found = true;
                         }
@@ -1044,12 +1231,28 @@ impl SystemSensorsCollector {
 }
 
 #[cfg_attr(windows, allow(unused_mut))]
-fn disk_stat_rates(previous: &HashMap<String, (u64, u64)>, current: &HashMap<String, (u64, u64)>, elapsed: f64) -> HashMap<String, (f64, f64)> {
-    current.iter().filter_map(|(device, &totals)| {
-        let baseline = previous.get(device).copied()?;
-        if !elapsed.is_finite() || elapsed <= 0.0 || totals.0 < baseline.0 || totals.1 < baseline.1 { return None; }
-        Some((device.clone(), counter_rates(Some(baseline), totals, elapsed)))
-    }).collect()
+fn disk_stat_rates(
+    previous: &HashMap<String, (u64, u64)>,
+    current: &HashMap<String, (u64, u64)>,
+    elapsed: f64,
+) -> HashMap<String, (f64, f64)> {
+    current
+        .iter()
+        .filter_map(|(device, &totals)| {
+            let baseline = previous.get(device).copied()?;
+            if !elapsed.is_finite()
+                || elapsed <= 0.0
+                || totals.0 < baseline.0
+                || totals.1 < baseline.1
+            {
+                return None;
+            }
+            Some((
+                device.clone(),
+                counter_rates(Some(baseline), totals, elapsed),
+            ))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1058,7 +1261,8 @@ mod disk_stat_rate_tests {
 
     #[test]
     fn stacked_disks_are_not_physical_devices() {
-        let root = std::env::temp_dir().join(format!("server-launcher-block-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("server-launcher-block-{}", std::process::id()));
         let slaves = root.join("slaves");
         std::fs::create_dir_all(&slaves).unwrap();
         assert!(super::disk_has_no_slaves(&root));
@@ -1070,45 +1274,81 @@ mod disk_stat_rate_tests {
 
     #[test]
     fn diskstats_ignore_malformed_counters_without_losing_following_devices() {
-        let parsed = super::parse_proc_diskstats("8 0 sda 1 2 bad 4 5 6 7\n8 16 sdb 1 2 3 4 5 6 7\n");
+        let parsed =
+            super::parse_proc_diskstats("8 0 sda 1 2 bad 4 5 6 7\n8 16 sdb 1 2 3 4 5 6 7\n");
         assert!(!parsed.contains_key("sda"));
         assert_eq!(parsed["sdb"], (3 * 512, 7 * 512));
     }
 
     #[test]
     fn rates_keep_distinct_device_baselines_and_handle_new_devices() {
-        let previous = HashMap::from([("sda".into(), (100, 200)), ("sda1".into(), (50, 80)), ("sdaa".into(), (1, 1))]);
-        let current = HashMap::from([("sda".into(), (300, 400)), ("sda1".into(), (150, 180)), ("sdaa".into(), (21, 11)), ("sdb".into(), (900, 900))]);
+        let previous = HashMap::from([
+            ("sda".into(), (100, 200)),
+            ("sda1".into(), (50, 80)),
+            ("sdaa".into(), (1, 1)),
+        ]);
+        let current = HashMap::from([
+            ("sda".into(), (300, 400)),
+            ("sda1".into(), (150, 180)),
+            ("sdaa".into(), (21, 11)),
+            ("sdb".into(), (900, 900)),
+        ]);
         let rates = super::disk_stat_rates(&previous, &current, 2.0);
         assert_eq!(rates["sda"], (100.0, 100.0));
         assert_eq!(rates["sda1"], (50.0, 50.0));
         assert_eq!(rates["sdaa"], (10.0, 5.0));
         assert!(!rates.contains_key("sdb"));
         assert!(!super::disk_stat_rates(&current, &previous, 2.0).contains_key("sda"));
-        assert_eq!(super::disk_stat_rates(&current, &current, 2.0)["sda"], (0.0, 0.0));
+        assert_eq!(
+            super::disk_stat_rates(&current, &current, 2.0)["sda"],
+            (0.0, 0.0)
+        );
     }
 }
 
 fn parse_cpu_usage(value: &serde_json::Value) -> Option<f32> {
-    value.as_f64().filter(|value| value.is_finite() && (0.0..=100.0).contains(value)).map(|value| value as f32)
+    value
+        .as_f64()
+        .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+        .map(|value| value as f32)
 }
 
 fn parse_process_cpu_usage(value: &serde_json::Value) -> Option<f32> {
-    value.as_f64().filter(|value| value.is_finite() && *value >= 0.0 && *value <= f32::MAX as f64).map(|value| value as f32)
+    value
+        .as_f64()
+        .filter(|value| value.is_finite() && *value >= 0.0 && *value <= f32::MAX as f64)
+        .map(|value| value as f32)
 }
 
 fn parse_cpu_core_usages(value: &serde_json::Value) -> Vec<Option<f32>> {
-    value.as_array().into_iter().flatten().map(parse_cpu_usage).collect()
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(parse_cpu_usage)
+        .collect()
 }
 
 #[cfg(test)]
 mod cpu_core_reading_tests {
     #[test]
     fn process_cpu_preserves_multicore_and_unavailable_values() {
-        assert_eq!(super::parse_process_cpu_usage(&serde_json::json!(150.0)), Some(150.0));
-        assert_eq!(super::parse_process_cpu_usage(&serde_json::json!(0.0)), Some(0.0));
-        assert_eq!(super::parse_process_cpu_usage(&serde_json::Value::Null), None);
-        assert_eq!(super::parse_process_cpu_usage(&serde_json::json!(-1.0)), None);
+        assert_eq!(
+            super::parse_process_cpu_usage(&serde_json::json!(150.0)),
+            Some(150.0)
+        );
+        assert_eq!(
+            super::parse_process_cpu_usage(&serde_json::json!(0.0)),
+            Some(0.0)
+        );
+        assert_eq!(
+            super::parse_process_cpu_usage(&serde_json::Value::Null),
+            None
+        );
+        assert_eq!(
+            super::parse_process_cpu_usage(&serde_json::json!(-1.0)),
+            None
+        );
     }
 
     #[test]
@@ -1122,7 +1362,10 @@ mod cpu_core_reading_tests {
     fn missing_core_data_is_not_replaced_by_global_usage() {
         assert!(super::parse_cpu_core_usages(&serde_json::Value::Null).is_empty());
         assert!(super::parse_cpu_core_usages(&serde_json::json!([])).is_empty());
-        assert_eq!(super::parse_cpu_core_usages(&serde_json::json!([0.0, 42.5, 150.0])), vec![Some(0.0), Some(42.5), None]);
+        assert_eq!(
+            super::parse_cpu_core_usages(&serde_json::json!([0.0, 42.5, 150.0])),
+            vec![Some(0.0), Some(42.5), None]
+        );
     }
 }
 
@@ -1132,10 +1375,14 @@ fn parse_network_address(value: &serde_json::Value, ipv4: bool) -> Option<String
     let prefix: u8 = prefix.parse().ok()?;
     if ipv4 {
         address.parse::<std::net::Ipv4Addr>().ok()?;
-        if prefix > 32 { return None; }
+        if prefix > 32 {
+            return None;
+        }
     } else {
         address.parse::<std::net::Ipv6Addr>().ok()?;
-        if prefix > 128 { return None; }
+        if prefix > 128 {
+            return None;
+        }
     }
     Some(text.to_owned())
 }
@@ -1156,15 +1403,25 @@ fn parse_network_link_state(value: &serde_json::Value) -> Option<String> {
 fn parse_network_mac(value: &serde_json::Value) -> Option<String> {
     let address = value.as_str()?;
     let parts: Vec<_> = address.split(':').collect();
-    (parts.len() == 6 && parts.iter().all(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit())))
-        .then(|| address.to_owned())
+    (parts.len() == 6
+        && parts
+            .iter()
+            .all(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit())))
+    .then(|| address.to_owned())
 }
 
 fn network_totals(networks: &[NetInterfaceInfo]) -> (u64, u64, f64, f64) {
-    networks.iter().fold((0_u64, 0_u64, 0.0, 0.0), |(rx, tx, rx_rate, tx_rate), net| (
-        rx.saturating_add(net.rx_bytes), tx.saturating_add(net.tx_bytes),
-        rx_rate + net.rx_rate_bps, tx_rate + net.tx_rate_bps,
-    ))
+    networks.iter().fold(
+        (0_u64, 0_u64, 0.0, 0.0),
+        |(rx, tx, rx_rate, tx_rate), net| {
+            (
+                rx.saturating_add(net.rx_bytes),
+                tx.saturating_add(net.tx_bytes),
+                rx_rate + net.rx_rate_bps,
+                tx_rate + net.tx_rate_bps,
+            )
+        },
+    )
 }
 
 #[cfg(test)]
@@ -1172,23 +1429,71 @@ mod network_total_tests {
     use super::NetInterfaceInfo;
     #[test]
     fn remote_interface_metadata_rejects_missing_or_invalid_values() {
-        assert_eq!(super::parse_network_address(&serde_json::json!("192.0.2.1/24"), true).as_deref(), Some("192.0.2.1/24"));
-        assert_eq!(super::parse_network_address(&serde_json::json!("2001:db8::1/64"), false).as_deref(), Some("2001:db8::1/64"));
-        assert_eq!(super::parse_network_address(&serde_json::json!("192.0.2.1/33"), true), None);
-        assert_eq!(super::parse_network_address(&serde_json::json!("not an address"), false), None);
-        assert_eq!(super::parse_network_link_state(&serde_json::json!("up")).as_deref(), Some("Up"));
-        assert_eq!(super::parse_network_link_state(&serde_json::json!("unknown")).as_deref(), Some("Unknown"));
-        assert_eq!(super::parse_network_link_state(&serde_json::Value::Null), None);
-        assert_eq!(super::parse_network_mac(&serde_json::json!("00:11:22:aa:bb:cc")).as_deref(), Some("00:11:22:aa:bb:cc"));
-        assert_eq!(super::parse_network_mac(&serde_json::json!("bad address")), None);
+        assert_eq!(
+            super::parse_network_address(&serde_json::json!("192.0.2.1/24"), true).as_deref(),
+            Some("192.0.2.1/24")
+        );
+        assert_eq!(
+            super::parse_network_address(&serde_json::json!("2001:db8::1/64"), false).as_deref(),
+            Some("2001:db8::1/64")
+        );
+        assert_eq!(
+            super::parse_network_address(&serde_json::json!("192.0.2.1/33"), true),
+            None
+        );
+        assert_eq!(
+            super::parse_network_address(&serde_json::json!("not an address"), false),
+            None
+        );
+        assert_eq!(
+            super::parse_network_link_state(&serde_json::json!("up")).as_deref(),
+            Some("Up")
+        );
+        assert_eq!(
+            super::parse_network_link_state(&serde_json::json!("unknown")).as_deref(),
+            Some("Unknown")
+        );
+        assert_eq!(
+            super::parse_network_link_state(&serde_json::Value::Null),
+            None
+        );
+        assert_eq!(
+            super::parse_network_mac(&serde_json::json!("00:11:22:aa:bb:cc")).as_deref(),
+            Some("00:11:22:aa:bb:cc")
+        );
+        assert_eq!(
+            super::parse_network_mac(&serde_json::json!("bad address")),
+            None
+        );
         assert_eq!(super::parse_network_mac(&serde_json::Value::Null), None);
     }
     #[test]
     fn counters_and_rates_include_the_same_interfaces() {
         let networks = vec![
-            NetInterfaceInfo { name: "wlan0".into(), rx_bytes: 100, tx_bytes: 200, rx_rate_bps: 10.0, tx_rate_bps: 20.0, ..Default::default() },
-            NetInterfaceInfo { name: "lo".into(), rx_bytes: 30, tx_bytes: 30, rx_rate_bps: 3.0, tx_rate_bps: 3.0, ..Default::default() },
-            NetInterfaceInfo { name: "vpn0".into(), rx_bytes: 20, tx_bytes: 10, rx_rate_bps: 2.0, tx_rate_bps: 1.0, ..Default::default() },
+            NetInterfaceInfo {
+                name: "wlan0".into(),
+                rx_bytes: 100,
+                tx_bytes: 200,
+                rx_rate_bps: 10.0,
+                tx_rate_bps: 20.0,
+                ..Default::default()
+            },
+            NetInterfaceInfo {
+                name: "lo".into(),
+                rx_bytes: 30,
+                tx_bytes: 30,
+                rx_rate_bps: 3.0,
+                tx_rate_bps: 3.0,
+                ..Default::default()
+            },
+            NetInterfaceInfo {
+                name: "vpn0".into(),
+                rx_bytes: 20,
+                tx_bytes: 10,
+                rx_rate_bps: 2.0,
+                tx_rate_bps: 1.0,
+                ..Default::default()
+            },
         ];
         assert_eq!(super::network_totals(&networks), (150, 240, 15.0, 24.0));
     }
@@ -1204,13 +1509,16 @@ fn collect_proc_diskstats() -> HashMap<String, (u64, u64)> {
 }
 
 fn parse_proc_diskstats(content: &str) -> HashMap<String, (u64, u64)> {
-    content.lines().filter_map(|line| {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        let name = *parts.get(2)?;
-        let read = parts.get(5)?.parse::<u64>().ok()?.saturating_mul(512);
-        let written = parts.get(9)?.parse::<u64>().ok()?.saturating_mul(512);
-        Some((name.to_string(), (read, written)))
-    }).collect()
+    content
+        .lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            let name = *parts.get(2)?;
+            let read = parts.get(5)?.parse::<u64>().ok()?.saturating_mul(512);
+            let written = parts.get(9)?.parse::<u64>().ok()?.saturating_mul(512);
+            Some((name.to_string(), (read, written)))
+        })
+        .collect()
 }
 
 fn is_base_physical_disk(dev: &str) -> bool {
@@ -1223,8 +1531,16 @@ fn is_base_physical_disk(dev: &str) -> bool {
     {
         return false;
     }
-    if dev.starts_with("sd") || dev.starts_with("vd") || dev.starts_with("hd") || dev.starts_with("xvd") {
-        return !dev.chars().last().map(|c| c.is_ascii_digit()).unwrap_or(false);
+    if dev.starts_with("sd")
+        || dev.starts_with("vd")
+        || dev.starts_with("hd")
+        || dev.starts_with("xvd")
+    {
+        return !dev
+            .chars()
+            .last()
+            .map(|c| c.is_ascii_digit())
+            .unwrap_or(false);
     }
     if dev.starts_with("nvme") {
         let rest = if dev.len() > 4 { &dev[4..] } else { "" };
@@ -1242,7 +1558,9 @@ fn is_base_physical_disk(dev: &str) -> bool {
 
 #[cfg_attr(windows, allow(unused_mut))]
 fn disk_has_no_slaves(path: &std::path::Path) -> bool {
-    std::fs::read_dir(path.join("slaves")).map(|mut entries| entries.next().is_none()).unwrap_or(false)
+    std::fs::read_dir(path.join("slaves"))
+        .map(|mut entries| entries.next().is_none())
+        .unwrap_or(false)
 }
 
 pub fn collect_physical_disks() -> Vec<PhysicalDiskInfo> {
@@ -1252,7 +1570,10 @@ pub fn collect_physical_disks() -> Vec<PhysicalDiskInfo> {
         let mut dev_names: Vec<String> = entries
             .filter_map(|e| e.ok())
             .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|name| is_base_physical_disk(name) && disk_has_no_slaves(&std::path::Path::new("/sys/block").join(name)))
+            .filter(|name| {
+                is_base_physical_disk(name)
+                    && disk_has_no_slaves(&std::path::Path::new("/sys/block").join(name))
+            })
             .collect();
         dev_names.sort();
 
@@ -1281,7 +1602,11 @@ pub fn collect_physical_disks() -> Vec<PhysicalDiskInfo> {
 
             let is_ssd = fs::read_to_string(format!("{}/queue/rotational", p))
                 .ok()
-                .and_then(|s| match s.trim() { "0" => Some(true), "1" => Some(false), _ => None })
+                .and_then(|s| match s.trim() {
+                    "0" => Some(true),
+                    "1" => Some(false),
+                    _ => None,
+                })
                 .or_else(|| dev.starts_with("nvme").then_some(true));
 
             let mut partitions = Vec::new();
@@ -1314,7 +1639,10 @@ pub fn collect_physical_disks() -> Vec<PhysicalDiskInfo> {
             let bus_interface = Path::new(&format!("{}/device/subsystem", p))
                 .canonicalize()
                 .ok()
-                .and_then(|path| path.file_name().map(|name| name.to_string_lossy().to_string()))
+                .and_then(|path| {
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                })
                 .map(|bus| match bus.as_str() {
                     "nvme" => "NVMe".to_string(),
                     "scsi" => "SCSI".to_string(),
@@ -1327,14 +1655,24 @@ pub fn collect_physical_disks() -> Vec<PhysicalDiskInfo> {
                 .and_then(|value| value.trim().parse::<u64>().ok())
                 .map(|limit| limit > 0);
             let smart_status = Command::new("timeout")
-                .args(["3s", "smartctl", "-H", "-j", "-n", "standby", &format!("/dev/{dev}")])
+                .args([
+                    "3s",
+                    "smartctl",
+                    "-H",
+                    "-j",
+                    "-n",
+                    "standby",
+                    &format!("/dev/{dev}"),
+                ])
                 .output()
                 .ok()
                 .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok())
                 .and_then(|report| {
-                    report["smart_status"]["passed"]
-                        .as_bool()
-                        .or_else(|| report["nvme_smart_health_information_log"]["critical_warning"].as_u64().map(|warning| warning == 0))
+                    report["smart_status"]["passed"].as_bool().or_else(|| {
+                        report["nvme_smart_health_information_log"]["critical_warning"]
+                            .as_u64()
+                            .map(|warning| warning == 0)
+                    })
                 })
                 .map(|passed| if passed { "PASSED" } else { "WARNING" }.to_string())
                 .unwrap_or_default();
@@ -1359,14 +1697,22 @@ pub fn collect_physical_disks() -> Vec<PhysicalDiskInfo> {
     physical_disks
 }
 
-fn millidegrees_to_celsius(value: f32) -> f32 { value / 1000.0 }
+fn millidegrees_to_celsius(value: f32) -> f32 {
+    value / 1000.0
+}
 
 fn parse_reported_temperature(value: &serde_json::Value) -> Option<f32> {
-    value.as_f64().filter(|value| value.is_finite() && (-40.0..=150.0).contains(value)).map(|value| value as f32)
+    value
+        .as_f64()
+        .filter(|value| value.is_finite() && (-40.0..=150.0).contains(value))
+        .map(|value| value as f32)
 }
 
 fn parse_battery_percentage(value: &serde_json::Value) -> Option<f32> {
-    value.as_f64().filter(|value| value.is_finite() && (0.0..=100.0).contains(value)).map(|value| value as f32)
+    value
+        .as_f64()
+        .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+        .map(|value| value as f32)
 }
 
 fn hottest_temperature(current: Option<f32>, candidate: f32) -> Option<f32> {
@@ -1375,7 +1721,9 @@ fn hottest_temperature(current: Option<f32>, candidate: f32) -> Option<f32> {
 
 fn apply_unambiguous_gpu_temperature(gpus: &mut [GpuSensorInfo], temperatures: &[f32]) {
     if let ([gpu], [temperature]) = (gpus, temperatures) {
-        if gpu.temp.is_none() { gpu.temp = Some(*temperature); }
+        if gpu.temp.is_none() {
+            gpu.temp = Some(*temperature);
+        }
     }
 }
 
@@ -1401,7 +1749,10 @@ mod gpu_temperature_matching_tests {
 
     #[test]
     fn preserves_gpu_specific_temperature() {
-        let mut gpus = vec![GpuSensorInfo { temp: Some(50.0), ..Default::default() }];
+        let mut gpus = vec![GpuSensorInfo {
+            temp: Some(50.0),
+            ..Default::default()
+        }];
         apply_unambiguous_gpu_temperature(&mut gpus, &[56.0]);
         assert_eq!(gpus[0].temp, Some(50.0));
     }
@@ -1469,7 +1820,12 @@ pub fn collect_hwmon_sensors() -> Vec<TempSensor> {
                 for p in paths {
                     let chip = fs::read_to_string(p.join("name"))
                         .map(|s| s.trim().to_string())
-                        .unwrap_or_else(|_| p.file_name().unwrap_or_default().to_string_lossy().to_string());
+                        .unwrap_or_else(|_| {
+                            p.file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .to_string()
+                        });
 
                     if let Ok(files) = fs::read_dir(&p) {
                         let mut temp_files: Vec<_> = files.flatten().map(|e| e.path()).collect();
@@ -1570,19 +1926,41 @@ pub fn collect_hwmon_fans() -> Vec<FanSensorInfo> {
         let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
         paths.sort();
         for path in paths {
-            let chip = fs::read_to_string(path.join("name")).map(|name| name.trim().to_owned())
-                .unwrap_or_else(|_| path.file_name().unwrap_or_default().to_string_lossy().into_owned());
-            let Ok(files) = fs::read_dir(&path) else { continue; };
+            let chip = fs::read_to_string(path.join("name"))
+                .map(|name| name.trim().to_owned())
+                .unwrap_or_else(|_| {
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                });
+            let Ok(files) = fs::read_dir(&path) else {
+                continue;
+            };
             let mut inputs: Vec<_> = files.flatten().map(|entry| entry.path()).collect();
             inputs.sort();
             for input in inputs {
                 let file = input.file_name().unwrap_or_default().to_string_lossy();
-                if !file.starts_with("fan") || !file.ends_with("_input") { continue; }
-                let Some(rpm) = fs::read_to_string(&input).ok().and_then(|value| parse_fan_rpm(&value)) else { continue; };
+                if !file.starts_with("fan") || !file.ends_with("_input") {
+                    continue;
+                }
+                let Some(rpm) = fs::read_to_string(&input)
+                    .ok()
+                    .and_then(|value| parse_fan_rpm(&value))
+                else {
+                    continue;
+                };
                 let prefix = file.trim_end_matches("_input");
-                let name = fs::read_to_string(path.join(format!("{prefix}_label"))).map(|name| name.trim().to_owned())
-                    .ok().filter(|name| !name.is_empty()).unwrap_or_else(|| prefix.to_owned());
-                result.push(FanSensorInfo { name, chip: chip.clone(), rpm });
+                let name = fs::read_to_string(path.join(format!("{prefix}_label")))
+                    .map(|name| name.trim().to_owned())
+                    .ok()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| prefix.to_owned());
+                result.push(FanSensorInfo {
+                    name,
+                    chip: chip.clone(),
+                    rpm,
+                });
             }
         }
     }
@@ -1607,7 +1985,9 @@ mod fan_sensor_tests {
 pub fn detect_hardware_cpu_tjunction_max(temp_sensors: &[TempSensor]) -> Option<f32> {
     // 1. First inspect identified CPU sensors (prioritize Package / CPU / coretemp)
     for s in temp_sensors {
-        if s.category == SensorCategory::Cpu && (s.name.contains("Package") || s.name == "CPU" || s.chip.contains("coretemp")) {
+        if s.category == SensorCategory::Cpu
+            && (s.name.contains("Package") || s.name == "CPU" || s.chip.contains("coretemp"))
+        {
             if let Some(c) = s.crit.or(s.max) {
                 if c >= 60.0 && c <= 125.0 {
                     return Some(c);
@@ -1653,10 +2033,12 @@ pub fn detect_hardware_cpu_tjunction_max(temp_sensors: &[TempSensor]) -> Option<
                             flist.sort();
 
                             // Prioritize temp1_crit then any temp*_crit, then temp*_max
-                            let mut crit_files: Vec<_> = flist.iter()
+                            let mut crit_files: Vec<_> = flist
+                                .iter()
                                 .filter(|f| {
                                     let name = f.file_name().unwrap_or_default().to_string_lossy();
-                                    name.starts_with("temp") && (name.ends_with("_crit") || name.ends_with("_max"))
+                                    name.starts_with("temp")
+                                        && (name.ends_with("_crit") || name.ends_with("_max"))
                                 })
                                 .collect();
 
@@ -1693,10 +2075,19 @@ pub fn detect_hardware_cpu_tjunction_max(temp_sensors: &[TempSensor]) -> Option<
             if let Ok(entries) = fs::read_dir(thermal_dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    let name = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string();
                     if name.starts_with("thermal_zone") {
-                        let type_str = fs::read_to_string(path.join("type")).unwrap_or_default().to_lowercase();
-                        if type_str.contains("cpu") || type_str.contains("x86_pkg") || type_str.contains("soc") {
+                        let type_str = fs::read_to_string(path.join("type"))
+                            .unwrap_or_default()
+                            .to_lowercase();
+                        if type_str.contains("cpu")
+                            || type_str.contains("x86_pkg")
+                            || type_str.contains("soc")
+                        {
                             for trip in 0..8 {
                                 let trip_type_path = path.join(format!("trip_point_{}_type", trip));
                                 let trip_temp_path = path.join(format!("trip_point_{}_temp", trip));
@@ -1725,23 +2116,39 @@ pub fn detect_hardware_cpu_tjunction_max(temp_sensors: &[TempSensor]) -> Option<
 
 #[cfg_attr(windows, allow(unused_mut))]
 fn average_cpu_frequency(frequencies: &[u64]) -> u64 {
-    let (sum, count) = frequencies.iter().filter(|value| **value > 0)
-        .fold((0_u128, 0_u128), |(sum, count), value| (sum + *value as u128, count + 1));
-    if count == 0 { 0 } else { (sum / count) as u64 }
+    let (sum, count) = frequencies
+        .iter()
+        .filter(|value| **value > 0)
+        .fold((0_u128, 0_u128), |(sum, count), value| {
+            (sum + *value as u128, count + 1)
+        });
+    if count == 0 {
+        0
+    } else {
+        (sum / count) as u64
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]
 fn linux_cpu_index(name: &str) -> Option<usize> {
     let suffix = name.strip_prefix("cpu")?;
-    if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) { return None; }
+    if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
     suffix.parse().ok()
 }
 
 #[cfg(any(target_os = "linux", test))]
 fn insert_cpu_frequency(frequencies: &mut Vec<u64>, index: usize, mhz: u64) {
-    if mhz == 0 { return; }
-    if frequencies.len() <= index { frequencies.resize(index + 1, 0); }
-    if frequencies[index] == 0 { frequencies[index] = mhz; }
+    if mhz == 0 {
+        return;
+    }
+    if frequencies.len() <= index {
+        frequencies.resize(index + 1, 0);
+    }
+    if frequencies[index] == 0 {
+        frequencies[index] = mhz;
+    }
 }
 
 #[cfg(test)]
@@ -1767,7 +2174,9 @@ mod cpu_frequency_tests {
 #[cfg(any(target_os = "linux", test))]
 fn parse_package_power(label: &str, microwatts: &str) -> Option<f32> {
     let label = label.trim().to_ascii_lowercase();
-    if !label.starts_with("package") && !label.starts_with("cpu package") { return None; }
+    if !label.starts_with("package") && !label.starts_with("cpu package") {
+        return None;
+    }
     let watts = microwatts.trim().parse::<f64>().ok()? / 1_000_000.0;
     (watts.is_finite() && watts >= 0.0 && watts <= f32::MAX as f64).then_some(watts as f32)
 }
@@ -1776,14 +2185,22 @@ fn parse_package_power(label: &str, microwatts: &str) -> Option<f32> {
 fn rapl_package_zones() -> Vec<(PathBuf, String)> {
     let mut zones = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let Ok(controls) = fs::read_dir("/sys/class/powercap") else { return zones; };
+    let Ok(controls) = fs::read_dir("/sys/class/powercap") else {
+        return zones;
+    };
     for control in controls.flatten() {
         let path = control.path();
         let candidates = std::iter::once(path.clone()).chain(
-            fs::read_dir(&path).into_iter().flatten().flatten().map(|entry| entry.path())
+            fs::read_dir(&path)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path()),
         );
         for path in candidates {
-            let Ok(name) = fs::read_to_string(path.join("name")) else { continue; };
+            let Ok(name) = fs::read_to_string(path.join("name")) else {
+                continue;
+            };
             let name = name.trim().to_owned();
             let lower = name.to_ascii_lowercase();
             if lower.starts_with("package") || lower.starts_with("cpu package") {
@@ -1803,10 +2220,18 @@ fn rapl_package_zones() -> Vec<(PathBuf, String)> {
 fn read_rapl_package_energy() -> HashMap<String, (u64, u64)> {
     let mut packages = HashMap::new();
     for (path, _) in rapl_package_zones() {
-        let energy = fs::read_to_string(path.join("energy_uj")).ok().and_then(|value| value.trim().parse().ok());
-        let range = fs::read_to_string(path.join("max_energy_range_uj")).ok().and_then(|value| value.trim().parse().ok());
-        let (Some(energy), Some(range)) = (energy, range) else { return HashMap::new(); };
-        if range == 0 || energy > range { return HashMap::new(); }
+        let energy = fs::read_to_string(path.join("energy_uj"))
+            .ok()
+            .and_then(|value| value.trim().parse().ok());
+        let range = fs::read_to_string(path.join("max_energy_range_uj"))
+            .ok()
+            .and_then(|value| value.trim().parse().ok());
+        let (Some(energy), Some(range)) = (energy, range) else {
+            return HashMap::new();
+        };
+        if range == 0 || energy > range {
+            return HashMap::new();
+        }
         packages.insert(path.to_string_lossy().into_owned(), (energy, range));
     }
     packages
@@ -1816,41 +2241,82 @@ fn read_rapl_package_energy() -> HashMap<String, (u64, u64)> {
 fn read_rapl_package_power_cap() -> Option<f32> {
     let mut caps = Vec::new();
     for (path, name) in rapl_package_zones() {
-        if fs::read_to_string(path.join("enabled")).is_ok_and(|value| value.trim() == "0") { return None; }
+        if fs::read_to_string(path.join("enabled")).is_ok_and(|value| value.trim() == "0") {
+            return None;
+        }
         let limit = fs::read_dir(&path).ok()?.flatten().find_map(|entry| {
             let filename = entry.file_name();
-            let index = filename.to_str()?.strip_prefix("constraint_")?.strip_suffix("_name")?;
+            let index = filename
+                .to_str()?
+                .strip_prefix("constraint_")?
+                .strip_suffix("_name")?;
             let kind = fs::read_to_string(entry.path()).ok()?;
-            (kind.trim() == "long_term").then(|| path.join(format!("constraint_{index}_power_limit_uw")))
+            (kind.trim() == "long_term")
+                .then(|| path.join(format!("constraint_{index}_power_limit_uw")))
         })?;
         let value = fs::read_to_string(limit).ok()?;
-        let Some(watts) = parse_package_power(&name, &value) else { return None; };
+        let Some(watts) = parse_package_power(&name, &value) else {
+            return None;
+        };
         caps.push(watts);
     }
-    if caps.is_empty() { return None; }
+    if caps.is_empty() {
+        return None;
+    }
     let total = caps.iter().map(|watts| *watts as f64).sum::<f64>();
     (total.is_finite() && total <= f32::MAX as f64).then_some(total as f32)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn read_rapl_package_power_cap() -> Option<f32> { None }
+fn read_rapl_package_power_cap() -> Option<f32> {
+    None
+}
 
 #[cfg(not(target_os = "linux"))]
-fn read_rapl_package_energy() -> HashMap<String, (u64, u64)> { HashMap::new() }
+fn read_rapl_package_energy() -> HashMap<String, (u64, u64)> {
+    HashMap::new()
+}
 
 fn rapl_power_watts(previous: u64, current: u64, range: u64, elapsed_secs: f64) -> Option<f32> {
-    if range == 0 || previous > range || current > range || !elapsed_secs.is_finite() || elapsed_secs <= 0.0 { return None; }
-    let delta = if current >= previous { current - previous } else { range - previous + current };
+    if range == 0
+        || previous > range
+        || current > range
+        || !elapsed_secs.is_finite()
+        || elapsed_secs <= 0.0
+    {
+        return None;
+    }
+    let delta = if current >= previous {
+        current - previous
+    } else {
+        range - previous + current
+    };
     let watts = delta as f64 / 1_000_000.0 / elapsed_secs;
     (watts.is_finite() && watts >= 0.0 && watts <= f32::MAX as f64).then_some(watts as f32)
 }
 
-fn rapl_total_power_watts(previous: &HashMap<String, (u64, u64)>, current: &HashMap<String, (u64, u64)>, elapsed_secs: f64) -> Option<f32> {
-    if previous.is_empty() || previous.len() != current.len() { return None; }
-    let total = current.iter().try_fold(0.0_f64, |total, (path, (energy, range))| {
-        let (previous_energy, previous_range) = previous.get(path)?;
-        Some(total + rapl_power_watts(*previous_energy, *energy, (*range).min(*previous_range), elapsed_secs)? as f64)
-    })?;
+fn rapl_total_power_watts(
+    previous: &HashMap<String, (u64, u64)>,
+    current: &HashMap<String, (u64, u64)>,
+    elapsed_secs: f64,
+) -> Option<f32> {
+    if previous.is_empty() || previous.len() != current.len() {
+        return None;
+    }
+    let total = current
+        .iter()
+        .try_fold(0.0_f64, |total, (path, (energy, range))| {
+            let (previous_energy, previous_range) = previous.get(path)?;
+            Some(
+                total
+                    + rapl_power_watts(
+                        *previous_energy,
+                        *energy,
+                        (*range).min(*previous_range),
+                        elapsed_secs,
+                    )? as f64,
+            )
+        })?;
     (total.is_finite() && total <= f32::MAX as f64).then_some(total as f32)
 }
 
@@ -1858,17 +2324,40 @@ fn rapl_total_power_watts(previous: &HashMap<String, (u64, u64)>, current: &Hash
 mod rapl_power_tests {
     #[test]
     fn converts_energy_deltas_and_rejects_invalid_samples() {
-        assert_eq!(super::rapl_power_watts(1_000_000, 3_000_000, 10_000_000, 2.0), Some(1.0));
-        assert_eq!(super::rapl_power_watts(9_000_000, 1_000_000, 10_000_000, 2.0), Some(1.0));
+        assert_eq!(
+            super::rapl_power_watts(1_000_000, 3_000_000, 10_000_000, 2.0),
+            Some(1.0)
+        );
+        assert_eq!(
+            super::rapl_power_watts(9_000_000, 1_000_000, 10_000_000, 2.0),
+            Some(1.0)
+        );
         assert_eq!(super::rapl_power_watts(1, 1, 0, 1.0), None);
         assert_eq!(super::rapl_power_watts(1, 1, 10, 0.0), None);
         assert_eq!(super::rapl_power_watts(1, 10_000_001, 10, 1.0), None);
-        assert_eq!(super::rapl_power_watts(0, 1_250_000_000, 2_000_000_000, 1.0), Some(1250.0));
-        let previous = [("socket0".into(), (0, 10_000_000)), ("socket1".into(), (0, 10_000_000))].into();
-        let current = [("socket0".into(), (2_000_000, 10_000_000)), ("socket1".into(), (4_000_000, 10_000_000))].into();
-        assert_eq!(super::rapl_total_power_watts(&previous, &current, 2.0), Some(3.0));
+        assert_eq!(
+            super::rapl_power_watts(0, 1_250_000_000, 2_000_000_000, 1.0),
+            Some(1250.0)
+        );
+        let previous = [
+            ("socket0".into(), (0, 10_000_000)),
+            ("socket1".into(), (0, 10_000_000)),
+        ]
+        .into();
+        let current = [
+            ("socket0".into(), (2_000_000, 10_000_000)),
+            ("socket1".into(), (4_000_000, 10_000_000)),
+        ]
+        .into();
+        assert_eq!(
+            super::rapl_total_power_watts(&previous, &current, 2.0),
+            Some(3.0)
+        );
         let partial = [("socket0".into(), (2_000_000, 10_000_000))].into();
-        assert_eq!(super::rapl_total_power_watts(&previous, &partial, 2.0), None);
+        assert_eq!(
+            super::rapl_total_power_watts(&previous, &partial, 2.0),
+            None
+        );
     }
 }
 
@@ -1883,14 +2372,22 @@ pub fn collect_cpu_frequencies_and_power() -> (Vec<u64>, Option<f32>, Option<f32
         if let Ok(entries) = fs::read_dir("/sys/devices/system/cpu") {
             for entry in entries.flatten() {
                 let name = entry.file_name();
-                let Some(name) = name.to_str() else { continue; };
-                let Some(index) = linux_cpu_index(name) else { continue; };
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                let Some(index) = linux_cpu_index(name) else {
+                    continue;
+                };
                 let cpufreq = entry.path().join("cpufreq");
-                let mhz = ["scaling_cur_freq", "cpuinfo_cur_freq"].iter()
+                let mhz = ["scaling_cur_freq", "cpuinfo_cur_freq"]
+                    .iter()
                     .filter_map(|file| fs::read_to_string(cpufreq.join(file)).ok())
                     .filter_map(|value| value.trim().parse::<u64>().ok())
-                    .map(|khz| khz / 1000).find(|mhz| *mhz > 0);
-                if let Some(mhz) = mhz { insert_cpu_frequency(&mut freqs, index, mhz); }
+                    .map(|khz| khz / 1000)
+                    .find(|mhz| *mhz > 0);
+                if let Some(mhz) = mhz {
+                    insert_cpu_frequency(&mut freqs, index, mhz);
+                }
             }
         }
 
@@ -1898,7 +2395,9 @@ pub fn collect_cpu_frequencies_and_power() -> (Vec<u64>, Option<f32>, Option<f32
         if let Ok(cpuinfo) = fs::read_to_string("/proc/cpuinfo") {
             let mut processor = None;
             for line in cpuinfo.lines() {
-                let Some((key, value)) = line.split_once(':') else { continue; };
+                let Some((key, value)) = line.split_once(':') else {
+                    continue;
+                };
                 match key.trim() {
                     "processor" => processor = value.trim().parse::<usize>().ok(),
                     "cpu MHz" => {
@@ -1922,7 +2421,9 @@ pub fn collect_cpu_frequencies_and_power() -> (Vec<u64>, Option<f32>, Option<f32
             if let Ok(entries) = fs::read_dir(hwmon_dir) {
                 for e in entries.flatten() {
                     let p = e.path();
-                    let name = fs::read_to_string(p.join("name")).unwrap_or_default().to_lowercase();
+                    let name = fs::read_to_string(p.join("name"))
+                        .unwrap_or_default()
+                        .to_lowercase();
                     if name.contains("coretemp")
                         || name.contains("k10temp")
                         || name.contains("zenpower")
@@ -1933,8 +2434,15 @@ pub fn collect_cpu_frequencies_and_power() -> (Vec<u64>, Option<f32>, Option<f32
                         if let Ok(files) = fs::read_dir(&p) {
                             for f in files.flatten() {
                                 let fname = f.file_name().to_string_lossy().to_string();
-                                if fname.starts_with("power") && (fname.ends_with("_input") || fname.ends_with("_average")) {
-                                    let Some(prefix) = fname.strip_suffix("_input").or_else(|| fname.strip_suffix("_average")) else { continue; };
+                                if fname.starts_with("power")
+                                    && (fname.ends_with("_input") || fname.ends_with("_average"))
+                                {
+                                    let Some(prefix) = fname
+                                        .strip_suffix("_input")
+                                        .or_else(|| fname.strip_suffix("_average"))
+                                    else {
+                                        continue;
+                                    };
                                     if let (Ok(label), Ok(value)) = (
                                         fs::read_to_string(p.join(format!("{prefix}_label"))),
                                         fs::read_to_string(f.path()),
@@ -1956,7 +2464,9 @@ pub fn collect_cpu_frequencies_and_power() -> (Vec<u64>, Option<f32>, Option<f32
         }
     }
     #[cfg(not(target_os = "linux"))]
-    { cpu_power_cap_watts = None; }
+    {
+        cpu_power_cap_watts = None;
+    }
 
     (freqs, cpu_power_watts, cpu_power_cap_watts)
 }
@@ -1965,21 +2475,31 @@ pub fn collect_cpu_frequencies_and_power() -> (Vec<u64>, Option<f32>, Option<f32
 mod package_power_tests {
     #[test]
     fn accepts_only_labeled_valid_package_power() {
-        assert_eq!(super::parse_package_power("CPU Package", "3250000"), Some(3.25));
+        assert_eq!(
+            super::parse_package_power("CPU Package", "3250000"),
+            Some(3.25)
+        );
         assert_eq!(super::parse_package_power("package-0", "0"), Some(0.0));
         assert_eq!(super::parse_package_power("Core", "3250000"), None);
         assert_eq!(super::parse_package_power("", "3250000"), None);
         assert_eq!(super::parse_package_power("Package", "NaN"), None);
         assert_eq!(super::parse_package_power("Package", "-1"), None);
-        assert_eq!(super::parse_package_power("Package", "1500000000"), Some(1500.0));
+        assert_eq!(
+            super::parse_package_power("Package", "1500000000"),
+            Some(1500.0)
+        );
     }
 }
 
 #[cfg(any(target_os = "linux", test))]
 fn combine_ac_states(states: &[Option<bool>]) -> Option<bool> {
-    if states.contains(&Some(true)) { Some(true) }
-    else if !states.is_empty() && states.iter().all(|state| *state == Some(false)) { Some(false) }
-    else { None }
+    if states.contains(&Some(true)) {
+        Some(true)
+    } else if !states.is_empty() && states.iter().all(|state| *state == Some(false)) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -1987,15 +2507,26 @@ mod ac_state_tests {
     #[test]
     fn combines_connected_disconnected_and_unknown_adapters() {
         assert_eq!(super::combine_ac_states(&[]), None);
-        assert_eq!(super::combine_ac_states(&[Some(false), Some(true)]), Some(true));
-        assert_eq!(super::combine_ac_states(&[Some(false), Some(false)]), Some(false));
+        assert_eq!(
+            super::combine_ac_states(&[Some(false), Some(true)]),
+            Some(true)
+        );
+        assert_eq!(
+            super::combine_ac_states(&[Some(false), Some(false)]),
+            Some(false)
+        );
         assert_eq!(super::combine_ac_states(&[Some(false), None]), None);
         assert_eq!(super::combine_ac_states(&[Some(true), None]), Some(true));
     }
 }
 
 #[cfg(windows)]
-pub fn collect_power_supply() -> PowerSupplyInfo { collect_windows_hardware(false).ok().map(|data| parse_windows_hardware(&data).power).unwrap_or_default() }
+pub fn collect_power_supply() -> PowerSupplyInfo {
+    collect_windows_hardware(false)
+        .ok()
+        .map(|data| parse_windows_hardware(&data).power)
+        .unwrap_or_default()
+}
 
 #[cfg(not(windows))]
 #[cfg(target_os = "linux")]
@@ -2007,7 +2538,9 @@ fn linux_micro_value(value: &str) -> Option<f32> {
 #[cfg(target_os = "linux")]
 fn linux_charge_to_wh(charge_micro_ah: &str, voltage_v: f32) -> Option<f32> {
     let amp_hours = charge_micro_ah.trim().parse::<f64>().ok()? / 1_000_000.0;
-    if !amp_hours.is_finite() || amp_hours < 0.0 || !voltage_v.is_finite() || voltage_v <= 0.0 { return None; }
+    if !amp_hours.is_finite() || amp_hours < 0.0 || !voltage_v.is_finite() || voltage_v <= 0.0 {
+        return None;
+    }
     let watt_hours = amp_hours * voltage_v as f64;
     (watt_hours.is_finite() && watt_hours <= f32::MAX as f64).then_some(watt_hours as f32)
 }
@@ -2048,15 +2581,29 @@ pub fn collect_power_supply() -> PowerSupplyInfo {
                 paths.sort();
 
                 for p in paths {
-                    let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-                    let type_str = fs::read_to_string(p.join("type")).unwrap_or_default().trim().to_lowercase();
+                    let name = p
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string();
+                    let type_str = fs::read_to_string(p.join("type"))
+                        .unwrap_or_default()
+                        .trim()
+                        .to_lowercase();
 
-                    if type_str == "mains" || type_str == "ac" || type_str == "adp" || (type_str != "battery" && name.to_lowercase().starts_with("ac")) {
-                        let state = fs::read_to_string(p.join("online")).ok().and_then(|value| match value.trim() {
-                            "1" => Some(true),
-                            "0" => Some(false),
-                            _ => None,
-                        });
+                    if type_str == "mains"
+                        || type_str == "ac"
+                        || type_str == "adp"
+                        || (type_str != "battery" && name.to_lowercase().starts_with("ac"))
+                    {
+                        let state =
+                            fs::read_to_string(p.join("online"))
+                                .ok()
+                                .and_then(|value| match value.trim() {
+                                    "1" => Some(true),
+                                    "0" => Some(false),
+                                    _ => None,
+                                });
                         ac_states.push(state);
                     } else if type_str == "battery" || name.to_lowercase().starts_with("bat") {
                         let present = fs::read_to_string(p.join("present"))
@@ -2077,59 +2624,86 @@ pub fn collect_power_supply() -> PowerSupplyInfo {
                             .filter(|value| value.is_finite() && (0.0..=100.0).contains(value));
 
                         let voltage_volts = fs::read_to_string(p.join("voltage_now"))
-                            .ok().and_then(|value| linux_micro_value(&value)).filter(|volts| *volts > 0.0);
+                            .ok()
+                            .and_then(|value| linux_micro_value(&value))
+                            .filter(|volts| *volts > 0.0);
 
                         let mut power_watts = fs::read_to_string(p.join("power_now"))
-                            .ok().and_then(|value| linux_micro_value(&value));
+                            .ok()
+                            .and_then(|value| linux_micro_value(&value));
 
                         if power_watts.is_none() {
-                            if let (Some(v), Ok(c_str)) = (voltage_volts, fs::read_to_string(p.join("current_now"))) {
+                            if let (Some(v), Ok(c_str)) =
+                                (voltage_volts, fs::read_to_string(p.join("current_now")))
+                            {
                                 if let Some(amps) = linux_micro_value(&c_str) {
                                     let watts = amps * v;
-                                    if watts.is_finite() { power_watts = Some(watts); }
+                                    if watts.is_finite() {
+                                        power_watts = Some(watts);
+                                    }
                                 }
                             }
                         }
 
-                        let nominal_voltage = ["voltage_min_design", "voltage_design", "voltage_nominal"].iter()
-                            .filter_map(|name| fs::read_to_string(p.join(name)).ok())
-                            .filter_map(|value| linux_micro_value(&value))
-                            .find(|value| *value > 0.0);
+                        let nominal_voltage =
+                            ["voltage_min_design", "voltage_design", "voltage_nominal"]
+                                .iter()
+                                .filter_map(|name| fs::read_to_string(p.join(name)).ok())
+                                .filter_map(|value| linux_micro_value(&value))
+                                .find(|value| *value > 0.0);
                         let mut energy_estimated = false;
                         let mut energy_wh = fs::read_to_string(p.join("energy_now"))
-                            .ok().and_then(|value| linux_micro_value(&value)).filter(|value| *value >= 0.0);
+                            .ok()
+                            .and_then(|value| linux_micro_value(&value))
+                            .filter(|value| *value >= 0.0);
 
                         if energy_wh.is_none() {
-                            if let (Some(v), Ok(c_str)) = (nominal_voltage, fs::read_to_string(p.join("charge_now"))) {
+                            if let (Some(v), Ok(c_str)) =
+                                (nominal_voltage, fs::read_to_string(p.join("charge_now")))
+                            {
                                 if let Some(estimate) = linux_charge_to_wh(&c_str, v) {
-                                    energy_wh = Some(estimate); energy_estimated = true;
+                                    energy_wh = Some(estimate);
+                                    energy_estimated = true;
                                 }
                             }
                         }
 
                         let mut energy_full_wh = fs::read_to_string(p.join("energy_full"))
-                            .ok().and_then(|value| linux_micro_value(&value)).filter(|value| *value >= 0.0);
+                            .ok()
+                            .and_then(|value| linux_micro_value(&value))
+                            .filter(|value| *value >= 0.0);
 
                         if energy_full_wh.is_none() {
-                            if let (Some(v), Ok(c_str)) = (nominal_voltage, fs::read_to_string(p.join("charge_full"))) {
+                            if let (Some(v), Ok(c_str)) =
+                                (nominal_voltage, fs::read_to_string(p.join("charge_full")))
+                            {
                                 if let Some(estimate) = linux_charge_to_wh(&c_str, v) {
-                                    energy_full_wh = Some(estimate); energy_estimated = true;
+                                    energy_full_wh = Some(estimate);
+                                    energy_estimated = true;
                                 }
                             }
                         }
 
                         let mut energy_design_wh = fs::read_to_string(p.join("energy_full_design"))
-                            .ok().and_then(|value| linux_micro_value(&value)).filter(|value| *value >= 0.0);
+                            .ok()
+                            .and_then(|value| linux_micro_value(&value))
+                            .filter(|value| *value >= 0.0);
 
                         if energy_design_wh.is_none() {
-                            if let (Some(v), Ok(c_str)) = (nominal_voltage, fs::read_to_string(p.join("charge_full_design"))) {
+                            if let (Some(v), Ok(c_str)) = (
+                                nominal_voltage,
+                                fs::read_to_string(p.join("charge_full_design")),
+                            ) {
                                 if let Some(estimate) = linux_charge_to_wh(&c_str, v) {
-                                    energy_design_wh = Some(estimate); energy_estimated = true;
+                                    energy_design_wh = Some(estimate);
+                                    energy_estimated = true;
                                 }
                             }
                         }
 
-                        let mut health_pct = if let (Some(full), Some(design)) = (energy_full_wh, energy_design_wh) {
+                        let mut health_pct = if let (Some(full), Some(design)) =
+                            (energy_full_wh, energy_design_wh)
+                        {
                             if design > 0.0 {
                                 let pct = (full / design) * 100.0;
                                 pct.is_finite().then(|| pct.clamp(0.0, 100.0))
@@ -2145,10 +2719,14 @@ pub fn collect_power_supply() -> PowerSupplyInfo {
                                 fs::read_to_string(p.join("charge_full")),
                                 fs::read_to_string(p.join("charge_full_design")),
                             ) {
-                                if let (Some(cf_val), Some(cd_val)) = (linux_micro_value(&cf), linux_micro_value(&cd)) {
+                                if let (Some(cf_val), Some(cd_val)) =
+                                    (linux_micro_value(&cf), linux_micro_value(&cd))
+                                {
                                     if cf_val >= 0.0 && cd_val > 0.0 {
                                         let pct = (cf_val / cd_val) * 100.0;
-                                        if pct.is_finite() { health_pct = Some(pct.clamp(0.0, 100.0)); }
+                                        if pct.is_finite() {
+                                            health_pct = Some(pct.clamp(0.0, 100.0));
+                                        }
                                     }
                                 }
                             }
@@ -2200,8 +2778,14 @@ pub fn collect_power_supply() -> PowerSupplyInfo {
 
     let total_battery_pct = reported_battery_charge(&batteries);
 
-    let total_power_watts = if batteries.is_empty() { None } else {
-        batteries.iter().map(|battery| battery.power_watts).sum::<Option<f32>>().filter(|watts| watts.is_finite())
+    let total_power_watts = if batteries.is_empty() {
+        None
+    } else {
+        batteries
+            .iter()
+            .map(|battery| battery.power_watts)
+            .sum::<Option<f32>>()
+            .filter(|watts| watts.is_finite())
     };
 
     #[cfg(target_os = "linux")]
@@ -2214,7 +2798,9 @@ pub fn collect_power_supply() -> PowerSupplyInfo {
                     .or_else(|_| fs::read_to_string(path.join("brightness")));
                 let max = fs::read_to_string(path.join("max_brightness"));
                 if let (Ok(a_str), Ok(m_str)) = (actual, max) {
-                    if let (Ok(a_val), Ok(m_val)) = (a_str.trim().parse::<f32>(), m_str.trim().parse::<f32>()) {
+                    if let (Ok(a_val), Ok(m_val)) =
+                        (a_str.trim().parse::<f32>(), m_str.trim().parse::<f32>())
+                    {
                         if m_val > 0.0 {
                             ratio = Some((a_val / m_val).clamp(0.0, 1.0));
                             break;
@@ -2233,9 +2819,16 @@ pub fn collect_power_supply() -> PowerSupplyInfo {
 
     #[cfg(target_os = "linux")]
     let charge_limit = if batteries.len() == 1 {
-        fs::read_to_string(format!("/sys/class/power_supply/{}/charge_control_end_threshold", batteries[0].name))
-            .ok().and_then(|s| s.trim().parse::<u32>().ok()).filter(|v| (1..=100).contains(v))
-    } else { None };
+        fs::read_to_string(format!(
+            "/sys/class/power_supply/{}/charge_control_end_threshold",
+            batteries[0].name
+        ))
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .filter(|v| (1..=100).contains(v))
+    } else {
+        None
+    };
     #[cfg(not(target_os = "linux"))]
     let charge_limit = None;
 
@@ -2261,13 +2854,23 @@ fn normalize_pci_address(address: &str) -> Option<String> {
     let (domain, rest) = address.trim().split_once(':')?;
     let (bus, slot) = rest.split_once(':')?;
     let (device, function) = slot.split_once('.')?;
-    let (domain, bus, device, function) = (u16::from_str_radix(domain, 16).ok()?, u8::from_str_radix(bus, 16).ok()?, u8::from_str_radix(device, 16).ok()?, u8::from_str_radix(function, 16).ok()?);
-    if device > 0x1f || function > 7 { return None; }
+    let (domain, bus, device, function) = (
+        u16::from_str_radix(domain, 16).ok()?,
+        u8::from_str_radix(bus, 16).ok()?,
+        u8::from_str_radix(device, 16).ok()?,
+        u8::from_str_radix(function, 16).ok()?,
+    );
+    if device > 0x1f || function > 7 {
+        return None;
+    }
     Some(format!("{domain:04x}:{bus:02x}:{device:02x}.{function:x}"))
 }
 
 fn parse_nvidia_metric(value: &str, min: f32, max: f32) -> Option<f32> {
-    value.parse::<f32>().ok().filter(|value| value.is_finite() && (min..=max).contains(value))
+    value
+        .parse::<f32>()
+        .ok()
+        .filter(|value| value.is_finite() && (min..=max).contains(value))
 }
 
 #[cfg(test)]
@@ -2276,13 +2879,25 @@ mod gpu_pci_address_tests {
     fn nvidia_probe_retries_after_a_cooldown() {
         let now = std::time::Instant::now();
         assert!(super::nvidia_probe_due(None, now));
-        assert!(!super::nvidia_probe_due(Some(now), now + std::time::Duration::from_secs(29)));
-        assert!(super::nvidia_probe_due(Some(now), now + std::time::Duration::from_secs(30)));
+        assert!(!super::nvidia_probe_due(
+            Some(now),
+            now + std::time::Duration::from_secs(29)
+        ));
+        assert!(super::nvidia_probe_due(
+            Some(now),
+            now + std::time::Duration::from_secs(30)
+        ));
     }
     #[test]
     fn normalizes_nvidia_and_linux_addresses_without_conflating_devices() {
-        assert_eq!(super::normalize_pci_address("00000000:01:00.0"), Some("0000:01:00.0".into()));
-        assert_eq!(super::normalize_pci_address("0000:02:00.0"), Some("0000:02:00.0".into()));
+        assert_eq!(
+            super::normalize_pci_address("00000000:01:00.0"),
+            Some("0000:01:00.0".into())
+        );
+        assert_eq!(
+            super::normalize_pci_address("0000:02:00.0"),
+            Some("0000:02:00.0".into())
+        );
         assert_eq!(super::normalize_pci_address("0000:01:20.0"), None);
         assert_eq!(super::normalize_pci_address("[N/A]"), None);
     }
@@ -2292,15 +2907,30 @@ mod gpu_pci_address_tests {
         assert_eq!(super::parse_nvidia_metric("NaN", 0.0, 100.0), None);
         assert_eq!(super::parse_nvidia_metric("101", 0.0, 100.0), None);
         assert_eq!(super::parse_nvidia_metric("42.5", 0.0, 100.0), Some(42.5));
-        assert_eq!(super::parse_nvidia_metric("12500", 0.0, f32::MAX), Some(12500.0));
+        assert_eq!(
+            super::parse_nvidia_metric("12500", 0.0, f32::MAX),
+            Some(12500.0)
+        );
     }
 
     #[test]
     fn accepts_only_valid_battery_percentages() {
-        assert_eq!(super::parse_battery_percentage(&serde_json::json!(0)), Some(0.0));
-        assert_eq!(super::parse_battery_percentage(&serde_json::json!(100)), Some(100.0));
-        assert_eq!(super::parse_battery_percentage(&serde_json::json!(-1)), None);
-        assert_eq!(super::parse_battery_percentage(&serde_json::json!(101)), None);
+        assert_eq!(
+            super::parse_battery_percentage(&serde_json::json!(0)),
+            Some(0.0)
+        );
+        assert_eq!(
+            super::parse_battery_percentage(&serde_json::json!(100)),
+            Some(100.0)
+        );
+        assert_eq!(
+            super::parse_battery_percentage(&serde_json::json!(-1)),
+            None
+        );
+        assert_eq!(
+            super::parse_battery_percentage(&serde_json::json!(101)),
+            None
+        );
     }
 }
 
@@ -2309,7 +2939,11 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
     let mut nvidia_devices = std::collections::HashSet::new();
 
     // 1. Check NVIDIA via nvidia-smi if available
-    if NVIDIA_SMI_LAST_FAILURE.lock().map(|last| nvidia_probe_due(*last, Instant::now())).unwrap_or(true) {
+    if NVIDIA_SMI_LAST_FAILURE
+        .lock()
+        .map(|last| nvidia_probe_due(*last, Instant::now()))
+        .unwrap_or(true)
+    {
         let nvidia_out = Command::new("nvidia-smi")
             .args([
                 "--query-gpu=name,temperature.gpu,utilization.gpu,utilization.memory,memory.used,memory.total,clocks.current.graphics,clocks.current.memory,power.draw,power.limit,pci.bus_id",
@@ -2319,27 +2953,50 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
 
         match nvidia_out {
             Ok(out) if out.status.success() => {
-                if let Ok(mut last) = NVIDIA_SMI_LAST_FAILURE.lock() { *last = None; }
+                if let Ok(mut last) = NVIDIA_SMI_LAST_FAILURE.lock() {
+                    *last = None;
+                }
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 for line in stdout.lines() {
                     let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
                     if parts.len() >= 6 {
                         let name = parts[0];
-                        if name.is_empty() { continue; }
+                        if name.is_empty() {
+                            continue;
+                        }
                         let temp = parse_nvidia_metric(parts[1], -40.0, 150.0);
                         let load_pct = parse_nvidia_metric(parts[2], 0.0, 100.0);
-                        let memory = match (parts[4].parse::<u64>().ok(), parts[5].parse::<u64>().ok()) {
-                            (Some(used), Some(total)) if total > 0 && used <= total => (Some(used), Some(total)),
-                            _ => (None, None),
-                        };
-                        let clock_mhz = parts.get(6).and_then(|s| s.parse::<u32>().ok()).filter(|value| *value > 0);
-                        let mem_clock_mhz = parts.get(7).and_then(|s| s.parse::<u32>().ok()).filter(|value| *value > 0);
-        let power_watts = parts.get(8).and_then(|s| parse_nvidia_metric(s, 0.0, f32::MAX));
-        let power_limit_watts = parts.get(9).and_then(|s| parse_nvidia_metric(s, 0.0, f32::MAX));
+                        let memory =
+                            match (parts[4].parse::<u64>().ok(), parts[5].parse::<u64>().ok()) {
+                                (Some(used), Some(total)) if total > 0 && used <= total => {
+                                    (Some(used), Some(total))
+                                }
+                                _ => (None, None),
+                            };
+                        let clock_mhz = parts
+                            .get(6)
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .filter(|value| *value > 0);
+                        let mem_clock_mhz = parts
+                            .get(7)
+                            .and_then(|s| s.parse::<u32>().ok())
+                            .filter(|value| *value > 0);
+                        let power_watts = parts
+                            .get(8)
+                            .and_then(|s| parse_nvidia_metric(s, 0.0, f32::MAX));
+                        let power_limit_watts = parts
+                            .get(9)
+                            .and_then(|s| parse_nvidia_metric(s, 0.0, f32::MAX));
 
                         let pci = parts.get(10).and_then(|value| normalize_pci_address(value));
-                        if let Some(address) = &pci { nvidia_devices.insert(address.clone()); }
-                        gpus.push(GpuSensorInfo { device_path: pci.map(|address| format!("pci:{address}")).unwrap_or_default(), engine_loads: Vec::new(),
+                        if let Some(address) = &pci {
+                            nvidia_devices.insert(address.clone());
+                        }
+                        gpus.push(GpuSensorInfo {
+                            device_path: pci
+                                .map(|address| format!("pci:{address}"))
+                                .unwrap_or_default(),
+                            engine_loads: Vec::new(),
                             name: name.to_owned(),
                             load_pct,
                             temp,
@@ -2355,7 +3012,9 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
                 }
             }
             _ => {
-                if let Ok(mut last) = NVIDIA_SMI_LAST_FAILURE.lock() { *last = Some(Instant::now()); }
+                if let Ok(mut last) = NVIDIA_SMI_LAST_FAILURE.lock() {
+                    *last = Some(Instant::now());
+                }
             }
         }
     }
@@ -2377,10 +3036,21 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
 
                 for e in card_entries {
                     let dev = e.path().join("device");
-                    let vendor = fs::read_to_string(dev.join("vendor")).unwrap_or_default().trim().to_lowercase();
-                    
-                    let pci_address = fs::canonicalize(&dev).ok().and_then(|path| path.file_name().and_then(|name| name.to_str()).and_then(normalize_pci_address));
-                    if vendor == "0x10de" && pci_address.as_ref().is_some_and(|address| nvidia_devices.contains(address)) {
+                    let vendor = fs::read_to_string(dev.join("vendor"))
+                        .unwrap_or_default()
+                        .trim()
+                        .to_lowercase();
+
+                    let pci_address = fs::canonicalize(&dev).ok().and_then(|path| {
+                        path.file_name()
+                            .and_then(|name| name.to_str())
+                            .and_then(normalize_pci_address)
+                    });
+                    if vendor == "0x10de"
+                        && pci_address
+                            .as_ref()
+                            .is_some_and(|address| nvidia_devices.contains(address))
+                    {
                         continue;
                     }
 
@@ -2389,7 +3059,10 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
                         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
                         .unwrap_or_default();
 
-                    let device_id = fs::read_to_string(dev.join("device")).unwrap_or_default().trim().to_lowercase();
+                    let device_id = fs::read_to_string(dev.join("device"))
+                        .unwrap_or_default()
+                        .trim()
+                        .to_lowercase();
 
                     let vendor_name = match vendor.as_str() {
                         "0x8086" => match device_id.as_str() {
@@ -2398,7 +3071,13 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
                             "0x3e92" | "0x3e98" | "0x3e9b" => "Intel UHD 630",
                             "0x5912" | "0x5916" | "0x5917" => "Intel HD 620",
                             "0x9a49" | "0x9a40" => "Intel Iris Xe",
-                            _ => if driver_name == "xe" { "Intel Arc / Xe" } else { "Intel Graphics" },
+                            _ => {
+                                if driver_name == "xe" {
+                                    "Intel Arc / Xe"
+                                } else {
+                                    "Intel Graphics"
+                                }
+                            }
                         },
                         "0x1002" => "AMD Radeon",
                         "0x10de" => "NVIDIA GPU",
@@ -2440,15 +3119,23 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
 
                     // Clock frequency is not a utilization counter.
                     let load_pct = fs::read_to_string(dev.join("gpu_busy_percent"))
-                        .ok().and_then(|value| value.trim().parse::<f32>().ok())
+                        .ok()
+                        .and_then(|value| value.trim().parse::<f32>().ok())
                         .filter(|value| value.is_finite() && (0.0..=100.0).contains(value));
 
                     // DRM drivers expose VRAM counters when the device has a
                     // queryable local-memory pool (for example amdgpu).
                     let memory_mb = |names: &[&str]| {
-                        names.iter().find_map(|name| {
-                            fs::read_to_string(dev.join(name)).ok()?.trim().parse::<u64>().ok()
-                        }).map(|bytes| bytes / (1024 * 1024))
+                        names
+                            .iter()
+                            .find_map(|name| {
+                                fs::read_to_string(dev.join(name))
+                                    .ok()?
+                                    .trim()
+                                    .parse::<u64>()
+                                    .ok()
+                            })
+                            .map(|bytes| bytes / (1024 * 1024))
                     };
                     let mem_used_mb = memory_mb(&["mem_info_vram_used", "mem_info_lmem_used"]);
                     let mem_total_mb = memory_mb(&["mem_info_vram_total", "mem_info_lmem_total"]);
@@ -2464,7 +3151,9 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
                             for hwe in entries.flatten() {
                                 let hp = hwe.path();
                                 if card_temp.is_none() {
-                                    if let Ok(s) = fs::read_to_string(hp.join("temp1_input")).or_else(|_| fs::read_to_string(hp.join("temp2_input"))) {
+                                    if let Ok(s) = fs::read_to_string(hp.join("temp1_input"))
+                                        .or_else(|_| fs::read_to_string(hp.join("temp2_input")))
+                                    {
                                         if let Ok(raw) = s.trim().parse::<f32>() {
                                             let t = millidegrees_to_celsius(raw);
                                             if t >= -40.0 && t <= 150.0 {
@@ -2477,7 +3166,8 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
                                     if let Ok(s) = fs::read_to_string(hp.join("power1_average"))
                                         .or_else(|_| fs::read_to_string(hp.join("power1_input")))
                                     {
-                                        power_watts = linux_micro_value(&s).filter(|watts| *watts >= 0.0);
+                                        power_watts =
+                                            linux_micro_value(&s).filter(|watts| *watts >= 0.0);
                                     }
                                 }
                                 if core_clock.is_none() {
@@ -2506,7 +3196,8 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
                                     let parts: Vec<&str> = line.split_whitespace().collect();
                                     for p in parts {
                                         if p.ends_with("mhz") || p.ends_with("MHz") {
-                                            let num_str = p.trim_end_matches(|c: char| !c.is_ascii_digit());
+                                            let num_str =
+                                                p.trim_end_matches(|c: char| !c.is_ascii_digit());
                                             if let Ok(val) = num_str.parse::<u32>() {
                                                 core_clock = Some(val);
                                                 break;
@@ -2524,7 +3215,12 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
                         "Direct Rendering Manager (DRM)".to_string()
                     };
 
-                    gpus.push(GpuSensorInfo { device_path: fs::canonicalize(&dev).unwrap_or_else(|_| dev.clone()).to_string_lossy().into_owned(), engine_loads: Vec::new(),
+                    gpus.push(GpuSensorInfo {
+                        device_path: fs::canonicalize(&dev)
+                            .unwrap_or_else(|_| dev.clone())
+                            .to_string_lossy()
+                            .into_owned(),
+                        engine_loads: Vec::new(),
                         name: vendor_name.to_string(),
                         load_pct,
                         temp: card_temp,
@@ -2551,7 +3247,10 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
                             let class_hex = class_str.trim();
                             // PCI class 0x03xxxx = Display controller
                             if class_hex.starts_with("0x03") {
-                                let vendor = fs::read_to_string(p.join("vendor")).unwrap_or_default().trim().to_lowercase();
+                                let vendor = fs::read_to_string(p.join("vendor"))
+                                    .unwrap_or_default()
+                                    .trim()
+                                    .to_lowercase();
                                 let vendor_name = match vendor.as_str() {
                                     "0x8086" => "Intel Graphics Controller",
                                     "0x1002" => "AMD Radeon Display Controller",
@@ -2564,10 +3263,14 @@ fn detect_gpus() -> Vec<GpuSensorInfo> {
                                 };
                                 let driver_name = fs::read_link(p.join("driver"))
                                     .ok()
-                                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                                    .and_then(|p| {
+                                        p.file_name().map(|n| n.to_string_lossy().to_string())
+                                    })
                                     .unwrap_or_else(|| "PCI Display Driver".to_string());
 
-                                gpus.push(GpuSensorInfo { device_path: String::new(), engine_loads: Vec::new(),
+                                gpus.push(GpuSensorInfo {
+                                    device_path: String::new(),
+                                    engine_loads: Vec::new(),
                                     name: vendor_name.to_string(),
                                     load_pct: None,
                                     temp: None,
@@ -2612,7 +3315,10 @@ pub fn detect_displays() -> Vec<DisplayInfo> {
                     let p = e.path();
                     let raw_name = e.file_name().to_string_lossy().to_string();
                     let status_p = p.join("status");
-                    let status = fs::read_to_string(&status_p).unwrap_or_default().trim().to_lowercase();
+                    let status = fs::read_to_string(&status_p)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_lowercase();
                     if status != "connected" {
                         continue;
                     }
@@ -2707,51 +3413,108 @@ fn collect_process_tcp_counters() -> HashMap<u32, (u64, u64)> {
 fn parse_process_tcp_counters(output: &str) -> HashMap<u32, (u64, u64)> {
     let mut counters = HashMap::new();
     for line in output.lines() {
-            let sent = line.split_whitespace()
-                .find_map(|field| field.strip_prefix("bytes_sent:")?.parse::<u64>().ok());
-            let received = line.split_whitespace()
-                .find_map(|field| field.strip_prefix("bytes_received:")?.parse::<u64>().ok());
-            let (Some(sent), Some(received)) = (sent, received) else { continue; };
+        let sent = line
+            .split_whitespace()
+            .find_map(|field| field.strip_prefix("bytes_sent:")?.parse::<u64>().ok());
+        let received = line
+            .split_whitespace()
+            .find_map(|field| field.strip_prefix("bytes_received:")?.parse::<u64>().ok());
+        let (Some(sent), Some(received)) = (sent, received) else {
+            continue;
+        };
 
-            let mut remaining = line;
-            let mut socket_pids = Vec::new();
-            while let Some(offset) = remaining.find("pid=") {
-                remaining = &remaining[offset + 4..];
-                let digits = remaining.chars().take_while(char::is_ascii_digit).count();
-                if digits == 0 {
-                    break;
-                }
-                if let Ok(pid) = remaining[..digits].parse::<u32>() {
-                    if !socket_pids.contains(&pid) {
-                        socket_pids.push(pid);
-                    }
-                }
-                remaining = &remaining[digits..];
+        let mut remaining = line;
+        let mut socket_pids = Vec::new();
+        while let Some(offset) = remaining.find("pid=") {
+            remaining = &remaining[offset + 4..];
+            let digits = remaining.chars().take_while(char::is_ascii_digit).count();
+            if digits == 0 {
+                break;
             }
+            if let Ok(pid) = remaining[..digits].parse::<u32>() {
+                if !socket_pids.contains(&pid) {
+                    socket_pids.push(pid);
+                }
+            }
+            remaining = &remaining[digits..];
+        }
 
-            for pid in socket_pids {
-                let entry = counters.entry(pid).or_insert((0_u64, 0_u64));
-                entry.0 = entry.0.saturating_add(received);
-                entry.1 = entry.1.saturating_add(sent);
-            }
+        for pid in socket_pids {
+            let entry = counters.entry(pid).or_insert((0_u64, 0_u64));
+            entry.0 = entry.0.saturating_add(received);
+            entry.1 = entry.1.saturating_add(sent);
+        }
     }
     counters
 }
 
 use crate::config::SshRemoteHost;
 use crate::remote::build_ssh_command;
-fn remote_windows_sensor_command(include_processes: bool, include_network_details: bool, include_gpu_engines: bool, include_ram_modules: bool, include_network_rates: bool, include_cpu_cores: bool, include_disk_rates: bool, include_thermals: bool) -> String {
+fn remote_windows_sensor_command(
+    include_processes: bool,
+    include_network_details: bool,
+    include_gpu_engines: bool,
+    include_ram_modules: bool,
+    include_network_rates: bool,
+    include_cpu_cores: bool,
+    include_disk_rates: bool,
+    include_thermals: bool,
+) -> String {
     use base64::Engine;
 
     let script = include_str!("../../shared/remote_windows_sensors.ps1")
-        .replace("__COLLECT_NETWORK_DETAILS__", if include_network_details { "$true" } else { "$false" })
-        .replace("__COLLECT_PROCESSES__", if include_processes { "$true" } else { "$false" })
-        .replace("__COLLECT_GPU_ENGINES__", if include_gpu_engines { "$true" } else { "$false" })
-        .replace("__COLLECT_RAM_MODULES__", if include_ram_modules { "$true" } else { "$false" })
-        .replace("__COLLECT_NETWORK_RATES__", if include_network_rates { "$true" } else { "$false" })
-        .replace("__COLLECT_CPU_CORES__", if include_cpu_cores { "$true" } else { "$false" })
-        .replace("__COLLECT_DISK_RATES__", if include_disk_rates { "$true" } else { "$false" })
-        .replace("__COLLECT_THERMALS__", if include_thermals { "$true" } else { "$false" });
+        .replace(
+            "__COLLECT_NETWORK_DETAILS__",
+            if include_network_details {
+                "$true"
+            } else {
+                "$false"
+            },
+        )
+        .replace(
+            "__COLLECT_PROCESSES__",
+            if include_processes { "$true" } else { "$false" },
+        )
+        .replace(
+            "__COLLECT_GPU_ENGINES__",
+            if include_gpu_engines {
+                "$true"
+            } else {
+                "$false"
+            },
+        )
+        .replace(
+            "__COLLECT_RAM_MODULES__",
+            if include_ram_modules {
+                "$true"
+            } else {
+                "$false"
+            },
+        )
+        .replace(
+            "__COLLECT_NETWORK_RATES__",
+            if include_network_rates {
+                "$true"
+            } else {
+                "$false"
+            },
+        )
+        .replace(
+            "__COLLECT_CPU_CORES__",
+            if include_cpu_cores { "$true" } else { "$false" },
+        )
+        .replace(
+            "__COLLECT_DISK_RATES__",
+            if include_disk_rates {
+                "$true"
+            } else {
+                "$false"
+            },
+        )
+        .replace(
+            "__COLLECT_THERMALS__",
+            if include_thermals { "$true" } else { "$false" },
+        );
     let utf16le: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let encoded = base64::engine::general_purpose::STANDARD.encode(utf16le);
     format!("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand {encoded}")
@@ -2759,7 +3522,8 @@ fn remote_windows_sensor_command(include_processes: bool, include_network_detail
 
 // shortcut: cache Windows by endpoint; a non-Windows response evicts it, while transient SSH errors keep it.
 fn known_windows_remote_hosts() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
-    static HOSTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    static HOSTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
     HOSTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
 }
 
@@ -2767,17 +3531,48 @@ fn remote_sensor_host_key(host: &SshRemoteHost) -> String {
     format!("{}@{}:{}", host.user.trim(), host.host.trim(), host.port)
 }
 
-fn query_remote_windows_sensors(host: &SshRemoteHost, include_processes: bool, include_network_details: bool, include_gpu_engines: bool, include_ram_modules: bool, include_network_rates: bool, include_cpu_cores: bool, include_disk_rates: bool, include_thermals: bool) -> Result<Option<serde_json::Value>, String> {
+fn query_remote_windows_sensors(
+    host: &SshRemoteHost,
+    include_processes: bool,
+    include_network_details: bool,
+    include_gpu_engines: bool,
+    include_ram_modules: bool,
+    include_network_rates: bool,
+    include_cpu_cores: bool,
+    include_disk_rates: bool,
+    include_thermals: bool,
+) -> Result<Option<serde_json::Value>, String> {
     let mut host = host.clone();
     host.remote_cwd.clear();
-    let mut cmd = build_ssh_command(&host, &remote_windows_sensor_command(include_processes, include_network_details, include_gpu_engines, include_ram_modules, include_network_rates, include_cpu_cores, include_disk_rates, include_thermals));
-    let out = cmd.output().map_err(|error| format!("SSH command execution error: {error}"))?;
+    let mut cmd = build_ssh_command(
+        &host,
+        &remote_windows_sensor_command(
+            include_processes,
+            include_network_details,
+            include_gpu_engines,
+            include_ram_modules,
+            include_network_rates,
+            include_cpu_cores,
+            include_disk_rates,
+            include_thermals,
+        ),
+    );
+    let out = cmd
+        .output()
+        .map_err(|error| format!("SSH command execution error: {error}"))?;
     if !out.status.success() {
         let error = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if remote_python_is_missing(&error) {
             return Ok(None);
         }
-        return Err(if error.is_empty() { format!("Remote PowerShell exited with status {:?}", out.status.code()) } else { error });
+        return Err(if error.is_empty() {
+            format!(
+                "Remote PowerShell exited with status {:?}",
+                out.status.code()
+            )
+        } else {
+            error
+        });
     }
 
     let parsed: serde_json::Value = serde_json::from_slice(&out.stdout)
@@ -2790,35 +3585,71 @@ fn query_remote_windows_sensors(host: &SshRemoteHost, include_processes: bool, i
 
 fn remote_python_is_missing(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
-    error.contains("command not found") || error.contains("not recognized as an internal or external command")
-        || error.contains("not recognized as the name of a cmdlet") || error.contains("not recognized")
+    error.contains("command not found")
+        || error.contains("not recognized as an internal or external command")
+        || error.contains("not recognized as the name of a cmdlet")
+        || error.contains("not recognized")
 }
 
-fn remote_sensor_command(script: &str, include_processes: bool, include_process_network: bool, include_network_details: bool) -> String {
-    format!("{} {} {} {}", script.trim_end(), if include_processes { "1" } else { "0" }, if include_processes && include_process_network { "1" } else { "0" }, if include_network_details { "1" } else { "0" })
+fn remote_sensor_command(
+    script: &str,
+    include_processes: bool,
+    include_process_network: bool,
+    include_network_details: bool,
+) -> String {
+    format!(
+        "{} {} {} {}",
+        script.trim_end(),
+        if include_processes { "1" } else { "0" },
+        if include_processes && include_process_network {
+            "1"
+        } else {
+            "0"
+        },
+        if include_network_details { "1" } else { "0" }
+    )
 }
 
-fn parse_remote_process_rows(parsed: &serde_json::Value, include_processes: bool) -> Result<Vec<ProcessSensorInfo>, String> {
+fn parse_remote_process_rows(
+    parsed: &serde_json::Value,
+    include_processes: bool,
+) -> Result<Vec<ProcessSensorInfo>, String> {
     let process_rows: &[serde_json::Value] = if include_processes {
-        parsed["top_apps"].as_array().map(Vec::as_slice).ok_or_else(|| "Remote sensor data has no process list".to_string())?
+        parsed["top_apps"]
+            .as_array()
+            .map(Vec::as_slice)
+            .ok_or_else(|| "Remote sensor data has no process list".to_string())?
     } else {
         &[]
     };
     let mut top_apps = Vec::new();
     for process in process_rows {
         let (Some(pid), Some(name), Some(memory_bytes)) = (
-            process["pid"].as_u64(), process["name"].as_str(), process["mem_bytes"].as_u64(),
-        ) else { continue; };
-        let Ok(pid) = u32::try_from(pid) else { continue; };
-        if pid == 0 || name.trim().is_empty() { continue; }
+            process["pid"].as_u64(),
+            process["name"].as_str(),
+            process["mem_bytes"].as_u64(),
+        ) else {
+            continue;
+        };
+        let Ok(pid) = u32::try_from(pid) else {
+            continue;
+        };
+        if pid == 0 || name.trim().is_empty() {
+            continue;
+        }
         let counter = |key: &str| process[key].as_u64().unwrap_or(0);
-        let rate = |key: &str| process[key].as_f64().filter(|rate| rate.is_finite() && *rate >= 0.0);
+        let rate = |key: &str| {
+            process[key]
+                .as_f64()
+                .filter(|rate| rate.is_finite() && *rate >= 0.0)
+        };
         let disk_read_rate_bps = rate("disk_read_rate");
         let disk_write_rate_bps = rate("disk_write_rate");
         let disk_rate_bps = rate("disk_rate");
         let net_rate_bps = rate("net_rate");
         let net_counters_available = process["net_counters_available"].as_bool() == Some(true)
-            && process["net_rx_bytes"].as_u64().is_some() && process["net_tx_bytes"].as_u64().is_some();
+            && process["net_rx_bytes"].as_u64().is_some()
+            && process["net_tx_bytes"].as_u64().is_some();
         let cpu_reading = parse_process_cpu_usage(&process["cpu"]);
         top_apps.push(ProcessSensorInfo {
             pid,
@@ -2833,12 +3664,15 @@ fn parse_remote_process_rows(parsed: &serde_json::Value, include_processes: bool
             disk_write_rate_bps: disk_write_rate_bps.unwrap_or(0.0),
             disk_rate_bps: disk_rate_bps.unwrap_or(0.0),
             disk_rate_available: process["disk_rate_available"].as_bool() == Some(true)
-                && disk_read_rate_bps.is_some() && disk_write_rate_bps.is_some() && disk_rate_bps.is_some(),
+                && disk_read_rate_bps.is_some()
+                && disk_write_rate_bps.is_some()
+                && disk_rate_bps.is_some(),
             net_rx_bytes: counter("net_rx_bytes"),
             net_tx_bytes: counter("net_tx_bytes"),
             net_counters_available,
             net_rate_bps: net_rate_bps.unwrap_or(0.0),
-            net_rate_available: process["net_rate_available"].as_bool() == Some(true) && net_rate_bps.is_some()
+            net_rate_available: process["net_rate_available"].as_bool() == Some(true)
+                && net_rate_bps.is_some()
                 && net_counters_available,
             status: process["status"].as_str().unwrap_or("Unknown").to_string(),
         });
@@ -2848,93 +3682,241 @@ fn parse_remote_process_rows(parsed: &serde_json::Value, include_processes: bool
 
 fn parse_remote_windows_memory_modules(modules: &serde_json::Value) -> Option<MemoryHardwareInfo> {
     let modules = modules.as_array().filter(|modules| !modules.is_empty())?;
-    let types: std::collections::BTreeSet<_> = modules.iter().filter_map(|module| module["SMBIOSMemoryType"].as_u64().and_then(windows_memory_type)).collect();
-    let forms: std::collections::BTreeSet<_> = modules.iter().filter_map(|module| module["FormFactor"].as_u64().and_then(windows_memory_form_factor)).collect();
+    let types: std::collections::BTreeSet<_> = modules
+        .iter()
+        .filter_map(|module| {
+            module["SMBIOSMemoryType"]
+                .as_u64()
+                .and_then(windows_memory_type)
+        })
+        .collect();
+    let forms: std::collections::BTreeSet<_> = modules
+        .iter()
+        .filter_map(|module| {
+            module["FormFactor"]
+                .as_u64()
+                .and_then(windows_memory_form_factor)
+        })
+        .collect();
     Some(MemoryHardwareInfo {
         slot_summary: format!("{} populated modules", modules.len()),
         memory_type: types.into_iter().collect::<Vec<_>>().join(" / "),
         form_factor: forms.into_iter().collect::<Vec<_>>().join(" / "),
-        module_spec: modules.iter().map(|module| {
-            let mut details = Vec::new();
-            if let Some(value) = module["Manufacturer"].as_str().map(str::trim).filter(|value| !value.is_empty()) { details.push(value.to_string()); }
-            if let Some(value) = module["SMBIOSMemoryType"].as_u64().and_then(windows_memory_type) { details.push(value.to_string()); }
-            if let Some(speed) = module["ConfiguredClockSpeed"].as_u64().filter(|speed| *speed > 0) { details.push(format!("{speed} MHz")); }
-            if let Some(capacity) = module["Capacity"].as_u64().filter(|capacity| *capacity > 0) { details.push(format_bytes(capacity)); }
-            if let Some(value) = module["FormFactor"].as_u64().and_then(windows_memory_form_factor) { details.push(value.to_string()); }
-            if let Some(value) = module["DeviceLocator"].as_str().map(str::trim).filter(|value| !value.is_empty()) { details.push(value.to_string()); }
-            if details.is_empty() { "Module details unavailable".to_string() } else { details.join(" · ") }
-        }).collect::<Vec<_>>().join("; "),
+        module_spec: modules
+            .iter()
+            .map(|module| {
+                let mut details = Vec::new();
+                if let Some(value) = module["Manufacturer"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    details.push(value.to_string());
+                }
+                if let Some(value) = module["SMBIOSMemoryType"]
+                    .as_u64()
+                    .and_then(windows_memory_type)
+                {
+                    details.push(value.to_string());
+                }
+                if let Some(speed) = module["ConfiguredClockSpeed"]
+                    .as_u64()
+                    .filter(|speed| *speed > 0)
+                {
+                    details.push(format!("{speed} MHz"));
+                }
+                if let Some(capacity) = module["Capacity"].as_u64().filter(|capacity| *capacity > 0)
+                {
+                    details.push(format_bytes(capacity));
+                }
+                if let Some(value) = module["FormFactor"]
+                    .as_u64()
+                    .and_then(windows_memory_form_factor)
+                {
+                    details.push(value.to_string());
+                }
+                if let Some(value) = module["DeviceLocator"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
+                    details.push(value.to_string());
+                }
+                if details.is_empty() {
+                    "Module details unavailable".to_string()
+                } else {
+                    details.join(" · ")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("; "),
         topology: "Channel topology unavailable".into(),
         ..Default::default()
     })
 }
 
 // shortcut: netsh remains a fallback when the optional native WLAN query is unavailable.
-fn apply_remote_windows_wlan(interface: &mut NetInterfaceInfo, text: Option<&str>, native: &serde_json::Value) {
+fn apply_remote_windows_wlan(
+    interface: &mut NetInterfaceInfo,
+    text: Option<&str>,
+    native: &serde_json::Value,
+) {
     if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
         let mut sections = Vec::<std::collections::HashMap<String, String>>::new();
         let mut fields = std::collections::HashMap::new();
         for line in text.lines().chain(std::iter::once("")) {
             if line.trim().is_empty() {
-                if !fields.is_empty() { sections.push(std::mem::take(&mut fields)); }
+                if !fields.is_empty() {
+                    sections.push(std::mem::take(&mut fields));
+                }
             } else if let Some((key, value)) = line.split_once(':') {
                 fields.insert(key.trim().to_ascii_lowercase(), value.trim().to_string());
             }
         }
         if let Some(fields) = sections.into_iter().find(|fields| {
-            fields.get("name").is_some_and(|name| name.eq_ignore_ascii_case(&interface.name))
+            fields
+                .get("name")
+                .is_some_and(|name| name.eq_ignore_ascii_case(&interface.name))
         }) {
             let get = |key: &str| fields.get(key).map(String::as_str);
-            interface.wifi_state = get("state").filter(|state| matches!(state.to_ascii_lowercase().as_str(), "connected" | "disconnected")).map(str::to_ascii_uppercase);
-            interface.wifi_ssid = get("ssid").filter(|value| !value.is_empty()).map(str::to_owned);
-            interface.wifi_bssid = get("bssid").map(|value| value.replace('-', ":").to_ascii_lowercase()).filter(|value| parse_network_mac(&serde_json::json!(value)).is_some());
-            interface.wifi_signal_pct = get("signal").and_then(|value| value.trim_end_matches('%').parse::<u8>().ok()).filter(|value| *value <= 100);
-            interface.wifi_channel = get("channel").and_then(|value| value.parse::<u32>().ok()).filter(|value| *value > 0);
+            interface.wifi_state = get("state")
+                .filter(|state| {
+                    matches!(
+                        state.to_ascii_lowercase().as_str(),
+                        "connected" | "disconnected"
+                    )
+                })
+                .map(str::to_ascii_uppercase);
+            interface.wifi_ssid = get("ssid")
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
+            interface.wifi_bssid = get("bssid")
+                .map(|value| value.replace('-', ":").to_ascii_lowercase())
+                .filter(|value| parse_network_mac(&serde_json::json!(value)).is_some());
+            interface.wifi_signal_pct = get("signal")
+                .and_then(|value| value.trim_end_matches('%').parse::<u8>().ok())
+                .filter(|value| *value <= 100);
+            interface.wifi_channel = get("channel")
+                .and_then(|value| value.parse::<u32>().ok())
+                .filter(|value| *value > 0);
             let receive = get("receive rate (mbps)");
             let transmit = get("transmit rate (mbps)");
-            interface.wifi_rate = (receive.is_some() || transmit.is_some()).then(|| format!("RX {} / TX {} Mbps", receive.unwrap_or("—"), transmit.unwrap_or("—")));
-            interface.wifi_security = get("authentication").filter(|value| !value.is_empty()).map(str::to_owned);
+            interface.wifi_rate = (receive.is_some() || transmit.is_some()).then(|| {
+                format!(
+                    "RX {} / TX {} Mbps",
+                    receive.unwrap_or("—"),
+                    transmit.unwrap_or("—")
+                )
+            });
+            interface.wifi_security = get("authentication")
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
         }
     }
     let state = native["state"].as_str().map(str::to_ascii_uppercase);
-    if let Some(state) = state.filter(|state| matches!(state.as_str(), "CONNECTED" | "DISCONNECTED")) { interface.wifi_state = Some(state); }
-    if let Some(ssid) = native["ssid"].as_str().filter(|value| !value.is_empty()) { interface.wifi_ssid = Some(ssid.to_owned()); }
-    if let Some(bssid) = native["bssid"].as_str().filter(|value| parse_network_mac(&serde_json::json!(value)).is_some()) { interface.wifi_bssid = Some(bssid.replace('-', ":").to_ascii_lowercase()); }
-    if let Some(signal) = native["signal_pct"].as_u64().and_then(|value| u8::try_from(value).ok()).filter(|value| *value <= 100) { interface.wifi_signal_pct = Some(signal); }
-    if let Some(channel) = native["channel"].as_u64().and_then(|value| u32::try_from(value).ok()).filter(|value| *value > 0) { interface.wifi_channel = Some(channel); }
-    if let Some(rate) = native["rate"].as_str().filter(|value| !value.is_empty()) { interface.wifi_rate = Some(rate.to_owned()); }
-    if let Some(security) = native["security"].as_str().filter(|value| !value.is_empty()) { interface.wifi_security = Some(security.to_owned()); }
+    if let Some(state) =
+        state.filter(|state| matches!(state.as_str(), "CONNECTED" | "DISCONNECTED"))
+    {
+        interface.wifi_state = Some(state);
+    }
+    if let Some(ssid) = native["ssid"].as_str().filter(|value| !value.is_empty()) {
+        interface.wifi_ssid = Some(ssid.to_owned());
+    }
+    if let Some(bssid) = native["bssid"]
+        .as_str()
+        .filter(|value| parse_network_mac(&serde_json::json!(value)).is_some())
+    {
+        interface.wifi_bssid = Some(bssid.replace('-', ":").to_ascii_lowercase());
+    }
+    if let Some(signal) = native["signal_pct"]
+        .as_u64()
+        .and_then(|value| u8::try_from(value).ok())
+        .filter(|value| *value <= 100)
+    {
+        interface.wifi_signal_pct = Some(signal);
+    }
+    if let Some(channel) = native["channel"]
+        .as_u64()
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value > 0)
+    {
+        interface.wifi_channel = Some(channel);
+    }
+    if let Some(rate) = native["rate"].as_str().filter(|value| !value.is_empty()) {
+        interface.wifi_rate = Some(rate.to_owned());
+    }
+    if let Some(security) = native["security"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+    {
+        interface.wifi_security = Some(security.to_owned());
+    }
 }
 
-fn parse_remote_network_rows(parsed: &serde_json::Value) -> Result<(Vec<NetInterfaceInfo>, bool, bool), String> {
-    let interfaces = parsed["networks"].as_array().ok_or_else(|| "Remote sensor data has no network interface list".to_string())?;
+fn parse_remote_network_rows(
+    parsed: &serde_json::Value,
+) -> Result<(Vec<NetInterfaceInfo>, bool, bool), String> {
+    let interfaces = parsed["networks"]
+        .as_array()
+        .ok_or_else(|| "Remote sensor data has no network interface list".to_string())?;
     let mut networks = Vec::new();
     let mut rates_available = true;
     for row in interfaces {
-        let (Some(name), Some(rx), Some(tx)) = (row["name"].as_str(), row["rx_bytes"].as_u64(), row["tx_bytes"].as_u64()) else { continue; };
-        if name.is_empty() { continue; }
-        let rate = |key| row[key].as_f64().filter(|value| value.is_finite() && *value >= 0.0);
+        let (Some(name), Some(rx), Some(tx)) = (
+            row["name"].as_str(),
+            row["rx_bytes"].as_u64(),
+            row["tx_bytes"].as_u64(),
+        ) else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let rate = |key| {
+            row[key]
+                .as_f64()
+                .filter(|value| value.is_finite() && *value >= 0.0)
+        };
         let rx_rate = rate("rx_rate");
         let tx_rate = rate("tx_rate");
         rates_available &= rx_rate.is_some() && tx_rate.is_some();
         let mut network = NetInterfaceInfo {
-            name: name.to_string(), rx_bytes: rx, tx_bytes: tx,
-            rx_rate_bps: rx_rate.unwrap_or(0.0), tx_rate_bps: tx_rate.unwrap_or(0.0),
+            name: name.to_string(),
+            rx_bytes: rx,
+            tx_bytes: tx,
+            rx_rate_bps: rx_rate.unwrap_or(0.0),
+            tx_rate_bps: tx_rate.unwrap_or(0.0),
             is_wireless: row["is_wireless"].as_bool(),
             link_state: parse_network_link_state(&row["link_state"]),
             mac_address: parse_network_mac(&row["mac_address"]),
-            mtu: row["mtu"].as_u64().and_then(|value| u32::try_from(value).ok()).filter(|value| *value > 0),
+            mtu: row["mtu"]
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| *value > 0),
             ipv4: parse_network_address(&row["ipv4"], true),
             ipv6: parse_network_address(&row["ipv6"], false),
-            wifi_state: row["wifi_state"].as_str().filter(|state| matches!(state.to_ascii_uppercase().as_str(), "CONNECTED" | "DISCONNECTED")).map(str::to_ascii_uppercase),
+            wifi_state: row["wifi_state"]
+                .as_str()
+                .filter(|state| {
+                    matches!(
+                        state.to_ascii_uppercase().as_str(),
+                        "CONNECTED" | "DISCONNECTED"
+                    )
+                })
+                .map(str::to_ascii_uppercase),
             ..Default::default()
         };
-        if network.is_wireless == Some(true) { apply_remote_windows_wlan(&mut network, parsed["wlan_text"].as_str(), &row["wlan"]); }
+        if network.is_wireless == Some(true) {
+            apply_remote_windows_wlan(&mut network, parsed["wlan_text"].as_str(), &row["wlan"]);
+        }
         networks.push(network);
     }
     let complete = parsed["network_stats_available"].as_bool() == Some(true)
         && (interfaces.is_empty() || networks.len() == interfaces.len());
-    let rates = parsed["network_rates_available"].as_bool() == Some(true) && rates_available && complete && !networks.is_empty();
+    let rates = parsed["network_rates_available"].as_bool() == Some(true)
+        && rates_available
+        && complete
+        && !networks.is_empty();
     Ok((networks, complete, rates))
 }
 
@@ -2942,17 +3924,31 @@ fn parse_remote_network_rows(parsed: &serde_json::Value) -> Result<(Vec<NetInter
 mod remote_sensor_command_tests {
     #[test]
     fn scan_flag_is_an_argument_to_the_python_command() {
-        assert_eq!(super::remote_sensor_command("python3 -c 'pass'\n", true, true, false), "python3 -c 'pass' 1 1 0");
-        assert_eq!(super::remote_sensor_command("python3 -c 'pass'\n", false, true, true), "python3 -c 'pass' 0 0 1");
+        assert_eq!(
+            super::remote_sensor_command("python3 -c 'pass'\n", true, true, false),
+            "python3 -c 'pass' 1 1 0"
+        );
+        assert_eq!(
+            super::remote_sensor_command("python3 -c 'pass'\n", false, true, true),
+            "python3 -c 'pass' 0 0 1"
+        );
     }
 
     #[test]
     fn windows_sensor_command_encodes_utf16_powershell_without_shell_payload() {
         use base64::Engine;
-        let command = super::remote_windows_sensor_command(true, true, true, true, true, true, true, true);
-        let encoded = command.strip_prefix("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ").unwrap();
-        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
-        let words = bytes.chunks_exact(2).map(|word| u16::from_le_bytes([word[0], word[1]])).collect::<Vec<_>>();
+        let command =
+            super::remote_windows_sensor_command(true, true, true, true, true, true, true, true);
+        let encoded = command
+            .strip_prefix("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ")
+            .unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        let words = bytes
+            .chunks_exact(2)
+            .map(|word| u16::from_le_bytes([word[0], word[1]]))
+            .collect::<Vec<_>>();
         let script = String::from_utf16(&words).unwrap();
         assert!(script.contains("$collectNetworkDetails = $true"));
         assert!(script.contains("$collectProcesses = $true"));
@@ -2995,10 +3991,19 @@ mod remote_sensor_command_tests {
     #[test]
     fn remote_gpu_counter_collection_is_opt_in() {
         use base64::Engine;
-        let command = super::remote_windows_sensor_command(false, false, false, false, false, false, false, false);
-        let encoded = command.strip_prefix("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ").unwrap();
-        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
-        let words = bytes.chunks_exact(2).map(|word| u16::from_le_bytes([word[0], word[1]])).collect::<Vec<_>>();
+        let command = super::remote_windows_sensor_command(
+            false, false, false, false, false, false, false, false,
+        );
+        let encoded = command
+            .strip_prefix("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ")
+            .unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .unwrap();
+        let words = bytes
+            .chunks_exact(2)
+            .map(|word| u16::from_le_bytes([word[0], word[1]]))
+            .collect::<Vec<_>>();
         let script = String::from_utf16(&words).unwrap();
         assert!(script.contains("$collectGpuEngines = $false"));
         assert!(script.contains("$collectRamModules = $false"));
@@ -3010,9 +4015,15 @@ mod remote_sensor_command_tests {
 
     #[test]
     fn only_missing_python_falls_back_to_the_windows_collector() {
-        assert!(super::remote_python_is_missing("python3: command not found"));
-        assert!(super::remote_python_is_missing("'python3' is not recognized as an internal or external command"));
-        assert!(!super::remote_python_is_missing("Permission denied (publickey)"));
+        assert!(super::remote_python_is_missing(
+            "python3: command not found"
+        ));
+        assert!(super::remote_python_is_missing(
+            "'python3' is not recognized as an internal or external command"
+        ));
+        assert!(!super::remote_python_is_missing(
+            "Permission denied (publickey)"
+        ));
     }
 
     #[test]
@@ -3047,7 +4058,11 @@ mod remote_sensor_command_tests {
 
     #[test]
     fn remote_windows_wifi_details_are_matched_to_the_adapter_name() {
-        let mut wifi = super::NetInterfaceInfo { name: "Wi-Fi".into(), is_wireless: Some(true), ..Default::default() };
+        let mut wifi = super::NetInterfaceInfo {
+            name: "Wi-Fi".into(),
+            is_wireless: Some(true),
+            ..Default::default()
+        };
         let text = "Name                   : Ethernet\nState                  : disconnected\n\nName                   : Wi-Fi\nState                  : connected\nSSID                   : Home\nBSSID                  : 00-11-22-33-44-55\nAuthentication         : WPA2-Personal\nChannel                : 36\nReceive rate (Mbps)    : 433.3\nTransmit rate (Mbps)   : 866.7\nSignal                 : 84%\n";
         super::apply_remote_windows_wlan(&mut wifi, Some(text), &serde_json::Value::Null);
         assert_eq!(wifi.wifi_state.as_deref(), Some("CONNECTED"));
@@ -3092,8 +4107,14 @@ mod remote_sensor_command_tests {
         assert_eq!(networks[0].wifi_ssid.as_deref(), Some("Home"));
         assert_eq!(networks[0].wifi_signal_pct, Some(84));
         assert_eq!(networks[0].wifi_channel, Some(36));
-        assert_eq!(networks[0].wifi_rate.as_deref(), Some("RX 433.3 / TX 866.7 Mbps"));
-        assert_eq!(networks[0].wifi_security.as_deref(), Some("WPA2-Personal (CCMP)"));
+        assert_eq!(
+            networks[0].wifi_rate.as_deref(),
+            Some("RX 433.3 / TX 866.7 Mbps")
+        );
+        assert_eq!(
+            networks[0].wifi_security.as_deref(),
+            Some("WPA2-Personal (CCMP)")
+        );
     }
 
     #[test]
@@ -3108,7 +4129,8 @@ mod remote_sensor_command_tests {
                 "ipv4": null, "ipv6": null
             }]
         });
-        let (rows, counters_available, rates_available) = super::parse_remote_network_rows(&parsed).unwrap();
+        let (rows, counters_available, rates_available) =
+            super::parse_remote_network_rows(&parsed).unwrap();
         assert!(counters_available);
         assert!(!rates_available);
         assert_eq!(rows.len(), 1);
@@ -3129,7 +4151,18 @@ mod remote_sensor_command_tests {
     }
 }
 
-pub fn query_remote_sensors(host: &SshRemoteHost, include_processes: bool, include_process_network: bool, include_network_details: bool, include_gpu_engines: bool, include_ram_modules: bool, include_network_rates: bool, include_cpu_cores: bool, include_disk_rates: bool, include_thermals: bool) -> Result<SystemSensorsSnapshot, String> {
+pub fn query_remote_sensors(
+    host: &SshRemoteHost,
+    include_processes: bool,
+    include_process_network: bool,
+    include_network_details: bool,
+    include_gpu_engines: bool,
+    include_ram_modules: bool,
+    include_network_rates: bool,
+    include_cpu_cores: bool,
+    include_disk_rates: bool,
+    include_thermals: bool,
+) -> Result<SystemSensorsSnapshot, String> {
     let script = r#"python3 -c '
 import os, glob, json, time, sys, math, subprocess, ipaddress, platform
 remote_system = platform.system() or "unknown"
@@ -4210,24 +5243,56 @@ print(json.dumps(data))
 "#;
 
     let host_key = remote_sensor_host_key(host);
-    let known_windows = known_windows_remote_hosts().lock().unwrap().contains(&host_key);
+    let known_windows = known_windows_remote_hosts()
+        .lock()
+        .unwrap()
+        .contains(&host_key);
     let parsed = if known_windows {
-        match query_remote_windows_sensors(host, include_processes, include_network_details, include_gpu_engines, include_ram_modules, include_network_rates, include_cpu_cores, include_disk_rates, include_thermals)? {
+        match query_remote_windows_sensors(
+            host,
+            include_processes,
+            include_network_details,
+            include_gpu_engines,
+            include_ram_modules,
+            include_network_rates,
+            include_cpu_cores,
+            include_disk_rates,
+            include_thermals,
+        )? {
             Some(data) => data,
             None => {
-                known_windows_remote_hosts().lock().unwrap().remove(&host_key);
+                known_windows_remote_hosts()
+                    .lock()
+                    .unwrap()
+                    .remove(&host_key);
                 return Err("Remote host no longer reports Windows through PowerShell".to_string());
             }
         }
     } else {
-        let script = remote_sensor_command(script, include_processes, include_process_network, include_network_details);
+        let script = remote_sensor_command(
+            script,
+            include_processes,
+            include_process_network,
+            include_network_details,
+        );
         let mut sensor_host = host.clone();
         sensor_host.remote_cwd.clear();
         let mut cmd = build_ssh_command(&sensor_host, &script);
-        let out = cmd.output().map_err(|e| format!("SSH command execution error: {}", e))?;
-        let python_failure = format!("{} {}", String::from_utf8_lossy(&out.stderr).trim(), String::from_utf8_lossy(&out.stdout).trim());
-        let mut python_error = if out.status.success() { None } else {
-            Some(format!("Remote sensor query failed: {}", python_failure.trim()))
+        let out = cmd
+            .output()
+            .map_err(|e| format!("SSH command execution error: {}", e))?;
+        let python_failure = format!(
+            "{} {}",
+            String::from_utf8_lossy(&out.stderr).trim(),
+            String::from_utf8_lossy(&out.stdout).trim()
+        );
+        let mut python_error = if out.status.success() {
+            None
+        } else {
+            Some(format!(
+                "Remote sensor query failed: {}",
+                python_failure.trim()
+            ))
         };
         let python_data: serde_json::Value = if let Some(error) = &python_error {
             serde_json::json!({ "error": error })
@@ -4235,34 +5300,73 @@ print(json.dumps(data))
             match serde_json::from_slice(&out.stdout) {
                 Ok(data) => data,
                 Err(_error) if remote_python_is_missing(&python_failure) => {
-                    python_error = Some(format!("Remote Python sensor collector unavailable: {}", python_failure.trim()));
+                    python_error = Some(format!(
+                        "Remote Python sensor collector unavailable: {}",
+                        python_failure.trim()
+                    ));
                     serde_json::json!({ "error": python_error })
                 }
                 Err(error) => return Err(format!("Failed to parse remote sensor json: {}", error)),
             }
         };
-        let windows_host = python_error.as_deref().is_some_and(remote_python_is_missing)
-            || python_data["error"].as_str().is_some_and(|error| error.contains("detected Windows"));
+        let windows_host = python_error
+            .as_deref()
+            .is_some_and(remote_python_is_missing)
+            || python_data["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("detected Windows"));
         if python_error.is_some() && !windows_host {
             return Err(python_error.unwrap());
         }
         if windows_host {
-            match query_remote_windows_sensors(host, include_processes, include_network_details, include_gpu_engines, include_ram_modules, include_network_rates, include_cpu_cores, include_disk_rates, include_thermals) {
+            match query_remote_windows_sensors(
+                host,
+                include_processes,
+                include_network_details,
+                include_gpu_engines,
+                include_ram_modules,
+                include_network_rates,
+                include_cpu_cores,
+                include_disk_rates,
+                include_thermals,
+            ) {
                 Ok(Some(windows_data)) => {
-                    known_windows_remote_hosts().lock().unwrap().insert(host_key);
+                    known_windows_remote_hosts()
+                        .lock()
+                        .unwrap()
+                        .insert(host_key);
                     windows_data
                 }
-                Ok(None) => return Err(python_error.unwrap_or_else(|| python_data["error"].as_str().unwrap_or("Remote Windows sensor collection is unavailable").to_string())),
-                Err(error) => return Err(if let Some(python_error) = python_error { format!("{python_error}; Windows collector: {error}") } else { error }),
+                Ok(None) => {
+                    return Err(python_error.unwrap_or_else(|| {
+                        python_data["error"]
+                            .as_str()
+                            .unwrap_or("Remote Windows sensor collection is unavailable")
+                            .to_string()
+                    }))
+                }
+                Err(error) => {
+                    return Err(if let Some(python_error) = python_error {
+                        format!("{python_error}; Windows collector: {error}")
+                    } else {
+                        error
+                    })
+                }
             }
         } else {
             python_data
         }
     };
-    if let Some(error) = parsed["error"].as_str() { return Err(error.to_string()); }
+    if let Some(error) = parsed["error"].as_str() {
+        return Err(error.to_string());
+    }
 
-    let cpu_brand = parsed["cpu_model"].as_str().unwrap_or("Remote CPU").to_string();
-    let cpu_cores = parsed["cores"].as_u64()
+    let cpu_brand = parsed["cpu_model"]
+        .as_str()
+        .unwrap_or("Remote CPU")
+        .to_string();
+    let cpu_cores = parsed["cores"]
+        .as_u64()
         .and_then(|value| usize::try_from(value).ok())
         .filter(|value| *value > 0)
         .ok_or_else(|| "Remote sensor data has no valid logical CPU count".to_string())?;
@@ -4280,14 +5384,22 @@ print(json.dumps(data))
     }
     let cpu_frequency_mhz = average_cpu_frequency(&cpu_frequencies_mhz);
 
-    let cpu_power_cap_watts = parsed["cpu_power_cap"].as_f64()
-        .filter(|value| value.is_finite() && (0.0..=f32::MAX as f64).contains(value)).map(|value| value as f32);
-    let cpu_power_watts = parsed["cpu_power"].as_f64().map(|v| v as f32)
+    let cpu_power_cap_watts = parsed["cpu_power_cap"]
+        .as_f64()
+        .filter(|value| value.is_finite() && (0.0..=f32::MAX as f64).contains(value))
+        .map(|value| value as f32);
+    let cpu_power_watts = parsed["cpu_power"]
+        .as_f64()
+        .map(|v| v as f32)
         .filter(|value| value.is_finite() && *value >= 0.0);
 
-    let mem_total_bytes = parsed["mem_total"].as_u64().filter(|total| *total > 0)
+    let mem_total_bytes = parsed["mem_total"]
+        .as_u64()
+        .filter(|total| *total > 0)
         .ok_or_else(|| "Remote sensor data has no valid total memory reading".to_string())?;
-    let mem_avail = parsed["mem_avail"].as_u64().filter(|available| *available <= mem_total_bytes)
+    let mem_avail = parsed["mem_avail"]
+        .as_u64()
+        .filter(|available| *available <= mem_total_bytes)
         .ok_or_else(|| "Remote sensor data has no valid available memory reading".to_string())?;
     let mem_used_bytes = mem_total_bytes.saturating_sub(mem_avail);
     let mem_usage_pct = if mem_total_bytes > 0 {
@@ -4296,9 +5408,12 @@ print(json.dumps(data))
         0.0
     };
 
-    let swap_total_bytes = parsed["swap_total"].as_u64()
+    let swap_total_bytes = parsed["swap_total"]
+        .as_u64()
         .ok_or_else(|| "Remote sensor data has no valid total swap reading".to_string())?;
-    let swap_free = parsed["swap_free"].as_u64().filter(|free| *free <= swap_total_bytes)
+    let swap_free = parsed["swap_free"]
+        .as_u64()
+        .filter(|free| *free <= swap_total_bytes)
         .ok_or_else(|| "Remote sensor data has no valid available swap reading".to_string())?;
     let swap_used_bytes = swap_total_bytes.saturating_sub(swap_free);
     let swap_usage_pct = if swap_total_bytes > 0 {
@@ -4307,8 +5422,12 @@ print(json.dumps(data))
         0.0
     };
 
-    let total_disk_read = parsed["total_disk_read_rate"].as_f64().filter(|rate| rate.is_finite() && *rate >= 0.0);
-    let total_disk_write = parsed["total_disk_write_rate"].as_f64().filter(|rate| rate.is_finite() && *rate >= 0.0);
+    let total_disk_read = parsed["total_disk_read_rate"]
+        .as_f64()
+        .filter(|rate| rate.is_finite() && *rate >= 0.0);
+    let total_disk_write = parsed["total_disk_write_rate"]
+        .as_f64()
+        .filter(|rate| rate.is_finite() && *rate >= 0.0);
     let total_disk_rates_available = total_disk_read.is_some() && total_disk_write.is_some();
     let total_disk_read_rate_bps = total_disk_read.unwrap_or(0.0);
     let total_disk_write_rate_bps = total_disk_write.unwrap_or(0.0);
@@ -4317,13 +5436,29 @@ print(json.dumps(data))
     if let Some(arr) = parsed["disks"].as_array() {
         for d in arr {
             let (Some(name), Some(mount_point), Some(total), Some(used), Some(avail)) = (
-                d["name"].as_str(), d["mount"].as_str(), d["total"].as_u64(),
-                d["used"].as_u64(), d["avail"].as_u64(),
-            ) else { continue; };
-            if name.is_empty() || mount_point.is_empty() || total == 0 || used > total || avail > total { continue; }
+                d["name"].as_str(),
+                d["mount"].as_str(),
+                d["total"].as_u64(),
+                d["used"].as_u64(),
+                d["avail"].as_u64(),
+            ) else {
+                continue;
+            };
+            if name.is_empty()
+                || mount_point.is_empty()
+                || total == 0
+                || used > total
+                || avail > total
+            {
+                continue;
+            }
             let pct = (used as f32 / total as f32) * 100.0;
-            let r_rate = d["read_rate"].as_f64().filter(|rate| rate.is_finite() && *rate >= 0.0);
-            let w_rate = d["write_rate"].as_f64().filter(|rate| rate.is_finite() && *rate >= 0.0);
+            let r_rate = d["read_rate"]
+                .as_f64()
+                .filter(|rate| rate.is_finite() && *rate >= 0.0);
+            let w_rate = d["write_rate"]
+                .as_f64()
+                .filter(|rate| rate.is_finite() && *rate >= 0.0);
             let disk_rates_available = r_rate.is_some() && w_rate.is_some();
             let r_total = d["total_read"].as_u64().unwrap_or(0);
             let w_total = d["total_write"].as_u64().unwrap_or(0);
@@ -4354,22 +5489,41 @@ print(json.dumps(data))
                 (Some(used), Some(total)) if used > total => (None, None),
                 values => values,
             };
-            gpus.push(GpuSensorInfo { device_path: g["device_path"].as_str().unwrap_or("").to_string(), engine_loads: Vec::new(),
-                name: g["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or("Unknown GPU").to_string(),
-                load_pct: g["load"].as_f64().filter(|v| v.is_finite() && (0.0..=100.0).contains(v)).map(|v| v as f32),
+            gpus.push(GpuSensorInfo {
+                device_path: g["device_path"].as_str().unwrap_or("").to_string(),
+                engine_loads: Vec::new(),
+                name: g["name"]
+                    .as_str()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or("Unknown GPU")
+                    .to_string(),
+                load_pct: g["load"]
+                    .as_f64()
+                    .filter(|v| v.is_finite() && (0.0..=100.0).contains(v))
+                    .map(|v| v as f32),
                 temp: parse_reported_temperature(&g["temp"]),
                 mem_used_mb: memory.0,
                 mem_total_mb: memory.1,
                 clock_mhz: g["clock_mhz"].as_u64().and_then(|v| u32::try_from(v).ok()),
-                mem_clock_mhz: g["mem_clock_mhz"].as_u64().and_then(|v| u32::try_from(v).ok()),
-                power_watts: g["power_watts"].as_f64().filter(|v| v.is_finite() && (0.0..=f32::MAX as f64).contains(v)).map(|v| v as f32),
-                power_limit_watts: g["power_limit_watts"].as_f64().filter(|v| v.is_finite() && (0.0..=f32::MAX as f64).contains(v)).map(|v| v as f32),
+                mem_clock_mhz: g["mem_clock_mhz"]
+                    .as_u64()
+                    .and_then(|v| u32::try_from(v).ok()),
+                power_watts: g["power_watts"]
+                    .as_f64()
+                    .filter(|v| v.is_finite() && (0.0..=f32::MAX as f64).contains(v))
+                    .map(|v| v as f32),
+                power_limit_watts: g["power_limit_watts"]
+                    .as_f64()
+                    .filter(|v| v.is_finite() && (0.0..=f32::MAX as f64).contains(v))
+                    .map(|v| v as f32),
                 driver: g["driver"].as_str().unwrap_or("").to_string(),
             });
         }
     }
 
-    if parsed["gpu_engines"].is_array() { apply_windows_gpu_engine_counters(&mut gpus, &parsed["gpu_engines"]); }
+    if parsed["gpu_engines"].is_array() {
+        apply_windows_gpu_engine_counters(&mut gpus, &parsed["gpu_engines"]);
+    }
 
     let mut batteries = Vec::new();
     let mut ac_online = None;
@@ -4377,14 +5531,26 @@ print(json.dumps(data))
         ac_online = p_obj["ac_online"].as_bool();
         if let Some(b_arr) = p_obj["batteries"].as_array() {
             for b in b_arr {
-                let value = |key: &str| b[key].as_f64()
-                    .filter(|value| value.is_finite() && *value >= 0.0 && *value <= f32::MAX as f64)
-                    .map(|value| value as f32);
+                let value = |key: &str| {
+                    b[key]
+                        .as_f64()
+                        .filter(|value| {
+                            value.is_finite() && *value >= 0.0 && *value <= f32::MAX as f64
+                        })
+                        .map(|value| value as f32)
+                };
                 batteries.push(BatteryInfo {
-                    device_id: b["device_id"].as_str().filter(|id| !id.trim().is_empty())
+                    device_id: b["device_id"]
+                        .as_str()
+                        .filter(|id| !id.trim().is_empty())
                         .or_else(|| b["name"].as_str().filter(|name| !name.trim().is_empty()))
-                        .unwrap_or("Unknown battery").to_string(),
-                    name: b["name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or("Unknown battery").to_string(),
+                        .unwrap_or("Unknown battery")
+                        .to_string(),
+                    name: b["name"]
+                        .as_str()
+                        .filter(|name| !name.trim().is_empty())
+                        .unwrap_or("Unknown battery")
+                        .to_string(),
                     present: true,
                     status: b["status"].as_str().unwrap_or("Unknown").to_string(),
                     capacity_pct: parse_battery_percentage(&b["capacity_pct"]),
@@ -4395,7 +5561,9 @@ print(json.dumps(data))
                     energy_design_wh: value("energy_design_wh"),
                     energy_estimated: b["energy_estimated"].as_bool().unwrap_or(false),
                     health_pct: parse_battery_percentage(&b["health_pct"]),
-                    cycle_count: b["cycle_count"].as_u64().and_then(|value| u32::try_from(value).ok()),
+                    cycle_count: b["cycle_count"]
+                        .as_u64()
+                        .and_then(|value| u32::try_from(value).ok()),
                     technology: b["technology"].as_str().unwrap_or("").to_string(),
                     model_name: b["model_name"].as_str().unwrap_or("").to_string(),
                     manufacturer: b["manufacturer"].as_str().unwrap_or("").to_string(),
@@ -4406,12 +5574,22 @@ print(json.dumps(data))
 
     let total_battery_pct = reported_battery_charge(&batteries);
 
-    let total_power_watts = if batteries.is_empty() { None } else {
-        batteries.iter().map(|battery| battery.power_watts).sum::<Option<f32>>().filter(|watts| watts.is_finite())
+    let total_power_watts = if batteries.is_empty() {
+        None
+    } else {
+        batteries
+            .iter()
+            .map(|battery| battery.power_watts)
+            .sum::<Option<f32>>()
+            .filter(|watts| watts.is_finite())
     };
 
-    let charge_limit = parsed.get("power").and_then(|p| p.get("charge_limit")).and_then(|v| v.as_u64())
-        .and_then(|value| u32::try_from(value).ok()).filter(|value| (1..=100).contains(value));
+    let charge_limit = parsed
+        .get("power")
+        .and_then(|p| p.get("charge_limit"))
+        .and_then(|v| v.as_u64())
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|value| (1..=100).contains(value));
     let power = PowerSupplyInfo {
         ac_online,
         batteries,
@@ -4433,11 +5611,15 @@ print(json.dumps(data))
         for t in arr {
             let chip = t["chip"].as_str().unwrap_or("").to_string();
             let label = t["label"].as_str().unwrap_or("").to_string();
-            let Some(temp) = parse_reported_temperature(&t["temp"]) else { continue; };
+            let Some(temp) = parse_reported_temperature(&t["temp"]) else {
+                continue;
+            };
             let cat = categorize_sensor(&label, &chip);
 
             match cat {
-                SensorCategory::Cpu if cpu_temp.is_none() || label.contains("Package") || label == "CPU" => {
+                SensorCategory::Cpu
+                    if cpu_temp.is_none() || label.contains("Package") || label == "CPU" =>
+                {
                     cpu_temp = Some(temp);
                 }
                 SensorCategory::Memory => ram_temp = hottest_temperature(ram_temp, temp),
@@ -4462,9 +5644,11 @@ print(json.dumps(data))
     apply_unambiguous_gpu_temperature(&mut gpus, &gpu_temps);
 
     let fan_sensors = parse_remote_fan_sensors(&parsed["fans"]);
-    let (networks, network_stats_available, network_rates_available) = parse_remote_network_rows(&parsed)?;
+    let (networks, network_stats_available, network_rates_available) =
+        parse_remote_network_rows(&parsed)?;
 
-    let (total_rx_bytes, total_tx_bytes, total_rx_rate_bps, total_tx_rate_bps) = network_totals(&networks);
+    let (total_rx_bytes, total_tx_bytes, total_rx_rate_bps, total_tx_rate_bps) =
+        network_totals(&networks);
 
     let top_apps = parse_remote_process_rows(&parsed, include_processes)?;
 
@@ -4473,13 +5657,16 @@ print(json.dumps(data))
     let active_sockets = active_socket_rows.unwrap_or_default();
 
     let uptime_secs = parsed["uptime"].as_u64().unwrap_or(0);
-    let socket_counts = parsed["socket_stats"].as_array().filter(|values| values.len() == 3).and_then(|values| {
-        Some((
-            usize::try_from(values[0].as_u64()?).ok()?,
-            usize::try_from(values[1].as_u64()?).ok()?,
-            usize::try_from(values[2].as_u64()?).ok()?,
-        ))
-    });
+    let socket_counts = parsed["socket_stats"]
+        .as_array()
+        .filter(|values| values.len() == 3)
+        .and_then(|values| {
+            Some((
+                usize::try_from(values[0].as_u64()?).ok()?,
+                usize::try_from(values[1].as_u64()?).ok()?,
+                usize::try_from(values[2].as_u64()?).ok()?,
+            ))
+        });
     let (socket_total, socket_tcp, socket_udp, socket_stats_available) = match socket_counts {
         Some((total, tcp, udp)) => (total.max(tcp.saturating_add(udp)), tcp, udp, true),
         None => (0, 0, 0, false),
@@ -4506,10 +5693,13 @@ print(json.dumps(data))
             let mut partitions = Vec::new();
             if let Some(parts) = p["partitions"].as_array() {
                 for part in parts {
-                    let Some(part_name) = part["name"].as_str().filter(|name| !name.trim().is_empty()) else {
+                    let Some(part_name) =
+                        part["name"].as_str().filter(|name| !name.trim().is_empty())
+                    else {
                         continue;
                     };
-                    let Some(size_bytes) = part["size_bytes"].as_u64().filter(|size| *size > 0) else {
+                    let Some(size_bytes) = part["size_bytes"].as_u64().filter(|size| *size > 0)
+                    else {
                         continue;
                     };
                     let Some(partition_num) = part["partition_num"]
@@ -4526,9 +5716,15 @@ print(json.dumps(data))
                     });
                 }
             }
-            let partition_count = p["partition_count"].as_u64().and_then(|count| usize::try_from(count).ok());
-            let read_rate = p["read_rate"].as_f64().filter(|rate| rate.is_finite() && *rate >= 0.0);
-            let write_rate = p["write_rate"].as_f64().filter(|rate| rate.is_finite() && *rate >= 0.0);
+            let partition_count = p["partition_count"]
+                .as_u64()
+                .and_then(|count| usize::try_from(count).ok());
+            let read_rate = p["read_rate"]
+                .as_f64()
+                .filter(|rate| rate.is_finite() && *rate >= 0.0);
+            let write_rate = p["write_rate"]
+                .as_f64()
+                .filter(|rate| rate.is_finite() && *rate >= 0.0);
             physical_disks.push(PhysicalDiskInfo {
                 name,
                 model,
@@ -4550,7 +5746,10 @@ print(json.dumps(data))
 
     Ok(SystemSensorsSnapshot {
         cpu_brand,
-        cpu_cores_physical: parsed["physical_cores"].as_u64().and_then(|value| usize::try_from(value).ok()).unwrap_or(0),
+        cpu_cores_physical: parsed["physical_cores"]
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .unwrap_or(0),
         cpu_cores_logical: cpu_cores,
         cpu_global_usage,
         cpu_usage_available: cpu_usage.is_some(),
@@ -4590,13 +5789,24 @@ print(json.dumps(data))
         total_tx_bytes,
         temp_sensors,
         fan_sensors,
-        process_count: parsed["process_count"].as_u64().and_then(|value| usize::try_from(value).ok()),
+        process_count: parsed["process_count"]
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok()),
         top_apps,
-        processes_collected: parsed["processes_collected"].as_bool().unwrap_or(include_processes),
-        process_network_collected: parsed["process_network_collected"].as_bool().unwrap_or(include_processes && include_process_network),
-        process_network_supported: parsed["process_network_supported"].as_bool()
-            .unwrap_or(parsed["os_name"].as_str().is_some_and(|name| name.to_ascii_lowercase().contains("linux"))),
-        network_details_collected: parsed["network_details_collected"].as_bool().unwrap_or(include_network_details),
+        processes_collected: parsed["processes_collected"]
+            .as_bool()
+            .unwrap_or(include_processes),
+        process_network_collected: parsed["process_network_collected"]
+            .as_bool()
+            .unwrap_or(include_processes && include_process_network),
+        process_network_supported: parsed["process_network_supported"].as_bool().unwrap_or(
+            parsed["os_name"]
+                .as_str()
+                .is_some_and(|name| name.to_ascii_lowercase().contains("linux")),
+        ),
+        network_details_collected: parsed["network_details_collected"]
+            .as_bool()
+            .unwrap_or(include_network_details),
         os_name: parsed["os_name"].as_str().unwrap_or("").to_string(),
         os_version: parsed["os_version"].as_str().unwrap_or("").to_string(),
         uptime_secs,
@@ -4607,16 +5817,16 @@ print(json.dumps(data))
         active_sockets,
         active_sockets_available,
         hardware_access_unlocked: false,
-            hardware_access_error: None,
-            #[cfg(windows)]
-            windows_telemetry_error: None,
+        hardware_access_error: None,
+        #[cfg(windows)]
+        windows_telemetry_error: None,
         #[cfg(windows)]
         windows_hardware_sampled_at: None,
         #[cfg(windows)]
         windows_inventory_sampled_at: None,
         #[cfg(windows)]
         windows_hardware_attempted_at: None,
-            timestamp: Some(Instant::now()),
+        timestamp: Some(Instant::now()),
     })
 }
 
@@ -4631,8 +5841,14 @@ mod tests {
 
     #[test]
     fn socket_stats_require_all_reported_counters() {
-        assert_eq!(parse_socket_stats("sockets: used 20\nTCP: inuse 7 orphan 1\nUDP: inuse 2\n"), Some((20, 7, 2)));
-        assert_eq!(parse_socket_stats("sockets: used 20\nTCP: inuse invalid\n"), None);
+        assert_eq!(
+            parse_socket_stats("sockets: used 20\nTCP: inuse 7 orphan 1\nUDP: inuse 2\n"),
+            Some((20, 7, 2))
+        );
+        assert_eq!(
+            parse_socket_stats("sockets: used 20\nTCP: inuse invalid\n"),
+            None
+        );
     }
 
     #[test]
@@ -4641,7 +5857,8 @@ mod tests {
         let rows = parse_active_sockets(&serde_json::json!([
             {"process":"sshd", "proto":"TCP", "port":":22", "status":"LISTEN"},
             {"process":"", "proto":"TCP", "port":":22", "status":"LISTEN"}
-        ])).unwrap();
+        ]))
+        .unwrap();
         assert_eq!(rows.len(), 1);
         assert!(parse_active_sockets(&serde_json::json!([{"process":""}])).is_none());
         assert!(parse_active_sockets(&serde_json::Value::Null).is_none());
@@ -4651,24 +5868,43 @@ mod tests {
     #[test]
     fn unlock_reports_actual_metrics_instead_of_unconditional_success() {
         assert!(protected_hardware_summary(&serde_json::json!({"cpu_watts":null,"gpus":[],"memory":[],"notes":["No usable counters"]})).unwrap_err().contains("No usable counters"));
-        assert!(protected_hardware_summary(&serde_json::json!({"cpu_watts":0.0,"gpus":[],"memory":[]})).unwrap().contains("CPU power available"));
-        assert!(protected_hardware_summary(&serde_json::json!({"cpu_watts":null,"gpus":[],"memory":[{"kind":"DDR4"}]})).unwrap().contains("1 RAM module"));
+        assert!(protected_hardware_summary(
+            &serde_json::json!({"cpu_watts":0.0,"gpus":[],"memory":[]})
+        )
+        .unwrap()
+        .contains("CPU power available"));
+        assert!(protected_hardware_summary(
+            &serde_json::json!({"cpu_watts":null,"gpus":[],"memory":[{"kind":"DDR4"}]})
+        )
+        .unwrap()
+        .contains("1 RAM module"));
     }
-
 
     #[test]
     fn protected_readings_match_devices_and_preserve_unknown_fields() {
         let mut snapshot = SystemSensorsSnapshot::default();
-        snapshot.gpus.push(GpuSensorInfo { device_path: "/pci/intel".into(), ..Default::default() });
-        snapshot.gpus.push(GpuSensorInfo { device_path: "/pci/other".into(), ..Default::default() });
-        apply_protected_hardware(&mut snapshot, &serde_json::json!({
-            "cpu_watts": 3.25,
-            "gpus": [{"device":"/pci/intel", "engines":{"Render/3D":12.5,"Copy":0.0}, "watts":0.4}],
-            "memory":[{"size":"8192 MB","kind":"DDR4","speed":"2400 MT/s","locator":"DIMM A"}]
-        }));
+        snapshot.gpus.push(GpuSensorInfo {
+            device_path: "/pci/intel".into(),
+            ..Default::default()
+        });
+        snapshot.gpus.push(GpuSensorInfo {
+            device_path: "/pci/other".into(),
+            ..Default::default()
+        });
+        apply_protected_hardware(
+            &mut snapshot,
+            &serde_json::json!({
+                "cpu_watts": 3.25,
+                "gpus": [{"device":"/pci/intel", "engines":{"Render/3D":12.5,"Copy":0.0}, "watts":0.4}],
+                "memory":[{"size":"8192 MB","kind":"DDR4","speed":"2400 MT/s","locator":"DIMM A"}]
+            }),
+        );
         assert_eq!(snapshot.cpu_power_watts, Some(3.25));
         assert_eq!(snapshot.gpus[0].load_pct, None);
-        assert!(snapshot.gpus[0].engine_loads.iter().any(|(name, load)| name == "Render/3D" && *load == 12.5));
+        assert!(snapshot.gpus[0]
+            .engine_loads
+            .iter()
+            .any(|(name, load)| name == "Render/3D" && *load == 12.5));
         assert_eq!(snapshot.gpus[1].load_pct, None);
         assert_eq!(snapshot.gpus[0].mem_used_mb, None);
         let memory = snapshot.memory_hw.unwrap();
@@ -4677,13 +5913,32 @@ mod tests {
         assert!(memory.topology.contains("unavailable"));
     }
 
-
     #[test]
     fn multiple_battery_charge_is_capacity_weighted() {
-        let first = BatteryInfo { capacity_pct: Some(100.0), energy_full_wh: Some(80.0), ..Default::default() };
-        let second = BatteryInfo { capacity_pct: Some(0.0), energy_full_wh: Some(20.0), ..Default::default() };
-        assert_eq!(reported_battery_charge(&[first.clone(), second.clone()]), Some(80.0));
-        assert_eq!(reported_battery_charge(&[first, BatteryInfo { energy_full_wh: None, ..second }]), None);
+        let first = BatteryInfo {
+            capacity_pct: Some(100.0),
+            energy_full_wh: Some(80.0),
+            ..Default::default()
+        };
+        let second = BatteryInfo {
+            capacity_pct: Some(0.0),
+            energy_full_wh: Some(20.0),
+            ..Default::default()
+        };
+        assert_eq!(
+            reported_battery_charge(&[first.clone(), second.clone()]),
+            Some(80.0)
+        );
+        assert_eq!(
+            reported_battery_charge(&[
+                first,
+                BatteryInfo {
+                    energy_full_wh: None,
+                    ..second
+                }
+            ]),
+            None
+        );
     }
 
     #[test]
@@ -4692,11 +5947,12 @@ mod tests {
         assert_eq!(reported_battery_charge(&[battery.clone()]), None);
         battery.capacity_pct = Some(0.0);
         assert_eq!(reported_battery_charge(&[battery.clone()]), Some(0.0));
-        assert_eq!(reported_battery_charge(&[battery, BatteryInfo::default()]), None);
+        assert_eq!(
+            reported_battery_charge(&[battery, BatteryInfo::default()]),
+            None
+        );
         assert_eq!(reported_battery_charge(&[]), None);
     }
-
-
 
     #[test]
     fn test_format_bytes() {
@@ -4729,8 +5985,14 @@ mod tests {
 
     #[test]
     fn test_sensor_categorization() {
-        assert_eq!(categorize_sensor("Package id 0", "coretemp"), SensorCategory::Cpu);
-        assert_eq!(categorize_sensor("GPU Core", "sysinfo"), SensorCategory::Gpu);
+        assert_eq!(
+            categorize_sensor("Package id 0", "coretemp"),
+            SensorCategory::Cpu
+        );
+        assert_eq!(
+            categorize_sensor("GPU Core", "sysinfo"),
+            SensorCategory::Gpu
+        );
         assert_eq!(categorize_sensor("Core", "amdgpu"), SensorCategory::Gpu);
         assert_eq!(categorize_sensor("Core 0", "coretemp"), SensorCategory::Cpu);
         assert_eq!(millidegrees_to_celsius(100.0), 0.1);
@@ -4739,9 +6001,18 @@ mod tests {
         assert_eq!(parse_reported_temperature(&serde_json::json!(0)), Some(0.0));
         assert_eq!(parse_reported_temperature(&serde_json::Value::Null), None);
         assert_eq!(parse_reported_temperature(&serde_json::json!(999)), None);
-        assert_eq!(categorize_sensor("SODIMM", "dell_smm"), SensorCategory::Memory);
-        assert_eq!(categorize_sensor("Composite", "nvme"), SensorCategory::Storage);
-        assert_eq!(categorize_sensor("amdgpu edge", "amdgpu"), SensorCategory::Gpu);
+        assert_eq!(
+            categorize_sensor("SODIMM", "dell_smm"),
+            SensorCategory::Memory
+        );
+        assert_eq!(
+            categorize_sensor("Composite", "nvme"),
+            SensorCategory::Storage
+        );
+        assert_eq!(
+            categorize_sensor("amdgpu edge", "amdgpu"),
+            SensorCategory::Gpu
+        );
         assert_eq!(categorize_sensor("temp1", "acpitz"), SensorCategory::System);
     }
 
@@ -4802,10 +6073,16 @@ mod tests {
             assert!(watts.is_finite() && watts >= 0.0);
         }
         #[cfg(not(windows))]
-        assert!(snap.memory_hw.is_none(), "Unknown module topology must not be guessed");
+        assert!(
+            snap.memory_hw.is_none(),
+            "Unknown module topology must not be guessed"
+        );
 
         // Top apps should have running processes
-        assert!(!snap.top_apps.is_empty(), "top_apps should not be empty on a running system");
+        assert!(
+            !snap.top_apps.is_empty(),
+            "top_apps should not be empty on a running system"
+        );
         for app in &snap.top_apps {
             #[cfg(not(windows))]
             assert!(app.pid > 0);
@@ -4822,7 +6099,11 @@ mod tests {
 #[cfg(windows)]
 impl SystemSensorsCollector {
     /// Native counters are sampled frequently; PowerShell hardware queries are throttled.
-    pub fn collect_with_top_apps(&mut self, include_top_apps: bool, _include_process_network: bool) -> SystemSensorsSnapshot {
+    pub fn collect_with_top_apps(
+        &mut self,
+        include_top_apps: bool,
+        _include_process_network: bool,
+    ) -> SystemSensorsSnapshot {
         self.sys.refresh_cpu_all();
         self.sys.refresh_memory();
         let now = Instant::now();
@@ -4846,28 +6127,49 @@ impl SystemSensorsCollector {
                     Ok(data) => {
                         update_windows_inventory(&mut self.windows_hardware, data);
                         self.windows_network_adapters = data["network_adapters"].clone();
-                        let errors: Vec<&str> = ["gpu_error", "ram_error", "disk_inventory_error"].iter().filter_map(|key| data[*key].as_str()).collect();
-                        self.windows_hardware.windows_telemetry_error = (!errors.is_empty()).then(|| errors.join(" • "));
+                        let errors: Vec<&str> = ["gpu_error", "ram_error", "disk_inventory_error"]
+                            .iter()
+                            .filter_map(|key| data[*key].as_str())
+                            .collect();
+                        self.windows_hardware.windows_telemetry_error =
+                            (!errors.is_empty()).then(|| errors.join(" • "));
                         if errors.is_empty() {
                             self.windows_hardware.windows_inventory_sampled_at = Some(sampled_at);
                         }
                     }
                     Err(_) => {
                         self.windows_network_adapters = serde_json::Value::Null;
-                        self.windows_hardware.windows_telemetry_error = Some("Hardware inventory refresh failed; previous inventory retained".into());
+                        self.windows_hardware.windows_telemetry_error = Some(
+                            "Hardware inventory refresh failed; previous inventory retained".into(),
+                        );
                     }
                 }
             }
             self.cached_windows_hardware = Some(sample);
         }
-        let sample = self.cached_windows_hardware.clone().unwrap_or_else(|| Err("Windows sensor query has not run".into()));
+        let sample = self
+            .cached_windows_hardware
+            .clone()
+            .unwrap_or_else(|| Err("Windows sensor query has not run".into()));
         let mut snap = self.windows_hardware.clone();
         match &sample {
             Ok(data) => {
                 let live = parse_windows_hardware(data);
                 snap.power = live.power;
-                snap.cpu_temp = windows_cpu_package_metric(&data["sensor_hardware"], &data["hardware_sensors"], "Temperature", -40.0, 150.0);
-                snap.cpu_power_watts = windows_cpu_package_metric(&data["sensor_hardware"], &data["hardware_sensors"], "Power", 0.0, f32::MAX as f64);
+                snap.cpu_temp = windows_cpu_package_metric(
+                    &data["sensor_hardware"],
+                    &data["hardware_sensors"],
+                    "Temperature",
+                    -40.0,
+                    150.0,
+                );
+                snap.cpu_power_watts = windows_cpu_package_metric(
+                    &data["sensor_hardware"],
+                    &data["hardware_sensors"],
+                    "Power",
+                    0.0,
+                    f32::MAX as f64,
+                );
                 snap.ram_temp = live.ram_temp;
                 snap.storage_temp = live.storage_temp;
                 snap.temp_sensors = live.temp_sensors;
@@ -4875,10 +6177,20 @@ impl SystemSensorsCollector {
                 snap.total_disk_read_rate_bps = live.total_disk_read_rate_bps;
                 snap.total_disk_write_rate_bps = live.total_disk_write_rate_bps;
                 snap.total_disk_rates_available = live.total_disk_rates_available;
-                apply_windows_gpu_sensors(&mut snap.gpus, &data["sensor_hardware"], &data["hardware_sensors"]);
+                apply_windows_gpu_sensors(
+                    &mut snap.gpus,
+                    &data["sensor_hardware"],
+                    &data["hardware_sensors"],
+                );
                 apply_windows_gpu_engine_counters(&mut snap.gpus, &data["gpu_engines"]);
-                let mut errors: Vec<String> = snap.windows_telemetry_error.take().into_iter().collect();
-                errors.extend(["battery_error", "temp_error"].iter().filter_map(|key| data[*key].as_str()).map(str::to_owned));
+                let mut errors: Vec<String> =
+                    snap.windows_telemetry_error.take().into_iter().collect();
+                errors.extend(
+                    ["battery_error", "temp_error"]
+                        .iter()
+                        .filter_map(|key| data[*key].as_str())
+                        .map(str::to_owned),
+                );
                 snap.windows_telemetry_error = (!errors.is_empty()).then(|| errors.join(" • "));
             }
             Err(error) => {
@@ -4887,13 +6199,24 @@ impl SystemSensorsCollector {
             }
         }
         snap.power.ac_online = windows_ac_online();
-        snap.cpu_brand = self.sys.cpus().first().map(|c| c.brand().to_owned()).unwrap_or_default();
+        snap.cpu_brand = self
+            .sys
+            .cpus()
+            .first()
+            .map(|c| c.brand().to_owned())
+            .unwrap_or_default();
         snap.cpu_cores_physical = System::physical_core_count().unwrap_or(0);
         snap.cpu_cores_logical = self.sys.cpus().len();
-        let cpu_usage = normalize_total_cpu_percent(self.sys.global_cpu_usage(), snap.cpu_cores_logical);
+        let cpu_usage =
+            normalize_total_cpu_percent(self.sys.global_cpu_usage(), snap.cpu_cores_logical);
         snap.cpu_global_usage = cpu_usage.unwrap_or(0.0);
         snap.cpu_usage_available = cpu_usage.is_some();
-        snap.cpu_core_usages = self.sys.cpus().iter().map(|c| Some(c.cpu_usage())).collect();
+        snap.cpu_core_usages = self
+            .sys
+            .cpus()
+            .iter()
+            .map(|c| Some(c.cpu_usage()))
+            .collect();
         snap.cpu_frequencies_mhz = self.sys.cpus().iter().map(|c| c.frequency()).collect();
         snap.cpu_frequency_mhz = average_cpu_frequency(&snap.cpu_frequencies_mhz);
         snap.mem_total_bytes = self.sys.total_memory();
@@ -4904,71 +6227,120 @@ impl SystemSensorsCollector {
         snap.swap_total_bytes = self.sys.total_swap();
         snap.swap_used_bytes = self.sys.used_swap();
         snap.swap_usage_pct = percentage(snap.swap_used_bytes, snap.swap_total_bytes);
-        snap.disks = self.disks.iter().map(|d| {
-            let total = d.total_space();
-            let available = d.available_space();
-            let mount_point = d.mount_point().display().to_string();
-            DiskInfo {
-                // A volume GUID deduplicates mount paths; retain the path for display and drive counters.
-                name: windows_volume_id(&mount_point).unwrap_or_else(|| mount_point.clone()),
-                mount_point,
-                fs_type: d.file_system().to_string_lossy().into_owned(),
-                total_bytes: total, available_bytes: available,
-                used_bytes: total.saturating_sub(available),
-                usage_pct: percentage(total.saturating_sub(available), total),
-                ..Default::default()
-            }
-        }).collect();
+        snap.disks = self
+            .disks
+            .iter()
+            .map(|d| {
+                let total = d.total_space();
+                let available = d.available_space();
+                let mount_point = d.mount_point().display().to_string();
+                DiskInfo {
+                    // A volume GUID deduplicates mount paths; retain the path for display and drive counters.
+                    name: windows_volume_id(&mount_point).unwrap_or_else(|| mount_point.clone()),
+                    mount_point,
+                    fs_type: d.file_system().to_string_lossy().into_owned(),
+                    total_bytes: total,
+                    available_bytes: available,
+                    used_bytes: total.saturating_sub(available),
+                    usage_pct: percentage(total.saturating_sub(available), total),
+                    ..Default::default()
+                }
+            })
+            .collect();
         if let Ok(data) = &sample {
             apply_windows_volume_rates(&mut snap.disks, &data["logical_disks"]);
         }
-        let elapsed = now.duration_since(self.prev_net_time).as_secs_f64().max(0.001);
+        let elapsed = now
+            .duration_since(self.prev_net_time)
+            .as_secs_f64()
+            .max(0.001);
         let mut network_rates_available = !self.networks.is_empty();
         for (name, data) in &self.networks {
             let rx = data.total_received();
             let tx = data.total_transmitted();
-            let previous = self.prev_net_rx.insert(name.clone(), rx).zip(self.prev_net_tx.insert(name.clone(), tx));
+            let previous = self
+                .prev_net_rx
+                .insert(name.clone(), rx)
+                .zip(self.prev_net_tx.insert(name.clone(), tx));
             network_rates_available &= network_rate_sample_available(previous, (rx, tx));
             let (prev_rx, prev_tx) = previous.unwrap_or((rx, tx));
             let rx_rate = rx.saturating_sub(prev_rx) as f64 / elapsed;
             let tx_rate = tx.saturating_sub(prev_tx) as f64 / elapsed;
             snap.networks.push(NetInterfaceInfo {
-                name: name.clone(), rx_bytes: rx, tx_bytes: tx,
-                rx_rate_bps: rx_rate, tx_rate_bps: tx_rate,
+                name: name.clone(),
+                rx_bytes: rx,
+                tx_bytes: tx,
+                rx_rate_bps: rx_rate,
+                tx_rate_bps: tx_rate,
                 is_wireless: windows_is_wireless_interface(name, &self.windows_network_adapters),
                 ..Default::default()
             });
         }
-        self.prev_net_rx.retain(|name, _| self.networks.iter().any(|(current, _)| current == name));
-        self.prev_net_tx.retain(|name, _| self.networks.iter().any(|(current, _)| current == name));
-        (snap.total_rx_bytes, snap.total_tx_bytes, snap.total_rx_rate_bps, snap.total_tx_rate_bps) = network_totals(&snap.networks);
+        self.prev_net_rx
+            .retain(|name, _| self.networks.iter().any(|(current, _)| current == name));
+        self.prev_net_tx
+            .retain(|name, _| self.networks.iter().any(|(current, _)| current == name));
+        (
+            snap.total_rx_bytes,
+            snap.total_tx_bytes,
+            snap.total_rx_rate_bps,
+            snap.total_tx_rate_bps,
+        ) = network_totals(&snap.networks);
         snap.network_stats_available = !snap.networks.is_empty();
         snap.network_rates_available = network_rates_available;
         self.prev_net_time = now;
         if include_top_apps {
-            self.sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true,
-                sysinfo::ProcessRefreshKind::nothing().with_cpu().with_memory().with_disk_usage());
+            self.sys.refresh_processes_specifics(
+                sysinfo::ProcessesToUpdate::All,
+                true,
+                sysinfo::ProcessRefreshKind::nothing()
+                    .with_cpu()
+                    .with_memory()
+                    .with_disk_usage(),
+            );
             let proc_disk_now = Instant::now();
-            let elapsed = self.prev_proc_disk_time.map(|time| proc_disk_now.duration_since(time).as_secs_f64()).unwrap_or(0.0);
+            let elapsed = self
+                .prev_proc_disk_time
+                .map(|time| proc_disk_now.duration_since(time).as_secs_f64())
+                .unwrap_or(0.0);
             let mut current_proc_disk = HashMap::new();
             for (pid, process) in self.sys.processes() {
                 let disk = process.disk_usage();
                 let identity = (pid.as_u32(), process.start_time());
                 let current = (disk.total_read_bytes, disk.total_written_bytes);
                 current_proc_disk.insert(identity, current);
-                let (read, write) = counter_rates(self.prev_proc_disk.get(&identity).copied(), current, elapsed);
+                let (read, write) = counter_rates(
+                    self.prev_proc_disk.get(&identity).copied(),
+                    current,
+                    elapsed,
+                );
                 snap.top_apps.push(ProcessSensorInfo {
-                    pid: pid.as_u32(), start_marker: crate::procmgr::windows_process_start_marker(pid.as_u32()), name: process.name().to_string_lossy().into_owned(),
-                    cpu_usage: process.cpu_usage(), cpu_usage_available: true, memory_bytes: process.memory(),
-                    disk_read_bytes: disk.total_read_bytes, disk_written_bytes: disk.total_written_bytes,
-                    disk_read_rate_bps: read, disk_write_rate_bps: write, disk_rate_bps: read + write,
-                    disk_rate_available: process_rate_available(self.prev_proc_disk.contains_key(&identity), elapsed),
-                    status: format!("{:?}", process.status()), ..Default::default()
+                    pid: pid.as_u32(),
+                    start_marker: crate::procmgr::windows_process_start_marker(pid.as_u32()),
+                    name: process.name().to_string_lossy().into_owned(),
+                    cpu_usage: process.cpu_usage(),
+                    cpu_usage_available: true,
+                    memory_bytes: process.memory(),
+                    disk_read_bytes: disk.total_read_bytes,
+                    disk_written_bytes: disk.total_written_bytes,
+                    disk_read_rate_bps: read,
+                    disk_write_rate_bps: write,
+                    disk_rate_bps: read + write,
+                    disk_rate_available: process_rate_available(
+                        self.prev_proc_disk.contains_key(&identity),
+                        elapsed,
+                    ),
+                    status: format!("{:?}", process.status()),
+                    ..Default::default()
                 });
             }
             self.prev_proc_disk = current_proc_disk;
             self.prev_proc_disk_time = Some(proc_disk_now);
-            snap.top_apps.sort_unstable_by(|a,b| b.cpu_usage.total_cmp(&a.cpu_usage).then(b.memory_bytes.cmp(&a.memory_bytes)));
+            snap.top_apps.sort_unstable_by(|a, b| {
+                b.cpu_usage
+                    .total_cmp(&a.cpu_usage)
+                    .then(b.memory_bytes.cmp(&a.memory_bytes))
+            });
             snap.process_count = Some(snap.top_apps.len());
         }
         snap.os_name = System::name().unwrap_or_else(|| "Windows".into());
@@ -4995,13 +6367,25 @@ fn windows_inventory_scan_due(last: Instant, now: Instant) -> bool {
 #[cfg(windows)]
 fn windows_volume_id(mount_point: &str) -> Option<String> {
     let mount_path = windows_volume_mount_path(mount_point)?;
-    let mount_path: Vec<u16> = mount_path.encode_utf16().chain(std::iter::once(0)).collect();
+    let mount_path: Vec<u16> = mount_path
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let mut volume_name = [0u16; 261];
     let succeeded = unsafe {
-        GetVolumeNameForVolumeMountPointW(mount_path.as_ptr(), volume_name.as_mut_ptr(), volume_name.len() as u32)
+        GetVolumeNameForVolumeMountPointW(
+            mount_path.as_ptr(),
+            volume_name.as_mut_ptr(),
+            volume_name.len() as u32,
+        )
     };
-    if succeeded == 0 { return None; }
-    let len = volume_name.iter().position(|unit| *unit == 0).unwrap_or(volume_name.len());
+    if succeeded == 0 {
+        return None;
+    }
+    let len = volume_name
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(volume_name.len());
     Some(String::from_utf16_lossy(&volume_name[..len]))
 }
 
@@ -5014,7 +6398,11 @@ fn windows_volume_mount_path(mount_point: &str) -> Option<String> {
 #[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
-    fn GetVolumeNameForVolumeMountPointW(volume_mount_point: *const u16, volume_name: *mut u16, buffer_length: u32) -> i32;
+    fn GetVolumeNameForVolumeMountPointW(
+        volume_mount_point: *const u16,
+        volume_name: *mut u16,
+        buffer_length: u32,
+    ) -> i32;
 }
 
 #[cfg(test)]
@@ -5024,15 +6412,27 @@ mod windows_hardware_query_schedule_tests {
     #[test]
     fn throttles_hardware_queries_to_three_seconds() {
         let last = Instant::now();
-        assert!(!super::windows_hardware_query_due(last, last + Duration::from_secs(2)));
-        assert!(super::windows_hardware_query_due(last, last + Duration::from_secs(3)));
+        assert!(!super::windows_hardware_query_due(
+            last,
+            last + Duration::from_secs(2)
+        ));
+        assert!(super::windows_hardware_query_due(
+            last,
+            last + Duration::from_secs(3)
+        ));
     }
 
     #[test]
     fn throttles_inventory_retries_to_thirty_seconds() {
         let last = Instant::now();
-        assert!(!super::windows_inventory_scan_due(last, last + Duration::from_secs(29)));
-        assert!(super::windows_inventory_scan_due(last, last + Duration::from_secs(30)));
+        assert!(!super::windows_inventory_scan_due(
+            last,
+            last + Duration::from_secs(29)
+        ));
+        assert!(super::windows_inventory_scan_due(
+            last,
+            last + Duration::from_secs(30)
+        ));
     }
 }
 
@@ -5041,14 +6441,21 @@ mod windows_volume_mount_path_tests {
     #[test]
     fn adds_the_required_trailing_separator_to_volume_mount_paths() {
         assert_eq!(super::windows_volume_mount_path("C:"), Some("C:\\".into()));
-        assert_eq!(super::windows_volume_mount_path("C:\\Data\\"), Some("C:\\Data\\".into()));
+        assert_eq!(
+            super::windows_volume_mount_path("C:\\Data\\"),
+            Some("C:\\Data\\".into())
+        );
         assert_eq!(super::windows_volume_mount_path(""), None);
     }
 }
 
 #[cfg(any(windows, test))]
 fn percentage(used: u64, total: u64) -> f32 {
-    if total == 0 { 0.0 } else { (used as f64 / total as f64 * 100.0) as f32 }
+    if total == 0 {
+        0.0
+    } else {
+        (used as f64 / total as f64 * 100.0) as f32
+    }
 }
 
 #[cfg(windows)]
@@ -5076,17 +6483,24 @@ try {
 $result | ConvertTo-Json -Depth 4 -Compress"#;
     let script = script.replace("__INVENTORY__", if inventory { "$true" } else { "$false" });
     let mut child = Command::new("powershell.exe")
-        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(0x08000000).stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn()
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &script,
+        ])
+        .creation_flags(0x08000000)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
         .map_err(|error| format!("Could not start Windows sensor query: {error}"))?;
     // Drain output concurrently so a large inventory cannot block on a full pipe.
     let stdout = child.stdout.take();
-    let reader = std::thread::spawn(move || {
-        match stdout {
-            Some(stdout) => read_limited_sensor_output(stdout, 1024 * 1024),
-            None => Ok((Vec::new(), false)),
-        }
+    let reader = std::thread::spawn(move || match stdout {
+        Some(stdout) => read_limited_sensor_output(stdout, 1024 * 1024),
+        None => Ok((Vec::new(), false)),
     });
     let started = Instant::now();
     loop {
@@ -5095,26 +6509,36 @@ $result | ConvertTo-Json -Depth 4 -Compress"#;
             Ok(Some(status)) => return Err(format!("Windows sensor query failed ({status})")),
             Err(error) => return Err(format!("Windows sensor query failed: {error}")),
             _ if started.elapsed() > Duration::from_secs(8) => {
-                let _ = child.kill(); let _ = child.wait();
+                let _ = child.kill();
+                let _ = child.wait();
                 return Err("Windows sensor query timed out".into());
             }
             _ => std::thread::sleep(Duration::from_millis(50)),
         }
     }
-    let (bytes, overflowed) = reader.join().map_err(|_| "Could not read Windows sensor query output".to_string())?
+    let (bytes, overflowed) = reader
+        .join()
+        .map_err(|_| "Could not read Windows sensor query output".to_string())?
         .map_err(|error| format!("Could not read Windows sensor query output: {error}"))?;
-    if overflowed { return Err("Windows sensor response exceeded 1 MiB".into()); }
+    if overflowed {
+        return Err("Windows sensor response exceeded 1 MiB".into());
+    }
     serde_json::from_slice(&bytes).map_err(|error| format!("Invalid Windows sensor data: {error}"))
 }
 
 #[cfg(any(windows, test))]
-fn read_limited_sensor_output(mut reader: impl std::io::Read, limit: usize) -> std::io::Result<(Vec<u8>, bool)> {
+fn read_limited_sensor_output(
+    mut reader: impl std::io::Read,
+    limit: usize,
+) -> std::io::Result<(Vec<u8>, bool)> {
     let mut output = Vec::with_capacity(limit.min(8192));
     let mut chunk = [0; 8192];
     let mut overflowed = false;
     loop {
         let count = reader.read(&mut chunk)?;
-        if count == 0 { break; }
+        if count == 0 {
+            break;
+        }
         if !overflowed {
             let kept = count.min(limit.saturating_sub(output.len()));
             output.extend_from_slice(&chunk[..kept]);
@@ -5140,27 +6564,54 @@ mod windows_sensor_output_tests {
 }
 
 #[cfg(any(windows, test))]
-fn windows_cpu_package_metric(hardware: &serde_json::Value, sensors: &serde_json::Value, kind: &str, min: f64, max: f64) -> Option<f32> {
+fn windows_cpu_package_metric(
+    hardware: &serde_json::Value,
+    sensors: &serde_json::Value,
+    kind: &str,
+    min: f64,
+    max: f64,
+) -> Option<f32> {
     let hardware = hardware.as_array()?;
-    let mut cpus = hardware.iter().filter(|device| device["HardwareType"].as_str() == Some("Cpu"));
+    let mut cpus = hardware
+        .iter()
+        .filter(|device| device["HardwareType"].as_str() == Some("Cpu"));
     let cpu = cpus.next()?;
-    if cpus.next().is_some() { return None; }
+    if cpus.next().is_some() {
+        return None;
+    }
     let identifier = cpu["Identifier"].as_str().filter(|id| !id.is_empty())?;
-    if hardware.iter().filter(|device| device["Identifier"].as_str() == Some(identifier)).count() != 1 { return None; }
+    if hardware
+        .iter()
+        .filter(|device| device["Identifier"].as_str() == Some(identifier))
+        .count()
+        != 1
+    {
+        return None;
+    }
     let mut readings = sensors.as_array()?.iter().filter(|sensor| {
         sensor["Parent"].as_str() == Some(identifier)
-            && sensor["SensorType"].as_str().is_some_and(|value| value.eq_ignore_ascii_case(kind))
-            && sensor["Name"].as_str().is_some_and(|value| value.to_ascii_lowercase().contains("package"))
+            && sensor["SensorType"]
+                .as_str()
+                .is_some_and(|value| value.eq_ignore_ascii_case(kind))
+            && sensor["Name"]
+                .as_str()
+                .is_some_and(|value| value.to_ascii_lowercase().contains("package"))
     });
     let value = readings.next()?["Value"].as_f64()?;
-    if readings.next().is_some() || !value.is_finite() || !(min..=max).contains(&value) { return None; }
+    if readings.next().is_some() || !value.is_finite() || !(min..=max).contains(&value) {
+        return None;
+    }
     Some(value as f32)
 }
 
 #[cfg(any(windows, test))]
 fn normalize_windows_hardware_name(name: &str) -> String {
-    name.to_ascii_lowercase().replace("(r)", "").replace("(tm)", "")
-        .chars().filter(|ch| ch.is_ascii_alphanumeric()).collect()
+    name.to_ascii_lowercase()
+        .replace("(r)", "")
+        .replace("(tm)", "")
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .collect()
 }
 
 fn windows_memory_type(code: u64) -> Option<&'static str> {
@@ -5196,7 +6647,11 @@ fn windows_memory_form_factor(code: u64) -> Option<&'static str> {
 }
 
 #[cfg(any(windows, test))]
-fn apply_windows_gpu_sensors(gpus: &mut [GpuSensorInfo], hardware: &serde_json::Value, sensors: &serde_json::Value) {
+fn apply_windows_gpu_sensors(
+    gpus: &mut [GpuSensorInfo],
+    hardware: &serde_json::Value,
+    sensors: &serde_json::Value,
+) {
     for gpu in gpus.iter_mut() {
         gpu.device_path.clear();
         gpu.load_pct = None;
@@ -5204,29 +6659,66 @@ fn apply_windows_gpu_sensors(gpus: &mut [GpuSensorInfo], hardware: &serde_json::
         gpu.clock_mhz = None;
         gpu.power_watts = None;
     }
-    let Some(hardware) = hardware.as_array() else { return; };
-    let Some(sensors) = sensors.as_array() else { return; };
-    let names: Vec<_> = gpus.iter().map(|gpu| normalize_windows_hardware_name(&gpu.name)).collect();
+    let Some(hardware) = hardware.as_array() else {
+        return;
+    };
+    let Some(sensors) = sensors.as_array() else {
+        return;
+    };
+    let names: Vec<_> = gpus
+        .iter()
+        .map(|gpu| normalize_windows_hardware_name(&gpu.name))
+        .collect();
     for gpu in gpus {
         let name = gpu.name.trim();
         let normalized_name = normalize_windows_hardware_name(name);
-        if normalized_name.is_empty() || names.iter().filter(|candidate| **candidate == normalized_name).count() != 1 { continue; }
+        if normalized_name.is_empty()
+            || names
+                .iter()
+                .filter(|candidate| **candidate == normalized_name)
+                .count()
+                != 1
+        {
+            continue;
+        }
         let mut devices = hardware.iter().filter(|device| {
-            device["Name"].as_str().is_some_and(|candidate| normalize_windows_hardware_name(candidate) == normalized_name)
-                && device["HardwareType"].as_str().is_some_and(|kind| kind.starts_with("Gpu"))
+            device["Name"].as_str().is_some_and(|candidate| {
+                normalize_windows_hardware_name(candidate) == normalized_name
+            }) && device["HardwareType"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("Gpu"))
         });
-        let Some(device) = devices.next() else { continue; };
-        if devices.next().is_some() { continue; }
-        let Some(identifier) = device["Identifier"].as_str().filter(|id| !id.is_empty()) else { continue; };
-        if hardware.iter().filter(|device| device["Identifier"].as_str() == Some(identifier)).count() != 1 { continue; }
+        let Some(device) = devices.next() else {
+            continue;
+        };
+        if devices.next().is_some() {
+            continue;
+        }
+        let Some(identifier) = device["Identifier"].as_str().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if hardware
+            .iter()
+            .filter(|device| device["Identifier"].as_str() == Some(identifier))
+            .count()
+            != 1
+        {
+            continue;
+        }
         let metric = |kind: &str, label: &str, min: f64, max: f64| {
             let mut matching = sensors.iter().filter(|sensor| {
                 sensor["Parent"].as_str() == Some(identifier)
-                    && sensor["SensorType"].as_str().is_some_and(|value| value.eq_ignore_ascii_case(kind))
-                    && sensor["Name"].as_str().is_some_and(|value| value.eq_ignore_ascii_case(label))
+                    && sensor["SensorType"]
+                        .as_str()
+                        .is_some_and(|value| value.eq_ignore_ascii_case(kind))
+                    && sensor["Name"]
+                        .as_str()
+                        .is_some_and(|value| value.eq_ignore_ascii_case(label))
             });
             let value = matching.next()?["Value"].as_f64()?;
-            if matching.next().is_some() || !value.is_finite() || !(min..=max).contains(&value) { return None; }
+            if matching.next().is_some() || !value.is_finite() || !(min..=max).contains(&value) {
+                return None;
+            }
             Some(value)
         };
         gpu.device_path = identifier.to_owned();
@@ -5234,43 +6726,77 @@ fn apply_windows_gpu_sensors(gpus: &mut [GpuSensorInfo], hardware: &serde_json::
         gpu.temp = metric("Temperature", "GPU Core", -40.0, 150.0)
             .or_else(|| metric("Temperature", "GPU Temperature", -40.0, 150.0))
             .map(|value| value as f32);
-        gpu.clock_mhz = metric("Clock", "GPU Core", 0.0, u32::MAX as f64).map(|value| value.round() as u32);
-        gpu.power_watts = metric("Power", "GPU Package", 0.0, f32::MAX as f64).map(|value| value as f32);
+        gpu.clock_mhz =
+            metric("Clock", "GPU Core", 0.0, u32::MAX as f64).map(|value| value.round() as u32);
+        gpu.power_watts =
+            metric("Power", "GPU Package", 0.0, f32::MAX as f64).map(|value| value as f32);
     }
 }
 
 fn apply_windows_gpu_engine_counters(gpus: &mut [GpuSensorInfo], counters: &serde_json::Value) {
-    for gpu in gpus.iter_mut() { gpu.engine_loads.clear(); }
+    for gpu in gpus.iter_mut() {
+        gpu.engine_loads.clear();
+    }
     // GPU Engine instance names contain adapter LUIDs, but Win32_VideoController does not expose a safe matching key.
-    let [gpu] = gpus else { return; };
-    let Some(counters) = counters.as_array() else { return; };
+    let [gpu] = gpus else {
+        return;
+    };
+    let Some(counters) = counters.as_array() else {
+        return;
+    };
     let mut engines = std::collections::BTreeMap::<(String, String), f32>::new();
     for counter in counters {
-        let Some(name) = counter["Name"].as_str() else { continue; };
-        let Some((prefix, kind)) = name.rsplit_once("_engtype_") else { continue; };
-        let Some(kind) = kind.split('_').next().filter(|kind| !kind.is_empty()) else { continue; };
-        let Some((_, adapter_engine)) = prefix.split_once("_luid_") else { continue; };
-        let Some((adapter, engine)) = adapter_engine.rsplit_once("_eng_") else { continue; };
-        let Some(value) = counter["UtilizationPercentage"].as_f64()
-            .filter(|value| value.is_finite() && (0.0..=100.0).contains(value)) else { continue; };
-        let load = engines.entry((format!("{adapter}_eng_{engine}"), kind.to_owned())).or_default();
+        let Some(name) = counter["Name"].as_str() else {
+            continue;
+        };
+        let Some((prefix, kind)) = name.rsplit_once("_engtype_") else {
+            continue;
+        };
+        let Some(kind) = kind.split('_').next().filter(|kind| !kind.is_empty()) else {
+            continue;
+        };
+        let Some((_, adapter_engine)) = prefix.split_once("_luid_") else {
+            continue;
+        };
+        let Some((adapter, engine)) = adapter_engine.rsplit_once("_eng_") else {
+            continue;
+        };
+        let Some(value) = counter["UtilizationPercentage"]
+            .as_f64()
+            .filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+        else {
+            continue;
+        };
+        let load = engines
+            .entry((format!("{adapter}_eng_{engine}"), kind.to_owned()))
+            .or_default();
         *load = (*load + value as f32).min(100.0);
     }
     let mut peaks = std::collections::BTreeMap::<String, f32>::new();
     for ((_, kind), load) in engines {
-        peaks.entry(kind).and_modify(|peak| *peak = peak.max(load)).or_insert(load);
+        peaks
+            .entry(kind)
+            .and_modify(|peak| *peak = peak.max(load))
+            .or_insert(load);
     }
-    gpu.engine_loads = peaks.into_iter().map(|(kind, load)| (format!("{kind} busiest engine"), load)).collect();
+    gpu.engine_loads = peaks
+        .into_iter()
+        .map(|(kind, load)| (format!("{kind} busiest engine"), load))
+        .collect();
 }
 
 #[cfg(any(windows, test))]
 fn windows_is_wireless_interface(name: &str, adapters: &serde_json::Value) -> Option<bool> {
     let mut matching = adapters.as_array()?.iter().filter(|adapter| {
-        adapter["Name"].as_str().is_some_and(|alias| alias.eq_ignore_ascii_case(name))
+        adapter["Name"]
+            .as_str()
+            .is_some_and(|alias| alias.eq_ignore_ascii_case(name))
     });
     let adapter = matching.next()?;
     // IF_TYPE_IEEE80211; missing or ambiguous metadata stays unknown.
-    if matching.next().is_some() { return None; }
+    if matching.next().is_some() {
+        return None;
+    }
     adapter["ifType"].as_u64().map(|kind| kind == 71)
 }
 
@@ -5285,14 +6811,26 @@ fn windows_drive_letter(path: &str) -> Option<&str> {
 fn apply_windows_volume_rates(disks: &mut [DiskInfo], samples: &serde_json::Value) {
     for disk in disks {
         disk.disk_rates_available = false;
-        let Some(drive) = windows_drive_letter(&disk.mount_point) else { continue; };
+        let Some(drive) = windows_drive_letter(&disk.mount_point) else {
+            continue;
+        };
         let mut matches = samples.as_array().into_iter().flatten().filter(|sample| {
-            sample["Name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(drive))
+            sample["Name"]
+                .as_str()
+                .is_some_and(|name| name.eq_ignore_ascii_case(drive))
         });
-        let Some(sample) = matches.next() else { continue; };
-        if matches.next().is_some() { continue; }
-        let read = sample["DiskReadBytesPerSec"].as_f64().filter(|value| value.is_finite() && *value >= 0.0);
-        let write = sample["DiskWriteBytesPerSec"].as_f64().filter(|value| value.is_finite() && *value >= 0.0);
+        let Some(sample) = matches.next() else {
+            continue;
+        };
+        if matches.next().is_some() {
+            continue;
+        }
+        let read = sample["DiskReadBytesPerSec"]
+            .as_f64()
+            .filter(|value| value.is_finite() && *value >= 0.0);
+        let write = sample["DiskWriteBytesPerSec"]
+            .as_f64()
+            .filter(|value| value.is_finite() && *value >= 0.0);
         if let (Some(read), Some(write)) = (read, write) {
             disk.read_rate_bps = read;
             disk.write_rate_bps = write;
@@ -5308,8 +6846,12 @@ fn update_windows_inventory(cached: &mut SystemSensorsSnapshot, data: &serde_jso
         cached.gpus = inventory.gpus;
         cached.displays = inventory.displays;
     }
-    if data["ram_error"].is_null() { cached.memory_hw = inventory.memory_hw; }
-    if data["disk_inventory_error"].is_null() { cached.physical_disks = inventory.physical_disks; }
+    if data["ram_error"].is_null() {
+        cached.memory_hw = inventory.memory_hw;
+    }
+    if data["disk_inventory_error"].is_null() {
+        cached.physical_disks = inventory.physical_disks;
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -5367,7 +6909,9 @@ fn windows_ac_online() -> Option<bool> {
         battery_life_time: u32::MAX,
         battery_full_life_time: u32::MAX,
     };
-    if unsafe { GetSystemPowerStatus(&mut status) } == 0 { return None; }
+    if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
+        return None;
+    }
     windows_ac_line_status(status.ac_line_status)
 }
 
@@ -5398,25 +6942,48 @@ fn windows_battery_status(value: Option<u64>) -> &'static str {
 fn parse_windows_hardware(data: &serde_json::Value) -> SystemSensorsSnapshot {
     let mut snap = SystemSensorsSnapshot::default();
     if let Some(disks) = data["physical_disks"].as_array() {
-        snap.physical_disks = disks.iter().filter_map(|disk| {
-            let name = disk["DeviceID"].as_str().map(str::trim).filter(|name| !name.is_empty())?;
-            let total_bytes = disk["Size"].as_str().and_then(|size| size.parse::<u64>().ok())
-                .or_else(|| disk["Size"].as_u64()).filter(|size| *size > 0)?;
-            Some(PhysicalDiskInfo {
-                name: name.rsplit('\\').next().unwrap_or(name).to_owned(),
-                model: disk["Model"].as_str().map(str::trim).filter(|model| !model.is_empty()).unwrap_or("Unknown disk").to_owned(),
-                bus_interface: disk["InterfaceType"].as_str().unwrap_or_default().to_owned(),
-                total_bytes,
-                partition_count: disk["Partitions"].as_u64().and_then(|count| usize::try_from(count).ok()),
-                // Win32_DiskDrive does not reliably distinguish SSDs from rotational media.
-                is_ssd: None,
-                ..Default::default()
+        snap.physical_disks = disks
+            .iter()
+            .filter_map(|disk| {
+                let name = disk["DeviceID"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())?;
+                let total_bytes = disk["Size"]
+                    .as_str()
+                    .and_then(|size| size.parse::<u64>().ok())
+                    .or_else(|| disk["Size"].as_u64())
+                    .filter(|size| *size > 0)?;
+                Some(PhysicalDiskInfo {
+                    name: name.rsplit('\\').next().unwrap_or(name).to_owned(),
+                    model: disk["Model"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|model| !model.is_empty())
+                        .unwrap_or("Unknown disk")
+                        .to_owned(),
+                    bus_interface: disk["InterfaceType"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    total_bytes,
+                    partition_count: disk["Partitions"]
+                        .as_u64()
+                        .and_then(|count| usize::try_from(count).ok()),
+                    // Win32_DiskDrive does not reliably distinguish SSDs from rotational media.
+                    is_ssd: None,
+                    ..Default::default()
+                })
             })
-        }).collect();
+            .collect();
     }
     if let (Some(read), Some(write)) = (
-        data["disk"]["DiskReadBytesPerSec"].as_f64().filter(|value| value.is_finite() && *value >= 0.0),
-        data["disk"]["DiskWriteBytesPerSec"].as_f64().filter(|value| value.is_finite() && *value >= 0.0),
+        data["disk"]["DiskReadBytesPerSec"]
+            .as_f64()
+            .filter(|value| value.is_finite() && *value >= 0.0),
+        data["disk"]["DiskWriteBytesPerSec"]
+            .as_f64()
+            .filter(|value| value.is_finite() && *value >= 0.0),
     ) {
         snap.total_disk_read_rate_bps = read;
         snap.total_disk_write_rate_bps = write;
@@ -5424,50 +6991,87 @@ fn parse_windows_hardware(data: &serde_json::Value) -> SystemSensorsSnapshot {
     }
     if let Some(gpus) = data["gpu"].as_array() {
         snap.displays = parse_windows_displays(&data["gpu"]);
-        snap.gpus = gpus.iter().filter_map(|g| {
-            let name = g["Name"].as_str().map(str::trim).filter(|name| !name.is_empty())?;
-            Some(GpuSensorInfo { device_path: String::new(), engine_loads: Vec::new(),
-                name: name.into(),
-                driver: g["DriverVersion"].as_str().unwrap_or_default().into(),
-                ..Default::default()
+        snap.gpus = gpus
+            .iter()
+            .filter_map(|g| {
+                let name = g["Name"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())?;
+                Some(GpuSensorInfo {
+                    device_path: String::new(),
+                    engine_loads: Vec::new(),
+                    name: name.into(),
+                    driver: g["DriverVersion"].as_str().unwrap_or_default().into(),
+                    ..Default::default()
+                })
             })
-        }).collect();
+            .collect();
     }
     if let Some(temps) = data["temp"].as_array() {
         for t in temps {
-            let Some(temp) = parse_reported_temperature(&t["Value"]) else { continue; };
+            let Some(temp) = parse_reported_temperature(&t["Value"]) else {
+                continue;
+            };
             let name = t["Name"].as_str().unwrap_or("Temperature");
             let id = t["Identifier"].as_str().unwrap_or_default();
             let category = categorize_sensor(name, id);
             match category {
-                SensorCategory::Cpu => {},
-                SensorCategory::Gpu => {},
-                SensorCategory::Memory => snap.ram_temp = hottest_temperature(snap.ram_temp, temp as f32),
-                SensorCategory::Storage => snap.storage_temp = hottest_temperature(snap.storage_temp, temp as f32),
-                _ => {},
+                SensorCategory::Cpu => {}
+                SensorCategory::Gpu => {}
+                SensorCategory::Memory => {
+                    snap.ram_temp = hottest_temperature(snap.ram_temp, temp as f32)
+                }
+                SensorCategory::Storage => {
+                    snap.storage_temp = hottest_temperature(snap.storage_temp, temp as f32)
+                }
+                _ => {}
             }
-            snap.temp_sensors.push(TempSensor { name: name.into(), chip: "LibreHardwareMonitor".into(),
-                temp: temp as f32, category, ..Default::default() });
+            snap.temp_sensors.push(TempSensor {
+                name: name.into(),
+                chip: "LibreHardwareMonitor".into(),
+                temp: temp as f32,
+                category,
+                ..Default::default()
+            });
         }
     }
     snap.fan_sensors = parse_windows_fan_sensors(&data["hardware_sensors"]);
     if let Some(batteries) = data["battery"].as_array() {
         for b in batteries {
-            let percent = b["EstimatedChargeRemaining"].as_f64().filter(|v| v.is_finite() && (0.0..=100.0).contains(v));
-            let energy_full_wh = b["FullChargeCapacity"].as_u64().filter(|value| *value > 0).map(|value| value as f32 / 1000.0);
-            let energy_design_wh = b["DesignCapacity"].as_u64().filter(|value| *value > 0).map(|value| value as f32 / 1000.0);
-            let health_pct = energy_full_wh.zip(energy_design_wh)
+            let percent = b["EstimatedChargeRemaining"]
+                .as_f64()
+                .filter(|v| v.is_finite() && (0.0..=100.0).contains(v));
+            let energy_full_wh = b["FullChargeCapacity"]
+                .as_u64()
+                .filter(|value| *value > 0)
+                .map(|value| value as f32 / 1000.0);
+            let energy_design_wh = b["DesignCapacity"]
+                .as_u64()
+                .filter(|value| *value > 0)
+                .map(|value| value as f32 / 1000.0);
+            let health_pct = energy_full_wh
+                .zip(energy_design_wh)
                 .filter(|(_, design)| *design > 0.0)
                 .map(|(full, design)| ((full / design) * 100.0).clamp(0.0, 100.0));
             snap.power.batteries.push(BatteryInfo {
-                device_id: b["DeviceID"].as_str().filter(|id| !id.trim().is_empty())
+                device_id: b["DeviceID"]
+                    .as_str()
+                    .filter(|id| !id.trim().is_empty())
                     .or_else(|| b["Name"].as_str().filter(|name| !name.trim().is_empty()))
-                    .unwrap_or("Battery").to_string(),
-                name: b["Name"].as_str().unwrap_or("Battery").into(), present: true,
+                    .unwrap_or("Battery")
+                    .to_string(),
+                name: b["Name"].as_str().unwrap_or("Battery").into(),
+                present: true,
                 capacity_pct: percent.map(|value| value as f32),
                 status: windows_battery_status(b["BatteryStatus"].as_u64()).into(),
-                voltage_volts: b["DesignVoltage"].as_u64().filter(|value| *value > 0).map(|value| value as f32 / 1000.0),
-                energy_wh: percent.zip(energy_full_wh).map(|(percent, full)| percent as f32 * full / 100.0),
+                voltage_volts: b["DesignVoltage"]
+                    .as_u64()
+                    .filter(|value| *value > 0)
+                    .map(|value| value as f32 / 1000.0),
+                energy_wh: percent
+                    .zip(energy_full_wh)
+                    .map(|(percent, full)| percent as f32 * full / 100.0),
                 energy_full_wh,
                 energy_design_wh,
                 energy_estimated: percent.is_some() && energy_full_wh.is_some(),
@@ -5480,38 +7084,73 @@ fn parse_windows_hardware(data: &serde_json::Value) -> SystemSensorsSnapshot {
         }
     }
     if let Some(ram) = data["ram"].as_array().filter(|r| !r.is_empty()) {
-        let memory_types: std::collections::BTreeSet<_> = ram.iter()
-            .filter_map(|module| module["SMBIOSMemoryType"].as_u64().and_then(windows_memory_type))
+        let memory_types: std::collections::BTreeSet<_> = ram
+            .iter()
+            .filter_map(|module| {
+                module["SMBIOSMemoryType"]
+                    .as_u64()
+                    .and_then(windows_memory_type)
+            })
             .collect();
-        let form_factors: std::collections::BTreeSet<_> = ram.iter()
-            .filter_map(|module| module["FormFactor"].as_u64().and_then(windows_memory_form_factor))
+        let form_factors: std::collections::BTreeSet<_> = ram
+            .iter()
+            .filter_map(|module| {
+                module["FormFactor"]
+                    .as_u64()
+                    .and_then(windows_memory_form_factor)
+            })
             .collect();
         snap.memory_hw = Some(MemoryHardwareInfo {
             slot_summary: format!("{} populated modules", ram.len()),
             memory_type: memory_types.into_iter().collect::<Vec<_>>().join(" / "),
             form_factor: form_factors.into_iter().collect::<Vec<_>>().join(" / "),
-            module_spec: ram.iter().map(|module| {
-                let mut details = Vec::new();
-                if let Some(manufacturer) = module["Manufacturer"].as_str().map(str::trim).filter(|value| !value.is_empty()) {
-                    details.push(manufacturer.to_string());
-                }
-                if let Some(kind) = module["SMBIOSMemoryType"].as_u64().and_then(windows_memory_type) {
-                    details.push(kind.to_string());
-                }
-                if let Some(speed) = module["ConfiguredClockSpeed"].as_u64().filter(|value| *value > 0) {
-                    details.push(format!("{speed} MHz"));
-                }
-                if let Some(capacity) = module["Capacity"].as_u64().filter(|value| *value > 0) {
-                    details.push(format_bytes(capacity));
-                }
-                if let Some(form) = module["FormFactor"].as_u64().and_then(windows_memory_form_factor) {
-                    details.push(form.to_string());
-                }
-                if let Some(locator) = module["DeviceLocator"].as_str().map(str::trim).filter(|value| !value.is_empty()) {
-                    details.push(locator.to_string());
-                }
-                if details.is_empty() { "Module details unavailable".to_string() } else { details.join(" · ") }
-            }).collect::<Vec<_>>().join("; "),
+            module_spec: ram
+                .iter()
+                .map(|module| {
+                    let mut details = Vec::new();
+                    if let Some(manufacturer) = module["Manufacturer"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                    {
+                        details.push(manufacturer.to_string());
+                    }
+                    if let Some(kind) = module["SMBIOSMemoryType"]
+                        .as_u64()
+                        .and_then(windows_memory_type)
+                    {
+                        details.push(kind.to_string());
+                    }
+                    if let Some(speed) = module["ConfiguredClockSpeed"]
+                        .as_u64()
+                        .filter(|value| *value > 0)
+                    {
+                        details.push(format!("{speed} MHz"));
+                    }
+                    if let Some(capacity) = module["Capacity"].as_u64().filter(|value| *value > 0) {
+                        details.push(format_bytes(capacity));
+                    }
+                    if let Some(form) = module["FormFactor"]
+                        .as_u64()
+                        .and_then(windows_memory_form_factor)
+                    {
+                        details.push(form.to_string());
+                    }
+                    if let Some(locator) = module["DeviceLocator"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                    {
+                        details.push(locator.to_string());
+                    }
+                    if details.is_empty() {
+                        "Module details unavailable".to_string()
+                    } else {
+                        details.join(" · ")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("; "),
             ..Default::default()
         });
     }
@@ -5519,8 +7158,16 @@ fn parse_windows_hardware(data: &serde_json::Value) -> SystemSensorsSnapshot {
 }
 
 fn parse_windows_display(controller: &serde_json::Value) -> Option<DisplayInfo> {
-    let dimension = |key: &str| controller[key].as_u64().and_then(|value| u32::try_from(value).ok()).filter(|value| *value > 0);
-    let (width, height) = (dimension("CurrentHorizontalResolution")?, dimension("CurrentVerticalResolution")?);
+    let dimension = |key: &str| {
+        controller[key]
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| *value > 0)
+    };
+    let (width, height) = (
+        dimension("CurrentHorizontalResolution")?,
+        dimension("CurrentVerticalResolution")?,
+    );
     let refresh_hz = dimension("CurrentRefreshRate").map_or(0.0, |value| value as f32);
     Some(DisplayInfo {
         name: controller["Name"].as_str().unwrap_or("Display").to_string(),
@@ -5532,7 +7179,10 @@ fn parse_windows_display(controller: &serde_json::Value) -> Option<DisplayInfo> 
 }
 
 fn parse_windows_displays(controllers: &serde_json::Value) -> Vec<DisplayInfo> {
-    controllers.as_array().map(|items| items.iter().filter_map(parse_windows_display).collect()).unwrap_or_default()
+    controllers
+        .as_array()
+        .map(|items| items.iter().filter_map(parse_windows_display).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -5542,7 +7192,8 @@ mod windows_display_tests {
         let display = super::parse_windows_display(&serde_json::json!({
             "Name": "Adapter", "CurrentHorizontalResolution": 1920,
             "CurrentVerticalResolution": 1080, "CurrentRefreshRate": 144
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(display.resolution, "1920 × 1080");
         assert_eq!(display.refresh_hz, 144.0);
         assert_eq!(display.connector_type, "Not reported");
@@ -5556,28 +7207,67 @@ mod windows_display_tests {
 
 #[cfg(any(windows, test))]
 fn parse_windows_fan_sensors(sensors: &serde_json::Value) -> Vec<FanSensorInfo> {
-    sensors.as_array().into_iter().flatten().filter_map(|sensor| {
-        if !sensor["SensorType"].as_str().is_some_and(|kind| kind.eq_ignore_ascii_case("Fan")) { return None; }
-        let rpm = sensor["Value"].as_f64().filter(|value| value.is_finite() && (0.0..=100_000.0).contains(value))? as f32;
-        Some(FanSensorInfo {
-            name: sensor["Name"].as_str().filter(|name| !name.trim().is_empty()).unwrap_or("Fan").to_owned(),
-            chip: sensor["Parent"].as_str().unwrap_or("LibreHardwareMonitor").to_owned(),
-            rpm,
+    sensors
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|sensor| {
+            if !sensor["SensorType"]
+                .as_str()
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("Fan"))
+            {
+                return None;
+            }
+            let rpm = sensor["Value"]
+                .as_f64()
+                .filter(|value| value.is_finite() && (0.0..=100_000.0).contains(value))?
+                as f32;
+            Some(FanSensorInfo {
+                name: sensor["Name"]
+                    .as_str()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or("Fan")
+                    .to_owned(),
+                chip: sensor["Parent"]
+                    .as_str()
+                    .unwrap_or("LibreHardwareMonitor")
+                    .to_owned(),
+                rpm,
+            })
         })
-    }).collect()
+        .collect()
 }
 
 fn parse_remote_fan_sensors(sensors: &serde_json::Value) -> Vec<FanSensorInfo> {
-    sensors.as_array().into_iter().flatten().filter_map(|sensor| {
-        let value = sensor.get("rpm").or_else(|| sensor.get("Value"))?.as_f64()
-            .filter(|value| value.is_finite() && (0.0..=100_000.0).contains(value))? as f32;
-        Some(FanSensorInfo {
-            name: sensor.get("label").or_else(|| sensor.get("Name")).and_then(serde_json::Value::as_str)
-                .filter(|name| !name.trim().is_empty()).unwrap_or("Fan").to_owned(),
-            chip: sensor.get("chip").or_else(|| sensor.get("Parent")).and_then(serde_json::Value::as_str).unwrap_or("").to_owned(),
-            rpm: value,
+    sensors
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|sensor| {
+            let value = sensor
+                .get("rpm")
+                .or_else(|| sensor.get("Value"))?
+                .as_f64()
+                .filter(|value| value.is_finite() && (0.0..=100_000.0).contains(value))?
+                as f32;
+            Some(FanSensorInfo {
+                name: sensor
+                    .get("label")
+                    .or_else(|| sensor.get("Name"))
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or("Fan")
+                    .to_owned(),
+                chip: sensor
+                    .get("chip")
+                    .or_else(|| sensor.get("Parent"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+                rpm: value,
+            })
         })
-    }).collect()
+        .collect()
 }
 
 #[cfg(test)]
@@ -5596,14 +7286,17 @@ mod windows_sensor_tests {
     }
     #[test]
     fn windows_gpu_inventory_omits_unnamed_adapters() {
-        let snapshot = parse_windows_hardware(&serde_json::json!({"gpu": [{"Name":"  "}, {"Name":"Intel Graphics"}]}));
+        let snapshot = parse_windows_hardware(
+            &serde_json::json!({"gpu": [{"Name":"  "}, {"Name":"Intel Graphics"}]}),
+        );
         assert_eq!(snapshot.gpus.len(), 1);
         assert_eq!(snapshot.gpus[0].name, "Intel Graphics");
     }
 
     #[test]
     fn failed_inventory_does_not_erase_previous_devices() {
-        let mut cached = parse_windows_hardware(&serde_json::json!({"gpu": [{"Name":"Existing GPU"}]}));
+        let mut cached =
+            parse_windows_hardware(&serde_json::json!({"gpu": [{"Name":"Existing GPU"}]}));
         update_windows_inventory(&mut cached, &serde_json::json!({"gpu_error":"unavailable"}));
         assert_eq!(cached.gpus[0].name, "Existing GPU");
         update_windows_inventory(&mut cached, &serde_json::json!({"gpu":[]}));
@@ -5622,7 +7315,10 @@ mod windows_sensor_tests {
         assert_eq!(snapshot.physical_disks[0].partition_count, Some(2));
         assert_eq!(snapshot.physical_disks[0].is_ssd, None);
         let mut cached = snapshot.clone();
-        update_windows_inventory(&mut cached, &serde_json::json!({"disk_inventory_error":"unavailable"}));
+        update_windows_inventory(
+            &mut cached,
+            &serde_json::json!({"disk_inventory_error":"unavailable"}),
+        );
         assert_eq!(cached.physical_disks.len(), 1);
     }
     #[test]
@@ -5639,13 +7335,30 @@ mod windows_sensor_tests {
         let mut snapshot = SystemSensorsSnapshot {
             cpu_temp: Some(65.0),
             cpu_power_watts: Some(12.0),
-            power: PowerSupplyInfo { ac_online: Some(true), ..Default::default() },
+            power: PowerSupplyInfo {
+                ac_online: Some(true),
+                ..Default::default()
+            },
             total_disk_rates_available: true,
             ..Default::default()
         };
-        snapshot.gpus.push(GpuSensorInfo { name: "GPU".into(), load_pct: Some(40.0), temp: Some(70.0), ..Default::default() });
-        snapshot.physical_disks.push(PhysicalDiskInfo { name: "Disk 0".into(), read_rate_bps: 10.0, disk_rates_available: true, ..Default::default() });
-        snapshot.temp_sensors.push(TempSensor { name: "CPU Package".into(), temp: 65.0, ..Default::default() });
+        snapshot.gpus.push(GpuSensorInfo {
+            name: "GPU".into(),
+            load_pct: Some(40.0),
+            temp: Some(70.0),
+            ..Default::default()
+        });
+        snapshot.physical_disks.push(PhysicalDiskInfo {
+            name: "Disk 0".into(),
+            read_rate_bps: 10.0,
+            disk_rates_available: true,
+            ..Default::default()
+        });
+        snapshot.temp_sensors.push(TempSensor {
+            name: "CPU Package".into(),
+            temp: 65.0,
+            ..Default::default()
+        });
 
         clear_windows_live_hardware_readings(&mut snapshot);
 
@@ -5667,7 +7380,9 @@ mod windows_sensor_tests {
     }
     #[test]
     fn windows_battery_status_preserves_ac_and_charge_states() {
-        for code in 6..=9 { assert_eq!(windows_battery_status(Some(code)), "Charging"); }
+        for code in 6..=9 {
+            assert_eq!(windows_battery_status(Some(code)), "Charging");
+        }
         assert_eq!(windows_battery_status(Some(2)), "AC connected");
         assert_eq!(windows_battery_status(Some(4)), "Low");
         assert_eq!(windows_battery_status(Some(5)), "Critical");
@@ -5684,23 +7399,57 @@ mod windows_sensor_tests {
             {"Parent":"/cpu/0", "SensorType":"Temperature", "Name":"CPU Package", "Value":65.5},
             {"Parent":"/cpu/1", "SensorType":"Power", "Name":"CPU Package", "Value":90}
         ]);
-        assert_eq!(windows_cpu_package_metric(&hardware, &readings, "Power", 0.0, f32::MAX as f64), Some(0.0));
-        assert_eq!(windows_cpu_package_metric(&hardware, &readings, "Temperature", -40.0, 150.0), Some(65.5));
+        assert_eq!(
+            windows_cpu_package_metric(&hardware, &readings, "Power", 0.0, f32::MAX as f64),
+            Some(0.0)
+        );
+        assert_eq!(
+            windows_cpu_package_metric(&hardware, &readings, "Temperature", -40.0, 150.0),
+            Some(65.5)
+        );
         let invalid_temp = serde_json::json!([{"Parent":"/cpu/0", "SensorType":"Temperature", "Name":"CPU Package", "Value":190.0}]);
-        assert_eq!(windows_cpu_package_metric(&hardware, &invalid_temp, "Temperature", -40.0, 150.0), None);
+        assert_eq!(
+            windows_cpu_package_metric(&hardware, &invalid_temp, "Temperature", -40.0, 150.0),
+            None
+        );
         let labeled_power = serde_json::json!([{"Parent":"/cpu/0", "SensorType":"Power", "Name":"CPU Package Power", "Value":8.25}]);
-        assert_eq!(windows_cpu_package_metric(&hardware, &labeled_power, "Power", 0.0, f32::MAX as f64), Some(8.25));
+        assert_eq!(
+            windows_cpu_package_metric(&hardware, &labeled_power, "Power", 0.0, f32::MAX as f64),
+            Some(8.25)
+        );
         let high_power = serde_json::json!([{"Parent":"/cpu/0", "SensorType":"Power", "Name":"CPU Package", "Value":1250.0}]);
-        assert_eq!(windows_cpu_package_metric(&hardware, &high_power, "Power", 0.0, f32::MAX as f64), Some(1250.0));
-        let multi_cpu = serde_json::json!([hardware[0].clone(), {"Identifier":"/cpu/1", "HardwareType":"Cpu"}]);
-        assert_eq!(windows_cpu_package_metric(&multi_cpu, &readings, "Power", 0.0, f32::MAX as f64), None);
+        assert_eq!(
+            windows_cpu_package_metric(&hardware, &high_power, "Power", 0.0, f32::MAX as f64),
+            Some(1250.0)
+        );
+        let multi_cpu =
+            serde_json::json!([hardware[0].clone(), {"Identifier":"/cpu/1", "HardwareType":"Cpu"}]);
+        assert_eq!(
+            windows_cpu_package_metric(&multi_cpu, &readings, "Power", 0.0, f32::MAX as f64),
+            None
+        );
         let duplicates = serde_json::json!([readings[0].clone(), readings[0].clone()]);
-        assert_eq!(windows_cpu_package_metric(&hardware, &duplicates, "Power", 0.0, f32::MAX as f64), None);
-        assert_eq!(windows_cpu_package_metric(&hardware, &serde_json::Value::Null, "Power", 0.0, f32::MAX as f64), None);
+        assert_eq!(
+            windows_cpu_package_metric(&hardware, &duplicates, "Power", 0.0, f32::MAX as f64),
+            None
+        );
+        assert_eq!(
+            windows_cpu_package_metric(
+                &hardware,
+                &serde_json::Value::Null,
+                "Power",
+                0.0,
+                f32::MAX as f64
+            ),
+            None
+        );
     }
     #[test]
     fn gpu_samples_require_unique_device_and_matching_sensor_parent() {
-        let mut gpus = vec![GpuSensorInfo { name: "Example GPU".into(), ..Default::default() }];
+        let mut gpus = vec![GpuSensorInfo {
+            name: "Example GPU".into(),
+            ..Default::default()
+        }];
         let hardware = serde_json::json!([{ "Name":"Example GPU", "Identifier":"/gpu/0", "HardwareType":"GpuIntel" }]);
         let sensors = serde_json::json!([
             {"Parent":"/gpu/0", "SensorType":"Load", "Name":"GPU Core", "Value":0.0},
@@ -5714,11 +7463,22 @@ mod windows_sensor_tests {
         assert_eq!(gpus[0].clock_mhz, Some(500));
         assert_eq!(gpus[0].power_watts, None);
         apply_windows_gpu_sensors(&mut gpus, &serde_json::Value::Null, &sensors);
-        assert!(gpus[0].load_pct.is_none() && gpus[0].temp.is_none() && gpus[0].clock_mhz.is_none());
-        let mut duplicates = vec![GpuSensorInfo { name: "Example GPU".into(), ..Default::default() }; 2];
+        assert!(
+            gpus[0].load_pct.is_none() && gpus[0].temp.is_none() && gpus[0].clock_mhz.is_none()
+        );
+        let mut duplicates = vec![
+            GpuSensorInfo {
+                name: "Example GPU".into(),
+                ..Default::default()
+            };
+            2
+        ];
         apply_windows_gpu_sensors(&mut duplicates, &hardware, &sensors);
         assert!(duplicates.iter().all(|gpu| gpu.load_pct.is_none()));
-        let mut gpu = vec![GpuSensorInfo { name: "Example GPU".into(), ..Default::default() }];
+        let mut gpu = vec![GpuSensorInfo {
+            name: "Example GPU".into(),
+            ..Default::default()
+        }];
         let duplicate_hardware = serde_json::json!([hardware[0].clone(), hardware[0].clone()]);
         apply_windows_gpu_sensors(&mut gpu, &duplicate_hardware, &sensors);
         assert!(gpu[0].load_pct.is_none());
@@ -5735,19 +7495,36 @@ mod windows_sensor_tests {
             {"Name":"pid_1_luid_0x1_phys_0_eng_1_engtype_Copy", "UtilizationPercentage":101.0},
             {"Name":"bad-instance", "UtilizationPercentage":80.0}
         ]);
-        let mut gpus = vec![GpuSensorInfo { name: "GPU".into(), load_pct: Some(90.0), engine_loads: vec![("stale".into(), 1.0)], ..Default::default() }];
+        let mut gpus = vec![GpuSensorInfo {
+            name: "GPU".into(),
+            load_pct: Some(90.0),
+            engine_loads: vec![("stale".into(), 1.0)],
+            ..Default::default()
+        }];
         apply_windows_gpu_engine_counters(&mut gpus, &counters);
-        assert_eq!(gpus[0].engine_loads, vec![("3D busiest engine".into(), 30.5), ("Copy busiest engine".into(), 100.0)]);
+        assert_eq!(
+            gpus[0].engine_loads,
+            vec![
+                ("3D busiest engine".into(), 30.5),
+                ("Copy busiest engine".into(), 100.0)
+            ]
+        );
         assert_eq!(gpus[0].load_pct, Some(90.0));
 
-        gpus.push(GpuSensorInfo { name: "Other GPU".into(), ..Default::default() });
+        gpus.push(GpuSensorInfo {
+            name: "Other GPU".into(),
+            ..Default::default()
+        });
         apply_windows_gpu_engine_counters(&mut gpus, &counters);
         assert!(gpus.iter().all(|gpu| gpu.engine_loads.is_empty()));
     }
 
     #[test]
     fn gpu_sensor_matching_ignores_windows_trademark_formatting() {
-        let mut gpus = vec![GpuSensorInfo { name: "Intel(R) UHD Graphics 605".into(), ..Default::default() }];
+        let mut gpus = vec![GpuSensorInfo {
+            name: "Intel(R) UHD Graphics 605".into(),
+            ..Default::default()
+        }];
         let hardware = serde_json::json!([{"Name":"Intel UHD Graphics 605", "Identifier":"/gpu/0", "HardwareType":"GpuIntel"}]);
         let sensors = serde_json::json!([{"Parent":"/gpu/0", "SensorType":"Load", "Name":"GPU Core", "Value":12.5}]);
 
@@ -5759,7 +7536,10 @@ mod windows_sensor_tests {
 
     #[test]
     fn windows_gpu_temperature_accepts_common_provider_label_with_parent_match() {
-        let mut gpus = vec![GpuSensorInfo { name: "Example GPU".into(), ..Default::default() }];
+        let mut gpus = vec![GpuSensorInfo {
+            name: "Example GPU".into(),
+            ..Default::default()
+        }];
         let hardware = serde_json::json!([{"Name":"Example GPU", "Identifier":"/gpu/0", "HardwareType":"GpuIntel"}]);
         let sensors = serde_json::json!([
             {"Parent":"/gpu/0", "SensorType":"Temperature", "Name":"GPU Temperature", "Value":57.0},
@@ -5800,14 +7580,25 @@ mod windows_sensor_tests {
 
     #[test]
     fn disk_rates_distinguish_idle_from_missing_or_invalid_data() {
-        let idle = parse_windows_hardware(&serde_json::json!({"disk": {"DiskReadBytesPerSec": 0, "DiskWriteBytesPerSec": 0}}));
+        let idle = parse_windows_hardware(
+            &serde_json::json!({"disk": {"DiskReadBytesPerSec": 0, "DiskWriteBytesPerSec": 0}}),
+        );
         assert!(idle.total_disk_rates_available);
         assert_eq!(idle.total_disk_read_rate_bps, 0.0);
-        let busy = parse_windows_hardware(&serde_json::json!({"disk": {"DiskReadBytesPerSec": 512, "DiskWriteBytesPerSec": 1024}}));
+        let busy = parse_windows_hardware(
+            &serde_json::json!({"disk": {"DiskReadBytesPerSec": 512, "DiskWriteBytesPerSec": 1024}}),
+        );
         assert!(busy.total_disk_rates_available);
         assert_eq!(busy.total_disk_write_rate_bps, 1024.0);
-        for disk in [serde_json::json!(null), serde_json::json!({"DiskReadBytesPerSec": 1}), serde_json::json!({"DiskReadBytesPerSec": -1, "DiskWriteBytesPerSec": 1})] {
-            assert!(!parse_windows_hardware(&serde_json::json!({"disk": disk})).total_disk_rates_available);
+        for disk in [
+            serde_json::json!(null),
+            serde_json::json!({"DiskReadBytesPerSec": 1}),
+            serde_json::json!({"DiskReadBytesPerSec": -1, "DiskWriteBytesPerSec": 1}),
+        ] {
+            assert!(
+                !parse_windows_hardware(&serde_json::json!({"disk": disk}))
+                    .total_disk_rates_available
+            );
         }
     }
     #[test]
@@ -5818,18 +7609,42 @@ mod windows_sensor_tests {
             {"Name":"Duplicate", "ifType":71},
             {"Name":"duplicate", "ifType":6}
         ]);
-        assert_eq!(windows_is_wireless_interface("renamed adapter", &adapters), Some(true));
-        assert_eq!(windows_is_wireless_interface("Wi-Fi cable", &adapters), Some(false));
+        assert_eq!(
+            windows_is_wireless_interface("renamed adapter", &adapters),
+            Some(true)
+        );
+        assert_eq!(
+            windows_is_wireless_interface("Wi-Fi cable", &adapters),
+            Some(false)
+        );
         assert_eq!(windows_is_wireless_interface("Duplicate", &adapters), None);
-        assert_eq!(windows_is_wireless_interface("Wi-Fi", &serde_json::Value::Null), None);
-        assert_eq!(windows_is_wireless_interface("Missing type", &serde_json::json!([{"Name":"Missing type"}])), None);
+        assert_eq!(
+            windows_is_wireless_interface("Wi-Fi", &serde_json::Value::Null),
+            None
+        );
+        assert_eq!(
+            windows_is_wireless_interface(
+                "Missing type",
+                &serde_json::json!([{"Name":"Missing type"}])
+            ),
+            None
+        );
     }
     #[test]
     fn logical_disk_rates_match_unique_drive_letters_only() {
         let mut disks = vec![
-            DiskInfo { mount_point: "C:\\".into(), ..Default::default() },
-            DiskInfo { mount_point: "d:/".into(), ..Default::default() },
-            DiskInfo { mount_point: "C:\\data".into(), ..Default::default() },
+            DiskInfo {
+                mount_point: "C:\\".into(),
+                ..Default::default()
+            },
+            DiskInfo {
+                mount_point: "d:/".into(),
+                ..Default::default()
+            },
+            DiskInfo {
+                mount_point: "C:\\data".into(),
+                ..Default::default()
+            },
         ];
         let samples = serde_json::json!([
             {"Name":"c:", "DiskReadBytesPerSec":0, "DiskWriteBytesPerSec":9},
@@ -5839,7 +7654,10 @@ mod windows_sensor_tests {
         ]);
         apply_windows_volume_rates(&mut disks, &samples);
         assert!(disks[0].disk_rates_available);
-        assert_eq!((disks[0].read_rate_bps, disks[0].write_rate_bps), (0.0, 9.0));
+        assert_eq!(
+            (disks[0].read_rate_bps, disks[0].write_rate_bps),
+            (0.0, 9.0)
+        );
         assert!(!disks[1].disk_rates_available && !disks[2].disk_rates_available);
         apply_windows_volume_rates(&mut disks, &serde_json::Value::Null);
         assert!(!disks[0].disk_rates_available);
@@ -5856,15 +7674,25 @@ mod windows_sensor_tests {
         assert_eq!(memory.form_factor, "SODIMM");
         assert_eq!(windows_memory_type(34), Some("DDR5"));
         assert_eq!(windows_memory_type(255), None);
-        assert!(memory.module_spec.contains("Example · DDR4 · 3200 MHz · 8.0 GB · SODIMM · DIMM 0"));
+        assert!(memory
+            .module_spec
+            .contains("Example · DDR4 · 3200 MHz · 8.0 GB · SODIMM · DIMM 0"));
         assert!(memory.module_spec.contains("Module details unavailable"));
-        assert!(!memory.module_spec.contains("9999 MHz") && !memory.module_spec.contains("null MHz") && !memory.module_spec.contains("0 B"));
+        assert!(
+            !memory.module_spec.contains("9999 MHz")
+                && !memory.module_spec.contains("null MHz")
+                && !memory.module_spec.contains("0 B")
+        );
     }
     #[test]
     fn live_battery_samples_are_independent_of_inventory() {
         let cached = parse_windows_hardware(&serde_json::json!({"gpu": [{"Name":"GPU"}]}));
-        let first = parse_windows_hardware(&serde_json::json!({"battery": [{"EstimatedChargeRemaining":72}]}));
-        let second = parse_windows_hardware(&serde_json::json!({"battery": [{"EstimatedChargeRemaining":71}]}));
+        let first = parse_windows_hardware(
+            &serde_json::json!({"battery": [{"EstimatedChargeRemaining":72}]}),
+        );
+        let second = parse_windows_hardware(
+            &serde_json::json!({"battery": [{"EstimatedChargeRemaining":71}]}),
+        );
         assert_eq!(cached.gpus[0].name, "GPU");
         assert_eq!(first.power.total_battery_pct, Some(72.0));
         assert_eq!(second.power.total_battery_pct, Some(71.0));
@@ -5899,7 +7727,13 @@ pub fn read_protected_hardware() -> Result<serde_json::Value, String> {
         return Err("Hardware probe failed: install the Server Launcher RPM or DEB to enable system authentication.".into());
     }
     let output = Command::new("/usr/bin/timeout")
-        .args(["--kill-after=2s", "60s", "/usr/bin/pkexec", "--disable-internal-agent", HELPER])
+        .args([
+            "--kill-after=2s",
+            "60s",
+            "/usr/bin/pkexec",
+            "--disable-internal-agent",
+            HELPER,
+        ])
         .stdin(std::process::Stdio::null())
         .env("LC_ALL", "C")
         .output()
@@ -5922,42 +7756,104 @@ pub fn read_protected_hardware() -> Result<serde_json::Value, String> {
 }
 
 fn apply_protected_hardware(snapshot: &mut SystemSensorsSnapshot, data: &serde_json::Value) {
-    let reported = |value: &serde_json::Value| value.as_f64().filter(|value| value.is_finite() && *value >= 0.0).map(|value| value as f32);
+    let reported = |value: &serde_json::Value| {
+        value
+            .as_f64()
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .map(|value| value as f32)
+    };
     if snapshot.cpu_power_watts.is_none() {
         snapshot.cpu_power_watts = reported(&data["cpu_watts"]);
     }
     if let Some(readings) = data["gpus"].as_array() {
         for reading in readings {
-            let Some(device) = reading["device"].as_str() else { continue; };
-            if let Some(gpu) = snapshot.gpus.iter_mut().find(|gpu| !gpu.device_path.is_empty() && gpu.device_path == device) {
-                gpu.engine_loads = reading["engines"].as_object().map(|engines| engines.iter().filter_map(|(name, value)|
-                    reported(value).filter(|value| *value <= 100.0).map(|value| (name.clone(), value))).collect()).unwrap_or_default();
-                if let Some(watts) = reported(&reading["watts"]) { gpu.power_watts = Some(watts); }
+            let Some(device) = reading["device"].as_str() else {
+                continue;
+            };
+            if let Some(gpu) = snapshot
+                .gpus
+                .iter_mut()
+                .find(|gpu| !gpu.device_path.is_empty() && gpu.device_path == device)
+            {
+                gpu.engine_loads = reading["engines"]
+                    .as_object()
+                    .map(|engines| {
+                        engines
+                            .iter()
+                            .filter_map(|(name, value)| {
+                                reported(value)
+                                    .filter(|value| *value <= 100.0)
+                                    .map(|value| (name.clone(), value))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if let Some(watts) = reported(&reading["watts"]) {
+                    gpu.power_watts = Some(watts);
+                }
             }
         }
     }
-    if let Some(modules) = data["memory"].as_array().filter(|modules| !modules.is_empty()) {
-        let unique = |field: &str| modules.iter().filter_map(|module| module[field].as_str())
-            .filter(|value| !value.is_empty() && *value != "Unknown").collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" / ");
+    if let Some(modules) = data["memory"]
+        .as_array()
+        .filter(|modules| !modules.is_empty())
+    {
+        let unique = |field: &str| {
+            modules
+                .iter()
+                .filter_map(|module| module[field].as_str())
+                .filter(|value| !value.is_empty() && *value != "Unknown")
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+                .join(" / ")
+        };
         snapshot.memory_hw = Some(MemoryHardwareInfo {
             slot_summary: format!("{} populated modules", modules.len()),
             topology: "Channel topology unavailable".into(),
-            memory_type: unique("kind"), form_factor: unique("form"),
-            module_spec: modules.iter().map(|module| ["size", "kind", "speed", "locator"].iter()
-                .filter_map(|field| module[*field].as_str()).filter(|value| !value.is_empty()).collect::<Vec<_>>().join(" · ")).collect::<Vec<_>>().join("; "),
+            memory_type: unique("kind"),
+            form_factor: unique("form"),
+            module_spec: modules
+                .iter()
+                .map(|module| {
+                    ["size", "kind", "speed", "locator"]
+                        .iter()
+                        .filter_map(|field| module[*field].as_str())
+                        .filter(|value| !value.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                })
+                .collect::<Vec<_>>()
+                .join("; "),
         });
     }
 }
 
 fn protected_hardware_summary(data: &serde_json::Value) -> Result<String, String> {
-    let cpu = data["cpu_watts"].as_f64().is_some_and(|value| value.is_finite() && value >= 0.0);
+    let cpu = data["cpu_watts"]
+        .as_f64()
+        .is_some_and(|value| value.is_finite() && value >= 0.0);
     let gpus = data["gpus"].as_array().map_or(0, Vec::len);
     let modules = data["memory"].as_array().map_or(0, Vec::len);
     if !cpu && gpus == 0 && modules == 0 {
-        let notes = data["notes"].as_array().map(|notes| notes.iter().filter_map(|note| note.as_str()).collect::<Vec<_>>().join("; ")).unwrap_or_default();
+        let notes = data["notes"]
+            .as_array()
+            .map(|notes| {
+                notes
+                    .iter()
+                    .filter_map(|note| note.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })
+            .unwrap_or_default();
         return Err(format!("Hardware probe failed: authorization completed, but no CPU power, Intel GPU counters or RAM module details could be read. {}", notes));
     }
-    Ok(format!("Read-only hardware: CPU power {}; {} GPU adapter(s); {} RAM module(s).", if cpu { "available" } else { "unavailable" }, gpus, modules))
+    Ok(format!(
+        "Read-only hardware: CPU power {}; {} GPU adapter(s); {} RAM module(s).",
+        if cpu { "available" } else { "unavailable" },
+        gpus,
+        modules
+    ))
 }
 
 impl SystemSensorsCollector {
@@ -5968,9 +7864,20 @@ impl SystemSensorsCollector {
     }
 
     pub fn apply_protected_hardware(&self, snapshot: &mut SystemSensorsSnapshot) {
-        let Some(data) = &self.protected_data else { return; };
+        let Some(data) = &self.protected_data else {
+            return;
+        };
         snapshot.hardware_access_unlocked = true;
-        snapshot.hardware_access_error = data["notes"].as_array().filter(|notes| !notes.is_empty()).map(|notes| notes.iter().filter_map(|note| note.as_str()).collect::<Vec<_>>().join("; "));
+        snapshot.hardware_access_error = data["notes"]
+            .as_array()
+            .filter(|notes| !notes.is_empty())
+            .map(|notes| {
+                notes
+                    .iter()
+                    .filter_map(|note| note.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            });
         apply_protected_hardware(snapshot, data);
     }
 }

@@ -158,3 +158,265 @@ impl LauncherApp {
         ui.ctx().data_mut(|data| data.insert_temp(id, files));
     }
 }
+
+pub(crate) struct DesktopTransfer {
+    worker: Worker,
+    pub(crate) progress: String,
+    pub(crate) fraction: Option<f32>,
+    pub(crate) speed: Option<u64>,
+    pub(crate) next: Option<String>,
+}
+
+impl DesktopTransfer {
+    pub(crate) fn upload_to(
+        host: &crate::config::SshRemoteHost,
+        paths: Vec<std::path::PathBuf>,
+        directory: String,
+        ctx: Context,
+    ) -> Self {
+        Self {
+            worker: backend::start(host, Job::DesktopUploadTo(paths, directory), ctx),
+            progress: "Preparing upload…".into(),
+            fraction: None,
+            speed: None,
+            next: None,
+        }
+    }
+
+    pub(crate) fn clipboard_download(
+        host: &crate::config::SshRemoteHost,
+        paths: Vec<String>,
+        directory: std::path::PathBuf,
+        ctx: Context,
+    ) -> Self {
+        Self {
+            worker: backend::start(host, Job::DesktopClipboardDownload(paths, directory), ctx),
+            progress: "Preparing download…".into(),
+            fraction: None,
+            speed: None,
+            next: None,
+        }
+    }
+
+    pub(crate) fn poll(&mut self) -> Option<Result<String, String>> {
+        use std::sync::mpsc::TryRecvError;
+        let events = self.worker.events.lock().unwrap();
+        loop {
+            match events.try_recv() {
+                Ok(Event::Progress(progress)) => {
+                    self.progress = format!(
+                        "{} {} · item {} of {} · {} / {}",
+                        progress.direction,
+                        progress.name,
+                        progress.completed + 1,
+                        progress.count,
+                        crate::sensors::format_bytes(progress.bytes),
+                        progress.total_bytes.map_or_else(
+                            || "size unknown".into(),
+                            crate::sensors::format_bytes,
+                        ),
+                    );
+                    self.fraction = progress
+                        .total_bytes
+                        .filter(|total| *total > 0)
+                        .map(|total| (progress.bytes as f32 / total as f32).clamp(0.0, 1.0));
+                    self.speed = progress.speed;
+                    self.next = progress.next;
+                }
+                Ok(Event::Finished(result)) => return Some(result.and_then(|outcome| match outcome {
+                    Outcome::Changed { message, .. } => Ok(message),
+                    _ => Err("Unexpected transfer result.".into()),
+                })),
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => return Some(Err("Transfer worker stopped.".into())),
+            }
+        }
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.worker.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Drop for DesktopTransfer {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct DesktopDirectoryPicker {
+    files: RemoteFiles,
+    selected: Option<String>,
+}
+
+impl DesktopDirectoryPicker {
+    pub(crate) fn show(
+        &mut self,
+        ctx: &Context,
+        host: &SshRemoteHost,
+        id: egui::Id,
+    ) -> Option<Option<String>> {
+        if self.files.listing.is_none()
+            && self.files.worker.is_none()
+            && self.files.notice.is_none()
+        {
+            self.files.start(host, ctx, Job::List(upload_directory(host).into()));
+        }
+        self.files.poll(host, ctx);
+
+        let current = self.files.directory().map(str::to_owned);
+        let mut entries = self
+            .files
+            .listing
+            .as_ref()
+            .map(|listing| {
+                listing
+                    .entries
+                    .iter()
+                    .map(|entry| (entry.name.clone(), entry.kind))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        entries.sort_by_cached_key(|(name, kind)| (*kind != Kind::Folder, name.to_lowercase()));
+        let folders = entries
+            .iter()
+            .filter(|(_, kind)| *kind == Kind::Folder)
+            .map(|(name, _)| name.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let ready = self.files.worker.is_none() && self.files.notice.is_none();
+        let mut open = true;
+        let mut navigate = None;
+        let mut confirm = false;
+        let mut cancel = false;
+        egui::Window::new("Choose SSH upload folder")
+            .id(id)
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size(egui::vec2(480.0, 360.0))
+            .frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(14.0)))
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.horizontal_wrapped(|ui| {
+                    let path = current.as_deref().unwrap_or("Loading remote folders…");
+                    let can_go_up = current
+                        .as_deref()
+                        .is_some_and(|path| path != "/")
+                        && self.files.worker.is_none();
+                    if ui.add_enabled(can_go_up, egui::Button::new("Up")).clicked() {
+                        navigate = current.as_deref().and_then(remote_parent);
+                    }
+                    if ui
+                        .add_enabled(self.files.worker.is_none(), egui::Button::new("Refresh"))
+                        .clicked()
+                    {
+                        navigate = Some(
+                            current
+                                .clone()
+                                .unwrap_or_else(|| upload_directory(host).into()),
+                        );
+                    }
+                    ui.label(egui::RichText::new(path).monospace());
+                });
+                ui.add_space(6.0);
+                if self.files.worker.is_some() {
+                    ui.spinner();
+                    ui.label("Reading SSH folders…");
+                } else if let Some((message, failed)) = &self.files.notice {
+                    let color = if *failed {
+                        ui.visuals().error_fg_color
+                    } else {
+                        ui.visuals().text_color()
+                    };
+                    ui.colored_label(color, message);
+                } else if let Some(path) = current.as_deref() {
+                    egui::ScrollArea::vertical()
+                        .max_height((ui.available_height() - 48.0).max(100.0))
+                        .show(ui, |ui| {
+                        for (name, kind) in &entries {
+                            if *kind == Kind::Folder {
+                                let response = ui.selectable_label(
+                                    self.selected.as_deref() == Some(name),
+                                    format!("{}  {name}", crate::lucide::FOLDER),
+                                );
+                                if response.clicked() {
+                                    self.selected = Some(name.clone());
+                                }
+                                if response.double_clicked() {
+                                    navigate = Some(model::join(path, name));
+                                }
+                            } else {
+                                ui.label(format!("{}  {name}", crate::lucide::FILE_TEXT));
+                            }
+                        }
+                        });
+                    if entries.is_empty() {
+                        ui.label("This folder is empty.");
+                    }
+                }
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Cancel").clicked()
+                        || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                    {
+                        cancel = true;
+                    }
+                    confirm = ui
+                        .add_enabled(current.is_some() && ready, egui::Button::new("Upload here"))
+                        .clicked();
+                    let open_folder = self
+                        .selected
+                        .as_ref()
+                        .is_some_and(|name| folders.contains(name.as_str()));
+                    if ui
+                        .add_enabled(open_folder && ready, egui::Button::new("Open folder"))
+                        .clicked()
+                    {
+                        if let (Some(path), Some(name)) = (current.as_deref(), self.selected.as_deref()) {
+                            navigate = Some(model::join(path, name));
+                        }
+                    }
+                });
+            });
+
+        if let Some(path) = navigate {
+            self.selected = None;
+            self.files.start(host, ctx, Job::List(path));
+        }
+        if confirm {
+            return current.map(Some);
+        }
+        if !open || cancel {
+            return Some(None);
+        }
+        None
+    }
+}
+
+fn remote_parent(path: &str) -> Option<String> {
+    (path != "/").then(|| {
+        path.rsplit_once('/')
+            .map(|(parent, _)| if parent.is_empty() { "/" } else { parent })
+            .unwrap_or("/")
+            .to_owned()
+    })
+}
+
+fn upload_directory(host: &SshRemoteHost) -> &str {
+    let directory = host.remote_cwd.trim();
+    if directory.is_empty() { "." } else { directory }
+}
+
+#[cfg(test)]
+mod directory_picker_tests {
+    use super::remote_parent;
+
+    #[test]
+    fn remote_parent_stops_at_root_and_handles_home_paths() {
+        assert_eq!(remote_parent("/"), None);
+        assert_eq!(remote_parent("/home"), Some("/".into()));
+        assert_eq!(remote_parent("/home/user"), Some("/home".into()));
+    }
+}

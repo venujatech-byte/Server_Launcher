@@ -45,8 +45,10 @@ struct AdbThemeInfo {
 
 #[tauri::command]
 fn adb_theme_info() -> AdbThemeInfo {
-    let config = crate::config::ConfigFile::load_from_file(&crate::config::ConfigFile::default_path());
-    let theme_mode = config.theme
+    let config =
+        crate::config::ConfigFile::load_from_file(&crate::config::ConfigFile::default_path());
+    let theme_mode = config
+        .theme
         .as_deref()
         .map(crate::theme::ThemeMode::from_id_str)
         .unwrap_or(crate::theme::ThemeMode::NocturnalCommand);
@@ -104,7 +106,8 @@ fn adb_theme_info() -> AdbThemeInfo {
     }
 
     let hex = |c: egui::Color32| format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b());
-    let rgba = |c: egui::Color32, a: f32| format!("rgba({}, {}, {}, {:.2})", c.r(), c.g(), c.b(), a);
+    let rgba =
+        |c: egui::Color32, a: f32| format!("rgba({}, {}, {}, {:.2})", c.r(), c.g(), c.b(), a);
 
     AdbThemeInfo {
         theme: theme_mode.id_str().to_string(),
@@ -176,9 +179,15 @@ async fn adb_data(serial: String, section: String, path: Option<String>) -> Resu
 
 #[tauri::command]
 async fn adb_storage_volumes(serial: String) -> Result<Value, String> {
-    on_worker(move || Ok(json!(crate::adb::list_storage_volumes(&serial).into_iter().map(|(name, path, total_kb, free_kb)| json!({
-        "name": name, "path": path, "total_kb": total_kb, "free_kb": free_kb
-    })).collect::<Vec<_>>()))).await
+    on_worker(move || {
+        Ok(json!(crate::adb::list_storage_volumes(&serial)
+            .into_iter()
+            .map(|(name, path, total_kb, free_kb)| json!({
+                "name": name, "path": path, "total_kb": total_kb, "free_kb": free_kb
+            }))
+            .collect::<Vec<_>>()))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -242,13 +251,19 @@ async fn adb_photo_thumbnail(serial: String, path: String) -> Result<String, Str
     on_worker(move || {
         use base64::Engine;
         let bytes = crate::adb::read_remote_file(&serial, &path)?;
-        let image = image::load_from_memory(&bytes).map_err(|error| format!("Could not decode photo: {error}"))?;
+        let image = image::load_from_memory(&bytes)
+            .map_err(|error| format!("Could not decode photo: {error}"))?;
         let thumbnail = image.thumbnail(480, 360);
         let mut encoded = std::io::Cursor::new(Vec::new());
-        thumbnail.write_to(&mut encoded, image::ImageFormat::Jpeg)
+        thumbnail
+            .write_to(&mut encoded, image::ImageFormat::Jpeg)
             .map_err(|error| format!("Could not create photo thumbnail: {error}"))?;
-        Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(encoded.into_inner())))
-    }).await
+        Ok(format!(
+            "data:image/jpeg;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(encoded.into_inner())
+        ))
+    })
+    .await
 }
 
 #[tauri::command]

@@ -46,7 +46,12 @@ impl ScriptExecution {
         self.cancel_flag.store(true, Ordering::SeqCst);
         if let Some(pid) = self.pid {
             #[cfg(windows)]
-            if self.status.lock().map(|status| *status == ScriptRunStatus::Running).unwrap_or(false) {
+            if self
+                .status
+                .lock()
+                .map(|status| *status == ScriptRunStatus::Running)
+                .unwrap_or(false)
+            {
                 crate::commands::stop_process_tree(pid);
             }
             #[cfg(unix)]
@@ -74,7 +79,12 @@ impl ScriptExecution {
 }
 
 pub fn which_sudo() -> Option<String> {
-    for p in &["/usr/bin/sudo", "/bin/sudo", "/usr/local/bin/sudo", "/run/wrappers/bin/sudo"] {
+    for p in &[
+        "/usr/bin/sudo",
+        "/bin/sudo",
+        "/usr/local/bin/sudo",
+        "/run/wrappers/bin/sudo",
+    ] {
         if std::path::Path::new(p).exists() {
             return Some(p.to_string());
         }
@@ -101,7 +111,14 @@ pub fn script_requires_sudo(script_body: &str) -> bool {
                 }
             } else if c == '"' || c == '\'' {
                 in_quote = Some(c);
-            } else if c.is_whitespace() || c == ';' || c == '&' || c == '|' || c == '(' || c == ')' || c == '`' {
+            } else if c.is_whitespace()
+                || c == ';'
+                || c == '&'
+                || c == '|'
+                || c == '('
+                || c == ')'
+                || c == '`'
+            {
                 if !current_token.is_empty() {
                     tokens.push(std::mem::take(&mut current_token));
                 }
@@ -161,7 +178,9 @@ pub fn validate_local_sudo_password(password: &str) -> Result<(), String> {
             let _ = writeln!(stdin, "{}", password);
         }
 
-        let output = child.wait_with_output().map_err(|e| format!("Wait failed: {}", e))?;
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("Wait failed: {}", e))?;
         if output.status.success() {
             Ok(())
         } else {
@@ -210,12 +229,18 @@ pub fn execute_local_script(
     execution.started_at = Some(Instant::now());
 
     let shell = if script.shell.trim().is_empty() {
-        if cfg!(windows) { "powershell.exe" } else { "bash" }
+        if cfg!(windows) {
+            "powershell.exe"
+        } else {
+            "bash"
+        }
     } else {
         script.shell.trim()
     };
 
-    let askpass_setup: Option<(std::path::PathBuf, std::path::PathBuf)> = if let Some(pwd) = sudo_password {
+    let askpass_setup: Option<(std::path::PathBuf, std::path::PathBuf)> = if let Some(pwd) =
+        sudo_password
+    {
         if !pwd.is_empty() {
             #[cfg(unix)]
             {
@@ -232,7 +257,10 @@ pub fn execute_local_script(
                         pwd
                     );
                     if std::fs::write(&askpass_path, askpass_content).is_ok() {
-                        let _ = std::fs::set_permissions(&askpass_path, std::fs::Permissions::from_mode(0o700));
+                        let _ = std::fs::set_permissions(
+                            &askpass_path,
+                            std::fs::Permissions::from_mode(0o700),
+                        );
 
                         let sudo_wrapper_path = dir.join("sudo");
                         let real_sudo = which_sudo().unwrap_or_else(|| "/usr/bin/sudo".to_string());
@@ -242,7 +270,10 @@ pub fn execute_local_script(
                             real_sudo
                         );
                         let _ = std::fs::write(&sudo_wrapper_path, sudo_wrapper_content);
-                        let _ = std::fs::set_permissions(&sudo_wrapper_path, std::fs::Permissions::from_mode(0o700));
+                        let _ = std::fs::set_permissions(
+                            &sudo_wrapper_path,
+                            std::fs::Permissions::from_mode(0o700),
+                        );
                         Some((dir, askpass_path))
                     } else {
                         None
@@ -263,15 +294,22 @@ pub fn execute_local_script(
     };
 
     let mut cmd = Command::new(shell);
-    let script_cmd = if askpass_setup.is_some() && (shell == "bash" || shell == "sh" || shell == "zsh") {
-        format!("shopt -s expand_aliases 2>/dev/null; alias sudo='sudo -A'; {}", script.script)
-    } else {
-        script.script.clone()
-    };
+    let script_cmd =
+        if askpass_setup.is_some() && (shell == "bash" || shell == "sh" || shell == "zsh") {
+            format!(
+                "shopt -s expand_aliases 2>/dev/null; alias sudo='sudo -A'; {}",
+                script.script
+            )
+        } else {
+            script.script.clone()
+        };
 
     if shell.eq_ignore_ascii_case("cmd") || shell.eq_ignore_ascii_case("cmd.exe") {
         cmd.args(["/D", "/S", "/C"]).arg(&script_cmd);
-    } else if ["powershell", "powershell.exe", "pwsh", "pwsh.exe"].iter().any(|name| shell.eq_ignore_ascii_case(name)) {
+    } else if ["powershell", "powershell.exe", "pwsh", "pwsh.exe"]
+        .iter()
+        .any(|name| shell.eq_ignore_ascii_case(name))
+    {
         cmd.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
             .arg(format!("[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); & {{ {} }}; if (-not $?) {{ exit 1 }}; if ($null -ne $LASTEXITCODE) {{ exit $LASTEXITCODE }}", script_cmd));
     } else {
@@ -310,7 +348,10 @@ pub fn execute_local_script(
             {
                 let mut l = logs_arc.lock().unwrap();
                 l.push_back(LogEntry::new(
-                    format!("▶ Starting script '{}' (PID: {}, shell: {})...", script.name, pid, shell),
+                    format!(
+                        "▶ Starting script '{}' (PID: {}, shell: {})...",
+                        script.name, pid, shell
+                    ),
                     LogKind::Launcher,
                 ));
             }
@@ -361,7 +402,12 @@ pub fn execute_local_script(
                         let mut l = logs_exit.lock().unwrap();
                         if exit.success() {
                             l.push_back(LogEntry::new(
-                                format!("{} Script '{}' completed successfully (exit code: {}).", crate::lucide::CHECK, script_name, code),
+                                format!(
+                                    "{} Script '{}' completed successfully (exit code: {}).",
+                                    crate::lucide::CHECK,
+                                    script_name,
+                                    code
+                                ),
                                 LogKind::Launcher,
                             ));
                             if let Ok(mut st) = status_clone.lock() {
@@ -369,7 +415,12 @@ pub fn execute_local_script(
                             }
                         } else {
                             l.push_back(LogEntry::new(
-                                format!("{} Script '{}' exited with status {}.", crate::lucide::X, script_name, code),
+                                format!(
+                                    "{} Script '{}' exited with status {}.",
+                                    crate::lucide::X,
+                                    script_name,
+                                    code
+                                ),
                                 LogKind::Error,
                             ));
                             if let Ok(mut st) = status_clone.lock() {
@@ -399,7 +450,12 @@ pub fn execute_local_script(
             }
             let mut l = logs_arc.lock().unwrap();
             l.push_back(LogEntry::new(
-                format!("{} Failed to spawn script '{}': {}", crate::lucide::X, script.name, e),
+                format!(
+                    "{} Failed to spawn script '{}': {}",
+                    crate::lucide::X,
+                    script.name,
+                    e
+                ),
                 LogKind::Error,
             ));
             if let Ok(mut st) = status_arc.lock() {
@@ -539,7 +595,12 @@ pub fn execute_remote_script(
                         let mut l = logs_exit.lock().unwrap();
                         if exit.success() {
                             l.push_back(LogEntry::new(
-                                format!("{} Remote script '{}' completed successfully (exit code: {}).", crate::lucide::CHECK, script_name, code),
+                                format!(
+                                    "{} Remote script '{}' completed successfully (exit code: {}).",
+                                    crate::lucide::CHECK,
+                                    script_name,
+                                    code
+                                ),
                                 LogKind::Launcher,
                             ));
                             if let Ok(mut st) = status_clone.lock() {
@@ -547,7 +608,12 @@ pub fn execute_remote_script(
                             }
                         } else {
                             l.push_back(LogEntry::new(
-                                format!("{} Remote script '{}' finished with code {}.", crate::lucide::X, script_name, code),
+                                format!(
+                                    "{} Remote script '{}' finished with code {}.",
+                                    crate::lucide::X,
+                                    script_name,
+                                    code
+                                ),
                                 LogKind::Error,
                             ));
                             if let Ok(mut st) = status_clone.lock() {
@@ -571,7 +637,12 @@ pub fn execute_remote_script(
         Err(e) => {
             let mut l = logs_arc.lock().unwrap();
             l.push_back(LogEntry::new(
-                format!("{} Failed to initiate remote script '{}': {}", crate::lucide::X, script.name, e),
+                format!(
+                    "{} Failed to initiate remote script '{}': {}",
+                    crate::lucide::X,
+                    script.name,
+                    e
+                ),
                 LogKind::Error,
             ));
             if let Ok(mut st) = status_arc.lock() {
@@ -605,7 +676,12 @@ impl ScriptModalState {
         self.is_edit = false;
         self.id = format!("script_{}", chrono::Utc::now().timestamp_millis());
         self.name = String::new();
-        self.shell = if cfg!(windows) && current_host.is_none() { "powershell.exe" } else { "bash" }.to_string();
+        self.shell = if cfg!(windows) && current_host.is_none() {
+            "powershell.exe"
+        } else {
+            "bash"
+        }
+        .to_string();
         self.cwd = String::new();
         self.script_body = "#!/bin/bash\necho \"Running custom script...\"\n".to_string();
         if cfg!(windows) && current_host.is_none() {
@@ -638,7 +714,14 @@ mod tests {
     fn local_script_default_matches_platform_and_remote_stays_bash() {
         let mut state = ScriptModalState::default();
         state.open_create(None);
-        assert_eq!(state.shell, if cfg!(windows) { "powershell.exe" } else { "bash" });
+        assert_eq!(
+            state.shell,
+            if cfg!(windows) {
+                "powershell.exe"
+            } else {
+                "bash"
+            }
+        );
         if cfg!(windows) {
             assert!(state.script_body.starts_with("Write-Output"));
         }
@@ -685,7 +768,9 @@ mod tests {
         assert!(script_requires_sudo("sudo apt update"));
         assert!(script_requires_sudo("sudo -E systemctl restart nginx"));
         assert!(script_requires_sudo("echo 'hello' | sudo tee /etc/issue"));
-        assert!(script_requires_sudo("cd /var/www && sudo chown -R www-data:www-data ."));
+        assert!(script_requires_sudo(
+            "cd /var/www && sudo chown -R www-data:www-data ."
+        ));
         assert!(script_requires_sudo("/usr/bin/sudo ls"));
         assert!(script_requires_sudo("pkexec gparted"));
         assert!(script_requires_sudo("doas reboot"));

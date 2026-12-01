@@ -100,6 +100,10 @@ pub struct SshRemoteHost {
     pub use_agent: bool,
     #[serde(default)]
     pub strict_host_key: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) rdp: Option<crate::remote_desktop::profile::RdpProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) vnc: Option<crate::remote_desktop::profile::VncProfile>,
 }
 
 fn ssh_agent_default() -> bool {
@@ -195,6 +199,61 @@ impl Default for SshIdleSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteRecordingFormat {
+    #[default]
+    Mp4,
+    Webm,
+    PngSequence,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteDesktopSettings {
+    pub default_quality: crate::remote_desktop::profile::Quality,
+    pub default_clipboard: crate::remote_desktop::profile::Clipboard,
+    pub default_scaling: crate::remote_desktop::profile::Scaling,
+    pub default_auto_reconnect: bool,
+    pub show_live_fps: bool,
+    pub host_key_enabled: bool,
+    pub clipboard_image_limit_mb: u8,
+    pub warn_unencrypted_vnc: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h264_library_path: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screenshot_folder: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording_folder: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ffmpeg_path: Option<PathBuf>,
+    pub recording_fps: u32,
+    pub recording_format: RemoteRecordingFormat,
+    pub copy_screenshots_to_clipboard: bool,
+}
+
+impl Default for RemoteDesktopSettings {
+    fn default() -> Self {
+        Self {
+            default_quality: crate::remote_desktop::profile::Quality::Auto,
+            default_clipboard: crate::remote_desktop::profile::Clipboard::Both,
+            default_scaling: crate::remote_desktop::profile::Scaling::Fit,
+            default_auto_reconnect: true,
+            show_live_fps: false,
+            host_key_enabled: true,
+            clipboard_image_limit_mb: 16,
+            warn_unencrypted_vnc: true,
+            h264_library_path: None,
+            screenshot_folder: None,
+            recording_folder: None,
+            ffmpeg_path: None,
+            recording_fps: 30,
+            recording_format: RemoteRecordingFormat::Mp4,
+            copy_screenshots_to_clipboard: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SshProbeTimeouts {
@@ -233,6 +292,8 @@ pub struct ConfigFile {
     pub ssh_idle: SshIdleSettings,
     #[serde(default)]
     pub ssh_probe_timeouts: SshProbeTimeouts,
+    #[serde(default)]
+    pub remote_desktop: RemoteDesktopSettings,
 }
 
 impl ConfigFile {
@@ -481,6 +542,33 @@ pub fn parse_server_json_value(key: &str, val: &serde_json::Value) -> Option<Ser
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_config_defaults_remote_desktop_safety_settings() {
+        let config: ConfigFile = serde_json::from_str(r#"{"servers":[]}"#).unwrap();
+        assert_eq!(
+            config.remote_desktop.default_quality,
+            crate::remote_desktop::profile::Quality::Auto
+        );
+        assert_eq!(
+            config.remote_desktop.default_clipboard,
+            crate::remote_desktop::profile::Clipboard::Both
+        );
+        assert_eq!(
+            config.remote_desktop.default_scaling,
+            crate::remote_desktop::profile::Scaling::Fit
+        );
+        assert!(config.remote_desktop.default_auto_reconnect);
+        assert!(!config.remote_desktop.show_live_fps);
+        assert_eq!(config.remote_desktop.clipboard_image_limit_mb, 16);
+        assert!(config.remote_desktop.warn_unencrypted_vnc);
+        assert!(config.remote_desktop.screenshot_folder.is_none());
+        assert!(config.remote_desktop.recording_folder.is_none());
+        assert!(config.remote_desktop.ffmpeg_path.is_none());
+        assert_eq!(config.remote_desktop.recording_fps, 30);
+        assert_eq!(config.remote_desktop.recording_format, RemoteRecordingFormat::Mp4);
+        assert!(!config.remote_desktop.copy_screenshots_to_clipboard);
+    }
 
     #[test]
     fn test_parse_stitch_mcp_schema() {

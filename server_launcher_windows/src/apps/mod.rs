@@ -9,7 +9,9 @@ pub mod linux;
 pub mod windows;
 
 use eframe::egui;
-use model::{AppAction, AppEntry, AppFilter, AppSortCol, AppSource, AppsEvent, ClearDataMode, RepoEntry};
+use model::{
+    AppAction, AppEntry, AppFilter, AppSortCol, AppSource, AppsEvent, ClearDataMode, RepoEntry,
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -194,9 +196,10 @@ impl AppsManagerState {
                 } => {
                     for (offset, app) in apps.iter_mut().enumerate() {
                         if let Some(icon) = app.icon.take() {
-                            self.icons.insert(self.apps.len() + offset, ctx.load_texture(
-                                &app.name, icon, egui::TextureOptions::LINEAR,
-                            ));
+                            self.icons.insert(
+                                self.apps.len() + offset,
+                                ctx.load_texture(&app.name, icon, egui::TextureOptions::LINEAR),
+                            );
                         }
                     }
                     self.apps.extend(apps);
@@ -226,7 +229,11 @@ impl AppsManagerState {
                     installed_timestamp,
                     data_paths,
                 } => {
-                    if let Some(app) = self.apps.iter_mut().find(|a| a.id == id && a.source == source) {
+                    if let Some(app) = self
+                        .apps
+                        .iter_mut()
+                        .find(|a| a.id == id && a.source == source)
+                    {
                         if install_location.is_some() {
                             app.install_location = install_location;
                         }
@@ -325,7 +332,11 @@ impl AppsManagerState {
                     .unwrap_or(0)
                     .cmp(&b.installed_timestamp.unwrap_or(0)),
             };
-            if desc { ord.reverse() } else { ord }
+            if desc {
+                ord.reverse()
+            } else {
+                ord
+            }
         });
 
         self.filtered_indices = indices;

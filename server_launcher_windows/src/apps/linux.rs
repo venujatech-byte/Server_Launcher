@@ -1,6 +1,6 @@
 use super::actions::{
-    format_bytes, format_unix_timestamp, open_folder_in_host, path_mtime,
-    populate_data_path_sizes, stream_command_output,
+    format_bytes, format_unix_timestamp, open_folder_in_host, path_mtime, populate_data_path_sizes,
+    stream_command_output,
 };
 use super::model::{AppDataPath, AppEntry, AppSource, AppsEvent, ClearDataMode, RepoEntry};
 use eframe::egui;
@@ -31,7 +31,10 @@ fn clean_desktop_exec(raw: &str) -> String {
     while let Some(c) = chars.next() {
         if c == '%' {
             if let Some(&next) = chars.peek() {
-                if matches!(next, 'u' | 'U' | 'f' | 'F' | 'i' | 'c' | 'k' | 'd' | 'D' | 'n' | 'N' | 'v' | 'm') {
+                if matches!(
+                    next,
+                    'u' | 'U' | 'f' | 'F' | 'i' | 'c' | 'k' | 'd' | 'D' | 'n' | 'N' | 'v' | 'm'
+                ) {
                     chars.next();
                     continue;
                 }
@@ -137,13 +140,17 @@ fn find_pwa_data_paths(exec: &str, desktop_name: &str) -> Vec<AppDataPath> {
         return Vec::new();
     };
     let app_id = extract_flag_value(exec, "--app-id=");
-    let profile = extract_flag_value(exec, "--profile-directory=").unwrap_or_else(|| "Default".to_string());
+    let profile =
+        extract_flag_value(exec, "--profile-directory=").unwrap_or_else(|| "Default".to_string());
 
     let browser_dir = if exec.contains("chromium") || desktop_name.starts_with("chromium-") {
         home.join(".config/chromium")
     } else if exec.contains("brave") || desktop_name.starts_with("brave-") {
         home.join(".config/BraveSoftware/Brave-Browser")
-    } else if exec.contains("msedge") || exec.contains("edge") || desktop_name.starts_with("msedge-") {
+    } else if exec.contains("msedge")
+        || exec.contains("edge")
+        || desktop_name.starts_with("msedge-")
+    {
         home.join(".config/microsoft-edge")
     } else {
         home.join(".config/google-chrome")
@@ -152,7 +159,9 @@ fn find_pwa_data_paths(exec: &str, desktop_name: &str) -> Vec<AppDataPath> {
     let mut out = Vec::new();
     if let Some(id) = app_id {
         let profile_dir = browser_dir.join(&profile);
-        let manifest_dir = profile_dir.join("Web Applications/Manifest Resources").join(&id);
+        let manifest_dir = profile_dir
+            .join("Web Applications/Manifest Resources")
+            .join(&id);
         if manifest_dir.exists() {
             out.push(AppDataPath {
                 label: "PWA Manifest Resources".to_string(),
@@ -184,16 +193,28 @@ fn desktop_icon(name: &str) -> Option<egui::ColorImage> {
     if path.is_absolute() {
         candidates.push(path.to_owned());
     } else if !name.is_empty() && path.file_name().and_then(|part| part.to_str()) == Some(name) {
-        let filename = if name.ends_with(".png") { name.to_owned() } else { format!("{name}.png") };
-        let mut roots = vec![PathBuf::from("/usr/share"), PathBuf::from("/usr/local/share"),
-            PathBuf::from("/var/lib/flatpak/exports/share")];
+        let filename = if name.ends_with(".png") {
+            name.to_owned()
+        } else {
+            format!("{name}.png")
+        };
+        let mut roots = vec![
+            PathBuf::from("/usr/share"),
+            PathBuf::from("/usr/local/share"),
+            PathBuf::from("/var/lib/flatpak/exports/share"),
+        ];
         if let Some(home) = home_dir() {
             roots.insert(0, home.join(".local/share/flatpak/exports/share"));
             roots.insert(0, home.join(".local/share"));
         }
         for root in roots {
             for size in ["48x48", "64x64", "32x32", "128x128", "256x256", "512x512"] {
-                candidates.push(root.join("icons/hicolor").join(size).join("apps").join(&filename));
+                candidates.push(
+                    root.join("icons/hicolor")
+                        .join(size)
+                        .join("apps")
+                        .join(&filename),
+                );
             }
             candidates.push(root.join("pixmaps").join(&filename));
         }
@@ -212,11 +233,17 @@ fn discover_desktop_entries() -> Vec<AppEntry> {
     let mut dirs: Vec<(PathBuf, bool)> = vec![
         (PathBuf::from("/usr/share/applications"), false),
         (PathBuf::from("/usr/local/share/applications"), false),
-        (PathBuf::from("/var/lib/flatpak/exports/share/applications"), false),
+        (
+            PathBuf::from("/var/lib/flatpak/exports/share/applications"),
+            false,
+        ),
     ];
     if let Some(home) = home_dir() {
         dirs.push((home.join(".local/share/applications"), true));
-        dirs.push((home.join(".local/share/flatpak/exports/share/applications"), true));
+        dirs.push((
+            home.join(".local/share/flatpak/exports/share/applications"),
+            true,
+        ));
     }
 
     let mut apps = Vec::new();
@@ -292,10 +319,14 @@ fn discover_desktop_entries() -> Vec<AppEntry> {
             let exec_str = exec.unwrap_or_default();
             let is_pwa = is_user_dir
                 && (exec_str.contains("--app-id=")
-                    || (file_name.starts_with("chrome-") && file_name.ends_with("-Default.desktop"))
-                    || (file_name.starts_with("chromium-") && file_name.ends_with("-Default.desktop"))
-                    || (file_name.starts_with("brave-") && file_name.ends_with("-Default.desktop"))
-                    || (file_name.starts_with("msedge-") && file_name.ends_with("-Default.desktop")));
+                    || (file_name.starts_with("chrome-")
+                        && file_name.ends_with("-Default.desktop"))
+                    || (file_name.starts_with("chromium-")
+                        && file_name.ends_with("-Default.desktop"))
+                    || (file_name.starts_with("brave-")
+                        && file_name.ends_with("-Default.desktop"))
+                    || (file_name.starts_with("msedge-")
+                        && file_name.ends_with("-Default.desktop")));
 
             let source = if is_pwa {
                 AppSource::ChromePwa
@@ -303,7 +334,8 @@ fn discover_desktop_entries() -> Vec<AppEntry> {
                 AppSource::Desktop
             };
 
-            let app_id = extract_flag_value(&exec_str, "--app-id=").unwrap_or_else(|| file_name.clone());
+            let app_id =
+                extract_flag_value(&exec_str, "--app-id=").unwrap_or_else(|| file_name.clone());
             let dedup_key = if is_pwa {
                 format!("pwa:{}", app_id)
             } else {
@@ -408,7 +440,12 @@ fn discover_flatpaks() -> Vec<AppEntry> {
         }
         let name = cols[0].trim().to_string();
         let app_id = cols[1].trim().to_string();
-        let version = cols.get(2).map(|s| s.trim()).filter(|s| !s.is_empty()).unwrap_or("—").to_string();
+        let version = cols
+            .get(2)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("—")
+            .to_string();
         let branch = cols.get(3).map(|s| s.trim()).unwrap_or("");
         let origin = cols.get(4).map(|s| s.trim()).unwrap_or("flathub");
         let installation = cols.get(5).map(|s| s.trim()).unwrap_or("system");
@@ -450,7 +487,9 @@ fn discover_flatpaks() -> Vec<AppEntry> {
             source: AppSource::Flatpak,
             version,
             size_bytes,
-            size_display: size_bytes.map(format_bytes).unwrap_or_else(|| size_raw.to_string()),
+            size_display: size_bytes
+                .map(format_bytes)
+                .unwrap_or_else(|| size_raw.to_string()),
             publisher_or_origin: format!("{} ({}, {})", origin, installation, branch),
             description: format!("Flatpak application ({})", app_id),
             categories: "Flatpak".to_string(),
@@ -527,7 +566,9 @@ fn discover_rpm_dnf() -> Vec<AppEntry> {
             source: AppSource::DnfRpm,
             version,
             size_bytes,
-            size_display: size_bytes.map(format_bytes).unwrap_or_else(|| "—".to_string()),
+            size_display: size_bytes
+                .map(format_bytes)
+                .unwrap_or_else(|| "—".to_string()),
             publisher_or_origin: if is_user {
                 "DNF (User Installed)".to_string()
             } else {
@@ -595,7 +636,9 @@ fn discover_apt_dpkg() -> Vec<AppEntry> {
             source: AppSource::AptDpkg,
             version,
             size_bytes,
-            size_display: size_bytes.map(format_bytes).unwrap_or_else(|| "—".to_string()),
+            size_display: size_bytes
+                .map(format_bytes)
+                .unwrap_or_else(|| "—".to_string()),
             publisher_or_origin: "APT / dpkg".to_string(),
             description: summary,
             categories: "System Package".to_string(),
@@ -842,7 +885,10 @@ fn parse_apt_list(path: &Path, repos: &mut Vec<RepoEntry>) {
     let Ok(content) = std::fs::read_to_string(path) else {
         return;
     };
-    let file_lbl = path.file_name().and_then(|n| n.to_str()).unwrap_or("sources.list");
+    let file_lbl = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("sources.list");
     for (idx, line) in content.lines().enumerate() {
         let t = line.trim();
         if t.is_empty() || t.starts_with('#') {
@@ -871,12 +917,25 @@ pub fn discover_all(tx: Sender<AppsEvent>, ctx: egui::Context) {
         let mut desktop_icons = HashMap::new();
         for app in batch.iter().filter(|app| app.source == AppSource::Desktop) {
             let Some(icon) = &app.icon else { continue };
-            if let Some(stem) = app.desktop_file.as_deref().and_then(|path| Path::new(path).file_stem()) {
+            if let Some(stem) = app
+                .desktop_file
+                .as_deref()
+                .and_then(|path| Path::new(path).file_stem())
+            {
                 desktop_icons.insert(stem.to_string_lossy().into_owned(), icon.clone());
             }
-            if let Some(executable) = app.exec_cmd.as_deref().and_then(|exec| exec.split_whitespace().next()) {
-                if let Some(name) = Path::new(executable).file_name().and_then(|name| name.to_str()) {
-                    desktop_icons.entry(name.to_owned()).or_insert_with(|| icon.clone());
+            if let Some(executable) = app
+                .exec_cmd
+                .as_deref()
+                .and_then(|exec| exec.split_whitespace().next())
+            {
+                if let Some(name) = Path::new(executable)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                {
+                    desktop_icons
+                        .entry(name.to_owned())
+                        .or_insert_with(|| icon.clone());
                 }
             }
         }
@@ -930,7 +989,11 @@ pub fn check_updates(tx: Sender<AppsEvent>, ctx: egui::Context) {
                         let cols: Vec<&str> = line.split('\t').collect();
                         if !cols.is_empty() && !cols[0].trim().is_empty() {
                             let id = cols[0].trim().to_string();
-                            let ver = cols.get(1).map(|s| s.trim()).filter(|s| !s.is_empty()).unwrap_or("Update available");
+                            let ver = cols
+                                .get(1)
+                                .map(|s| s.trim())
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Update available");
                             updates.insert(id, ver.to_string());
                         }
                     }
@@ -1094,7 +1157,11 @@ fn parse_rpm_description(text: &str) -> Option<String> {
         }
     }
     let joined = lines.join(" ").trim().to_string();
-    if joined.is_empty() { None } else { Some(joined) }
+    if joined.is_empty() {
+        None
+    } else {
+        Some(joined)
+    }
 }
 
 fn parse_dpkg_description(text: &str) -> Option<String> {
@@ -1118,7 +1185,11 @@ fn parse_dpkg_description(text: &str) -> Option<String> {
         }
     }
     let joined = lines.join(" ").trim().to_string();
-    if joined.is_empty() { None } else { Some(joined) }
+    if joined.is_empty() {
+        None
+    } else {
+        Some(joined)
+    }
 }
 
 fn pick_primary_install_path(file_list: &str) -> Option<String> {
@@ -1240,7 +1311,9 @@ pub fn run_update_all(apps: Vec<AppEntry>, tx: Sender<AppsEvent>, ctx: egui::Con
         let mut all_ok = true;
 
         if has_flatpak {
-            let _ = tx.send(AppsEvent::TaskOutput("==> Running flatpak update -y".to_string()));
+            let _ = tx.send(AppsEvent::TaskOutput(
+                "==> Running flatpak update -y".to_string(),
+            ));
             let mut cmd = Command::new("flatpak");
             cmd.args(["update", "-y"]);
             if !matches!(stream_command_output(&mut cmd, &tx, &ctx), Ok(true)) {
@@ -1248,7 +1321,9 @@ pub fn run_update_all(apps: Vec<AppEntry>, tx: Sender<AppsEvent>, ctx: egui::Con
             }
         }
         if !dnf_pkgs.is_empty() {
-            let _ = tx.send(AppsEvent::TaskOutput("==> Running pkexec dnf upgrade -y".to_string()));
+            let _ = tx.send(AppsEvent::TaskOutput(
+                "==> Running pkexec dnf upgrade -y".to_string(),
+            ));
             let mut cmd = Command::new("pkexec");
             cmd.arg("dnf").arg("upgrade").arg("-y").args(&dnf_pkgs);
             if !matches!(stream_command_output(&mut cmd, &tx, &ctx), Ok(true)) {
@@ -1256,15 +1331,20 @@ pub fn run_update_all(apps: Vec<AppEntry>, tx: Sender<AppsEvent>, ctx: egui::Con
             }
         }
         if !apt_pkgs.is_empty() {
-            let _ = tx.send(AppsEvent::TaskOutput("==> Running pkexec apt-get install -y --only-upgrade".to_string()));
+            let _ = tx.send(AppsEvent::TaskOutput(
+                "==> Running pkexec apt-get install -y --only-upgrade".to_string(),
+            ));
             let mut cmd = Command::new("pkexec");
-            cmd.args(["apt-get", "install", "-y", "--only-upgrade"]).args(&apt_pkgs);
+            cmd.args(["apt-get", "install", "-y", "--only-upgrade"])
+                .args(&apt_pkgs);
             if !matches!(stream_command_output(&mut cmd, &tx, &ctx), Ok(true)) {
                 all_ok = false;
             }
         }
         if !pacman_pkgs.is_empty() {
-            let _ = tx.send(AppsEvent::TaskOutput("==> Running pkexec pacman -S --noconfirm".to_string()));
+            let _ = tx.send(AppsEvent::TaskOutput(
+                "==> Running pkexec pacman -S --noconfirm".to_string(),
+            ));
             let mut cmd = Command::new("pkexec");
             cmd.args(["pacman", "-S", "--noconfirm"]).args(&pacman_pkgs);
             if !matches!(stream_command_output(&mut cmd, &tx, &ctx), Ok(true)) {
@@ -1306,7 +1386,10 @@ pub fn run_uninstall(app: AppEntry, tx: Sender<AppsEvent>, ctx: egui::Context) {
             }
             for dp in &app.data_paths {
                 if dp.path.exists() {
-                    let _ = tx.send(AppsEvent::TaskOutput(format!("Removing {}", dp.path.display())));
+                    let _ = tx.send(AppsEvent::TaskOutput(format!(
+                        "Removing {}",
+                        dp.path.display()
+                    )));
                     if let Err(e) = std::fs::remove_dir_all(&dp.path) {
                         let _ = tx.send(AppsEvent::TaskOutput(format!("[error] {}", e)));
                         ok = false;
@@ -1369,7 +1452,12 @@ pub fn run_uninstall(app: AppEntry, tx: Sender<AppsEvent>, ctx: egui::Context) {
     });
 }
 
-pub fn run_clear_data(app: AppEntry, mode: ClearDataMode, tx: Sender<AppsEvent>, ctx: egui::Context) {
+pub fn run_clear_data(
+    app: AppEntry,
+    mode: ClearDataMode,
+    tx: Sender<AppsEvent>,
+    ctx: egui::Context,
+) {
     std::thread::spawn(move || {
         let _ = tx.send(AppsEvent::TaskStarted {
             title: format!("Clearing data for {}", app.name),

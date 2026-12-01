@@ -949,7 +949,13 @@ fn prompt(
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
-            ui.set_width(if destructive { 260.0 } else if compact { 280.0 } else { 350.0 });
+            ui.set_width(if destructive {
+                260.0
+            } else if compact {
+                280.0
+            } else {
+                350.0
+            });
             ui.horizontal(|ui| {
                 if destructive {
                     ui.label(RichText::new(lucide::TRASH).size(16.0).color(p.danger));
@@ -968,7 +974,11 @@ fn prompt(
                         .size(11.5)
                         .monospace(),
                 );
-                ui.label(RichText::new("One argument per line. Leave blank for none.").size(11.5).color(p.text_secondary));
+                ui.label(
+                    RichText::new("One argument per line. Leave blank for none.")
+                        .size(11.5)
+                        .color(p.text_secondary),
+                );
                 ui.add(
                     egui::TextEdit::multiline(&mut files.name)
                         .hint_text("Service name\nOptional Python path")
@@ -1030,38 +1040,42 @@ fn prompt(
                 }
             }
             ui.add_space(if compact { 8.0 } else { 12.0 });
-            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 26.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                submit = ui
-                    .add_enabled(
-                        destructive
-                            || matches!(prompt, Prompt::InstallMicro(_) | Prompt::RunShell(_))
-                            || model::valid_name(&files.name),
-                        egui::Button::new(RichText::new(button).size(11.5).strong().color(
-                            if destructive {
-                                Color32::WHITE
-                            } else {
-                                p.accent_text
-                            },
-                        ))
-                        .fill(if destructive { p.danger } else { p.accent })
-                        .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(6.0))
-                        .min_size(egui::vec2(66.0, 26.0)),
-                    )
-                    .clicked();
-                dismiss = ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("Cancel").size(11.5).color(p.text_secondary),
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 26.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    submit = ui
+                        .add_enabled(
+                            destructive
+                                || matches!(prompt, Prompt::InstallMicro(_) | Prompt::RunShell(_))
+                                || model::valid_name(&files.name),
+                            egui::Button::new(RichText::new(button).size(11.5).strong().color(
+                                if destructive {
+                                    Color32::WHITE
+                                } else {
+                                    p.accent_text
+                                },
+                            ))
+                            .fill(if destructive { p.danger } else { p.accent })
+                            .stroke(Stroke::NONE)
+                            .rounding(Rounding::same(6.0))
+                            .min_size(egui::vec2(66.0, 26.0)),
                         )
-                        .fill(p.bg_button)
-                        .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(6.0))
-                        .min_size(egui::vec2(66.0, 26.0)),
-                    )
-                    .clicked()
-                    || ui.input(|input| input.key_pressed(egui::Key::Escape));
-            });
+                        .clicked();
+                    dismiss = ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Cancel").size(11.5).color(p.text_secondary),
+                            )
+                            .fill(p.bg_button)
+                            .stroke(Stroke::NONE)
+                            .rounding(Rounding::same(6.0))
+                            .min_size(egui::vec2(66.0, 26.0)),
+                        )
+                        .clicked()
+                        || ui.input(|input| input.key_pressed(egui::Key::Escape));
+                },
+            );
         });
     if dismiss {
         files.prompt = None;

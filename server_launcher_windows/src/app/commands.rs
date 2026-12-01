@@ -11,7 +11,11 @@ impl LauncherApp {
     // ═════════════════════════════════════════════════════════════════════════
     // COMMANDS TAB: Saved Snippets Library & Interactive Terminal
     // ═════════════════════════════════════════════════════════════════════════
-    pub(in crate::app) fn render_commands_left_panel(&mut self, ui: &mut Ui, host_id: Option<&str>) {
+    pub(in crate::app) fn render_commands_left_panel(
+        &mut self,
+        ui: &mut Ui,
+        host_id: Option<&str>,
+    ) {
         let p = self.palette();
         ui.set_width(ui.available_width());
         ui.vertical(|ui| {
@@ -19,15 +23,26 @@ impl LauncherApp {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.set_min_height(26.0);
-                ui.label(RichText::new("Saved commands").size(12.0).strong().color(p.text_primary));
+                ui.label(
+                    RichText::new("Saved commands")
+                        .size(12.0)
+                        .strong()
+                        .color(p.text_primary),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let btn_new = egui::Button::new(
-                        RichText::new("+ Save").size(11.0).color(p.accent_text),
-                    )
-                    .fill(p.accent)
-                    .stroke(Stroke::NONE).rounding(Rounding::same(8.0)).min_size(egui::vec2(0.0, 24.0));
-                    if ui.add(btn_new).hover_tip("Save a new custom command snippet").clicked() {
-                        self.command_modal.open_create(host_id.map(|s| s.to_string()));
+                    let btn_new =
+                        egui::Button::new(RichText::new("+ Save").size(11.0).color(p.accent_text))
+                            .fill(p.accent)
+                            .stroke(Stroke::NONE)
+                            .rounding(Rounding::same(8.0))
+                            .min_size(egui::vec2(0.0, 24.0));
+                    if ui
+                        .add(btn_new)
+                        .hover_tip("Save a new custom command snippet")
+                        .clicked()
+                    {
+                        self.command_modal
+                            .open_create(host_id.map(|s| s.to_string()));
                     }
 
                     // Export Button (left of Save Command)
@@ -37,8 +52,14 @@ impl LauncherApp {
                             .color(p.text_secondary),
                     )
                     .fill(p.bg_button)
-                    .stroke(Stroke::NONE).rounding(Rounding::same(8.0)).min_size(egui::vec2(0.0, 24.0));
-                    if ui.add(btn_export).hover_tip("Export saved commands as a JSON file").clicked() {
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(egui::vec2(0.0, 24.0));
+                    if ui
+                        .add(btn_export)
+                        .hover_tip("Export saved commands as a JSON file")
+                        .clicked()
+                    {
                         self.export_commands_to_file_dialog(host_id);
                     }
 
@@ -49,8 +70,14 @@ impl LauncherApp {
                             .color(p.text_secondary),
                     )
                     .fill(p.bg_button)
-                    .stroke(Stroke::NONE).rounding(Rounding::same(8.0)).min_size(egui::vec2(0.0, 24.0));
-                    if ui.add(btn_import).hover_tip("Import commands from a JSON file").clicked() {
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(egui::vec2(0.0, 24.0));
+                    if ui
+                        .add(btn_import)
+                        .hover_tip("Import commands from a JSON file")
+                        .clicked()
+                    {
                         self.import_commands_from_file_dialog(host_id);
                     }
                 });
@@ -59,7 +86,11 @@ impl LauncherApp {
             if let Some((ref msg, is_err, ref time)) = self.saved_command_status_msg {
                 if time.elapsed().as_secs() < 4 {
                     ui.add_space(4.0);
-                    let bg = if is_err { p.danger_subtle } else { p.success_subtle };
+                    let bg = if is_err {
+                        p.danger_subtle
+                    } else {
+                        p.success_subtle
+                    };
                     let fg = if is_err { p.danger } else { p.success };
                     Frame::none()
                         .fill(bg)
@@ -74,28 +105,54 @@ impl LauncherApp {
             ui.add_space(6.0);
 
             // Match the filter surface used by the scripts sidebar.
-            Frame::none().fill(p.bg_button).stroke(Stroke::new(1.0_f32, p.border))
-                .rounding(Rounding::same(8.0)).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
+            Frame::none()
+                .fill(p.bg_button)
+                .stroke(Stroke::new(1.0_f32, p.border))
+                .rounding(Rounding::same(8.0))
+                .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(crate::lucide::SEARCH).size(11.0).color(p.text_muted));
-                        ui.add(egui::TextEdit::singleline(&mut self.saved_command_search)
-                            .font(egui::FontId::proportional(11.5)).text_color(p.text_secondary)
-                            .hint_text(RichText::new("Filter commands…").color(p.text_muted))
-                            .frame(false).margin(egui::Vec2::ZERO).clip_text(true).desired_width(ui.available_width()));
+                        ui.label(
+                            RichText::new(crate::lucide::SEARCH)
+                                .size(11.0)
+                                .color(p.text_muted),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.saved_command_search)
+                                .font(egui::FontId::proportional(11.5))
+                                .text_color(p.text_secondary)
+                                .hint_text(RichText::new("Filter commands…").color(p.text_muted))
+                                .frame(false)
+                                .margin(egui::Vec2::ZERO)
+                                .clip_text(true)
+                                .desired_width(ui.available_width()),
+                        );
                     });
                 });
 
             ui.add_space(6.0);
 
-            if self.command_catalog_view.as_ref().is_none_or(|view| view.host_id.as_deref() != host_id) {
+            if self
+                .command_catalog_view
+                .as_ref()
+                .is_none_or(|view| view.host_id.as_deref() != host_id)
+            {
                 let mut counts = BTreeMap::new();
                 let mut total = 0;
-                for command in self.saved_commands.iter().filter(|command| command.host_id.as_deref() == host_id) {
+                for command in self
+                    .saved_commands
+                    .iter()
+                    .filter(|command| command.host_id.as_deref() == host_id)
+                {
                     *counts.entry(command.category.as_str()).or_insert(0) += 1;
                     total += 1;
                 }
                 let categories = std::iter::once(("All".into(), total))
-                    .chain(counts.into_iter().map(|(name, count)| (name.to_owned(), count)))
+                    .chain(
+                        counts
+                            .into_iter()
+                            .map(|(name, count)| (name.to_owned(), count)),
+                    )
                     .collect();
                 self.command_catalog_view = Some(CommandCatalogView {
                     host_id: host_id.map(str::to_owned),
@@ -104,9 +161,17 @@ impl LauncherApp {
                     indices: Arc::default(),
                 });
             }
-            let categories = self.command_catalog_view.as_ref().unwrap().categories.clone();
+            let categories = self
+                .command_catalog_view
+                .as_ref()
+                .unwrap()
+                .categories
+                .clone();
 
-            if !categories.iter().any(|(cat, _)| cat == &self.saved_command_category) {
+            if !categories
+                .iter()
+                .any(|(cat, _)| cat == &self.saved_command_category)
+            {
                 self.saved_command_category = "All".to_string();
             }
 
@@ -123,9 +188,14 @@ impl LauncherApp {
                 let combo_label = format!("{} ({})", cur_cat, count);
 
                 egui::ComboBox::from_id_salt("cmd_cat_combo")
-                    .selected_text(RichText::new(combo_label).size(11.0).color(p.text_secondary))
+                    .selected_text(
+                        RichText::new(combo_label)
+                            .size(11.0)
+                            .color(p.text_secondary),
+                    )
                     .width((ui.available_width() - 4.0).max(40.0))
-                    .height(260.0).wrap_mode(egui::TextWrapMode::Truncate)
+                    .height(260.0)
+                    .wrap_mode(egui::TextWrapMode::Truncate)
                     .show_ui(ui, |ui| {
                         ui.spacing_mut().interact_size.y = 24.0;
                         ui.spacing_mut().item_spacing.y = 2.0;
@@ -137,8 +207,16 @@ impl LauncherApp {
                         for (cat, cat_count) in categories.iter() {
                             let label = format!("{} ({})", cat, cat_count);
                             let selected = self.saved_command_category == *cat;
-                            ui.selectable_value(&mut self.saved_command_category, cat.clone(),
-                                RichText::new(&label).size(11.5).color(if selected { p.accent } else { p.text_secondary })).hover_tip(&label);
+                            ui.selectable_value(
+                                &mut self.saved_command_category,
+                                cat.clone(),
+                                RichText::new(&label).size(11.5).color(if selected {
+                                    p.accent
+                                } else {
+                                    p.text_secondary
+                                }),
+                            )
+                            .hover_tip(&label);
                         }
                     });
             });
@@ -155,11 +233,21 @@ impl LauncherApp {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         for (cat, _) in categories.iter() {
                             let is_active = self.saved_command_category == *cat;
-                            let bg = if is_active { p.accent_subtle } else { p.bg_subtle };
-                            let fg = if is_active { p.accent } else { p.text_secondary };
+                            let bg = if is_active {
+                                p.accent_subtle
+                            } else {
+                                p.bg_subtle
+                            };
+                            let fg = if is_active {
+                                p.accent
+                            } else {
+                                p.text_secondary
+                            };
                             let btn = egui::Button::new(RichText::new(cat).size(10.5).color(fg))
                                 .fill(bg)
-                                .stroke(Stroke::NONE).rounding(Rounding::same(8.0)).min_size(egui::vec2(0.0, 24.0));
+                                .stroke(Stroke::NONE)
+                                .rounding(Rounding::same(8.0))
+                                .min_size(egui::vec2(0.0, 24.0));
                             if ui.add(btn).clicked() {
                                 self.saved_command_category = cat.clone();
                             }
@@ -174,7 +262,11 @@ impl LauncherApp {
             let q_empty = q.is_empty();
 
             let view = self.command_catalog_view.as_mut().unwrap();
-            if view.filter.as_ref().is_none_or(|(query, category)| query != &q || category != cat_filter) {
+            if view
+                .filter
+                .as_ref()
+                .is_none_or(|(query, category)| query != &q || category != cat_filter)
+            {
                 let indices = self
                     .saved_commands
                     .iter()
@@ -205,9 +297,17 @@ impl LauncherApp {
             if filtered_indices.is_empty() {
                 ui.add_space(20.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("No saved commands found").size(12.0).color(p.text_muted));
+                    ui.label(
+                        RichText::new("No saved commands found")
+                            .size(12.0)
+                            .color(p.text_muted),
+                    );
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Click '+ Save Command' to add snippets.").size(11.0).color(p.text_muted));
+                    ui.label(
+                        RichText::new("Click '+ Save Command' to add snippets.")
+                            .size(11.0)
+                            .color(p.text_muted),
+                    );
                 });
                 return;
             }
@@ -227,83 +327,190 @@ impl LauncherApp {
 
                     for idx in row_range {
                         let c = &self.saved_commands[filtered_indices[idx]];
-                        ui.push_id(("saved_command_card", host_id, &c.id), |ui| Frame::none()
-                            .fill(p.bg_card).stroke(Stroke::NONE).rounding(Rounding::same(12.0))
-                            .inner_margin(egui::Margin::symmetric(10.0, 8.0)).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.set_max_width(ui.available_width());
-                                // Four compact rows plus padding match the virtualized row height.
-                                ui.spacing_mut().item_spacing = egui::vec2(6.0, 2.0);
-                                ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
-                                ui.spacing_mut().interact_size.y = 18.0;
-                                ui.set_min_height(74.0);
-                                ui.horizontal(|ui| {
-                                    let category_width = (ui.available_width() * 0.32).min(112.0);
-                                    let name_width = (ui.available_width() - category_width - ui.spacing().item_spacing.x).max(0.0);
-                                    ui.add_sized([name_width, 18.0], egui::Label::new(
-                                        RichText::new(&c.name).size(12.0).strong().color(p.text_primary))
-                                        .truncate().halign(egui::Align::Min)).hover_tip(&c.name);
-                                    ui.add_sized([category_width, 18.0], egui::Label::new(
-                                        RichText::new(&c.category).size(10.0).color(p.text_muted))
-                                        .truncate().halign(egui::Align::Max)).hover_tip(&c.category);
-                                });
-                                ui.add_sized([ui.available_width(), 16.0], egui::Label::new(
-                                    RichText::new(&c.command).size(11.0).monospace().color(p.info))
-                                    .truncate().halign(egui::Align::Min)).hover_tip(&c.command);
-                                ui.add_sized([ui.available_width(), 12.0], egui::Label::new(
-                                    RichText::new(&c.description).size(10.0).color(p.text_muted))
-                                    .truncate().halign(egui::Align::Min)).hover_tip(&c.description);
-                                ui.horizontal(|ui| {
-                                    ui.set_min_height(22.0);
-                                    let mut run_in_ext = c.run_in_terminal;
-                                    // Button is only "Run"; the checkbox chooses its destination.
-                                    let run = egui::Button::new(RichText::new(format!("{} Run", crate::lucide::PLAY_FILLED)).size(10.5).color(p.accent_text))
-                                        .fill(p.accent).stroke(Stroke::NONE).rounding(Rounding::same(8.0))
-                                        .min_size(egui::vec2(60.0, 22.0));
-                                    let run_hover = if run_in_ext { "Execute in external desktop terminal window" } else { "Execute in terminal" };
-                                    if ui.add(run).hover_tip(run_hover).clicked() {
-                                        to_run_cmd = Some((c.command.clone(), run_in_ext));
-                                    }
-                                    let label_color = if run_in_ext { p.info } else { p.text_secondary };
-                                    if ui.checkbox(&mut run_in_ext, RichText::new("External").size(10.5).color(label_color))
-                                        .hover_tip("Run this command in an external desktop terminal").changed() {
-                                        to_toggle_external = Some((c.id.clone(), run_in_ext));
-                                    }
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        let delete = egui::Button::new(RichText::new(crate::lucide::TRASH).size(10.5).color(p.text_muted))
-                                            .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(6.0));
-                                        if ui.add_sized([22.0, 22.0], delete).hover_tip("Delete command").clicked() {
-                                            to_delete = Some(c.id.clone());
-                                        }
-                                        let edit = egui::Button::new(RichText::new(crate::lucide::PENCIL).size(10.5).color(p.text_secondary))
-                                            .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(6.0));
-                                        if ui.add_sized([22.0, 22.0], edit).hover_tip("Edit command").clicked() {
-                                            to_edit = Some(c.clone());
-                                        }
-                                        let copy = egui::Button::new(RichText::new(crate::lucide::COPY).size(10.5).color(p.text_secondary))
-                                            .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(6.0));
-                                        if ui.add_sized([22.0, 22.0], copy).hover_tip("Copy command").clicked() {
-                                            ui.ctx().copy_text(c.command.clone());
-                                        }
+                        ui.push_id(("saved_command_card", host_id, &c.id), |ui| {
+                            Frame::none()
+                                .fill(p.bg_card)
+                                .stroke(Stroke::NONE)
+                                .rounding(Rounding::same(12.0))
+                                .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.set_max_width(ui.available_width());
+                                    // Four compact rows plus padding match the virtualized row height.
+                                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 2.0);
+                                    ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
+                                    ui.spacing_mut().interact_size.y = 18.0;
+                                    ui.set_min_height(74.0);
+                                    ui.horizontal(|ui| {
+                                        let category_width =
+                                            (ui.available_width() * 0.32).min(112.0);
+                                        let name_width = (ui.available_width()
+                                            - category_width
+                                            - ui.spacing().item_spacing.x)
+                                            .max(0.0);
+                                        ui.add_sized(
+                                            [name_width, 18.0],
+                                            egui::Label::new(
+                                                RichText::new(&c.name)
+                                                    .size(12.0)
+                                                    .strong()
+                                                    .color(p.text_primary),
+                                            )
+                                            .truncate()
+                                            .halign(egui::Align::Min),
+                                        )
+                                        .hover_tip(&c.name);
+                                        ui.add_sized(
+                                            [category_width, 18.0],
+                                            egui::Label::new(
+                                                RichText::new(&c.category)
+                                                    .size(10.0)
+                                                    .color(p.text_muted),
+                                            )
+                                            .truncate()
+                                            .halign(egui::Align::Max),
+                                        )
+                                        .hover_tip(&c.category);
                                     });
-                                });
-                            }));
+                                    ui.add_sized(
+                                        [ui.available_width(), 16.0],
+                                        egui::Label::new(
+                                            RichText::new(&c.command)
+                                                .size(11.0)
+                                                .monospace()
+                                                .color(p.info),
+                                        )
+                                        .truncate()
+                                        .halign(egui::Align::Min),
+                                    )
+                                    .hover_tip(&c.command);
+                                    ui.add_sized(
+                                        [ui.available_width(), 12.0],
+                                        egui::Label::new(
+                                            RichText::new(&c.description)
+                                                .size(10.0)
+                                                .color(p.text_muted),
+                                        )
+                                        .truncate()
+                                        .halign(egui::Align::Min),
+                                    )
+                                    .hover_tip(&c.description);
+                                    ui.horizontal(|ui| {
+                                        ui.set_min_height(22.0);
+                                        let mut run_in_ext = c.run_in_terminal;
+                                        // Button is only "Run"; the checkbox chooses its destination.
+                                        let run = egui::Button::new(
+                                            RichText::new(format!(
+                                                "{} Run",
+                                                crate::lucide::PLAY_FILLED
+                                            ))
+                                            .size(10.5)
+                                            .color(p.accent_text),
+                                        )
+                                        .fill(p.accent)
+                                        .stroke(Stroke::NONE)
+                                        .rounding(Rounding::same(8.0))
+                                        .min_size(egui::vec2(60.0, 22.0));
+                                        let run_hover = if run_in_ext {
+                                            "Execute in external desktop terminal window"
+                                        } else {
+                                            "Execute in terminal"
+                                        };
+                                        if ui.add(run).hover_tip(run_hover).clicked() {
+                                            to_run_cmd = Some((c.command.clone(), run_in_ext));
+                                        }
+                                        let label_color =
+                                            if run_in_ext { p.info } else { p.text_secondary };
+                                        if ui
+                                            .checkbox(
+                                                &mut run_in_ext,
+                                                RichText::new("External")
+                                                    .size(10.5)
+                                                    .color(label_color),
+                                            )
+                                            .hover_tip(
+                                                "Run this command in an external desktop terminal",
+                                            )
+                                            .changed()
+                                        {
+                                            to_toggle_external = Some((c.id.clone(), run_in_ext));
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let delete = egui::Button::new(
+                                                    RichText::new(crate::lucide::TRASH)
+                                                        .size(10.5)
+                                                        .color(p.text_muted),
+                                                )
+                                                .fill(p.bg_button)
+                                                .stroke(Stroke::NONE)
+                                                .rounding(Rounding::same(6.0));
+                                                if ui
+                                                    .add_sized([22.0, 22.0], delete)
+                                                    .hover_tip("Delete command")
+                                                    .clicked()
+                                                {
+                                                    to_delete = Some(c.id.clone());
+                                                }
+                                                let edit = egui::Button::new(
+                                                    RichText::new(crate::lucide::PENCIL)
+                                                        .size(10.5)
+                                                        .color(p.text_secondary),
+                                                )
+                                                .fill(p.bg_button)
+                                                .stroke(Stroke::NONE)
+                                                .rounding(Rounding::same(6.0));
+                                                if ui
+                                                    .add_sized([22.0, 22.0], edit)
+                                                    .hover_tip("Edit command")
+                                                    .clicked()
+                                                {
+                                                    to_edit = Some(c.clone());
+                                                }
+                                                let copy = egui::Button::new(
+                                                    RichText::new(crate::lucide::COPY)
+                                                        .size(10.5)
+                                                        .color(p.text_secondary),
+                                                )
+                                                .fill(p.bg_button)
+                                                .stroke(Stroke::NONE)
+                                                .rounding(Rounding::same(6.0));
+                                                if ui
+                                                    .add_sized([22.0, 22.0], copy)
+                                                    .hover_tip("Copy command")
+                                                    .clicked()
+                                                {
+                                                    ui.ctx().copy_text(c.command.clone());
+                                                }
+                                            },
+                                        );
+                                    });
+                                })
+                        });
                     }
 
                     if let Some((cmd_str, in_external)) = to_run_cmd {
                         if in_external {
                             if let Some(hid) = host_id {
-                                if let Some(host) = self.ssh_hosts.iter().find(|h| h.id == hid).cloned() {
-                                    let _ = crate::remote::launch_external_ssh_command(&host, &cmd_str);
+                                if let Some(host) =
+                                    self.ssh_hosts.iter().find(|h| h.id == hid).cloned()
+                                {
+                                    let _ =
+                                        crate::remote::launch_external_ssh_command(&host, &cmd_str);
                                 }
                             } else {
-                                let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+                                let cwd =
+                                    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                                 let _ = crate::commands::launch_external_command(&cmd_str, &cwd);
                             }
                         } else {
                             if let Some(hid) = host_id {
-                                if let Some(host) = self.ssh_hosts.iter().find(|h| h.id == hid).cloned() {
-                                    let term = self.remote_terminals.entry(hid.to_string()).or_default();
+                                if let Some(host) =
+                                    self.ssh_hosts.iter().find(|h| h.id == hid).cloned()
+                                {
+                                    let term =
+                                        self.remote_terminals.entry(hid.to_string()).or_default();
                                     term.execute_remote(&host, &cmd_str);
                                     term.request_focus = true;
                                 }
@@ -334,7 +541,11 @@ impl LauncherApp {
         });
     }
 
-    pub(in crate::app) fn render_commands_right_panel(&mut self, ui: &mut Ui, host_id: Option<&str>) {
+    pub(in crate::app) fn render_commands_right_panel(
+        &mut self,
+        ui: &mut Ui,
+        host_id: Option<&str>,
+    ) {
         let p = self.palette();
         let host_opt = host_id.and_then(|hid| self.ssh_hosts.iter().find(|h| h.id == hid).cloned());
 
@@ -345,12 +556,23 @@ impl LauncherApp {
         };
 
         let is_running = term.is_running();
-        let stat_msg = term.status.lock().ok().map(|st| match &*st {
-            TerminalCommandStatus::Idle => format!("{} Ready", crate::lucide::CIRCLE_DOT),
-            TerminalCommandStatus::Running(c) => format!("{} Running: {}", crate::lucide::PLAY, c),
-            TerminalCommandStatus::Success(code) => format!("{} Exit code {}", crate::lucide::CHECK, code),
-            TerminalCommandStatus::Failed(err) => format!("{} Failed: {}", crate::lucide::X, err),
-        }).unwrap_or_default();
+        let stat_msg = term
+            .status
+            .lock()
+            .ok()
+            .map(|st| match &*st {
+                TerminalCommandStatus::Idle => format!("{} Ready", crate::lucide::CIRCLE_DOT),
+                TerminalCommandStatus::Running(c) => {
+                    format!("{} Running: {}", crate::lucide::PLAY, c)
+                }
+                TerminalCommandStatus::Success(code) => {
+                    format!("{} Exit code {}", crate::lucide::CHECK, code)
+                }
+                TerminalCommandStatus::Failed(err) => {
+                    format!("{} Failed: {}", crate::lucide::X, err)
+                }
+            })
+            .unwrap_or_default();
 
         let title = if let Some(h) = &host_opt {
             format!("SSH terminal · {}@{}:{}", h.user, h.host, h.port)
@@ -359,7 +581,10 @@ impl LauncherApp {
         };
 
         let cwd_display = if host_opt.is_none() {
-            let home_dir = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok().map(std::path::PathBuf::from);
+            let home_dir = std::env::var("HOME")
+                .or_else(|_| std::env::var("USERPROFILE"))
+                .ok()
+                .map(std::path::PathBuf::from);
             if let Some(home) = home_dir {
                 if let Ok(rel) = term.cwd.strip_prefix(&home) {
                     let rel_str = rel.display().to_string();

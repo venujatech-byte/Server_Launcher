@@ -1,24 +1,39 @@
 use super::*;
 
 impl LauncherApp {
-    pub(in crate::app) fn render_remote_servers_left_panel(&mut self, ui: &mut Ui, host: &SshRemoteHost) {
+    pub(in crate::app) fn render_remote_servers_left_panel(
+        &mut self,
+        ui: &mut Ui,
+        host: &SshRemoteHost,
+    ) {
         let p = self.palette();
         let pending_id = egui::Id::new(("ssh_listener_confirmation", &host.id));
-        let pending = ui.ctx().data(|d| d.get_temp::<(crate::remote::RemoteListener, bool)>(pending_id));
+        let pending = ui
+            .ctx()
+            .data(|d| d.get_temp::<(crate::remote::RemoteListener, bool)>(pending_id));
         let mut requested = None;
         let is_scanning = {
             let map = self.remote_scanning.lock().unwrap();
             map.contains_key(&host.id)
         };
-        let RemoteListenerSnapshot { rows: listeners, error } = {
+        let RemoteListenerSnapshot {
+            rows: listeners,
+            error,
+        } = {
             let map = self.remote_listeners.lock().unwrap();
             map.get(&host.id).cloned().unwrap_or_default()
         };
 
         let stopped = {
             let mut map = self.remote_stopped_servers.lock().unwrap();
-            map.entry(host.id.clone()).or_default().iter()
-                .filter(|entry| listeners.binary_search_by_key(&entry.port, |row| row.port).is_err())
+            map.entry(host.id.clone())
+                .or_default()
+                .iter()
+                .filter(|entry| {
+                    listeners
+                        .binary_search_by_key(&entry.port, |row| row.port)
+                        .is_err()
+                })
                 .cloned()
                 .collect::<Vec<_>>()
         };
@@ -389,10 +404,15 @@ impl LauncherApp {
         }
         if let Some((listener, force)) = requested {
             let name = listener.name.to_ascii_lowercase();
-            if listener.port == 22 || listener.port == host.port || name == "ssh"
-                || name.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| part == "sshd")
+            if listener.port == 22
+                || listener.port == host.port
+                || name == "ssh"
+                || name
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|part| part == "sshd")
             {
-                ui.ctx().data_mut(|d| d.insert_temp(pending_id, (listener, force)));
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(pending_id, (listener, force)));
             } else {
                 self.dispatch_remote_listener_stop(host, &listener, force, ui.ctx());
             }
@@ -402,30 +422,59 @@ impl LauncherApp {
             let screen = ctx.screen_rect();
             let action = if force { "Kill" } else { "Stop" };
             let mut confirmed = false;
-            let mut cancelled = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
-            egui::Area::new(pending_id.with("backdrop")).order(egui::Order::Foreground)
-                .fixed_pos(screen.min).movable(false).show(ctx, |ui| {
-                    let (rect, backdrop) = ui.allocate_exact_size(screen.size(), egui::Sense { click: true, drag: false, focusable: false });
-                    ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(120));
+            let mut cancelled =
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+            egui::Area::new(pending_id.with("backdrop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(screen.min)
+                .movable(false)
+                .show(ctx, |ui| {
+                    let (rect, backdrop) = ui.allocate_exact_size(
+                        screen.size(),
+                        egui::Sense {
+                            click: true,
+                            drag: false,
+                            focusable: false,
+                        },
+                    );
+                    ui.painter()
+                        .rect_filled(rect, 0.0, Color32::from_black_alpha(120));
                     cancelled |= backdrop.clicked();
                 });
-            egui::Area::new(pending_id.with("dialog")).order(egui::Order::Foreground)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).movable(false).show(ctx, |ui| {
-                    Frame::none().fill(p.bg_card).rounding(Rounding::same(8.0)).inner_margin(16.0).show(ui, |ui| {
-                        ui.set_width(340.0);
-                        ui.heading(format!("{action} SSH listener?"));
-                        ui.label(format!("{} · :{}. This can disconnect your SSH session.", host.name, listener.port));
-                        ui.horizontal(|ui| {
-                            let cancel = ui.button("Cancel");
-                            let focus_id = pending_id.with("focused");
-                            if !ctx.data(|d| d.get_temp::<bool>(focus_id)).unwrap_or(false) {
-                                cancel.request_focus();
-                                ctx.data_mut(|d| d.insert_temp(focus_id, true));
-                            }
-                            cancelled |= cancel.clicked();
-                            confirmed = ui.add(egui::Button::new(RichText::new(action).color(Color32::BLACK)).fill(p.danger)).clicked();
+            egui::Area::new(pending_id.with("dialog"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .movable(false)
+                .show(ctx, |ui| {
+                    Frame::none()
+                        .fill(p.bg_card)
+                        .rounding(Rounding::same(8.0))
+                        .inner_margin(16.0)
+                        .show(ui, |ui| {
+                            ui.set_width(340.0);
+                            ui.heading(format!("{action} SSH listener?"));
+                            ui.label(format!(
+                                "{} · :{}. This can disconnect your SSH session.",
+                                host.name, listener.port
+                            ));
+                            ui.horizontal(|ui| {
+                                let cancel = ui.button("Cancel");
+                                let focus_id = pending_id.with("focused");
+                                if !ctx.data(|d| d.get_temp::<bool>(focus_id)).unwrap_or(false) {
+                                    cancel.request_focus();
+                                    ctx.data_mut(|d| d.insert_temp(focus_id, true));
+                                }
+                                cancelled |= cancel.clicked();
+                                confirmed = ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(action).color(Color32::BLACK),
+                                        )
+                                        .fill(p.danger),
+                                    )
+                                    .clicked();
+                            });
                         });
-                    });
                 });
             if cancelled || confirmed {
                 ctx.data_mut(|d| {
@@ -436,7 +485,13 @@ impl LauncherApp {
                     let target = {
                         let snapshots = self.remote_listeners.lock().unwrap();
                         snapshots.get(&host.id).and_then(|listeners| {
-                            let mut matches = listeners.rows.iter().filter(|l| l.port == listener.port && l.proto == listener.proto && l.pid == listener.pid && l.start_marker == listener.start_marker && l.name == listener.name);
+                            let mut matches = listeners.rows.iter().filter(|l| {
+                                l.port == listener.port
+                                    && l.proto == listener.proto
+                                    && l.pid == listener.pid
+                                    && l.start_marker == listener.start_marker
+                                    && l.name == listener.name
+                            });
                             let target = matches.next()?.clone();
                             matches.next().is_none().then_some(target)
                         })
@@ -444,16 +499,27 @@ impl LauncherApp {
                     if let Some(target) = target {
                         self.dispatch_remote_listener_stop(host, &target, force, ctx);
                     } else {
-                        self.import_status_msg = Some(("Listener changed. Scan again before retrying.".into(), true, Instant::now()));
+                        self.import_status_msg = Some((
+                            "Listener changed. Scan again before retrying.".into(),
+                            true,
+                            Instant::now(),
+                        ));
                     }
                 }
             }
         }
-
     }
 
-    pub(in crate::app) fn dispatch_remote_listener_stop(&self, host: &SshRemoteHost, l: &crate::remote::RemoteListener, force: bool, ctx: &Context) {
-        let (Some(pid), Some(marker)) = (l.pid, l.start_marker) else { return };
+    pub(in crate::app) fn dispatch_remote_listener_stop(
+        &self,
+        host: &SshRemoteHost,
+        l: &crate::remote::RemoteListener,
+        force: bool,
+        ctx: &Context,
+    ) {
+        let (Some(pid), Some(marker)) = (l.pid, l.start_marker) else {
+            return;
+        };
         let host_id = host.id.clone();
         let host = host.clone();
         let listener = l.clone();
@@ -474,16 +540,29 @@ impl LauncherApp {
                                         proto: listener.proto,
                                         last_pid: Some(pid),
                                         cmd: listener.cmd,
-                                        start_cmd: guess_remote_start_cmd(&listener.name, listener.port),
+                                        start_cmd: guess_remote_start_cmd(
+                                            &listener.name,
+                                            listener.port,
+                                        ),
                                         cwd: String::new(),
                                     });
                                 }
                             }
                         }
                     }
-                    crate::service::push_log_line(&format!("[ssh] Sent {signal} to PID {pid}."), &logs, 1000, crate::service::LogKind::Launcher);
+                    crate::service::push_log_line(
+                        &format!("[ssh] Sent {signal} to PID {pid}."),
+                        &logs,
+                        1000,
+                        crate::service::LogKind::Launcher,
+                    );
                 }
-                Err(error) => crate::service::push_log_line(&format!("[ssh] Listener action failed: {error}"), &logs, 1000, crate::service::LogKind::Error),
+                Err(error) => crate::service::push_log_line(
+                    &format!("[ssh] Listener action failed: {error}"),
+                    &logs,
+                    1000,
+                    crate::service::LogKind::Error,
+                ),
             }
             request_remote_listener_refresh(&repaint, host_id);
         });

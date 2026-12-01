@@ -5,7 +5,8 @@ pub fn is_app_autostart_enabled() -> bool {
     #[cfg(target_os = "linux")]
     {
         if let Ok(home) = std::env::var("HOME") {
-            let autostart_file = PathBuf::from(home).join(".config/autostart/server_launcher.desktop");
+            let autostart_file =
+                PathBuf::from(home).join(".config/autostart/server_launcher.desktop");
             return autostart_file.exists();
         }
     }
@@ -26,7 +27,8 @@ pub fn is_app_autostart_enabled() -> bool {
 pub fn set_app_autostart(enable: bool) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        let home = std::env::var("HOME").map_err(|_| "HOME environment variable not set".to_string())?;
+        let home =
+            std::env::var("HOME").map_err(|_| "HOME environment variable not set".to_string())?;
         let autostart_dir = PathBuf::from(&home).join(".config/autostart");
         let autostart_file = autostart_dir.join("server_launcher.desktop");
 
@@ -41,7 +43,8 @@ pub fn set_app_autostart(enable: bool) -> Result<(), String> {
                 std::env::current_exe().unwrap_or_else(|_| PathBuf::from("server_launcher"))
             };
 
-            let primary_icon = PathBuf::from(&home).join(".local/share/icons/hicolor/512x512/apps/server_launcher.png");
+            let primary_icon = PathBuf::from(&home)
+                .join(".local/share/icons/hicolor/512x512/apps/server_launcher.png");
             let icon_str = if primary_icon.exists() {
                 primary_icon.to_string_lossy().to_string()
             } else {
@@ -66,16 +69,16 @@ pub fn set_app_autostart(enable: bool) -> Result<(), String> {
     {
         let appdata = std::env::var("APPDATA")
             .map_err(|_| "APPDATA environment variable not set".to_string())?;
-        let startup_dir = PathBuf::from(appdata)
-            .join("Microsoft\\Windows\\Start Menu\\Programs\\Startup");
+        let startup_dir =
+            PathBuf::from(appdata).join("Microsoft\\Windows\\Start Menu\\Programs\\Startup");
         let bat_file = startup_dir.join("ServerLauncher.bat");
 
         if enable {
             std::fs::create_dir_all(&startup_dir)
                 .map_err(|e| format!("Failed to create startup directory: {}", e))?;
 
-            let current_exe = std::env::current_exe()
-                .unwrap_or_else(|_| PathBuf::from("server_launcher.exe"));
+            let current_exe =
+                std::env::current_exe().unwrap_or_else(|_| PathBuf::from("server_launcher.exe"));
 
             let content = format!("start \"\" \"{}\"\r\n", current_exe.display());
             std::fs::write(&bat_file, content)
@@ -102,4 +105,3 @@ mod tests {
         let _ = is_app_autostart_enabled();
     }
 }
-

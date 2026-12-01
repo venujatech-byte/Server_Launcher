@@ -5468,15 +5468,14 @@ fn render_animated_power_estimate(
     draw_estimated_power_waveform(ui, 166.0, total, accent);
     ui.add_space(6.0);
     let icons = [crate::lucide::CPU, crate::lucide::MONITOR, crate::lucide::HARD_DRIVE];
-    let columns = if ui.available_width() >= 450.0 { 3 } else { 1 };
-    let tile_width = (ui.available_width() - (columns - 1) as f32 * 10.0) / columns as f32;
-    egui::Grid::new("estimated_power_components").num_columns(columns)
-        .spacing([10.0, 8.0]).show(ui, |ui| {
-        for ((name, watts), icon) in components.into_iter().zip(icons) {
+    sensor_card_columns(ui, icons.len(), |ui, index| {
+            let (name, watts) = components[index];
+            let icon = icons[index];
             Frame::none().fill(palette.bg_subtle).stroke(Stroke::new(1.0_f32, palette.bg_button))
                 .rounding(Rounding::same(9.0))
                 .inner_margin(egui::Margin::symmetric(10.0, 8.0)).show(ui, |ui| {
-                    ui.set_width((tile_width - 22.0).max(0.0));
+                    ui.set_width(ui.available_width());
+                    ui.set_min_height(38.0);
                     ui.horizontal(|ui| {
                         Frame::none().fill(palette.bg_button).rounding(Rounding::same(8.0))
                             .inner_margin(egui::Margin::same(7.0)).show(ui, |ui| {
@@ -5488,10 +5487,6 @@ fn render_animated_power_estimate(
                         });
                     });
                 });
-            if columns == 1 {
-                ui.end_row();
-            }
-        }
     });
 }
 

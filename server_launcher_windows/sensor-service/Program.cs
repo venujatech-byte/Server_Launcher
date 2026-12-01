@@ -134,9 +134,7 @@ sealed class SensorService : ServiceBase
         hardware.Add(new { device.Name, Identifier = id, HardwareType = device.HardwareType.ToString() });
         foreach (var sensor in device.Sensors)
         {
-            if (sensor.SensorType is (SensorType.Temperature or SensorType.Power or SensorType.Clock
-                or SensorType.Voltage or SensorType.Fan or SensorType.Load or SensorType.SmallData)
-                && !sensor.Name.Contains("Distance to TjMax", StringComparison.OrdinalIgnoreCase)
+            if (!sensor.Name.Contains("Distance to TjMax", StringComparison.OrdinalIgnoreCase)
                 && sensor.Value is float value && float.IsFinite(value))
                 sensors.Add(new(sensor.Name, sensor.Identifier.ToString(), id, sensor.SensorType.ToString(), value));
         }

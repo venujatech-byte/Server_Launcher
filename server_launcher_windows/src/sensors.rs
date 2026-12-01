@@ -369,6 +369,7 @@ pub struct SystemSensorsSnapshot {
     #[cfg(windows)]
     pub windows_telemetry_error: Option<String>,
     pub windows_system_gpu_memory_mb: Option<u64>,
+    pub windows_hardware_readings: Vec<(String, &'static str, f32)>,
     pub windows_native_sample_pending: bool,
     #[cfg(windows)]
     pub windows_hardware_sampled_at: Option<Instant>,
@@ -1241,6 +1242,7 @@ impl SystemSensorsCollector {
             #[cfg(windows)]
             windows_telemetry_error: None,
             windows_system_gpu_memory_mb: None,
+            windows_hardware_readings: Vec::new(),
             windows_native_sample_pending: false,
             #[cfg(windows)]
             windows_hardware_sampled_at: None,
@@ -5827,6 +5829,7 @@ print(json.dumps(data))
         #[cfg(windows)]
         windows_telemetry_error: None,
         windows_system_gpu_memory_mb: None,
+        windows_hardware_readings: Vec::new(),
         windows_native_sample_pending: false,
         #[cfg(windows)]
         windows_hardware_sampled_at: None,
@@ -6174,6 +6177,7 @@ impl SystemSensorsCollector {
         match &sample {
             Ok(data) => {
                 let live = parse_windows_hardware(data);
+                snap.windows_hardware_readings = windows_hardware_readings(data);
                 snap.power = live.power;
                 snap.cpu_temp = windows_cpu_package_metric(
                     &data["sensor_hardware"],
@@ -6187,6 +6191,13 @@ impl SystemSensorsCollector {
                     &data["hardware_sensors"],
                     "Power",
                     0.0,
+                    f32::MAX as f64,
+                );
+                snap.cpu_power_cap_watts = windows_cpu_package_metric(
+                    &data["sensor_hardware"],
+                    &data["hardware_sensors"],
+                    "PowerLimit",
+                    f64::from(f32::EPSILON),
                     f32::MAX as f64,
                 );
                 snap.ram_temp = live.ram_temp;
@@ -6691,13 +6702,19 @@ fn windows_cpu_package_metric(
         return None;
     }
     let mut readings = sensors.as_array()?.iter().filter(|sensor| {
+        let name = sensor["Name"].as_str().unwrap_or_default().to_ascii_lowercase();
+        let sensor_type = sensor["SensorType"].as_str().unwrap_or_default();
         sensor["Parent"].as_str() == Some(identifier)
-            && sensor["SensorType"]
-                .as_str()
-                .is_some_and(|value| value.eq_ignore_ascii_case(kind))
-            && sensor["Name"]
-                .as_str()
-                .is_some_and(|value| value.to_ascii_lowercase().contains("package"))
+            && if kind == "PowerLimit" {
+                sensor_type.eq_ignore_ascii_case("Power")
+                    && (name.contains("package") && (name.contains("power limit") || name.contains("pl1"))
+                        || matches!(name.as_str(), "pl1" | "cpu power limit" | "long-term power limit"))
+                    && !name.contains("pl2")
+            } else {
+                sensor_type.eq_ignore_ascii_case(kind)
+                    && name.contains("package")
+                    && (kind != "Power" || (!name.contains("limit") && !name.contains("pl1") && !name.contains("pl2")))
+            }
     });
     let value = readings.next()?["Value"].as_f64()?;
     if readings.next().is_some() || !value.is_finite() || !(min..=max).contains(&value) {
@@ -6714,6 +6731,33 @@ fn normalize_windows_hardware_name(name: &str) -> String {
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric())
         .collect()
+}
+
+#[cfg(windows)]
+fn windows_hardware_readings(data: &serde_json::Value) -> Vec<(String, &'static str, f32)> {
+    let devices: HashMap<_, _> = data["sensor_hardware"].as_array().into_iter().flatten()
+        .filter_map(|device| Some((device["Identifier"].as_str()?, device["Name"].as_str()?)))
+        .collect();
+    data["hardware_sensors"].as_array().into_iter().flatten().filter_map(|sensor| {
+        let name = sensor["Name"].as_str()?;
+        let unit = match sensor["SensorType"].as_str()? {
+            "Power" => "W",
+            "Temperature" => "°C",
+            "Voltage" => "V",
+            "Current" => "A",
+            "Clock" => "MHz",
+            "Frequency" => "Hz",
+            "Fan" => "RPM",
+            "Load" | "Control" | "Level" => "%",
+            "Data" => "GB",
+            "SmallData" => "MB",
+            "Energy" => "mWh",
+            _ => return None,
+        };
+        let value = sensor["Value"].as_f64()? as f32;
+        let device = devices.get(sensor["Parent"].as_str()?)?;
+        value.is_finite().then(|| (format!("{device} · {name}"), unit, value))
+    }).collect()
 }
 
 fn windows_memory_type(code: u64) -> Option<&'static str> {
@@ -6760,6 +6804,7 @@ fn apply_windows_gpu_sensors(
         gpu.temp = None;
         gpu.clock_mhz = None;
         gpu.power_watts = None;
+        gpu.power_limit_watts = None;
     }
     let Some(hardware) = hardware.as_array() else {
         return;
@@ -6833,7 +6878,13 @@ fn apply_windows_gpu_sensors(
         gpu.power_watts =
             metric("Power", "GPU Package", 0.0, f32::MAX as f64)
                 .or_else(|| metric("Power", "GPU Power", 0.0, f32::MAX as f64))
+                .or_else(|| metric("Power", "GPU Total Board Power", 0.0, f32::MAX as f64))
+                .or_else(|| metric("Power", "GPU Chip Power", 0.0, f32::MAX as f64))
                 .map(|value| value as f32);
+        gpu.power_limit_watts = ["GPU Power Limit", "GPU Board Power Limit", "Power Limit"]
+            .iter()
+            .find_map(|label| metric("Power", label, f64::from(f32::EPSILON), f32::MAX as f64))
+            .map(|value| value as f32);
         if let Some((used, total)) = metric("SmallData", "D3D Shared Memory Used", 0.0, u32::MAX as f64)
             .zip(metric("SmallData", "D3D Shared Memory Total", 1.0, u32::MAX as f64))
             .filter(|(used, total)| used <= total)
@@ -6999,7 +7050,9 @@ fn update_windows_inventory(cached: &mut SystemSensorsSnapshot, data: &serde_jso
 #[cfg(any(windows, test))]
 fn clear_windows_live_hardware_readings(snapshot: &mut SystemSensorsSnapshot) {
     snapshot.windows_system_gpu_memory_mb = None;
+    snapshot.windows_hardware_readings.clear();
     snapshot.cpu_power_watts = None;
+    snapshot.cpu_power_cap_watts = None;
     snapshot.cpu_temp = None;
     snapshot.ram_temp = None;
     snapshot.storage_temp = None;
@@ -7630,6 +7683,13 @@ mod windows_sensor_tests {
             windows_cpu_package_metric(&hardware, &labeled_power, "Power", 0.0, f32::MAX as f64),
             Some(8.25)
         );
+        let package_limits = serde_json::json!([
+            labeled_power[0].clone(),
+            {"Parent":"/cpu/0", "SensorType":"Power", "Name":"CPU Package Power Limit (PL1)", "Value":15.0},
+            {"Parent":"/cpu/0", "SensorType":"Power", "Name":"CPU Package Power Limit (PL2)", "Value":22.0}
+        ]);
+        assert_eq!(windows_cpu_package_metric(&hardware, &package_limits, "Power", 0.0, 100.0), Some(8.25));
+        assert_eq!(windows_cpu_package_metric(&hardware, &package_limits, "PowerLimit", 0.0, 100.0), Some(15.0));
         let high_power = serde_json::json!([{"Parent":"/cpu/0", "SensorType":"Power", "Name":"CPU Package", "Value":1250.0}]);
         assert_eq!(
             windows_cpu_package_metric(&hardware, &high_power, "Power", 0.0, f32::MAX as f64),
@@ -7668,6 +7728,7 @@ mod windows_sensor_tests {
             {"Parent":"/gpu/0", "SensorType":"Load", "Name":"GPU Core", "Value":0.0},
             {"Parent":"/gpu/0", "SensorType":"Temperature", "Name":"GPU Core", "Value":60.5},
             {"Parent":"/gpu/0", "SensorType":"Clock", "Name":"GPU Core", "Value":500},
+            {"Parent":"/gpu/0", "SensorType":"Power", "Name":"GPU Power Limit", "Value":30.0},
             {"Parent":"/gpu/1", "SensorType":"Power", "Name":"GPU Package", "Value":4.0}
         ]);
         apply_windows_gpu_sensors(&mut gpus, &hardware, &sensors);
@@ -7675,7 +7736,9 @@ mod windows_sensor_tests {
         assert_eq!(gpus[0].temp, Some(60.5));
         assert_eq!(gpus[0].clock_mhz, Some(500));
         assert_eq!(gpus[0].power_watts, None);
+        assert_eq!(gpus[0].power_limit_watts, Some(30.0));
         apply_windows_gpu_sensors(&mut gpus, &serde_json::Value::Null, &sensors);
+        assert_eq!(gpus[0].power_limit_watts, None);
         assert!(
             gpus[0].load_pct.is_none() && gpus[0].temp.is_none() && gpus[0].clock_mhz.is_none()
         );

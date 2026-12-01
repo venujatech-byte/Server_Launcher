@@ -174,7 +174,12 @@ impl LauncherApp {
                     };
 
                 let show_clock = !cfg!(windows) || host_id.is_some() || gpu.is_some_and(|gpu| gpu.clock_mhz.is_some());
-                let columns: Vec<_> = (0..4).filter(|index| *index != 1 || show_clock).collect();
+                let gpu_power = gpu.and_then(|gpu| gpu.power_watts);
+                let gpu_cap = gpu.and_then(|gpu| gpu.power_limit_watts);
+                let gpu_power_history = sensor_metric_history(ui, host_id, &format!("{metric_key}:power"), hardware_timestamp, gpu_power);
+                let power_scale = gpu_power_history.iter().copied().filter(|value| value.is_finite())
+                    .fold(gpu_cap.unwrap_or(1.0), f32::max).max(1.0);
+                let columns: Vec<_> = (0..5).filter(|index| *index != 1 || show_clock).collect();
                 sensor_card_columns(ui, columns.len(), |ui, index| match columns[index] {
                     0 => {
                     // Card 1: GPU CORE LOAD
@@ -261,6 +266,13 @@ impl LauncherApp {
                         p.bg_card,
                         p.text_muted,
                     );
+                    },
+                    4 => {
+                        let cap = gpu_cap.map(|watts| format!("Power cap {watts:.1} W"))
+                            .unwrap_or_else(|| "Power cap unavailable".into());
+                        render_big_stat_card(ui, crate::lucide::ZAP, "GPU POWER",
+                            &reported_sensor_value(gpu_power, 1), "W", &cap, "", "",
+                            &gpu_power_history, power_scale, None, accent, p.bg_card, p.text_muted);
                     },
                     _ => unreachable!(),
                 });

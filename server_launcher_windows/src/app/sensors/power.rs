@@ -162,6 +162,14 @@ impl LauncherApp {
                                     render_animated_power_estimate(ui, snap, accent, &p);
                                 });
                         });
+                    if !snap.windows_hardware_readings.is_empty() {
+                        ui.add_space(8.0);
+                        egui::CollapsingHeader::new("Hardware sensor readings").show(ui, |ui| {
+                            for (name, unit, value) in &snap.windows_hardware_readings {
+                                ui.label(format!("{name}  ·  {value:.2} {unit}"));
+                            }
+                        });
+                    }
                 });
             return;
         }

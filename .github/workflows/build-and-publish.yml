@@ -149,9 +149,6 @@ jobs:
           fi
           echo "version=${PACKAGE_VERSION}" >> "$GITHUB_OUTPUT"
 
-      - name: Install Tauri CLI
-        run: cargo install tauri-cli --version '^2' --locked
-
       - name: Set up .NET for the Windows sensor helper
         uses: actions/setup-dotnet@v4
         with:
@@ -182,6 +179,15 @@ jobs:
             sc.exe delete $service
           }
           Copy-Item sensor-service/THIRD-PARTY-NOTICES.md $dir
+          $runtimeConfig = Get-ChildItem sensor-service/bin/Release -Recurse -Filter ServerLauncherSensors.runtimeconfig.json |
+            Select-Object -First 1
+          $framework = (Get-Content $runtimeConfig.FullName -Raw | ConvertFrom-Json).runtimeOptions.includedFrameworks |
+            Where-Object name -eq 'Microsoft.NETCore.App'
+          if (!$framework.version) { throw 'Could not identify the bundled .NET runtime version.' }
+          $runtime = "https://raw.githubusercontent.com/dotnet/runtime/v$($framework.version)"
+          Invoke-WebRequest "$runtime/LICENSE.TXT" -OutFile "$dir/DotNet-LICENSE.txt"
+          Invoke-WebRequest "$runtime/THIRD-PARTY-NOTICES.TXT" -OutFile "$dir/DotNet-NOTICES.txt"
+          Add-Content "$dir/THIRD-PARTY-NOTICES.md" "Bundled runtime source: https://github.com/dotnet/runtime/tree/v$($framework.version)"
           $lhm = 'https://raw.githubusercontent.com/LibreHardwareMonitor/LibreHardwareMonitor/v0.9.6'
           Invoke-WebRequest "$lhm/LICENSE" -OutFile "$dir/LibreHardwareMonitor-LICENSE.txt"
           Invoke-WebRequest "$lhm/THIRD-PARTY-NOTICES.txt" -OutFile "$dir/LibreHardwareMonitor-NOTICES.txt"
@@ -194,6 +200,9 @@ jobs:
           if ((Get-AuthenticodeSignature $setup).Status -ne 'Valid') {
             throw 'Official PawnIO installer signature failed validation.'
           }
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version '^2' --locked
 
       - name: Build Windows packages
         shell: bash

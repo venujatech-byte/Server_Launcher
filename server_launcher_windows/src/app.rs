@@ -5447,31 +5447,38 @@ fn render_animated_power_estimate(
         ),
     ];
     let total = components.iter().map(|(_, watts)| watts).sum::<f32>();
-    ui.add_space(12.0);
-    ui.label(RichText::new("Estimated system power").size(12.0).strong());
-    ui.label(
-        RichText::new(format!("{total:.1} W · MODEL"))
-            .size(22.0)
-            .strong(),
-    );
-    ui.label(
-        RichText::new(
-            "Animated illustration, not measured history. Component values are estimates.",
-        )
-        .size(11.0)
-        .color(ui.visuals().weak_text_color()),
-    );
-    draw_estimated_power_waveform(ui, 90.0, total, accent);
-    for (name, watts) in components {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(name).size(11.0));
-            ui.label(
-                RichText::new(format!("{watts:.1} W estimated"))
-                    .size(11.0)
-                    .color(ui.visuals().weak_text_color()),
-            );
-        });
-    }
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(format!("{total:.1} W")).size(25.0).strong());
+        Frame::none().fill(accent.gamma_multiply(0.18)).rounding(Rounding::same(99.0))
+            .inner_margin(egui::Margin::symmetric(8.0, 3.0)).show(ui, |ui| {
+                ui.label(RichText::new("MODEL").size(10.0).strong().color(accent));
+            });
+    });
+    ui.label(RichText::new("Illustrative chart · Component values are estimates.")
+        .size(11.0).color(ui.visuals().weak_text_color()));
+    draw_estimated_power_waveform(ui, 124.0, total, accent);
+    ui.add_space(6.0);
+    let icons = [crate::lucide::CPU, crate::lucide::MONITOR, crate::lucide::HARD_DRIVE];
+    let fill = ui.visuals().widgets.inactive.weak_bg_fill;
+    let tile_width = ((ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0).max(138.0);
+    ui.horizontal_wrapped(|ui| {
+        for (index, (name, watts)) in components.into_iter().enumerate() {
+            Frame::none().fill(fill).rounding(Rounding::same(8.0))
+                .inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
+                    ui.set_min_width(tile_width - 20.0);
+                    ui.horizontal(|ui| {
+                        if let Some(icon) = icons.get(index) {
+                            ui.label(RichText::new(*icon).size(16.0).color(accent));
+                        }
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(name).size(11.0));
+                            ui.label(RichText::new(format!("{watts:.1} W estimated")).size(12.0).strong());
+                        });
+                    });
+                });
+        }
+    });
 }
 
 fn all_batteries_have_status(batteries: &[crate::sensors::BatteryInfo], status: &str) -> bool {

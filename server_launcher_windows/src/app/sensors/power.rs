@@ -62,21 +62,49 @@ impl LauncherApp {
                             .inner_margin(egui::Margin::symmetric(16.0, 14.0)).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(label).size(13.0).strong()).hover_tip(&battery.name);
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.label(RichText::new(&battery.status).size(11.0).color(accent));
+                                    let icon = if snap.power.ac_online == Some(true) {
+                                        crate::lucide::BATTERY_CHARGING
+                                    } else {
+                                        crate::lucide::BATTERY
+                                    };
+                                    ui.label(RichText::new(icon).size(32.0).color(accent));
+                                    ui.add_space(10.0);
+                                    ui.vertical(|ui| {
+                                        ui.label(RichText::new(label).size(13.0).strong()).hover_tip(&battery.name);
+                                        ui.horizontal_wrapped(|ui| {
+                                            if let Some(charge) = battery.capacity_pct {
+                                                ui.label(RichText::new(format!("{charge:.0}%")).size(30.0).strong());
+                                            }
+                                            let status = if snap.power.ac_online == Some(true) {
+                                                "AC connected"
+                                            } else {
+                                                &battery.status
+                                            };
+                                            Frame::none().fill(p.accent_subtle).rounding(Rounding::same(99.0))
+                                                .inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
+                                                    ui.label(RichText::new(format!("{} {status}", crate::lucide::PLUG))
+                                                        .size(11.0).color(accent));
+                                                });
+                                        });
                                     });
+                                    if let Some(voltage) = battery.voltage_volts {
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.vertical(|ui| {
+                                                ui.label(RichText::new("Design voltage").size(11.0).color(p.text_muted));
+                                                ui.label(RichText::new(format!("{voltage:.2} V")).size(16.0).strong());
+                                            });
+                                        });
+                                    }
                                 });
                                 if let Some(charge) = battery.capacity_pct {
-                                    ui.label(RichText::new(format!("{charge:.0}%")).size(30.0).strong());
-                                    ui.add(egui::ProgressBar::new(charge / 100.0).desired_height(6.0).fill(accent));
+                                    ui.add_space(6.0);
+                                    ui.add(egui::ProgressBar::new(charge / 100.0).desired_height(7.0).fill(accent));
                                 }
                                 let metrics: Vec<_> = [
                                     (if battery.energy_estimated { "Remaining energy (estimate)" } else { "Remaining energy" }, battery.energy_wh.map(|value| format!("{value:.1} Wh"))),
                                     ("Full-charge capacity", battery.energy_full_wh.map(|value| format!("{value:.1} Wh"))),
                                     ("Design capacity", battery.energy_design_wh.map(|value| format!("{value:.1} Wh"))),
                                     ("Capacity retained", battery_capacity_retention(battery).map(|value| format!("{value:.1}%"))),
-                                    ("Design voltage", battery.voltage_volts.map(|value| format!("{value:.2} V"))),
                                 ].into_iter().filter_map(|(label, value)| value.map(|value| (label, value))).collect();
                                 if !metrics.is_empty() {
                                     ui.add_space(8.0);
@@ -110,9 +138,14 @@ impl LauncherApp {
                                 });
                             });
                     }
-                    ui.collapsing("Estimated system power", |ui| {
-                        render_animated_power_estimate(ui, snap, accent);
-                    });
+                    ui.add_space(8.0);
+                    Frame::none().fill(p.bg_card).rounding(Rounding::same(12.0))
+                        .inner_margin(egui::Margin::symmetric(16.0, 12.0)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            egui::CollapsingHeader::new("Estimated system power")
+                                .default_open(true)
+                                .show(ui, |ui| render_animated_power_estimate(ui, snap, accent));
+                        });
                 });
             return;
         }

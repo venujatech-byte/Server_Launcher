@@ -46,19 +46,19 @@ fn scan_inventory(
 ) -> Result<ServiceInventoryReport, String> {
     let host = setup_ssh_host(host);
     let started = Instant::now();
-    let step = |stage: &str, remote: &str, limit: Duration| {
+    let step = |stage: &str, remote: &str, input: Option<&[u8]>, limit: Duration| {
         let remaining = timeout.saturating_sub(started.elapsed()).min(limit);
         if remaining.is_zero() {
             return Err("SSH scan timed out before inventory was completed.".into());
         }
-        ssh(&host, remote, remaining).map_err(|error| format!("{stage}: {error}"))
+        ssh(&host, remote, input, remaining).map_err(|error| format!("{stage}: {error}"))
     };
     let probe_limit = Duration::from_secs(15);
-    let kernel = step("OS detection", "uname -s", probe_limit)?;
-    let inventory = if output_is(&kernel, "Linux") {
-        linux_inventory_command(&host)
+    let kernel = step("OS detection", "uname -s", None, probe_limit)?;
+    let (inventory, input) = if output_is(&kernel, "Linux") {
+        (linux_inventory_command(&host), Some(DETECTION_SCRIPT.replace("\r\n", "\n")))
     } else {
-        let windows = step("Windows detection", &powershell(WINDOWS_PROBE), probe_limit)?;
+        let windows = step("Windows detection", &powershell(WINDOWS_PROBE), None, probe_limit)?;
         if !output_is(&windows, "SLD-Windows") {
             return Err(with_scan_output(
                 "Unsupported or unidentified SSH host OS. Check the remote desktop service using the host's system tools.".into(),
@@ -66,9 +66,9 @@ fn scan_inventory(
                 &windows.stderr,
             ));
         }
-        windows_inventory_command()
+        (windows_inventory_command(), None)
     };
-    let output = match step("Service inventory", &inventory, timeout) {
+    let output = match step("Service inventory", &inventory, input.as_deref().map(str::as_bytes), timeout) {
         Ok(output) => output,
         Err(error) if allow_partial => {
             if let Some((reason, stdout)) = error.split_once(SCAN_OUTPUT_SEPARATOR)
@@ -145,17 +145,14 @@ fn windows_inventory_command() -> String {
 fn linux_inventory_command(host: &crate::config::SshRemoteHost) -> String {
     let rdp_port = host.rdp.as_ref().map_or(0, |profile| profile.port);
     let vnc_port = host.vnc.as_ref().map_or(0, |profile| profile.port);
-    format!(
-        "sh -c {} setup-inventory {rdp_port} {vnc_port}",
-        crate::remote::shell_quote(DETECTION_SCRIPT)
-    )
+    format!("sh -s -- {rdp_port} {vnc_port}")
 }
 
-fn ssh(host: &crate::config::SshRemoteHost, remote: &str, timeout: Duration) -> Result<Output, String> {
+fn ssh(host: &crate::config::SshRemoteHost, remote: &str, input: Option<&[u8]>, timeout: Duration) -> Result<Output, String> {
     let connect_timeout = timeout.as_secs().clamp(1, 12);
     let command = crate::remote::build_ssh_command_with_connect_timeout(host, remote, connect_timeout);
     let mut partial = (Vec::new(), Vec::new());
-    let output = crate::remote::ssh_probe_output_with_diagnostics(command, timeout, &mut partial)
+    let output = crate::remote::ssh_probe_output_with_diagnostics(command, timeout, input, &mut partial)
         .map_err(|error| {
             let error = if error.kind() == std::io::ErrorKind::TimedOut {
                 format!("SSH scan timed out after {:.1} seconds.", timeout.as_secs_f64())
@@ -224,7 +221,7 @@ mod tests {
         let host = serde_json::from_str(
             r#"{"id":"fixture","name":"Fixture","host":"example.invalid","rdp":{"port":3391},"vnc":{"port":5999}}"#,
         ).unwrap();
-        assert!(linux_inventory_command(&host).ends_with(" setup-inventory 3391 5999"));
+        assert_eq!(linux_inventory_command(&host), "sh -s -- 3391 5999");
     }
 
     #[test]

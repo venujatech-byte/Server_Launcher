@@ -195,31 +195,42 @@ pub(crate) fn ssh_probe_output_cancellable(
     timeout: std::time::Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, cancel, None)
+    ssh_probe_output_inner(command, timeout, cancel, None, None)
 }
 
 pub(crate) fn ssh_probe_output_with_diagnostics(
     command: Command,
     timeout: std::time::Duration,
+    input: Option<&[u8]>,
     partial: &mut (Vec<u8>, Vec<u8>),
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, None, Some(partial))
+    ssh_probe_output_inner(command, timeout, None, input, Some(partial))
 }
 
 fn ssh_probe_output_inner(
     mut command: Command,
     timeout: std::time::Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
+    input: Option<&[u8]>,
     partial: Option<&mut (Vec<u8>, Vec<u8>)>,
 ) -> std::io::Result<std::process::Output> {
-    use std::io::{Read, Seek, SeekFrom};
+    use std::io::{Read, Seek, SeekFrom, Write};
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
     // Files avoid pipe backpressure and can be read even if a descendant inherited a handle.
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
-    command.stdin(Stdio::null())
+    let stdin = if let Some(input) = input {
+        // A file lets SSH read the script without blocking the probe timeout on pipe writes.
+        let mut file = tempfile::tempfile()?;
+        file.write_all(input)?;
+        file.seek(SeekFrom::Start(0))?;
+        Stdio::from(file)
+    } else {
+        Stdio::null()
+    };
+    command.stdin(stdin)
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
     #[cfg(unix)]

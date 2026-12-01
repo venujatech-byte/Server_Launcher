@@ -3603,7 +3603,7 @@ impl eframe::App for LauncherApp {
                                 ui,
                                 gui_popup,
                                 &gui,
-                                egui::popup::PopupCloseBehavior::CloseOnClick,
+                                egui::popup::PopupCloseBehavior::CloseOnClickOutside,
                                 |ui| {
                                     use crate::remote_desktop::{credentials::DesktopProtocol, probe};
                                         ui.set_min_width(300.0);

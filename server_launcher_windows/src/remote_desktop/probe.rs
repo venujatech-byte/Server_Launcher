@@ -2743,6 +2743,7 @@ HostDetails,
 
         let width = (ctx.screen_rect().width() - 64.0).clamp(220.0, 440.0);
         dialog_window("Test VNC login", id.with("window"), palette, ctx.screen_rect())
+            .default_height(0.0)
             .min_width(width)
             .max_width(width)
             .show(&ctx, |ui| {
@@ -2757,7 +2758,7 @@ HostDetails,
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(crate::lucide::LOCK).size(17.0).color(palette.accent));
                     ui.label(egui::RichText::new("Test VNC login").size(17.0).strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 28.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let close = ui.add_enabled_ui(!pending, |ui| {
                             dialog_button(ui, crate::lucide::X, "Close", palette)
                         }).inner;
@@ -2775,12 +2776,12 @@ HostDetails,
                 ui.label(egui::RichText::new("VNC password").size(12.0).strong());
                 let enter_pressed = ui.add_enabled_ui(!pending, |ui| {
                     ui.horizontal(|ui| {
-                        let field_width = (ui.available_width() - 34.0 - ui.spacing().item_spacing.x).max(0.0);
+                        let field_width = (ui.available_width() - 28.0 - ui.spacing().item_spacing.x).max(0.0);
                         let password = ui.add_sized(
-                            [field_width, 34.0],
+                            [field_width, 26.0],
                             egui::TextEdit::singleline(&mut *dialog.password)
                                 .password(!dialog.visible)
-                                .hint_text("Enter your VNC password"),
+                                .hint_text(egui::RichText::new("Enter your VNC password").color(palette.text_muted)),
                         );
                         focus_lock(&ctx, &password, id.with("password_focus"), true);
                         let (icon, hint) = if dialog.visible {
@@ -2788,7 +2789,7 @@ HostDetails,
                         } else {
                             (crate::lucide::EYE, "Show password")
                         };
-                        if ui.add_sized([34.0, 34.0], compact_tonal_button(icon, palette.bg_button, palette.text_secondary))
+                        if ui.add_sized([28.0, 26.0], compact_tonal_button(icon, palette.bg_button, palette.text_secondary))
                             .on_hover_text(hint).clicked()
                         {
                             dialog.visible = !dialog.visible;
@@ -2827,8 +2828,8 @@ HostDetails,
                         "SSH tunnel → 127.0.0.1:{local_port} → VNC authentication"
                     )).monospace().small().color(palette.text_muted));
                 });
-                ui.separator();
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(3.0);
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 28.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let can_test = !pending && !dialog.password.is_empty();
                     let test_btn = ui.add_enabled(
                         can_test,
@@ -2837,7 +2838,7 @@ HostDetails,
                             .fill(palette.accent)
                             .stroke(Stroke::NONE)
                             .rounding(Rounding::same(8.0))
-                            .min_size(egui::vec2(104.0, 34.0)),
+                            .min_size(egui::vec2(84.0, 28.0)),
                     );
                     test |= test_btn.clicked() || (can_test && enter_pressed);
                     let cancel_btn = ui.add_enabled_ui(!pending, |ui| {

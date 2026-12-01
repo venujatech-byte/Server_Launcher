@@ -474,9 +474,8 @@ impl LauncherApp {
                         (SidebarTab::Servers, SidebarTab::Servers.label()),
                         (SidebarTab::Scripts, SidebarTab::Scripts.label()),
                         (SidebarTab::Commands, SidebarTab::Commands.label()),
-                        (SidebarTab::SystemMD, if remote && self.remote_sensors_snapshots.lock().unwrap()
-                            .get(&self.selected_machine)
-                            .is_some_and(|snapshot| snapshot.os_name.to_ascii_lowercase().contains("linux"))
+                        (SidebarTab::SystemMD, if remote && self.remote_linux_hosts.lock().unwrap()
+                            .contains(&self.selected_machine)
                         {
                             "\u{e245} SystemD"
                         } else {

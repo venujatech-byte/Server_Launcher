@@ -18,6 +18,7 @@ impl LauncherApp {
         self.remote_connecting.lock().unwrap().remove(id);
         self.remote_listeners.lock().unwrap().remove(id);
         self.remote_connection_status.lock().unwrap().remove(id);
+        self.remote_linux_hosts.lock().unwrap().remove(id);
         self.remote_stopped_servers.lock().unwrap().remove(id);
         self.remote_terminal_logs.lock().unwrap().remove(id);
         self.remote_sensors_snapshots.lock().unwrap().remove(id);
@@ -120,18 +121,30 @@ impl LauncherApp {
         }
         let host_clone = host.clone();
         let status_arc = self.remote_connection_status.clone();
+        let linux_hosts = self.remote_linux_hosts.clone();
         let connecting_arc = self.remote_connecting.clone();
         let timeout = self.ssh_probe_timeouts.connection_test_seconds;
         let lifetimes_arc = self.remote_host_lifetimes.clone();
 
         std::thread::spawn(move || {
             let res = test_ssh_connection(&host_clone, timeout);
+            let linux = if res.is_ok() {
+                crate::remote::remote_host_is_linux(&host_clone)
+            } else {
+                None
+            };
             let lifetimes = lifetimes_arc.lock().unwrap();
             if !remote_host_lifetime_matches(&lifetimes, &host_clone.id, &lifetime) {
                 return;
             }
             let mut connecting = connecting_arc.lock().unwrap();
             if connecting.remove(&host_clone.id) {
+                let mut linux_hosts = linux_hosts.lock().unwrap();
+                if linux == Some(true) {
+                    linux_hosts.insert(host_clone.id.clone());
+                } else if linux == Some(false) {
+                    linux_hosts.remove(&host_clone.id);
+                }
                 status_arc.lock().unwrap().insert(host_clone.id, res);
             }
         });

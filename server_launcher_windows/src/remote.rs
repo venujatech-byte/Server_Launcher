@@ -295,6 +295,22 @@ fn ssh_probe_output_inner(
     output
 }
 
+pub(crate) fn remote_host_is_linux(host: &SshRemoteHost) -> Option<bool> {
+    let mut host = host.clone();
+    host.remote_cwd.clear();
+    ssh_probe_output(
+        build_ssh_command(&host, "uname -s"),
+        std::time::Duration::from_secs(5),
+    )
+    .ok()
+    .filter(|output| output.status.success())
+    .map(|output| is_linux_kernel_output(&output.stdout))
+}
+
+fn is_linux_kernel_output(stdout: &[u8]) -> bool {
+    String::from_utf8_lossy(stdout).lines().any(|line| line.trim() == "Linux")
+}
+
 /// Test connection to remote SSH host with timeout
 pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result<String, String> {
     let mut probe_host = host.clone();
@@ -891,6 +907,12 @@ fn run_remote_power_action(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remote_linux_detection_uses_the_kernel_name() {
+        assert!(super::is_linux_kernel_output(b"Linux\r\n"));
+        assert!(!super::is_linux_kernel_output(b"Windows Subsystem for Linux\n"));
+        assert!(!super::is_linux_kernel_output(b"MINGW64_NT-10.0\n"));
+    }
     use super::*;
     use std::path::Path;
 

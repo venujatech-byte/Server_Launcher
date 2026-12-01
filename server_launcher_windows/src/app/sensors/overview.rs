@@ -18,12 +18,13 @@ impl LauncherApp {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
 
+                let local_windows = cfg!(target_os = "windows") && host_id.is_none();
                 let mut assigned_mounts = std::collections::HashSet::new();
                 let mut storage: Vec<_> = snap
                     .physical_disks
                     .iter()
                     .enumerate()
-                    .map(|(index, disk)| {
+                    .filter_map(|(index, disk)| {
                         let mounts: Vec<_> = snap
                             .disks
                             .iter()
@@ -35,12 +36,12 @@ impl LauncherApp {
                             })
                             .collect();
                         let (total, used, _) = mounted_storage_totals(&mounts);
-                        (
+                        (!local_windows || !mounts.is_empty()).then(|| (
                             format!("DISK {}", index + 1),
                             disk.name.clone(),
                             total,
                             used,
-                        )
+                        ))
                     })
                     .collect();
                 let mut seen_mounts = std::collections::HashSet::new();

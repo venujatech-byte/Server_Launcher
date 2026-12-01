@@ -767,6 +767,20 @@ fn show_setup_inventory(
                 component(ui, label, status, true, &mut |ui| {
                     ui.horizontal_wrapped(|ui| {
                         for &(label, intent) in actions {
+                            let installed = match intent {
+                                plan::Intent::InstallAndStart => report.service(protocol).installed == Some(true),
+                                plan::Intent::InstallDesktop => report.has_xfce_session()
+                                    || super::setup::ownership::owned_desktop_package(host, report).is_ok_and(|package| package.is_some()),
+                                plan::Intent::ConfigureSession => match protocol {
+                                    DesktopProtocol::Rdp => report.rdp_session_file == Some(true) || report.rdp_session_owned.is_some(),
+                                    DesktopProtocol::Vnc => report.vnc_session_file == Some(true) || report.vnc_session_owned.is_some(),
+                                },
+                                plan::Intent::InstallAudio => report.xrdp_audio_installed == Some(true),
+                                _ => false,
+                            };
+                            if installed {
+                                continue;
+                            }
                             let error = setup_action_plan(host, report, protocol, intent).err();
                             let manual_guidance = error.is_some()
                                 && ((label == "Install"
@@ -854,7 +868,9 @@ fn show_setup_inventory(
                     ui.horizontal_wrapped(|ui| {
                         ui.add_space(10.0);
                         ui.weak("Manual only · vendor installer");
-                        open_manual |= ui.button("Install instructions").clicked();
+                        if report.vnc.installed != Some(true) {
+                            open_manual |= ui.button("Install instructions").clicked();
+                        }
                         if ui.add_enabled(!busy, egui::Button::new("Review uninstall")).clicked() {
                             uninstall_review = Some("Use the confirmed TigerVNC vendor uninstaller on Windows.".into());
                         }
@@ -1037,26 +1053,55 @@ fn show_setup_inventory(
                 }
             });
             if show_guidance {
-                egui::Window::new("Cloud port instructions")
-                    .id(guidance_id)
-                    .order(Order::Foreground)
-                    .collapsible(false)
-                    .resizable(false)
-                    .default_width(360.0)
-                    .open(&mut show_guidance)
-                    .show(ui.ctx(), |ui| {
-                        ui.strong(format!("{port_label} · {port_status}"));
-                        ui.label("With Tunnel via SSH, allow only your configured SSH port from a trusted source. Keep the desktop listener on localhost.");
-                        ui.label("For direct access over a trusted private network, select the VM’s network rule and allow inbound TCP to the detected desktop port from your client IP or private subnet only. The service must listen on that private interface and the guest firewall must allow the same traffic.");
-                        for (provider, url) in [
-                            ("AWS EC2 · Edit inbound rules on the instance’s security group", "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/changing-security-group.html"),
-                            ("Google Cloud · Add a VPC ingress firewall rule targeting the VM", "https://docs.cloud.google.com/firewall/docs/firewalls"),
-                            ("Microsoft Azure · Add an inbound rule to the VM’s network security group", "https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-manage-nsg-arm-portal"),
-                            ("Oracle Cloud · Add an ingress rule to the VNIC’s network security group", "https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securityrules.htm"),
-                        ] {
-                            ui.hyperlink_to(provider, url);
-                        }
+                let ctx = ui.ctx().clone();
+                let screen = ctx.screen_rect();
+                let width = (screen.width() - 48.0).clamp(220.0, 400.0);
+                let mut close = false;
+                dialog_window("Cloud port instructions", guidance_id, palette, screen)
+                    .default_width(width)
+                    .min_width(width)
+                    .max_width(width)
+                    .frame(card_frame(palette, 1, 14.0))
+                    .show(&ctx, |ui| {
+                        apply_dialog_style(ui, palette);
+                        kit::apply_text_styles(ui);
+                        ui.set_width(width);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(crate::lucide::PLUG).size(16.0).color(palette.accent));
+                            ui.label(egui::RichText::new("Cloud port instructions").size(15.0).strong());
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(ui.available_width(), 32.0),
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    close |= dialog_button(ui, crate::lucide::X, "Close", palette).clicked();
+                                },
+                            );
+                        });
+                        ui.weak(format!("{port_label} · {port_status}"));
+                        egui::ScrollArea::vertical()
+                            .max_height((screen.height() - 130.0).clamp(100.0, 420.0))
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                status_card(ui, palette, crate::lucide::LOCK, "SSH tunnel", |ui| {
+                                    ui.add(egui::Label::new("Allow your configured SSH port from a trusted source. Keep the desktop listener on localhost.").wrap());
+                                });
+                                status_card(ui, palette, crate::lucide::EXTERNAL_LINK, "Direct access on a private network", |ui| {
+                                    ui.add(egui::Label::new("Allow inbound TCP to the desktop port from your client IP or private subnet. Confirm that the listener binds to the private interface and that the guest firewall permits the same traffic.").wrap());
+                                    for (provider, detail, url) in [
+                                        ("AWS EC2", "Security group inbound rules", "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/changing-security-group.html"),
+                                        ("Google Cloud", "VPC ingress firewall rule", "https://docs.cloud.google.com/firewall/docs/firewalls"),
+                                        ("Microsoft Azure", "Network security group inbound rule", "https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-manage-nsg-arm-portal"),
+                                        ("Oracle Cloud", "VNIC network security group ingress", "https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securityrules.htm"),
+                                    ] {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.hyperlink_to(provider, url);
+                                            ui.weak(detail);
+                                        });
+                                    }
+                                });
+                            });
                     });
+                show_guidance = !close && !ctx.input(|input| input.key_pressed(egui::Key::Escape));
             }
             ui.data_mut(|data| data.insert_temp(guidance_id, show_guidance));
             open_manual
@@ -4965,8 +5010,8 @@ fn show_check_strip(
     };
     let items: &[(&str, Option<bool>, &str)] = &[
         ("SSH", Some(true), ssh_user),
-        (service_label, service_status, if service.unit_failed == Some(true) { "Failed" } else { svc_val }),
         (package_label, service.installed.filter(|installed| *installed), &installed_val),
+        (service_label, service_status, if service.unit_failed == Some(true) { "Failed" } else { svc_val }),
         ("Handshake", handshake.map(Result::is_ok), hs_val),
     ];
 

@@ -1,4 +1,5 @@
 pub mod actions;
+mod install;
 pub mod model;
 mod remote;
 pub mod ui;
@@ -14,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 pub struct AppsManagerState {
+    package_installer: install::PackageInstaller,
     pub apps: Vec<AppEntry>,
     icons: HashMap<usize, egui::TextureHandle>,
     pub repos: Vec<RepoEntry>,
@@ -44,6 +46,7 @@ impl Default for AppsManagerState {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
+            package_installer: install::PackageInstaller::default(),
             apps: Vec::new(),
             icons: HashMap::new(),
             repos: Vec::new(),

@@ -104,6 +104,9 @@ pub fn render_apps_page(state: &mut AppsManagerState, ui: &mut Ui, p: &ThemePale
 
     });
 
+    if remote.is_none() {
+        super::install::render(state, &ctx, p);
+    }
     render_confirmation_modals(state, &ctx, p, &mut pending_action, remote);
     match (remote, pending_action) {
         (Some(host), Some(AppAction::Uninstall(app))) => {
@@ -230,6 +233,17 @@ fn render_top_bar(
                         if let Some(host) = remote { state.refresh_remote(host, ctx); } else { state.trigger_discovery(ctx); }
                     }
 
+                    if remote.is_none()
+                        && ghost_button(
+                            ui,
+                            format!("{} Install", crate::lucide::DOWNLOAD),
+                            p.accent,
+                            p,
+                            true,
+                        ).clicked()
+                    {
+                        state.package_installer.open = true;
+                    }
                     let search_width = (ui.available_width() - 48.0).clamp(55.0, 210.0);
                     // Search box matching File Explorer's "Filter this folder"
                     Frame::none()

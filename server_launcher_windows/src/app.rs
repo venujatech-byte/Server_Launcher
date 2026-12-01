@@ -7157,9 +7157,7 @@ fn render_notebook_tab(
         p.accent_subtle
     } else if response.hovered() {
         p.bg_button_hover
-    } else if active {
-        p.bg_subtle
-    } else {
+    } else if active { p.accent_subtle } else {
         Color32::TRANSPARENT
     };
     ui.painter().rect_filled(rect, Rounding::same(6.0), fill);
@@ -7167,23 +7165,12 @@ fn render_notebook_tab(
     label.wrap = egui::text::TextWrapping::truncate_at_width((width - padding * 2.0).max(0.0));
     let galley = ui.fonts(|fonts| fonts.layout_job(label));
     let pos = egui::pos2(
-        rect.center().x - galley.size().x / 2.0,
+        rect.left() + padding,
         rect.center().y - galley.size().y / 2.0,
     );
     ui.painter()
         .with_clip_rect(rect.intersect(ui.clip_rect()))
         .galley(pos, galley, p.text_primary);
-    if active {
-        let inset = (width * 0.12).min(12.0);
-        ui.painter().rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(rect.left() + inset, rect.bottom() - 2.0),
-                egui::pos2(rect.right() - inset, rect.bottom()),
-            ),
-            Rounding::same(1.0),
-            p.accent,
-        );
-    }
     if response.has_focus() {
         ui.painter()
             .rect_stroke(rect, Rounding::same(6.0), Stroke::new(1.0_f32, p.accent));

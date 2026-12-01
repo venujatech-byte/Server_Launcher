@@ -22,67 +22,72 @@ impl LauncherApp {
                 .filter_map(|key| self.services.iter().find(|s| s.config.key == *key)).collect();
             let mut to_switch_tab: Option<String> = None;
             let mut reorder: Option<(String, String, bool)> = None;
-            let (tab_width, tab_gap) = notebook_tab_metrics(ui.available_width(), ordered.len() + 1);
+            Frame::none().fill(p.bg_card).rounding(Rounding::same(9.0))
+                .inner_margin(egui::Margin::same(4.0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let (tab_width, tab_gap) = notebook_tab_metrics(ui.available_width(), ordered.len() + 1);
+                    let tab_width = tab_width.min(152.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = tab_gap;
+                        let overview_active = self.active_tab == "overview";
+                        let mut label = egui::text::LayoutJob::default();
+                        label.append(&format!("{} Overview", crate::lucide::SERVER), 0.0, egui::TextFormat {
+                            font_id: egui::FontId::proportional(12.0),
+                            color: if overview_active { p.text_primary } else { p.text_secondary },
+                            ..Default::default()
+                        });
+                        label.append(&format!("  {online_count}/{total_count}"), 0.0, egui::TextFormat {
+                            font_id: egui::FontId::proportional(10.5),
+                            color: if online_count > 0 { p.success } else { p.text_muted },
+                            ..Default::default()
+                        });
+                        let response = ui.push_id("tab_overview", |ui| render_notebook_tab(ui, label, tab_width, overview_active, &p))
+                            .inner.hover_tip(format!("Overview · {online_count} running · {total_count} configured"));
+                        if response.clicked() { to_switch_tab = Some("overview".to_string()); }
 
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = tab_gap;
-                let overview_active = self.active_tab == "overview";
-                let mut label = egui::text::LayoutJob::default();
-                label.append(&format!("{} Overview", crate::lucide::SERVER), 0.0, egui::TextFormat {
-                    font_id: egui::FontId::proportional(12.0),
-                    color: if overview_active { p.text_primary } else { p.text_secondary },
-                    ..Default::default()
-                });
-                label.append(&format!("  {online_count}/{total_count}"), 0.0, egui::TextFormat {
-                    font_id: egui::FontId::proportional(10.5),
-                    color: if online_count > 0 { p.success } else { p.text_muted },
-                    ..Default::default()
-                });
-                let response = ui.push_id("tab_overview", |ui| render_notebook_tab(ui, label, tab_width, overview_active, &p))
-                    .inner.hover_tip(format!("Overview · {online_count} running · {total_count} configured"));
-                if response.clicked() { to_switch_tab = Some("overview".to_string()); }
-
-                for server in &ordered {
-                    let active = self.active_tab == server.config.key;
-                    let (dot, color, state) = if server.restart_at.is_some() {
-                        ("●", p.warning, "Restarting")
-                    } else {
-                        match server.state {
-                            ServiceState::Running => ("●", p.success, "Running"),
-                            ServiceState::Starting => ("●", p.warning, "Starting"),
-                            ServiceState::Stopping => ("●", p.warning, "Stopping"),
-                            ServiceState::Errored => ("●", p.danger, "Errored"),
-                            ServiceState::Stopped => ("○", p.text_muted, "Stopped"),
-                        }
-                    };
-                    let mut label = egui::text::LayoutJob::default();
-                    label.append(&format!("{dot}  "), 0.0, egui::TextFormat {
-                        font_id: egui::FontId::proportional(10.5), color, ..Default::default()
-                    });
-                    label.append(&server.config.name, 0.0, egui::TextFormat {
-                        font_id: egui::FontId::proportional(12.0),
-                        color: if active { p.text_primary } else { p.text_secondary },
-                        ..Default::default()
-                    });
-                    let response = ui.push_id(("server_tab", &server.config.key), |ui| render_notebook_tab(ui, label, tab_width, active, &p))
-                        .inner.hover_tip(format!("{} · {}\nDrag to reorder", server.config.name, state));
-                    response.dnd_set_drag_payload(ServerTabDrag { key: server.config.key.clone() });
-                    if let Some(payload) = response.dnd_hover_payload::<ServerTabDrag>() {
-                        if payload.key != server.config.key {
-                            let after = ui.input(|i| i.pointer.interact_pos()).is_some_and(|pos| pos.x >= response.rect.center().x);
-                            let x = if after { response.rect.right() } else { response.rect.left() };
-                            ui.painter().line_segment([
-                                egui::pos2(x, response.rect.top() + 3.0),
-                                egui::pos2(x, response.rect.bottom() - 3.0),
-                            ], Stroke::new(2.0_f32, p.accent));
-                            if let Some(payload) = response.dnd_release_payload::<ServerTabDrag>() {
-                                reorder = Some((payload.key.clone(), server.config.key.clone(), after));
+                        for server in &ordered {
+                            let active = self.active_tab == server.config.key;
+                            let (dot, color, state) = if server.restart_at.is_some() {
+                                ("●", p.warning, "Restarting")
+                            } else {
+                                match server.state {
+                                    ServiceState::Running => ("●", p.success, "Running"),
+                                    ServiceState::Starting => ("●", p.warning, "Starting"),
+                                    ServiceState::Stopping => ("●", p.warning, "Stopping"),
+                                    ServiceState::Errored => ("●", p.danger, "Errored"),
+                                    ServiceState::Stopped => ("○", p.text_muted, "Stopped"),
+                                }
+                            };
+                            let mut label = egui::text::LayoutJob::default();
+                            label.append(&format!("{dot}  "), 0.0, egui::TextFormat {
+                                font_id: egui::FontId::proportional(10.5), color, ..Default::default()
+                            });
+                            label.append(&server.config.name, 0.0, egui::TextFormat {
+                                font_id: egui::FontId::proportional(12.0),
+                                color: if active { p.text_primary } else { p.text_secondary },
+                                ..Default::default()
+                            });
+                            let response = ui.push_id(("server_tab", &server.config.key), |ui| render_notebook_tab(ui, label, tab_width, active, &p))
+                                .inner.hover_tip(format!("{} · {}\nDrag to reorder", server.config.name, state));
+                            response.dnd_set_drag_payload(ServerTabDrag { key: server.config.key.clone() });
+                            if let Some(payload) = response.dnd_hover_payload::<ServerTabDrag>() {
+                                if payload.key != server.config.key {
+                                    let after = ui.input(|i| i.pointer.interact_pos()).is_some_and(|pos| pos.x >= response.rect.center().x);
+                                    let x = if after { response.rect.right() } else { response.rect.left() };
+                                    ui.painter().line_segment([
+                                        egui::pos2(x, response.rect.top() + 3.0),
+                                        egui::pos2(x, response.rect.bottom() - 3.0),
+                                    ], Stroke::new(2.0_f32, p.accent));
+                                    if let Some(payload) = response.dnd_release_payload::<ServerTabDrag>() {
+                                        reorder = Some((payload.key.clone(), server.config.key.clone(), after));
+                                    }
+                                }
                             }
+                            if response.clicked() { to_switch_tab = Some(server.config.key.clone()); }
                         }
-                    }
-                    if response.clicked() { to_switch_tab = Some(server.config.key.clone()); }
-                }
-            });
+                    });
+                });
+            ui.add_space(4.0);
             if let Some(payload) = egui::DragAndDrop::payload::<ServerTabDrag>(ui.ctx()) {
                 if let (Some(pos), Some(server)) = (ui.input(|i| i.pointer.interact_pos()), self.services.iter().find(|s| s.config.key == payload.key)) {
                     egui::Area::new(egui::Id::new("dragged_server_tab")).order(egui::Order::Tooltip)

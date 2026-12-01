@@ -38,6 +38,72 @@ fn reserve_process_rows(ui: &mut Ui, height: f32) {
     }
 }
 
+const LISTENER_ACTIONS_WIDTH: f32 = 176.0;
+const LISTENER_COLUMN_GAP: f32 = 6.0;
+
+fn listener_columns(metrics: bool) -> &'static [(&'static str, f32)] {
+    if metrics {
+        &[("PID", 52.0), ("PORT", 62.0), ("STATUS", 84.0), ("CPU", 54.0), ("RAM", 70.0)]
+    } else {
+        &[("PID", 52.0), ("PORT", 62.0), ("STATUS", 84.0)]
+    }
+}
+
+fn listener_name_width(available: f32, metrics: bool) -> f32 {
+    let columns = listener_columns(metrics);
+    let reserved: f32 = columns.iter().map(|(_, width)| width).sum();
+    (available - reserved - LISTENER_ACTIONS_WIDTH
+        - LISTENER_COLUMN_GAP * (columns.len() + 1) as f32).max(0.0)
+}
+
+fn listener_label(ui: &mut Ui, width: f32, text: RichText) {
+    ui.add_sized([width, 20.0], egui::Label::new(text).truncate().halign(egui::Align::Min));
+}
+
+fn listener_identity(ui: &mut Ui, width: f32, name: &str, subtitle: &str, system: bool, p: &crate::theme::ThemePalette) {
+    ui.allocate_ui_with_layout(egui::vec2(width, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_width(width);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 8.0, p.bg_button);
+        let icon = if system { crate::lucide::SERVER } else { crate::lucide::TERMINAL };
+        let color = if system { p.text_muted } else { p.info };
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(13.0), color);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.add(egui::Label::new(RichText::new(name).size(12.5).strong().color(p.text_primary)).truncate())
+                .hover_tip(name);
+            ui.add(egui::Label::new(RichText::new(subtitle).size(10.0).color(p.text_muted)).truncate());
+        });
+    });
+}
+
+fn listener_status(ui: &mut Ui, running: bool, p: &crate::theme::ThemePalette) {
+    let (label, fill, color) = if running {
+        ("Running", p.success_subtle, p.success)
+    } else {
+        ("Stopped", p.bg_button, p.text_muted)
+    };
+    Frame::none().fill(fill).rounding(Rounding::same(7.0))
+        .inner_margin(egui::Margin::symmetric(7.0, 4.0)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.0, color);
+                ui.label(RichText::new(label).size(10.5).color(color));
+            });
+        });
+}
+
+fn listener_expand(ui: &mut Ui, expanded: bool, p: &crate::theme::ThemePalette) -> bool {
+    let (icon, tip) = if expanded {
+        (crate::lucide::CHEVRON_DOWN, "Collapse process details")
+    } else {
+        (crate::lucide::CHEVRON_RIGHT, "Expand process details")
+    };
+    ui.add_sized([28.0, 26.0], egui::Button::new(RichText::new(icon).size(12.0).color(p.text_secondary))
+        .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(7.0)))
+        .hover_tip(tip).clicked()
+}
+
 impl LauncherApp {
     pub(in crate::app) fn render_inline_terminal(
         &mut self,
@@ -162,7 +228,7 @@ impl LauncherApp {
         // Separate status from controls so the search field never competes with the heading.
         let is_scanning = self.scanner.is_scanning.lock().map(|value| *value).unwrap_or(false);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Servers on this PC").size(16.0).strong().color(p.text_primary));
+            ui.label(RichText::new("Servers on this PC").size(19.0).strong().color(p.text_primary));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if is_scanning {
                     ui.label(RichText::new("Scanning…").size(11.5).color(p.text_muted));
@@ -301,24 +367,25 @@ impl LauncherApp {
                 };
 
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(other_title)
-                            .size(13.5)
-                            .strong()
-                            .color(p.text_primary),
-                    );
-                    ui.add_space(8.0);
-                    let is_metrics_on = self.show_other_process_metrics;
-                    ui.checkbox(
-                        &mut self.show_other_process_metrics,
-                        RichText::new("Show CPU & RAM usage")
-                            .size(11.5)
-                            .color(if is_metrics_on {
-                                p.accent
-                            } else {
-                                p.text_muted
-                            }),
-                    );
+                    ui.label(RichText::new(other_title).size(13.5).strong().color(p.text_primary));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new("Show CPU & RAM usage").size(11.5).color(p.text_secondary));
+                        let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 16.0), egui::Sense::click());
+                        if response.clicked() {
+                            self.show_other_process_metrics = !self.show_other_process_metrics;
+                        }
+                        let enabled = self.show_other_process_metrics;
+                        response.widget_info(|| egui::WidgetInfo::selected(
+                            egui::WidgetType::Checkbox, true, enabled, "Show CPU & RAM usage",
+                        ));
+                        ui.painter().rect_filled(rect, 99.0, if enabled { p.accent } else { p.bg_button });
+                        let x = if enabled { rect.right() - 8.0 } else { rect.left() + 8.0 };
+                        ui.painter().circle_filled(egui::pos2(x, rect.center().y), 5.0,
+                            if enabled { p.accent_text } else { p.text_secondary });
+                        if response.has_focus() {
+                            ui.painter().rect_stroke(rect.expand(2.0), 99.0, Stroke::new(1.0, p.accent));
+                        }
+                    });
                 });
                 ui.add_space(8.0);
 
@@ -341,6 +408,21 @@ impl LauncherApp {
                             );
                         });
                 } else {
+                    let metrics_on = self.show_other_process_metrics;
+                    let table_width = ui.available_width() - 24.0;
+                    let wide = listener_name_width(table_width, metrics_on) >= 115.0;
+                    if wide {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = LISTENER_COLUMN_GAP;
+                            ui.add_space(12.0 - LISTENER_COLUMN_GAP);
+                            let title = |text| RichText::new(text).size(9.5).strong().color(p.text_muted);
+                            listener_label(ui, listener_name_width(table_width, metrics_on), title("PROCESS"));
+                            for &(label, width) in listener_columns(metrics_on) {
+                                listener_label(ui, width, title(label));
+                            }
+                            listener_label(ui, LISTENER_ACTIONS_WIDTH, title("ACTIONS"));
+                        });
+                    }
                     let scale = ui.ctx().pixels_per_point().to_bits();
                     let running_row = |ui: &Ui, app: &Self, listener: &crate::scanner::ListenerInfo| {
                         let metrics = if app.show_other_process_metrics {
@@ -382,59 +464,67 @@ impl LauncherApp {
                             .show(ui, |ui| {
                                 ui.vertical(|ui| {
                                     let is_expanded = self.expanded_listeners.contains(&listener.port);
-                                    ui.horizontal_top(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                        let actions_width = 76.0 + 60.0 + 2.0 * ui.spacing().item_spacing.x;
-                                        let identity_width = (ui.available_width() - actions_width).max(0.0);
-                                        ui.allocate_ui_with_layout(egui::vec2(identity_width, 24.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                                            ui.set_width(identity_width);
-                                            ui.spacing_mut().item_spacing.y = 4.0;
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 6.0;
-                                                draw_status_dot(ui, p.success);
-                                                let icon = if is_expanded { crate::lucide::CHEVRON_DOWN } else { crate::lucide::CHEVRON_RIGHT };
-                                                let toggle = egui::Button::new(RichText::new(icon).size(11.0).color(p.text_secondary))
-                                                    .fill(p.bg_button).rounding(Rounding::same(6.0)).min_size(egui::vec2(22.0, 24.0));
-                                                if ui.add(toggle).hover_tip(if is_expanded { "Collapse process details" } else { "Expand process details" }).clicked() {
-                                                    if is_expanded { self.expanded_listeners.remove(&listener.port); }
-                                                    else { self.expanded_listeners.insert(listener.port); }
-                                                }
-                                                ui.add(egui::Label::new(RichText::new(&listener.name).size(12.5).strong().color(p.text_primary)).truncate())
-                                                    .hover_tip(&listener.name);
+                                    let system = listener.name == "system/other";
+                                    let subtitle = if system { "System process".to_owned() } else { format!("{} listener", listener.proto) };
+                                    let pid = listener.pid.map_or_else(|| "—".to_owned(), |pid| pid.to_string());
+                                    let port = format!(":{}", listener.port);
+                                    let metrics = listener.pid.and_then(|pid| self.other_metrics.get(&pid)).copied();
+                                    let cpu = metrics.map_or_else(|| "—".to_owned(), |(cpu, _)| format!("{cpu:.1}%"));
+                                    let ram = metrics.map_or_else(|| "—".to_owned(), |(_, mem)| format!("{mem:.1} MB"));
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = LISTENER_COLUMN_GAP;
+                                        let width = table_width;
+                                        let name_width = if wide {
+                                            listener_name_width(width, metrics_on)
+                                        } else {
+                                            (width - LISTENER_ACTIONS_WIDTH - LISTENER_COLUMN_GAP).max(36.0)
+                                        };
+                                        listener_identity(ui, name_width, &listener.name, &subtitle, system, &p);
+                                        if wide {
+                                            listener_label(ui, 52.0, RichText::new(&pid).size(10.5).monospace().color(p.text_secondary));
+                                            listener_label(ui, 62.0, RichText::new(&port).size(10.5).monospace().color(p.info));
+                                            ui.allocate_ui_with_layout(egui::vec2(84.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                                ui.set_min_width(84.0);
+                                                listener_status(ui, true, &p);
                                             });
-                                            ui.horizontal_wrapped(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 8.0;
-                                                ui.label(RichText::new(&listener.proto).size(10.5).color(p.text_muted));
-                                                if let Some(pid) = listener.pid {
-                                                    ui.label(RichText::new(format!("PID {}", pid)).size(10.5).monospace().color(p.text_muted));
-                                                }
-                                                ui.label(RichText::new(format!(":{}", listener.port)).size(10.5).monospace().color(p.info));
-                                                ui.label(RichText::new("Running").size(10.5).color(p.success));
-                                                if self.show_other_process_metrics {
-                                                    if let Some(pid) = listener.pid {
-                                                        let (cpu, mem) = self.other_metrics.get(&pid).copied().unwrap_or((0.0, 0.0));
-                                                        ui.label(RichText::new(format!("{} {:.1}%", crate::lucide::CPU, cpu)).size(10.5).monospace().color(p.info));
-                                                        ui.label(RichText::new(format!("{} {:.1} MB", crate::lucide::RAM, mem)).size(10.5).monospace().color(p.text_secondary));
-                                                    }
-                                                }
-                                            });
-                                        });
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                            let stop = egui::Button::new(RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED)).size(10.5).color(Color32::WHITE))
-                                                .fill(p.danger).rounding(Rounding::same(6.0)).min_size(egui::vec2(60.0, 24.0));
-                                            let identified = listener.pid.is_some() && listener.start_marker.is_some();
-                                            if ui.add_enabled(identified, stop).hover_tip("Stop this process")
-                                                .disabled_hover_tip("The scanner could not verify the process identity.").clicked() {
-                                                to_kill_pid = Some((*listener).clone());
+                                            if metrics_on {
+                                                listener_label(ui, 54.0, RichText::new(&cpu).size(10.5).color(p.info));
+                                                listener_label(ui, 70.0, RichText::new(&ram).size(10.5).color(p.text_secondary));
                                             }
-                                            let restart = egui::Button::new(RichText::new(format!("{} Restart", crate::lucide::REFRESH_CW)).size(10.5).color(p.accent))
-                                                .fill(p.accent_subtle).rounding(Rounding::same(6.0)).min_size(egui::vec2(76.0, 24.0));
-                                            if ui.add_enabled(identified && cfg!(target_os = "linux") && !cmd_str.is_empty(), restart).hover_tip("Restart this process")
-                                                .disabled_hover_tip("Restart requires a verified process and its launch command.").clicked() {
-                                                to_restart_pid = Some((*listener).clone());
-                                            }
-                                        });
+                                        }
+                                        let identified = listener.pid.is_some() && listener.start_marker.is_some();
+                                        let can_restart = identified && cfg!(target_os = "linux") && !cmd_str.is_empty();
+                                        let restart = egui::Button::new(RichText::new(format!("{} Restart", crate::lucide::REFRESH_CW)).size(10.5)
+                                            .color(if can_restart { p.info } else { p.text_muted }))
+                                            .fill(if can_restart { p.info_subtle } else { p.bg_button })
+                                            .stroke(Stroke::NONE).rounding(Rounding::same(7.0)).min_size(egui::vec2(76.0, 26.0));
+                                        if ui.add_enabled(can_restart, restart).hover_tip("Restart this process")
+                                            .disabled_hover_tip("Restart requires a verified process and its launch command.").clicked() {
+                                            to_restart_pid = Some((*listener).clone());
+                                        }
+                                        let stop = egui::Button::new(RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED)).size(10.5)
+                                            .color(if identified { Color32::WHITE } else { p.danger }))
+                                            .fill(if identified { p.danger } else { p.danger_subtle })
+                                            .stroke(Stroke::NONE).rounding(Rounding::same(7.0)).min_size(egui::vec2(60.0, 26.0));
+                                        if ui.add_enabled(identified, stop).hover_tip("Stop this process")
+                                            .disabled_hover_tip("The scanner could not verify the process identity.").clicked() {
+                                            to_kill_pid = Some((*listener).clone());
+                                        }
+                                        if listener_expand(ui, is_expanded, &p) {
+                                            if is_expanded { self.expanded_listeners.remove(&listener.port); }
+                                            else { self.expanded_listeners.insert(listener.port); }
+                                        }
                                     });
+                                    if !wide {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(RichText::new(format!("PID {pid}")).size(10.5).monospace().color(p.text_muted));
+                                            ui.label(RichText::new(port).size(10.5).monospace().color(p.info));
+                                            listener_status(ui, true, &p);
+                                            if metrics_on {
+                                                ui.label(RichText::new(format!("CPU {cpu}  ·  RAM {ram}")).size(10.5).color(p.text_secondary));
+                                            }
+                                        });
+                                    }
 
                                     // Expandable location & command details
                                     if is_expanded {

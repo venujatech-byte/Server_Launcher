@@ -4170,8 +4170,21 @@ HostDetails,
                             if report.has_xfce_session() {
                                 return Err("The selected packages were removed, but an XFCE session entry remains. Review the remaining desktop components manually.".into());
                             }
+                            match report.xfce_core_executables.as_deref() {
+                                Some("") => {}
+                                Some(remaining) => return Err(format!("The selected XFCE packages were removed, but core executables remain: {remaining}.")),
+                                None => return Err("The scan could not verify whether core XFCE executables remain.".into()),
+                            }
+                            let _ = sender.send(super::setup::exec::ActionEvent::Output(
+                                "\nVerified: the selected XFCE packages, X11 session entry and core executables are absent.\n".into(),
+                            ));
                             if intent == Intent::RemoveDesktopData && report.xfce_settings_present != Some(false) {
-                                return Err("The scan could not confirm deletion of the SSH user’s XFCE settings.".into());
+                                if expected.is_empty() {
+                                    return Err("The scan could not confirm deletion of the SSH user’s XFCE settings.".into());
+                                }
+                                let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
+                                    "XFCE was uninstalled. Optional settings cleanup could not be confirmed. Review the output or retry Delete XFCE settings.".into(),
+                                ));
                             }
                             let ownership_update = super::setup::ownership::forget_absent(&host, &report)
                                 .and_then(|_| super::setup::ownership::forget_component(&host, &report, "desktop"));

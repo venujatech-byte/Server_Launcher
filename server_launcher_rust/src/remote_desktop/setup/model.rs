@@ -209,6 +209,7 @@ pub(crate) struct ServiceInventoryReport {
     pub xrdp_sesman_unit_enabled: Option<bool>,
     pub desktop_sessions: Vec<String>,
     pub xfce_settings_present: Option<bool>,
+    pub xfce_core_executables: Option<String>,
     pub dnf_xfce_group: Option<String>,
     pub rpm_rdp_companions: bool,
     pub rpm_rdp_package_query_complete: Option<bool>,
@@ -531,6 +532,7 @@ fn set_field(
             "xrdp_sesman_unit_present" => report.xrdp_sesman_unit_present = Some(parse_bool(value)?),
             "xrdp_sesman_unit_active" => report.xrdp_sesman_unit_active = Some(parse_bool(value)?),
             "xrdp_sesman_unit_enabled" => report.xrdp_sesman_unit_enabled = Some(parse_bool(value)?),
+            "xfce_core_executables" => report.xfce_core_executables = Some(value.to_owned()),
             "xfce_settings_present" => report.xfce_settings_present = Some(parse_bool(value)?),
             "rdp_session_file" => report.rdp_session_file = Some(parse_bool(value)?),
             "rdp_session_owned" => {

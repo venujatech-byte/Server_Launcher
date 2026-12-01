@@ -570,6 +570,14 @@ if { [ "$package_manager" = dnf ] || [ "$package_manager" = yum ]; } && [ "$pack
     fi
 fi
 
+xfce_core=
+for program in startxfce4 xfce4-session xfce4-panel xfdesktop xfwm4; do
+    if command -v "$program" >/dev/null 2>&1; then
+        xfce_core="${xfce_core:+$xfce_core }$program"
+    fi
+done
+field host xfce_core_executables "$xfce_core"
+
 # The installer provisions Xorg or Xvnc sessions.
 for session in /usr/share/xsessions/*.desktop; do
     [ -f "$session" ] || continue

@@ -89,6 +89,7 @@ pub(crate) fn run_approved_plan(
                 let inventory = super::detect::scan(&host, super::detect::SERVICE_SCAN_TIMEOUT)
                     .map_err(|error| std::io::Error::other(format!("Could not verify XFCE removal before deleting settings: {error}")))?;
                 if inventory.package_scan_complete != Some(true) || inventory.has_xfce_session()
+                    || inventory.xfce_core_executables.as_deref() != Some("")
                     || inventory.installed_packages.iter().any(|package| {
                         super::model::XFCE_REMOVAL_PACKAGES.contains(&package.name.as_str())
                     })
@@ -396,6 +397,7 @@ fn run_approved_plan_with(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut completed = 0;
+    let mut removed_packages = false;
     for (index, (step, remote_command)) in plan.steps.iter().zip(&commands).enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err(format!("Cancelled after {completed} completed step(s)."));
@@ -419,8 +421,17 @@ fn run_approved_plan_with(
             }
         }
         let result = run_step(remote_command, Duration::from_secs(timeout), &input)
-            .map_err(|error| format!("{} failed: {error}", step.title))?;
+            .map_err(|error| format!("{} failed: {error}", step.title));
         input.zeroize();
+        let optional_cleanup = removed_packages && step.id == "delete-xfce-data";
+        let result = match result {
+            Ok(result) => result,
+            Err(error) if optional_cleanup => {
+                report(ActionEvent::Output(format!("Optional XFCE cleanup: {error}\n")));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         if !result.status.success() {
             let stderr = String::from_utf8_lossy(&result.stderr);
             let stdout = String::from_utf8_lossy(&result.stdout);
@@ -435,12 +446,18 @@ fn run_approved_plan_with(
                 .status
                 .code()
                 .map_or_else(|| result.status.to_string(), |code| format!("exit {code}"));
-            return Err(if detail.is_empty() {
+            let error = if detail.is_empty() {
                 format!("{} failed ({exit}).", step.title)
             } else {
                 format!("{} failed ({exit}): {detail}", step.title)
-            });
+            };
+            if optional_cleanup {
+                report(ActionEvent::Output(format!("Optional XFCE cleanup: {error}\n")));
+                continue;
+            }
+            return Err(error);
         }
+        removed_packages |= step.id == "uninstall";
         completed += 1;
         let output = String::from_utf8_lossy(&result.stdout);
         report(ActionEvent::StepFinished {

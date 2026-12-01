@@ -1,5 +1,31 @@
 use super::*;
 
+fn service_toolbar_button(icon: &str, label: &str, fill: Color32, color: Color32) -> egui::Button<'static> {
+    let text = if label.is_empty() { icon.to_owned() } else { format!("{icon} {label}") };
+    egui::Button::new(RichText::new(text).size(11.0).color(color))
+        .fill(fill)
+        .stroke(Stroke::NONE)
+        .rounding(Rounding::same(7.0))
+        .min_size(egui::vec2(26.0, 26.0))
+}
+
+fn service_aligned_label(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    text: RichText,
+    right: bool,
+) -> egui::Response {
+    let layout = if right {
+        egui::Layout::right_to_left(egui::Align::Center)
+    } else {
+        egui::Layout::left_to_right(egui::Align::Center)
+    };
+    ui.allocate_ui_with_layout(egui::vec2(width, height), layout, |ui| {
+        ui.add(egui::Label::new(text).truncate().selectable(false))
+    }).inner
+}
+
 fn windows_startup_label(mode: &str) -> &str {
     match mode {
         "" => "Unknown",
@@ -33,7 +59,10 @@ impl LauncherApp {
             ui.set_max_width(ui.available_width());
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.set_min_height(26.0);
+                ui.set_min_height(28.0);
+                if local_windows {
+                    ui.label(RichText::new(crate::lucide::SETTINGS).size(13.0).color(p.accent));
+                }
                 ui.label(
                     RichText::new(if local_windows {
                         "Windows services"
@@ -55,7 +84,15 @@ impl LauncherApp {
                     .rounding(Rounding::same(8.0))
                     .min_size(egui::vec2(0.0, 24.0));
                     if local_windows {
-                        if ui.button("Open Services console").clicked() {
+                        if ui.add(service_toolbar_button(crate::lucide::REFRESH_CW, "", p.bg_button, p.text_secondary))
+                            .hover_tip("Refresh Windows services").clicked()
+                        {
+                            self.trigger_local_services_list(false);
+                        }
+                        let console_label = if ui.available_width() >= 135.0 { "Services console" } else { "" };
+                        if ui.add(service_toolbar_button(crate::lucide::EXTERNAL_LINK, console_label, p.bg_button, p.text_secondary))
+                            .hover_tip("Open Windows Services console").clicked()
+                        {
                             if let Err(error) = std::process::Command::new("mmc.exe").arg("services.msc").spawn() {
                                 self.service_action_msg = Some(format!("Could not open the Services console: {error}"));
                             }
@@ -69,47 +106,19 @@ impl LauncherApp {
 
             ui.add_space(6.0);
 
-            // Scope & Refresh Row
-            ui.horizontal(|ui| {
-                ui.set_min_height(26.0);
-                if !local_windows {
-                    let user_btn = egui::Button::new(RichText::new("User (--user)").size(10.5).color(
-                            if user_mode {
-                                p.accent
-                        } else {
-                            p.text_secondary
-                        },
-                    ))
-                    .fill(if user_mode {
-                        p.accent_subtle
-                    } else {
-                        p.bg_button
-                    })
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(8.0))
-                    .min_size(egui::vec2(0.0, 24.0));
-                    if ui
-                        .add_enabled(!cfg!(windows) || host_id.is_some(), user_btn)
-                        .clicked()
-                    {
-                        if let Some(hid) = host_id {
-                            self.remote_services_user.insert(hid.to_string(), true);
-                            if let Some(host) = &host_opt {
-                                self.trigger_remote_services_list(host, true);
-                            }
-                        } else {
-                            self.local_services_user = true;
-                            self.trigger_local_services_list(true);
-                        }
-                    }
-
-                    let sys_btn =
-                        egui::Button::new(RichText::new("System").size(10.5).color(if !user_mode {
-                            p.accent
-                        } else {
-                            p.text_secondary
-                        }))
-                        .fill(if !user_mode {
+            if !local_windows {
+                // Scope & Refresh Row
+                ui.horizontal(|ui| {
+                    ui.set_min_height(26.0);
+                    if !local_windows {
+                        let user_btn = egui::Button::new(RichText::new("User (--user)").size(10.5).color(
+                                if user_mode {
+                                    p.accent
+                            } else {
+                                p.text_secondary
+                            },
+                        ))
+                        .fill(if user_mode {
                             p.accent_subtle
                         } else {
                             p.bg_button
@@ -117,65 +126,95 @@ impl LauncherApp {
                         .stroke(Stroke::NONE)
                         .rounding(Rounding::same(8.0))
                         .min_size(egui::vec2(0.0, 24.0));
-                    if ui.add(sys_btn).clicked() {
-                        if let Some(hid) = host_id {
-                            self.remote_services_user.insert(hid.to_string(), false);
-                            if let Some(host) = &host_opt {
-                                self.trigger_remote_services_list(host, false);
+                        if ui
+                            .add_enabled(!cfg!(windows) || host_id.is_some(), user_btn)
+                            .clicked()
+                        {
+                            if let Some(hid) = host_id {
+                                self.remote_services_user.insert(hid.to_string(), true);
+                                if let Some(host) = &host_opt {
+                                    self.trigger_remote_services_list(host, true);
+                                }
+                            } else {
+                                self.local_services_user = true;
+                                self.trigger_local_services_list(true);
                             }
-                        } else {
-                            self.local_services_user = false;
-                            self.trigger_local_services_list(false);
+                        }
+
+                        let sys_btn =
+                            egui::Button::new(RichText::new("System").size(10.5).color(if !user_mode {
+                                p.accent
+                            } else {
+                                p.text_secondary
+                            }))
+                            .fill(if !user_mode {
+                                p.accent_subtle
+                            } else {
+                                p.bg_button
+                            })
+                            .stroke(Stroke::NONE)
+                            .rounding(Rounding::same(8.0))
+                            .min_size(egui::vec2(0.0, 24.0));
+                        if ui.add(sys_btn).clicked() {
+                            if let Some(hid) = host_id {
+                                self.remote_services_user.insert(hid.to_string(), false);
+                                if let Some(host) = &host_opt {
+                                    self.trigger_remote_services_list(host, false);
+                                }
+                            } else {
+                                self.local_services_user = false;
+                                self.trigger_local_services_list(false);
+                            }
+                        }
+
+                    }
+
+                    if !local_windows && host_id.is_none() && !self.local_sudo_password.is_empty() {
+                        ui.add_space(4.0);
+                        if ui
+                            .button(
+                                RichText::new(format!(
+                                    "{} Sudo [{}]",
+                                    crate::lucide::KEY,
+                                    crate::lucide::X
+                                ))
+                                .size(10.0)
+                                .color(p.success),
+                            )
+                            .hover_tip("Sudo password cached for this session. Click to clear/forget.")
+                            .clicked()
+                        {
+                            self.local_sudo_password.clear();
                         }
                     }
 
-                }
-
-                if !local_windows && host_id.is_none() && !self.local_sudo_password.is_empty() {
-                    ui.add_space(4.0);
-                    if ui
-                        .button(
-                            RichText::new(format!(
-                                "{} Sudo [{}]",
-                                crate::lucide::KEY,
-                                crate::lucide::X
-                            ))
-                            .size(10.0)
-                            .color(p.success),
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let btn_ref = egui::Button::new(
+                            RichText::new(crate::lucide::REFRESH_CW)
+                                .size(11.0)
+                                .color(p.text_secondary),
                         )
-                        .hover_tip("Sudo password cached for this session. Click to clear/forget.")
-                        .clicked()
-                    {
-                        self.local_sudo_password.clear();
-                    }
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let btn_ref = egui::Button::new(
-                        RichText::new(crate::lucide::REFRESH_CW)
-                            .size(11.0)
-                            .color(p.text_secondary),
-                    )
-                    .fill(p.bg_button)
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(6.0));
-                    if ui
-                        .add_sized([24.0, 24.0], btn_ref)
-                        .hover_tip("Refresh services list")
-                        .clicked()
-                    {
-                        if host_id.is_some() {
-                            if let Some(host) = &host_opt {
-                                self.trigger_remote_services_list(host, user_mode);
+                        .fill(p.bg_button)
+                        .stroke(Stroke::NONE)
+                        .rounding(Rounding::same(6.0));
+                        if ui
+                            .add_sized([24.0, 24.0], btn_ref)
+                            .hover_tip("Refresh services list")
+                            .clicked()
+                        {
+                            if host_id.is_some() {
+                                if let Some(host) = &host_opt {
+                                    self.trigger_remote_services_list(host, user_mode);
+                                }
+                            } else {
+                                self.trigger_local_services_list(user_mode);
                             }
-                        } else {
-                            self.trigger_local_services_list(user_mode);
                         }
-                    }
+                    });
                 });
-            });
 
-            ui.add_space(6.0);
+                ui.add_space(6.0);
+            }
 
             // Auto-load services on first open
             if host_id.is_none() && !self.local_services_loaded {
@@ -391,33 +430,14 @@ impl LauncherApp {
                                             );
                                             ui.painter().circle_filled(dot.center(), 3.0, colour);
                                             let name_width = (ui.available_width() - 74.0).max(0.0);
-                                            ui.add_sized(
-                                                [name_width, 20.0],
-                                                egui::Label::new(
-                                                    RichText::new(&s.name)
-                                                        .size(11.5)
-                                                        .strong()
-                                                        .color(if is_selected {
-                                                            p.accent
-                                                        } else {
-                                                            p.text_primary
-                                                        }),
-                                                )
-                                                .truncate()
-                                                .halign(egui::Align::Min),
-                                            )
-                                            .hover_tip(&s.name);
-                                            ui.add_sized(
-                                                [68.0, 20.0],
-                                                egui::Label::new(
-                                                    RichText::new(&s.sub_state)
-                                                        .size(10.0)
-                                                        .color(colour),
-                                                )
-                                                .truncate()
-                                                .halign(egui::Align::Max),
-                                            )
-                                            .hover_tip(&s.sub_state);
+                                            service_aligned_label(ui, name_width, 20.0,
+                                                RichText::new(&s.name).size(11.5).strong().color(if is_selected { p.accent } else { p.text_primary }),
+                                                false,
+                                            ).hover_tip(&s.name);
+                                            service_aligned_label(ui, 68.0, 20.0,
+                                                RichText::new(&s.sub_state).size(10.5).color(colour),
+                                                true,
+                                            ).hover_tip(&s.sub_state);
                                         });
                                         let description = if s.description.is_empty()
                                             || s.description == s.name
@@ -430,17 +450,11 @@ impl LauncherApp {
                                         } else {
                                             s.description.clone()
                                         };
-                                        ui.add_sized(
-                                            [ui.available_width(), 14.0],
-                                            egui::Label::new(
-                                                RichText::new(&description)
-                                                    .size(10.5)
-                                                    .color(p.text_muted),
-                                            )
-                                            .truncate()
-                                            .halign(egui::Align::Min),
-                                        )
-                                        .hover_tip(&description);
+                                        let description_width = ui.available_width();
+                                        service_aligned_label(ui, description_width, 15.0,
+                                            RichText::new(&description).size(10.5).color(p.text_muted),
+                                            false,
+                                        ).hover_tip(&description);
                                     })
                             })
                             .inner;
@@ -600,13 +614,16 @@ impl LauncherApp {
                         .rounding(Rounding::same(14.0))
                         .inner_margin(egui::Margin::symmetric(14.0, 10.0))
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(crate::lucide::SYSTEMD).size(14.0).color(p.accent));
                                 ui.vertical(|ui| {
                                     ui.horizontal(|ui| {
                                         let name_width = (ui.available_width() - 128.0).max(0.0);
-                                        ui.add_sized([name_width, 20.0], egui::Label::new(RichText::new(&s.name).size(13.0).strong().color(p.text_primary))
-                                            .truncate().halign(egui::Align::Min)).hover_tip(&s.name);
+                                        service_aligned_label(ui, name_width, 22.0,
+                                            RichText::new(&s.name).size(15.0).strong().color(p.text_primary),
+                                            false,
+                                        ).hover_tip(&s.name);
                                         let status_tag = if local_windows {
                                             RichText::new(&s.sub_state).size(11.0).strong().color(if is_active { p.success } else { p.text_secondary })
                                         } else if is_active {
@@ -616,7 +633,8 @@ impl LauncherApp {
                                         } else {
                                             RichText::new(format!("{} Inactive", crate::lucide::CIRCLE)).size(11.0).color(p.text_muted)
                                         };
-                                        ui.label(status_tag);
+                                        let status_width = ui.available_width();
+                                        service_aligned_label(ui, status_width, 22.0, status_tag, true);
                                     });
 
                                     ui.label(
@@ -657,18 +675,24 @@ impl LauncherApp {
                                     if local_windows {
                                         let state = s.sub_state.as_str();
                                         let disabled = s.load_state == "Disabled";
-                                        for (label, action, available) in [
-                                            ("Start", "start", state == "Stopped" && !disabled),
-                                            ("Stop", "stop", matches!(state, "Running" | "Paused")),
-                                            ("Restart", "restart", state == "Running" && !disabled),
-                                            ("Resume", "resume", state == "Paused"),
+                                        for (icon, label, action, available) in [
+                                            (crate::lucide::PLAY_FILLED, "Start", "start", state == "Stopped" && !disabled),
+                                            (crate::lucide::STOP_FILLED, "Stop", "stop", matches!(state, "Running" | "Paused")),
+                                            (crate::lucide::REFRESH_CW, "Restart", "restart", state == "Running" && !disabled),
+                                            (crate::lucide::PLAY, "Resume", "resume", state == "Paused"),
                                         ] {
-                                            if ui.add_enabled(available, egui::Button::new(label)).clicked() {
+                                            let (fill, color) = match action {
+                                                "start" if available => (p.accent, p.accent_text),
+                                                "stop" if available => (p.danger_subtle, p.danger),
+                                                _ => (p.bg_button, p.text_secondary),
+                                            };
+                                            if ui.add_enabled(available, service_toolbar_button(icon, label, fill, color)).clicked() {
                                                 action_to_run = Some(action);
                                             }
                                         }
                                         egui::ComboBox::from_id_salt(("windows_startup", &s.name))
-                                            .selected_text(windows_startup_label(&s.load_state))
+                                            .selected_text(RichText::new(format!("{} {}", crate::lucide::SETTINGS, windows_startup_label(&s.load_state))).size(11.0))
+                                            .width(92.0)
                                             .show_ui(ui, |ui| {
                                                 for (mode, action) in [("Automatic", "enable"), ("Manual", "manual"), ("Disabled", "disable")] {
                                                     if ui.selectable_label(s.load_state == mode, windows_startup_label(mode)).clicked() && s.load_state != mode {
@@ -807,8 +831,7 @@ impl LauncherApp {
                                 ui.visuals_mut().widgets.hovered.rounding = Rounding::same(6.0);
                                 ui.visuals_mut().widgets.active.rounding = Rounding::same(6.0);
                                 let title_width = (ui.available_width() - 232.0 - if is_journal_in_flight { 24.0 } else { 0.0 }).max(0.0);
-                                ui.add_sized([title_width, 24.0], egui::Label::new(RichText::new(if local_windows { "Service events" } else { "Service logs" }).size(11.5).strong().color(p.text_muted))
-                                    .truncate().halign(egui::Align::Min));
+                                service_aligned_label(ui, title_width, 24.0, RichText::new(if local_windows { "Service events" } else { "Service logs" }).size(11.5).strong().color(p.text_muted), false);
                                 if is_journal_in_flight {
                                     ui.add_space(4.0);
                                     ui.spinner();

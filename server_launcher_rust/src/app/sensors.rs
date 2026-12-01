@@ -411,7 +411,20 @@ impl LauncherApp {
 
         }
 
+        let loading = snap.timestamp.is_none() && match host_id {
+            Some(hid) => self.remote_sensors_in_flight.lock().unwrap().contains(hid),
+            None => self.sensors_in_flight.load(std::sync::atomic::Ordering::Relaxed),
+        };
+
         ui.vertical(|ui| {
+            if loading {
+                ui.add_space(20.0);
+                ui.vertical_centered(|ui| {
+                    ui.add(egui::Spinner::new().size(24.0).color(accent));
+                    ui.label(RichText::new("Loading sensor readings…").size(12.0).color(p.text_muted));
+                });
+                return;
+            }
 
             // Remote host error notification (if query failed)
             if let Some(hid) = host_id {

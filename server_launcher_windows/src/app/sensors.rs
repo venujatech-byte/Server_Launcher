@@ -734,27 +734,19 @@ impl LauncherApp {
             }
         }
 
-        ui.vertical(|ui| {
-            #[cfg(windows)]
-            if host_id.is_none() {
-                let sample_age = snap.windows_hardware_sampled_at
-                    .map(|sampled_at| format!("{}s ago", sampled_at.elapsed().as_secs()))
-                    .unwrap_or_else(|| "awaiting first sample".into());
-                let inventory_age = snap.windows_inventory_sampled_at
-                    .map(|sampled_at| format!("{}s ago", sampled_at.elapsed().as_secs()))
-                    .unwrap_or_else(|| "awaiting complete scan".into());
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("Hardware sample {sample_age}")).size(10.5).color(p.text_secondary));
-                    ui.label(RichText::new(format!("Last complete inventory {inventory_age}")).size(10.5).color(p.text_muted));
-                });
-            }
+        let loading = snap.timestamp.is_none() && match host_id {
+            Some(hid) => self.remote_sensors_in_flight.lock().unwrap().contains(hid),
+            None => self.sensors_in_flight.load(std::sync::atomic::Ordering::Relaxed),
+        };
 
-            #[cfg(windows)]
-            if host_id.is_none() {
-                if let Some(error) = &snap.windows_telemetry_error {
-                    ui.label(RichText::new(error).size(10.5).color(p.text_secondary));
-                    ui.add_space(4.0);
-                }
+        ui.vertical(|ui| {
+            if loading {
+                ui.add_space(20.0);
+                ui.vertical_centered(|ui| {
+                    ui.add(egui::Spinner::new().size(24.0).color(accent));
+                    ui.label(RichText::new("Loading sensor readings…").size(12.0).color(p.text_muted));
+                });
+                return;
             }
 
             // Remote host error notification (if query failed)

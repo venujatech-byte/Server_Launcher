@@ -474,7 +474,14 @@ impl LauncherApp {
                         (SidebarTab::Servers, SidebarTab::Servers.label()),
                         (SidebarTab::Scripts, SidebarTab::Scripts.label()),
                         (SidebarTab::Commands, SidebarTab::Commands.label()),
-                        (SidebarTab::SystemMD, SidebarTab::SystemMD.label()),
+                        (SidebarTab::SystemMD, if remote && self.remote_sensors_snapshots.lock().unwrap()
+                            .get(&self.selected_machine)
+                            .is_some_and(|snapshot| snapshot.os_name.to_ascii_lowercase().contains("linux"))
+                        {
+                            "\u{e245} SystemD"
+                        } else {
+                            SidebarTab::SystemMD.label()
+                        }),
                         (SidebarTab::Sensors, SidebarTab::Sensors.label()),
                         (SidebarTab::Apps, SidebarTab::Apps.label()),
                         (SidebarTab::Files, SidebarTab::Files.label()),

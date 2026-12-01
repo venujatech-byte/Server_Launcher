@@ -252,7 +252,11 @@ impl LauncherApp {
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 4.0;
-                                        ui.label(RichText::new("●").size(7.5).color(state_color));
+                                        if state == "LOADING" {
+                                            ui.add(egui::Spinner::new().size(10.0).color(accent));
+                                        } else {
+                                            ui.label(RichText::new("●").size(7.5).color(state_color));
+                                        }
                                         ui.label(
                                             RichText::new(state)
                                                 .size(9.5)
@@ -558,9 +562,15 @@ impl LauncherApp {
                 .cloned()
                 .unwrap_or_else(|| Arc::new(crate::sensors::SystemSensorsSnapshot::default()))
         } else {
-            if self.sensors_refresh_interval > 0
-                && self.last_sensors_refresh.elapsed()
-                    >= Duration::from_secs(self.sensors_refresh_interval as u64)
+            let native_pending = self.sensors_snapshot.windows_native_sample_pending;
+            if native_pending && self.sensors_refresh_interval == 0 {
+                ui.ctx().request_repaint_after(Duration::from_millis(500));
+            }
+            let elapsed = self.last_sensors_refresh.elapsed();
+            let finish_manual_sample = native_pending && self.sensors_refresh_interval == 0
+                && elapsed >= Duration::from_millis(500);
+            if finish_manual_sample || (self.sensors_refresh_interval > 0
+                && elapsed >= Duration::from_secs(self.sensors_refresh_interval as u64))
             {
                 let include_top = (self.sensors_subtab == SensorsSubTab::TopApps
                     && self.sensors_top_apps_visited)
@@ -740,7 +750,7 @@ impl LauncherApp {
         };
 
         ui.vertical(|ui| {
-            if loading {
+            if loading && self.sensors_subtab != SensorsSubTab::Overview {
                 ui.add_space(20.0);
                 ui.vertical_centered(|ui| {
                     ui.add(egui::Spinner::new().size(24.0).color(accent));

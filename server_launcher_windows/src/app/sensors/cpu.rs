@@ -98,19 +98,22 @@ impl LauncherApp {
 
                 // 2. Row of 4 Big Metric Cards (matching Overview page architecture)
                 let hardware_timestamp = snap.hardware_history_timestamp();
+                let acpi_temperature = if cfg!(windows) && host_id.is_none() && snap.cpu_temp.is_none() {
+                    snap.hottest_windows_acpi_zone()
+                } else { None };
                 let readings = [
                     snap.cpu_usage_available
                         .then_some(snap.cpu_global_usage)
                         .filter(|_| snap.timestamp.is_some()),
                     (snap.cpu_frequency_mhz > 0).then_some(snap.cpu_frequency_mhz as f32 / 1000.0),
                     snap.cpu_power_watts,
-                    snap.cpu_temp,
+                    snap.cpu_temp.or(acpi_temperature),
                 ];
                 let labels = [
                     "CPU LOAD",
                     "CLOCK FREQUENCY",
                     "PACKAGE POWER",
-                    "CPU TEMPERATURE",
+                    if acpi_temperature.is_some() { "ACPI THERMAL ZONE" } else { "CPU TEMPERATURE" },
                 ];
                 let units = ["%", "GHz", "W", "°C"];
                 let icons = [
@@ -136,7 +139,9 @@ impl LauncherApp {
                         )
                     })
                     .collect();
-                sensor_card_columns(ui, 4, |ui, column| {
+                let columns: Vec<_> = (0..4).filter(|&index| !cfg!(windows) || host_id.is_some() || index != 2 || readings[index].is_some()).collect();
+                sensor_card_columns(ui, columns.len(), |ui, index| {
+                    let column = columns[index];
                     let history = &histories[column];
                     let maximum = history
                         .iter()
@@ -150,6 +155,7 @@ impl LauncherApp {
                             .cpu_power_cap_watts
                             .map(|value| format!("Long-term cap: {:.1} W", value))
                             .unwrap_or_else(|| "Power cap unavailable".into()),
+                        _ if acpi_temperature.is_some() => "Hottest firmware thermal zone".into(),
                         _ => snap
                             .cpu_tjunction_max
                             .map(|value| format!("Reported limit: {:.0}°C", value))

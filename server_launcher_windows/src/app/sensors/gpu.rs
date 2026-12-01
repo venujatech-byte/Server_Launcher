@@ -154,17 +154,24 @@ impl LauncherApp {
                 let max_clk = gpu_clock_slice.iter().copied().filter(|value| value.is_finite()).reduce(f32::max).unwrap_or(1.0).max(1.0);
                 let gpu_memory = gpu.and_then(|gpu| gpu.mem_used_mb.zip(gpu.mem_total_mb))
                     .filter(|(used, total)| *total > 0 && used <= total);
-                let gpu_vram_slice = sensor_metric_history(ui, host_id, &format!("{metric_key}:vram"), hardware_timestamp, gpu_memory.map(|(used, _)| used as f32 / 1024.0));
+                let system_gpu_memory = (cfg!(windows) && host_id.is_none())
+                    .then_some(snap.windows_system_gpu_memory_mb).flatten();
+                let memory_used = gpu_memory.map(|(used, _)| used).or(system_gpu_memory);
+                let gpu_vram_slice = sensor_metric_history(ui, host_id, &format!("{metric_key}:vram"), hardware_timestamp, memory_used.map(|used| used as f32 / 1024.0));
                 let (vram_val, vram_sub, vram_peak, vram_pwr, total_vram_mb, used_vram_mb) =
                     if let Some((used, total)) = gpu_memory {
                         let pct = used as f64 / total.max(1) as f64 * 100.0;
                         (format!("{:.1}", used as f64 / 1024.0), format!("/ {:.1} GB", total as f64 / 1024.0),
                          format!("USED {:.0}%", pct), gpu.and_then(|g| g.power_watts).map(|w| format!("POWER {:.1}W", w)).unwrap_or_else(|| "Power unavailable".to_string()), total, used)
+                    } else if let Some(used) = system_gpu_memory {
+                        (format!("{:.2}", used as f64 / 1024.0), "GB".into(), String::new(), String::new(), 0, used)
                     } else {
                         ("—".to_string(), String::new(), "Unavailable from this collector".to_string(), String::new(), 0, 0)
                     };
 
-                sensor_card_columns(ui, 4, |ui, column| match column {
+                let show_clock = !cfg!(windows) || host_id.is_some() || gpu.is_some_and(|gpu| gpu.clock_mhz.is_some());
+                let columns: Vec<_> = (0..4).filter(|index| *index != 1 || show_clock).collect();
+                sensor_card_columns(ui, columns.len(), |ui, index| match columns[index] {
                     0 => {
                     // Card 1: GPU CORE LOAD
                     let mode_lbl = "";
@@ -232,7 +239,7 @@ impl LauncherApp {
                     3 => {
                     // Card 4: SHARED / DEDICATED VRAM
                     let card_title = "GPU MEMORY";
-                    let card_subtitle = "Reported GPU memory";
+                    let card_subtitle = if gpu_memory.is_none() && system_gpu_memory.is_some() { "System-wide dedicated + shared in use" } else { "Reported GPU memory" };
 
                     render_big_stat_card(
                         ui,
@@ -244,7 +251,7 @@ impl LauncherApp {
                         &vram_peak,
                         &vram_pwr,
                         &gpu_vram_slice,
-                        (total_vram_mb as f32 / 1024.0).max(4.0),
+                        (total_vram_mb.max(used_vram_mb * 2) as f32 / 1024.0).max(1.0),
                         None,
                         accent,
                         p.bg_card,
@@ -330,12 +337,18 @@ impl LauncherApp {
                         if engines.is_empty() {
                             ui.label(RichText::new("Per-engine counters are unavailable for this GPU or collector.").size(11.0).color(p.text_muted));
                         } else {
+                            ui.add_space(6.0);
                             sensor_card_columns(ui, engines.len(), |ui, index| {
                                 let (name, load) = &engines[index];
-                                ui.label(RichText::new(name).size(11.0).color(p.text_secondary));
-                                ui.label(RichText::new(format!("{load:.1}%")).size(20.0).strong().color(p.text_primary));
-                                let history = sensor_metric_history(ui, host_id, &format!("{metric_key}:{name}"), hardware_timestamp, Some(*load));
-                                draw_card_sparkline(ui, 48.0, &history, 100.0, None, accent);
+                                Frame::none().fill(p.bg_subtle).rounding(Rounding::same(8.0))
+                                    .inner_margin(egui::Margin::symmetric(10.0, 8.0)).show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.add(egui::Label::new(RichText::new(name).size(11.0).color(p.text_secondary)).truncate())
+                                            .hover_tip(name);
+                                        ui.label(RichText::new(format!("{load:.1}%")).size(17.0).strong().color(p.text_primary));
+                                        let history = sensor_metric_history(ui, host_id, &format!("{metric_key}:{name}"), hardware_timestamp, Some(*load));
+                                        draw_card_sparkline(ui, 30.0, &history, 100.0, None, accent);
+                                    });
                             });
                         }
                     });

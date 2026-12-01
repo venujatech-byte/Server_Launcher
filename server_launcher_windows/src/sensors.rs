@@ -368,6 +368,8 @@ pub struct SystemSensorsSnapshot {
     pub hardware_access_error: Option<String>,
     #[cfg(windows)]
     pub windows_telemetry_error: Option<String>,
+    pub windows_system_gpu_memory_mb: Option<u64>,
+    pub windows_native_sample_pending: bool,
     #[cfg(windows)]
     pub windows_hardware_sampled_at: Option<Instant>,
     #[cfg(windows)]
@@ -378,6 +380,13 @@ pub struct SystemSensorsSnapshot {
 }
 
 impl SystemSensorsSnapshot {
+    pub fn hottest_windows_acpi_zone(&self) -> Option<f32> {
+        self.temp_sensors.iter()
+            .filter(|sensor| sensor.chip == "Windows ACPI")
+            .map(|sensor| sensor.temp)
+            .reduce(f32::max)
+    }
+
     pub fn hardware_history_timestamp(&self) -> Option<Instant> {
         #[cfg(windows)]
         {
@@ -574,6 +583,12 @@ pub struct SystemSensorsCollector {
     last_windows_hardware_query: Instant,
     #[cfg(windows)]
     cached_windows_hardware: Option<Result<serde_json::Value, String>>,
+    #[cfg(windows)]
+    windows_native_metrics: SystemSensorsSnapshot,
+    #[cfg(windows)]
+    windows_native_pending: Option<std::sync::mpsc::Receiver<Result<serde_json::Value, String>>>,
+    #[cfg(windows)]
+    last_windows_native_query: Option<Instant>,
 }
 
 impl Default for SystemSensorsCollector {
@@ -628,6 +643,12 @@ impl SystemSensorsCollector {
             last_windows_hardware_query: now - WINDOWS_HARDWARE_QUERY_INTERVAL,
             #[cfg(windows)]
             cached_windows_hardware: None,
+            #[cfg(windows)]
+            windows_native_metrics: SystemSensorsSnapshot::default(),
+            #[cfg(windows)]
+            windows_native_pending: None,
+            #[cfg(windows)]
+            last_windows_native_query: None,
         }
     }
 
@@ -1219,6 +1240,8 @@ impl SystemSensorsCollector {
             hardware_access_error: None,
             #[cfg(windows)]
             windows_telemetry_error: None,
+            windows_system_gpu_memory_mb: None,
+            windows_native_sample_pending: false,
             #[cfg(windows)]
             windows_hardware_sampled_at: None,
             #[cfg(windows)]
@@ -5803,6 +5826,8 @@ print(json.dumps(data))
         hardware_access_error: None,
         #[cfg(windows)]
         windows_telemetry_error: None,
+        windows_system_gpu_memory_mb: None,
+        windows_native_sample_pending: false,
         #[cfg(windows)]
         windows_hardware_sampled_at: None,
         #[cfg(windows)]
@@ -6090,6 +6115,17 @@ impl SystemSensorsCollector {
         self.sys.refresh_cpu_all();
         self.sys.refresh_memory();
         let now = Instant::now();
+        if self.windows_native_pending.is_none()
+            && self.last_windows_native_query.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(10))
+        {
+            // Storage providers can be slow. Keep their timeout off the main hardware path.
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.windows_native_pending = Some(rx);
+            self.last_windows_native_query = Some(now);
+            std::thread::spawn(move || {
+                let _ = tx.send(collect_windows_native_metrics());
+            });
+        }
         let inventory_due = windows_inventory_scan_due(self.last_hardware_scan, now);
         self.disks.refresh(inventory_due);
         self.networks.refresh(inventory_due);
@@ -6181,6 +6217,26 @@ impl SystemSensorsCollector {
                 snap.windows_telemetry_error = Some(error.clone());
             }
         }
+        if let Some(receiver) = &self.windows_native_pending {
+            use std::sync::mpsc::TryRecvError;
+            match receiver.try_recv() {
+                Ok(Ok(data)) => {
+                    self.windows_native_metrics = parse_windows_hardware(&data);
+                    self.windows_native_pending = None;
+                }
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                    self.windows_native_metrics = SystemSensorsSnapshot::default();
+                    self.windows_native_pending = None;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        snap.temp_sensors.extend(self.windows_native_metrics.temp_sensors.iter().cloned());
+        if let Some(temperature) = self.windows_native_metrics.storage_temp {
+            snap.storage_temp = hottest_temperature(snap.storage_temp, temperature);
+        }
+        snap.windows_system_gpu_memory_mb = self.windows_native_metrics.windows_system_gpu_memory_mb;
+        snap.windows_native_sample_pending = self.windows_native_pending.is_some();
         snap.power.ac_online = windows_ac_online();
         snap.cpu_brand = self
             .sys
@@ -6446,7 +6502,6 @@ fn percentage(used: u64, total: u64) -> f32 {
 
 #[cfg(windows)]
 fn collect_windows_hardware(inventory: bool) -> Result<serde_json::Value, String> {
-    use std::os::windows::process::CommandExt;
     // shortcut: temperature telemetry needs LibreHardwareMonitor's WMI provider; add a native driver only if required.
     let script = r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new();
 $result=@{gpu=@();ram=@();battery=@();temp=@();gpu_engines=@()};
@@ -6468,13 +6523,38 @@ try {
 } catch { $result.temp_error="Temperature and CPU/GPU sensor query failed: $($_.Exception.Message)" }
 $result | ConvertTo-Json -Depth 4 -Compress"#;
     let script = script.replace("__INVENTORY__", if inventory { "$true" } else { "$false" });
+    run_windows_sensor_query(&script, Duration::from_secs(8))
+}
+
+#[cfg(windows)]
+fn collect_windows_native_metrics() -> Result<serde_json::Value, String> {
+    let script = r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new();
+$result=@{};
+try {
+  $result.acpi_thermal=@(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -OperationTimeoutSec 2 |
+    Select-Object InstanceName,CurrentTemperature)
+} catch { $result.acpi_thermal=@() }
+try {
+  $result.drive_thermal=@(Get-PhysicalDisk | Get-StorageReliabilityCounter | Select-Object DeviceId,Temperature)
+} catch { $result.drive_thermal=@() }
+try {
+  $result.gpu_memory=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory -OperationTimeoutSec 2 |
+    Select-Object Name,DedicatedUsage,SharedUsage)
+} catch { $result.gpu_memory=@() }
+$result | ConvertTo-Json -Depth 3 -Compress"#;
+    run_windows_sensor_query(script, Duration::from_secs(12))
+}
+
+#[cfg(windows)]
+fn run_windows_sensor_query(script: &str, timeout: Duration) -> Result<serde_json::Value, String> {
+    use std::os::windows::process::CommandExt;
     let mut child = Command::new("powershell.exe")
         .args([
             "-NoLogo",
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            &script,
+            script,
         ])
         .creation_flags(0x08000000)
         .stdin(std::process::Stdio::null())
@@ -6494,7 +6574,7 @@ $result | ConvertTo-Json -Depth 4 -Compress"#;
             Ok(Some(status)) if status.success() => break,
             Ok(Some(status)) => return Err(format!("Windows sensor query failed ({status})")),
             Err(error) => return Err(format!("Windows sensor query failed: {error}")),
-            _ if started.elapsed() > Duration::from_secs(8) => {
+            _ if started.elapsed() > timeout => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err("Windows sensor query timed out".into());
@@ -6842,6 +6922,7 @@ fn update_windows_inventory(cached: &mut SystemSensorsSnapshot, data: &serde_jso
 
 #[cfg(any(windows, test))]
 fn clear_windows_live_hardware_readings(snapshot: &mut SystemSensorsSnapshot) {
+    snapshot.windows_system_gpu_memory_mb = None;
     snapshot.cpu_power_watts = None;
     snapshot.cpu_temp = None;
     snapshot.ram_temp = None;
@@ -7021,6 +7102,51 @@ fn parse_windows_hardware(data: &serde_json::Value) -> SystemSensorsSnapshot {
                 ..Default::default()
             });
         }
+    }
+    for row in data["acpi_thermal"].as_array().into_iter().flatten() {
+        let Some(zone) = row["InstanceName"].as_str().filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        let Some(kelvin_tenths) = row["CurrentTemperature"].as_f64() else {
+            continue;
+        };
+        let celsius = kelvin_tenths / 10.0 - 273.15;
+        if (-40.0..=150.0).contains(&celsius) {
+            snap.temp_sensors.push(TempSensor {
+                name: format!("ACPI zone {}", zone.rsplit('\\').next().unwrap_or(zone)),
+                chip: "Windows ACPI".into(),
+                temp: celsius as f32,
+                category: SensorCategory::System,
+                ..Default::default()
+            });
+        }
+    }
+    for row in data["drive_thermal"].as_array().into_iter().flatten() {
+        let id = row["DeviceId"].as_str().map(str::to_owned)
+            .or_else(|| row["DeviceId"].as_u64().map(|id| id.to_string()));
+        let Some(id) = id.filter(|id| !id.is_empty()) else { continue };
+        let Some(temp) = row["Temperature"].as_f64()
+            .filter(|value| (1.0..=125.0).contains(value)) else { continue };
+        snap.storage_temp = hottest_temperature(snap.storage_temp, temp as f32);
+        snap.temp_sensors.push(TempSensor {
+            name: format!("Drive {id}"),
+            chip: "Windows Storage".into(),
+            temp: temp as f32,
+            category: SensorCategory::Storage,
+            ..Default::default()
+        });
+    }
+    if let Some(adapters) = data["gpu_memory"].as_array().filter(|rows| !rows.is_empty()) {
+        let mut seen = std::collections::HashSet::new();
+        snap.windows_system_gpu_memory_mb = adapters.iter().try_fold(0u64, |sum, row| {
+            let name = row["Name"].as_str()?.strip_prefix("luid_")?;
+            if !seen.insert(name) {
+                return None;
+            }
+            let dedicated = row["DedicatedUsage"].as_u64()?;
+            let shared = row["SharedUsage"].as_u64()?;
+            sum.checked_add(dedicated)?.checked_add(shared)
+        }).map(|bytes| bytes / (1024 * 1024));
     }
     snap.fan_sensors = parse_windows_fan_sensors(&data["hardware_sensors"]);
     if let Some(batteries) = data["battery"].as_array() {
@@ -7259,6 +7385,31 @@ fn parse_remote_fan_sensors(sensors: &serde_json::Value) -> Vec<FanSensorInfo> {
 #[cfg(test)]
 mod windows_sensor_tests {
     use super::*;
+    #[test]
+    fn windows_native_thermal_and_gpu_memory_are_reported_separately() {
+        let snap = parse_windows_hardware(&serde_json::json!({
+            "acpi_thermal": [
+                {"InstanceName": "ACPI\\ThermalZone\\TZ01_0", "CurrentTemperature": 3522},
+                {"InstanceName": "invalid", "CurrentTemperature": 0}
+            ],
+            "drive_thermal": [
+                {"DeviceId": "0", "Temperature": 38},
+                {"DeviceId": 1, "Temperature": 40},
+                {"DeviceId": "2", "Temperature": 0}
+            ],
+            "gpu_memory": [
+                {"Name": "luid_0_phys_0", "DedicatedUsage": 0, "SharedUsage": 1048576},
+                {"Name": "luid_1_phys_0", "DedicatedUsage": 2097152, "SharedUsage": 0}
+            ]
+        }));
+        assert_eq!(snap.temp_sensors.len(), 3);
+        assert_eq!(snap.temp_sensors[0].name, "ACPI zone TZ01_0");
+        assert!((snap.hottest_windows_acpi_zone().unwrap() - 79.05).abs() < 0.01);
+        assert_eq!(snap.cpu_temp, None);
+        assert_eq!(snap.storage_temp, Some(40.0));
+        assert_eq!(snap.windows_system_gpu_memory_mb, Some(3));
+    }
+
     #[test]
     fn windows_fan_parser_keeps_only_reported_fan_rpm() {
         let fans = parse_windows_fan_sensors(&serde_json::json!([

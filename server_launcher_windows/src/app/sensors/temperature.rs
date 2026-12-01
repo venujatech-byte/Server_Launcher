@@ -72,6 +72,12 @@ impl LauncherApp {
             .map(|s| s.temp)
             .unwrap_or(f32::NAN);
 
+        let local_windows = cfg!(windows) && host_id.is_none();
+        let acpi_temp = if local_windows { snap.hottest_windows_acpi_zone() } else { None };
+        let use_acpi_trace = !cpu_temp.is_finite() && acpi_temp.is_some();
+        let first_temp = if use_acpi_trace { acpi_temp.unwrap_or(f32::NAN) } else { cpu_temp };
+        let first_label = if use_acpi_trace { "ACPI zone" } else { "CPU" };
+
         let temperature_text = |value: f32| {
             if value.is_finite() {
                 format!("{value:.1}")
@@ -95,13 +101,14 @@ impl LauncherApp {
             host_id,
             self.selected_gpu_idx,
             selected_gpu_identity,
+            use_acpi_trace,
         ));
         let hardware_timestamp = snap.hardware_history_timestamp();
         let history = ui.ctx().data_mut(|data| {
             let history = data.get_temp_mut_or_default::<VecDeque<(Instant, f32, f32)>>(history_id);
             if let Some(timestamp) = hardware_timestamp {
                 if history.back().map(|sample| sample.0) != Some(timestamp) {
-                    history.push_back((timestamp, cpu_temp, gpu_temp));
+                    history.push_back((timestamp, first_temp, gpu_temp));
                 }
                 while history.front().is_some_and(|sample| {
                     timestamp.saturating_duration_since(sample.0).as_secs_f32() > 60.0
@@ -184,13 +191,14 @@ impl LauncherApp {
                 // 2. Row of 5 Sensor Cards (CPU, GPU/Ambient, RAM, Storage, VRM)
                 let has_gpu = gpu_temp.is_finite();
                 use crate::sensors::SensorCategory;
-                let sensor_cards = [
+                let sensor_cards: Vec<_> = [
                     ("CPU TEMPERATURE", cpu_temp, sensor_limit(SensorCategory::Cpu, cpu_temp), "", accent),
                     ("GPU TEMPERATURE", gpu_temp, if snap.gpus.get(self.selected_gpu_idx).and_then(|gpu| gpu.temp).is_some() { f32::NAN } else { sensor_limit(SensorCategory::Gpu, gpu_temp) }, "", p.info),
                     ("MEMORY", ram_temp, sensor_limit(SensorCategory::Memory, ram_temp), "", accent),
                     ("STORAGE", nvme_temp, sensor_limit(SensorCategory::Storage, nvme_temp), "", p.info),
                     ("BOARD SENSOR", vrm_temp, sensor_limit(SensorCategory::System, vrm_temp), "", p.text_secondary),
-                ];
+                    ("ACPI THERMAL ZONE", acpi_temp.unwrap_or(f32::NAN), f32::NAN, "", accent),
+                ].into_iter().filter(|card| card.1.is_finite() || (!local_windows && card.0 != "ACPI THERMAL ZONE")).collect();
 
                 let render_card = |ui: &mut Ui, i: usize| {
                     let (name, val, limit, _delta, accent) = &sensor_cards[i];
@@ -219,7 +227,10 @@ impl LauncherApp {
                                 ui.label(RichText::new(if limit.is_finite() { format!("LIMIT: {limit:.1}°C") } else { "Limit unavailable".to_string() }).size(8.5).monospace().color(p.text_muted));
                             });
                 };
-                let columns = sensor_grid_columns(ui.available_width(), ui.spacing().item_spacing.x, 3);
+                if sensor_cards.is_empty() {
+                    ui.label(RichText::new("No temperature readings are available. On Windows, run Server Launcher as administrator to read firmware and drive temperatures.").size(12.0).color(p.text_muted));
+                }
+                let columns = sensor_grid_columns(ui.available_width(), ui.spacing().item_spacing.x, sensor_cards.len().clamp(1, 3));
                 for start in (0..sensor_cards.len()).step_by(columns) {
                     ui.columns(columns, |cells| {
                         for (index, cell) in cells.iter_mut().take(sensor_cards.len() - start).enumerate() {
@@ -241,9 +252,9 @@ impl LauncherApp {
                             ui.vertical(|ui| {
                                 ui.label(RichText::new("Temperature history").size(14.0).strong().color(p.text_primary));
                                 let sub_trace = if !has_gpu {
-                                    "CPU temperature • GPU unavailable".to_string()
+                                    format!("{first_label} temperature")
                                 } else {
-                                    "CPU and GPU temperatures • measured samples".to_string()
+                                    format!("{first_label} and GPU temperatures")
                                 };
                                 ui.label(RichText::new(sub_trace).size(9.5).monospace().color(p.text_muted));
                             });
@@ -269,7 +280,7 @@ impl LauncherApp {
                                         ui.spacing_mut().item_spacing.x = 4.0;
                                         let (d_rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
                                         ui.painter().circle_filled(d_rect.center(), 3.5, accent);
-                                        ui.label(RichText::new(format!("CPU peak {}°C", temperature_text(cpu_peak.unwrap_or(f32::NAN)))).size(10.0).monospace().color(p.text_secondary));
+                                        ui.label(RichText::new(format!("{first_label} peak {}°C", temperature_text(cpu_peak.unwrap_or(f32::NAN)))).size(10.0).monospace().color(p.text_secondary));
                                     });
                                 });
                             });

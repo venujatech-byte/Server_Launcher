@@ -776,7 +776,25 @@ pub(crate) fn build_plan(
                 "Restarts xrdp now; active remote desktop sessions may disconnect.",
             )],
         ),
-        Intent::Uninstall => return Err("Use the verified xrdp removal planner."),
+        Intent::Uninstall => {
+            if report.rdp.installed != Some(true) {
+                return Err("xrdp is not confirmed installed. Scan again before removing it.");
+            }
+            let mut steps = xrdp_systemd_uninstall_steps(report)?;
+            steps.push(ActionStep {
+                id: "uninstall",
+                title: "Uninstall xrdp",
+                command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y xrdp"),
+                effect: "Removes only the xrdp package and preserves its configuration; waits up to 60 seconds for APT locks.",
+                needs_root: true,
+                undo_note: "Reinstall xrdp with apt-get if needed.",
+            });
+            return Ok(ActionPlan {
+                summary: "Uninstall xrdp",
+                steps,
+                warnings: uninstall_warnings(report, DesktopProtocol::Rdp),
+            });
+        }
         Intent::InstallAndStart => (
             "Install and start xrdp",
             &[
@@ -824,28 +842,8 @@ pub(crate) fn build_plan(
     if intent != Intent::InstallAndStart && report.rdp.installed != Some(true) {
         return Err("xrdp is not confirmed installed; use the install plan or manual instructions.");
     }
-    if intent != Intent::InstallAndStart
-        && intent != Intent::Uninstall
-        && report.rdp.unit_present != Some(true)
-    {
+    if intent != Intent::InstallAndStart && report.rdp.unit_present != Some(true) {
         return Err("The xrdp systemd units are not confirmed installed; use manual instructions.");
-    }
-
-    if intent == Intent::Uninstall {
-        let mut steps = xrdp_systemd_uninstall_steps(report)?;
-        steps.push(ActionStep {
-            id: "uninstall",
-            title: "Uninstall xrdp",
-            command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y xrdp"),
-            effect: "Removes only the xrdp package and preserves its configuration; waits up to 60 seconds for APT locks.",
-            needs_root: true,
-            undo_note: "Reinstall xrdp with apt-get if needed.",
-        });
-        return Ok(ActionPlan {
-            summary: "Uninstall xrdp",
-            steps,
-            warnings: uninstall_warnings(report, DesktopProtocol::Rdp),
-        });
     }
 
     let mut steps: Vec<_> = commands

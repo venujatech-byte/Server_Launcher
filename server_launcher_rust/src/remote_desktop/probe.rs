@@ -4572,7 +4572,11 @@ fn show_service_inventory(
                     if divider {
                         let row = ui.available_rect_before_wrap();
                         let y = row.top() - ui.spacing().item_spacing.y / 2.0;
-                        ui.painter().hline(row.x_range(), y, status_divider(p));
+                        ui.painter().hline(
+                            row.x_range(),
+                            y,
+                            Stroke::new(1.0_f32, p.text_muted.gamma_multiply(0.15)),
+                        );
                     }
                     ui.horizontal_top(|ui| {
                         let (mark, color) = match present {

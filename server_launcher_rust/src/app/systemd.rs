@@ -5,6 +5,18 @@ impl LauncherApp {
     // SYSTEMD TAB: Services List, Controller, and Journalctl Viewer
     // ═════════════════════════════════════════════════════════════════════════
     pub(in crate::app) fn render_systemd_left_panel(&mut self, ui: &mut Ui, host_id: Option<&str>) {
+        let host = host_id.unwrap_or("local");
+        if self.systemd_selection_host != host {
+            let previous_host = std::mem::replace(&mut self.systemd_selection_host, host.to_owned());
+            if let Some(unit) = self.selected_service.take() {
+                self.systemd_host_selections.insert(previous_host, unit);
+            }
+            self.selected_service = self.systemd_host_selections.remove(host);
+            self.systemd_tab = SystemdTab::Status;
+            self.service_action_msg = None;
+            *self.remote_service_action_msg.lock().unwrap() = None;
+            self.systemd_file_status_msg = None;
+        }
         let p = self.palette();
         let user_mode = if let Some(hid) = host_id {
             *self.remote_services_user.entry(hid.to_string()).or_insert(true)

@@ -3524,7 +3524,7 @@ HostDetails,
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
                         if running {
-                            if kit::secondary_button(ui, format!("{}  Cancel after step", crate::lucide::SQUARE), palette).clicked() {
+                            if kit::secondary_button(ui, "■  Cancel after step", palette).clicked() {
                                 cancel_after_step = true;
                             }
                         } else if kit::secondary_button(ui, "Close", palette).clicked() {

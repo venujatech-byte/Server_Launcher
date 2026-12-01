@@ -23,9 +23,14 @@ const TOOLBAR_BLUE: egui::Color32 = egui::Color32::from_rgb(25, 99, 177);
 fn toolbar_frame() -> egui::Frame {
     egui::Frame::none()
         .fill(egui::Color32::from_rgb(17, 19, 23))
-        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_gray(68)))
+        .stroke(egui::Stroke::NONE)
         .rounding(egui::Rounding::same(10.0))
         .inner_margin(egui::Margin::symmetric(8.0, 5.0))
+}
+
+fn toolbar_divider(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 22.0), egui::Sense::hover());
+    ui.painter().vline(rect.center().x, rect.y_range(), egui::Stroke::new(1.0_f32, egui::Color32::from_gray(57)));
 }
 
 fn toolbar_tip(response: egui::Response, text: &str) -> egui::Response {
@@ -46,7 +51,7 @@ fn toolbar_icon_button(
         enabled,
         egui::Button::new(toolbar_icon_text(icon))
             .frame(false)
-            .min_size(egui::vec2(30.0, 28.0))
+            .min_size(egui::vec2(32.0, 30.0))
             .rounding(egui::Rounding::same(8.0)),
     ), tooltip)
 }
@@ -61,10 +66,9 @@ fn toolbar_toggle_button(
     toolbar_tip(ui.add_enabled(
         enabled,
         egui::Button::new(toolbar_icon_text(icon))
-            .selected(selected)
             .frame(selected)
             .fill(if selected { TOOLBAR_BLUE } else { egui::Color32::TRANSPARENT })
-            .min_size(egui::vec2(30.0, 28.0))
+            .min_size(egui::vec2(32.0, 30.0))
             .rounding(egui::Rounding::same(8.0)),
     ), tooltip)
 }
@@ -72,7 +76,7 @@ fn toolbar_toggle_button(
 fn toolbar_icon_text(icon: &str) -> egui::RichText {
     egui::RichText::new(icon)
         .family(egui::FontFamily::Proportional)
-        .size(16.0)
+        .size(17.0)
 }
 
 pub(crate) fn run(
@@ -1213,16 +1217,26 @@ impl eframe::App for Viewer {
         let mut begin_clipboard_download = false;
         let mut begin_clipboard_upload = false;
         let toolbar = |ui: &mut egui::Ui| {
-            let compact = ui.available_width() < if self.show_update_rate && connected { 1100.0 } else { 860.0 };
+            let compact = ui.available_width() < if self.show_update_rate && connected { 1270.0 } else { 1000.0 };
             let mut visuals = egui::Visuals::dark();
-            visuals.widgets.inactive.weak_bg_fill = egui::Color32::from_gray(27);
-            visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_gray(46));
+            for widget in [
+                &mut visuals.widgets.noninteractive,
+                &mut visuals.widgets.inactive,
+                &mut visuals.widgets.hovered,
+                &mut visuals.widgets.active,
+                &mut visuals.widgets.open,
+            ] {
+                widget.bg_stroke = egui::Stroke::NONE;
+            }
+            visuals.window_stroke = egui::Stroke::NONE;
+            visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
             visuals.widgets.hovered.weak_bg_fill = egui::Color32::from_gray(43);
             visuals.widgets.active.weak_bg_fill = TOOLBAR_BLUE;
             visuals.selection.bg_fill = TOOLBAR_BLUE;
             *ui.visuals_mut() = visuals;
-            ui.spacing_mut().item_spacing.x = if compact { 4.0 } else { 7.0 };
-            ui.spacing_mut().interact_size.y = 28.0;
+            let gap = if compact { 5.0 } else { (ui.available_width() / 100.0).clamp(8.0, 14.0) };
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.spacing_mut().interact_size.y = 30.0;
             ui.set_min_height(30.0);
             let show_rates = self.show_update_rate && connected;
             let rates_width = if show_rates { 270.0 } else { 0.0 };
@@ -1272,15 +1286,18 @@ impl eframe::App for Viewer {
                         );
                     });
                 toolbar_tip(badge.response, &status);
-                ui.separator();
-                let scaling_menu = egui::ComboBox::from_id_salt("remote_scaling")
+                toolbar_divider(ui);
+                let scaling_menu = ui.scope(|ui| {
+                    ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::from_gray(29);
+                    egui::ComboBox::from_id_salt("remote_scaling")
                     .selected_text(format!("{} {}", crate::lucide::MAXIMIZE, scale_label(self.scaling)))
                     .width(if compact { 60.0 } else { 74.0 })
                     .show_ui(ui, |ui| {
                         for scale in [Scaling::Fit, Scaling::Native, Scaling::Fill] {
                             ui.selectable_value(&mut self.scaling, scale, scale_label(scale));
                         }
-                    });
+                    })
+                }).inner;
                 toolbar_tip(scaling_menu.response, "Change how the remote display fits this window");
                 ui.add_enabled_ui(connected && !self.view_only, |ui| {
                     let keyboard_capture = self.capture.keyboard_capture();
@@ -1461,7 +1478,7 @@ impl eframe::App for Viewer {
                                         toolbar_icon_text(crate::lucide::MONITOR),
                                         |ui| {
                                             ui.checkbox(&mut resize_to_fit, "Resize to fit window");
-                                            ui.separator();
+                                            toolbar_divider(ui);
                                             for size in [
                                                 [1024, 768],
                                                 [1280, 720],
@@ -1560,7 +1577,7 @@ impl eframe::App for Viewer {
                     self.fullscreen = !fullscreen;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
                 }
-                ui.separator();
+                toolbar_divider(ui);
                 let download_label = if compact {
                     crate::lucide::DOWNLOAD.to_owned()
                 } else if remote_clipboard_file_count == 0 {
@@ -1575,8 +1592,9 @@ impl eframe::App for Viewer {
                         && remote_clipboard_file_count > 0
                         && self.transfer.is_none()
                         && clipboard_file_download_progress.is_none(),
-                    egui::Button::new(egui::RichText::new(download_label).size(11.5).strong())
-                        .min_size(egui::vec2(if compact { 30.0 } else { 92.0 }, 28.0))
+                    egui::Button::new(egui::RichText::new(download_label).size(12.0).strong())
+                        .fill(egui::Color32::from_gray(23))
+                        .min_size(egui::vec2(if compact { 32.0 } else { 98.0 }, 30.0))
                         .rounding(egui::Rounding::same(8.0)),
                 ), "Download copied remote files").clicked() {
                     begin_clipboard_download = true;
@@ -1587,13 +1605,14 @@ impl eframe::App for Viewer {
                         && self.send_clipboard
                         && self.transfer.is_none()
                         && clipboard_file_download_progress.is_none(),
-                    egui::Button::new(egui::RichText::new(if compact { crate::lucide::UPLOAD.to_owned() } else { format!("{} Upload", crate::lucide::UPLOAD) }).size(11.5).strong())
-                        .min_size(egui::vec2(if compact { 30.0 } else { 82.0 }, 28.0))
+                    egui::Button::new(egui::RichText::new(if compact { crate::lucide::UPLOAD.to_owned() } else { format!("{} Upload", crate::lucide::UPLOAD) }).size(12.0).strong())
+                        .fill(egui::Color32::from_gray(23))
+                        .min_size(egui::vec2(if compact { 32.0 } else { 86.0 }, 30.0))
                         .rounding(egui::Rounding::same(8.0)),
                 ), "Upload files to an SSH destination folder").clicked() {
                     begin_clipboard_upload = true;
                 }
-                ui.separator();
+                toolbar_divider(ui);
                 if self.protocol == DesktopProtocol::Rdp {
                     let response = ui.add_enabled(
                         connected && !self.view_only && self.send_clipboard,
@@ -1750,14 +1769,14 @@ impl eframe::App for Viewer {
                         }
                     }
                 }
-                ui.separator();
+                toolbar_divider(ui);
                 if connected {
                     let label = if self.toolbar_pinned { "Unpin" } else { "Pin" };
                     if ui
                         .add(
                             egui::Button::new(label)
                                 .fill(if self.toolbar_pinned { TOOLBAR_BLUE } else { egui::Color32::from_gray(28) })
-                                .min_size(egui::vec2(48.0, 28.0))
+                                .min_size(egui::vec2(58.0, 30.0))
                                 .rounding(egui::Rounding::same(8.0)),
                         )
                         .hover_tip(if self.toolbar_pinned {

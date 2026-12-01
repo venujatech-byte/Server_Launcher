@@ -1,0 +1,5 @@
+# Server Launcher Windows sensor helper
+
+- LibreHardwareMonitorLib 0.9.6 is distributed under MPL 2.0. The corresponding unmodified source and license are at https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6. The upstream third-party notices in this folder cover its dependencies, including the PawnIO modules.
+- PawnIO Setup 2.2.0 is redistributed as the complete, unmodified official installer. The upstream release and SHA-256 are available at https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0. The author explains the installer redistribution terms at https://github.com/a1ive/nwinfo/issues/86. The corresponding open-source driver is at https://github.com/namazso/PawnIO/tree/2.2.0.
+- The self-contained .NET runtime and Microsoft service controller are distributed under Microsoft's applicable terms. Runtime source, license, and notices are available at https://github.com/dotnet/runtime. The service controller package is at https://www.nuget.org/packages/System.ServiceProcess.ServiceController/10.0.3.

@@ -93,6 +93,23 @@ impl LauncherApp {
                             });
                         ui.add_space(8.0);
                     }
+                    if snap.cpu_power_watts.is_some() || snap.gpus.iter().any(|gpu| gpu.power_watts.is_some()) {
+                        Frame::none().fill(p.bg_card).rounding(Rounding::same(12.0))
+                            .inner_margin(egui::Margin::symmetric(16.0, 12.0)).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(RichText::new("Measured component power").size(13.0).strong());
+                                ui.horizontal_wrapped(|ui| {
+                                    if let Some(watts) = snap.cpu_power_watts {
+                                        ui.label(format!("CPU package  {watts:.1} W"));
+                                    }
+                                    for gpu in &snap.gpus {
+                                        if let Some(watts) = gpu.power_watts {
+                                            ui.label(format!("{}  {watts:.1} W", gpu.name));
+                                        }
+                                    }
+                                });
+                            });
+                    }
                     ui.collapsing("Estimated system power", |ui| {
                         render_animated_power_estimate(ui, snap, accent);
                     });

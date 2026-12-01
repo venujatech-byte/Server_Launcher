@@ -1,0 +1,47 @@
+!macro StopServerLauncherSensors
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$s=Get-Service -Name ServerLauncherSensors -ErrorAction SilentlyContinue; if ($$s -and $$s.Status -ne 1) { sc.exe stop ServerLauncherSensors | Out-Null; $$s.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped,[TimeSpan]::FromSeconds(20)) }"'
+  Pop $0
+  Pop $1
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  ${If} $INSTDIR == "$PROGRAMFILES64\Server Launcher"
+    !insertmacro StopServerLauncherSensors
+    ${If} $0 != "0"
+      Abort "Close or stop the Server Launcher Sensors service before updating."
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  ; Never register a privileged executable from a per-user or custom directory.
+  ${If} $INSTDIR == "$PROGRAMFILES64\Server Launcher"
+  ${AndIf} ${FileExists} "$INSTDIR\sensor-service\ServerLauncherSensors.exe"
+    IfFileExists "$PROGRAMFILES64\PawnIO\uninstall.exe" sensor_driver_ready
+    ExecWait '"$INSTDIR\sensor-service\PawnIO_setup.exe" -install -silent' $0
+    ${If} $0 == "3010"
+      SetRebootFlag true
+    ${ElseIf} $0 != "0"
+      DetailPrint "PawnIO setup returned $0. Advanced hardware readings may be unavailable."
+    ${EndIf}
+sensor_driver_ready:
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" create ServerLauncherSensors binPath= "\"$INSTDIR\sensor-service\ServerLauncherSensors.exe\"" start= auto DisplayName= "Server Launcher Sensors"'
+    Pop $0
+    ${If} $0 == "0"
+    ${OrIf} $0 == "1073"
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" start ServerLauncherSensors'
+      Pop $0
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $INSTDIR == "$PROGRAMFILES64\Server Launcher"
+    !insertmacro StopServerLauncherSensors
+    ${If} $0 != "0"
+      Abort "Stop the Server Launcher Sensors service before uninstalling."
+    ${EndIf}
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" delete ServerLauncherSensors'
+    Pop $0
+  ${EndIf}
+!macroend

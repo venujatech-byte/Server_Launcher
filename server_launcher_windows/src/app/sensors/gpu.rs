@@ -123,6 +123,10 @@ impl LauncherApp {
                                             ui.label(RichText::new(detail).size(10.5).monospace().color(p.text_secondary));
                                         });
                                 }
+                                if let Some(watts) = gpu.and_then(|gpu| gpu.power_watts) {
+                                    ui.label(RichText::new(format!("{} {watts:.1} W", crate::lucide::ZAP))
+                                        .size(11.0).strong().color(accent)).hover_tip("Measured GPU power");
+                                }
                                 if ui.add(egui::Button::new(RichText::new(crate::lucide::REFRESH_CW).size(11.0).color(p.text_muted))
                                     .fill(p.bg_subtle)
                                     .stroke(Stroke::NONE)

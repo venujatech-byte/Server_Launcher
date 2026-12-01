@@ -6258,6 +6258,15 @@ impl SystemSensorsCollector {
             .collect();
         snap.cpu_frequencies_mhz = self.sys.cpus().iter().map(|c| c.frequency()).collect();
         snap.cpu_frequency_mhz = average_cpu_frequency(&snap.cpu_frequencies_mhz);
+        if let Ok(data) = &sample {
+            let clocks = windows_cpu_core_clocks(&data["sensor_hardware"], &data["hardware_sensors"]);
+            if !clocks.is_empty() {
+                snap.cpu_frequency_mhz = average_cpu_frequency(&clocks);
+                if clocks.len() == snap.cpu_cores_logical {
+                    snap.cpu_frequencies_mhz = clocks;
+                }
+            }
+        }
         snap.mem_total_bytes = self.sys.total_memory();
         snap.mem_used_bytes = self.sys.used_memory();
         snap.mem_free_bytes = None;
@@ -6502,7 +6511,6 @@ fn percentage(used: u64, total: u64) -> f32 {
 
 #[cfg(windows)]
 fn collect_windows_hardware(inventory: bool) -> Result<serde_json::Value, String> {
-    // shortcut: temperature telemetry needs LibreHardwareMonitor's WMI provider; add a native driver only if required.
     let script = r#"$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new();
 $result=@{gpu=@();ram=@();battery=@();temp=@();gpu_engines=@()};
 if (__INVENTORY__) {
@@ -6515,12 +6523,40 @@ try { $result.disk=Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk
 try { $result.gpu_engines=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop | Select-Object Name,UtilizationPercentage) } catch { $result.gpu_engines=@() }
 try { $result.logical_disks=@(Get-CimInstance Win32_PerfFormattedData_PerfDisk_LogicalDisk -ErrorAction Stop | Select-Object Name,DiskReadBytesPerSec,DiskWriteBytesPerSec) } catch { $result.logical_disks=@() }
 try { $result.battery=@(Get-CimInstance Win32_Battery -ErrorAction Stop | Select-Object DeviceID,Name,EstimatedChargeRemaining,BatteryStatus,DesignVoltage,DesignCapacity,FullChargeCapacity) } catch { $result.battery_error="Battery query failed: $($_.Exception.Message)" }
+$sensorService = $null
 try {
-  $sensors=@(Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction Stop | Select-Object Name,Value,Identifier,Parent,SensorType)
-  $result.temp=@($sensors | Where-Object SensorType -eq Temperature)
-  $result.hardware_sensors=$sensors
-  $result.sensor_hardware=@(Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Hardware -ErrorAction Stop | Where-Object { $_.HardwareType -like 'Gpu*' -or $_.HardwareType -eq 'Cpu' } | Select-Object Name,Identifier,HardwareType)
-} catch { $result.temp_error="Temperature and CPU/GPU sensor query failed: $($_.Exception.Message)" }
+  $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'ServerLauncher.SensorTelemetry.v1',
+    [IO.Pipes.PipeDirection]::In, [IO.Pipes.PipeOptions]::Asynchronous,
+    [Security.Principal.TokenImpersonationLevel]::Identification)
+  $buffer = [IO.MemoryStream]::new()
+  try {
+    $pipe.Connect(150)
+    $chunk = [byte[]]::new(8192)
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    do {
+      $task = $pipe.ReadAsync($chunk, 0, $chunk.Length)
+      $remaining = [Math]::Max(1, 500 - [int]$deadline.ElapsedMilliseconds)
+      if (!$task.Wait($remaining) -or $deadline.ElapsedMilliseconds -ge 500) { throw 'Sensor service read timed out' }
+      $count = $task.Result
+      if ($count -eq 0) { throw 'Incomplete sensor service snapshot' }
+      if ($buffer.Length + $count -gt 1048576) { throw 'Sensor service snapshot too large' }
+      $buffer.Write($chunk, 0, $count)
+    } while ($chunk[$count - 1] -ne 10)
+    $sensorService = [Text.Encoding]::UTF8.GetString($buffer.ToArray()) | ConvertFrom-Json
+  } finally { $pipe.Dispose(); $buffer.Dispose() }
+} catch {}
+if (@($sensorService.hardware_sensors | Where-Object { $null -ne $_ }).Count -gt 0) {
+  $result.temp = @($sensorService.temp)
+  $result.hardware_sensors = @($sensorService.hardware_sensors)
+  $result.sensor_hardware = @($sensorService.sensor_hardware)
+} else {
+  try {
+    $sensors=@(Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction Stop | Select-Object Name,Value,Identifier,Parent,SensorType)
+    $result.temp=@($sensors | Where-Object SensorType -eq Temperature)
+    $result.hardware_sensors=$sensors
+    $result.sensor_hardware=@(Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Hardware -ErrorAction Stop | Where-Object { $_.HardwareType -like 'Gpu*' -or $_.HardwareType -eq 'Cpu' } | Select-Object Name,Identifier,HardwareType)
+  } catch { $result.temp_error="Temperature and CPU/GPU sensor query failed: $($_.Exception.Message)" }
+}
 $result | ConvertTo-Json -Depth 4 -Compress"#;
     let script = script.replace("__INVENTORY__", if inventory { "$true" } else { "$false" });
     run_windows_sensor_query(&script, Duration::from_secs(8))
@@ -6795,7 +6831,47 @@ fn apply_windows_gpu_sensors(
         gpu.clock_mhz =
             metric("Clock", "GPU Core", 0.0, u32::MAX as f64).map(|value| value.round() as u32);
         gpu.power_watts =
-            metric("Power", "GPU Package", 0.0, f32::MAX as f64).map(|value| value as f32);
+            metric("Power", "GPU Package", 0.0, f32::MAX as f64)
+                .or_else(|| metric("Power", "GPU Power", 0.0, f32::MAX as f64))
+                .map(|value| value as f32);
+        if let Some((used, total)) = metric("SmallData", "D3D Shared Memory Used", 0.0, u32::MAX as f64)
+            .zip(metric("SmallData", "D3D Shared Memory Total", 1.0, u32::MAX as f64))
+            .filter(|(used, total)| used <= total)
+        {
+            gpu.mem_used_mb = Some(used.round() as u64);
+            gpu.mem_total_mb = Some(total.round() as u64);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn windows_cpu_core_clocks(hardware: &serde_json::Value, sensors: &serde_json::Value) -> Vec<u64> {
+    let cpus: Vec<_> = hardware.as_array().into_iter().flatten()
+        .filter(|device| device["HardwareType"].as_str() == Some("Cpu"))
+        .collect();
+    let [cpu] = cpus.as_slice() else { return Vec::new() };
+    let Some(id) = cpu["Identifier"].as_str().filter(|id| !id.is_empty()) else {
+        return Vec::new();
+    };
+    let mut cores = std::collections::BTreeMap::new();
+    for sensor in sensors.as_array().into_iter().flatten() {
+        if sensor["Parent"].as_str() != Some(id) || sensor["SensorType"].as_str() != Some("Clock") {
+            continue;
+        }
+        let Some(core) = sensor["Name"].as_str()
+            .and_then(|name| name.strip_prefix("CPU Core #"))
+            .and_then(|index| index.parse::<usize>().ok()) else { continue };
+        let Some(clock) = sensor["Value"].as_f64().filter(|value| (1.0..=20_000.0).contains(value)) else {
+            continue;
+        };
+        if cores.insert(core, clock.round() as u64).is_some() {
+            return Vec::new();
+        }
+    }
+    if cores.keys().copied().eq(1..=cores.len()) {
+        cores.into_values().collect()
+    } else {
+        Vec::new()
     }
 }
 

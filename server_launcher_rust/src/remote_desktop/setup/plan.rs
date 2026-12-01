@@ -172,7 +172,8 @@ pub(crate) fn build_plan(
             idle.vnc.displays.clear();
             idle.vnc.listeners.clear();
             let mut plan = build_plan(&idle, protocol, intent)?;
-            plan.steps.splice(0..0, steps);
+            let stop_at = plan.steps.iter().take_while(|step| step.id == "rpm-removal-check").count();
+            plan.steps.splice(stop_at..stop_at, steps);
             plan.warnings.extend(uninstall_warnings(report, protocol));
             return Ok(plan);
         }

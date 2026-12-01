@@ -304,15 +304,15 @@ pub struct ConfigFile {
 
 impl ConfigFile {
     pub fn default_path() -> PathBuf {
-        #[cfg(windows)]
-        if let Some(path) = Self::windows_user_path() {
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(path) = Self::user_config_path() {
             return path;
         }
         Self::legacy_path()
     }
 
     #[cfg(windows)]
-    fn windows_user_path() -> Option<PathBuf> {
+    fn user_config_path() -> Option<PathBuf> {
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
@@ -323,6 +323,20 @@ impl ConfigFile {
                     .map(|path| path.join("AppData").join("Local"))
             })
             .map(|path| path.join("Server Launcher").join("servers.json"))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn user_config_path() -> Option<PathBuf> {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+                    .map(|path| path.join(".config"))
+            })
+            .map(|path| path.join("server-launcher").join("servers.json"))
     }
 
     fn legacy_path() -> PathBuf {
@@ -346,30 +360,39 @@ impl ConfigFile {
     }
 
     pub(crate) fn try_load_from_file(path: &Path) -> Result<Self, String> {
-        let content = fs::read_to_string(path);
-        #[cfg(windows)]
-        let content = match content {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound
-                && Self::windows_user_path().as_deref() == Some(path) =>
-            {
-                // Read legacy settings until the first save to the per-user location.
-                let legacy = Self::legacy_path();
-                if legacy.exists() {
-                    fs::read_to_string(legacy)
-                } else {
-                    std::env::current_exe().and_then(|exe| {
-                        fs::read_to_string(exe.with_file_name("servers.json"))
-                    })
+        fn read(path: &Path) -> Result<Option<ConfigFile>, String> {
+            match fs::read_to_string(path) {
+                Ok(content) => serde_json::from_str(&content).map(Some)
+                    .map_err(|error| format!("Invalid settings for {}: {error}", path.display())),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(format!("Could not read {}: {error}", path.display())),
+            }
+        }
+
+        if let Some(config) = read(path)? {
+            return Ok(config);
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        if Self::user_config_path().as_deref() == Some(path) {
+            // Read legacy settings until the first save to the per-user location.
+            for legacy in [PathBuf::from("servers.json"), PathBuf::from("../servers.json")] {
+                if let Some(config) = read(&legacy)? {
+                    return Ok(config);
                 }
             }
-            result => result,
-        };
-        match content {
-            Ok(content) => serde_json::from_str(&content)
-                .map_err(|error| format!("Invalid settings for {}: {error}", path.display())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(format!("Could not read {}: {error}", path.display())),
+            #[cfg(target_os = "linux")]
+            if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
+                if let Some(config) = read(&home.join("servers.json"))? {
+                    return Ok(config);
+                }
+            }
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(config) = read(&exe.with_file_name("servers.json"))? {
+                    return Ok(config);
+                }
+            }
         }
+        Ok(Self::default())
     }
 
     pub fn save_to_file(&self, path: &Path) -> Result<(), String> {

@@ -14,6 +14,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{GetLastError, LPARAM, LRESULT, WPARAM},
+    System::LibraryLoader::GetModuleHandleW,
     System::Threading::{GetCurrentProcessId, GetCurrentThreadId},
     UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW,
@@ -156,8 +157,9 @@ fn run(
         thread_id.store(0, Ordering::Release);
         return;
     }
-    let hook =
-        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), ptr::null_mut(), 0) };
+    let hook = unsafe {
+        SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), GetModuleHandleW(ptr::null()), 0)
+    };
     if hook.is_null() {
         thread_id.store(0, Ordering::Release);
         global.lock().unwrap().take();
@@ -341,6 +343,10 @@ fn remote_key(
         }
         _ => None,
     }
+}
+
+pub(crate) fn viewer_has_foreground() -> bool {
+    foreground_process_id() == unsafe { GetCurrentProcessId() }
 }
 
 fn foreground_process_id() -> u32 {

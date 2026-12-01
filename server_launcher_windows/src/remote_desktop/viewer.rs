@@ -704,11 +704,12 @@ impl Viewer {
             self.capture.release(|event| connection.send_input(event));
             return;
         }
+        let focused = viewer_has_focus(ctx);
         ctx.input(|input| {
             self.capture.events(
                 &input.events,
                 input.modifiers,
-                input.focused,
+                focused,
                 canvas,
                 clip,
                 size,
@@ -790,11 +791,12 @@ impl Viewer {
         if !connection.connected || self.view_only {
             return;
         }
+        let focused = viewer_has_focus(ctx);
         ctx.input(|input| {
             self.capture.events(
                 &input.events,
                 input.modifiers,
-                input.focused,
+                focused,
                 egui::Rect::NOTHING,
                 egui::Rect::NOTHING,
                 [0, 0],
@@ -1045,7 +1047,7 @@ impl eframe::App for Viewer {
             self.connection_error_notice = Some((Instant::now(), status.clone()));
         }
         #[cfg(any(target_os = "linux", target_os = "windows"))]
-        self.sync_native_keyboard_capture(ctx, ctx.input(|input| input.focused), connected);
+        self.sync_native_keyboard_capture(ctx, viewer_has_focus(ctx), connected);
         if self.clipboard_remote_prompt_revision != remote_clipboard_revision {
             self.clipboard_remote_prompt_revision = remote_clipboard_revision;
             self.clipboard_prompt_dismissed = false;
@@ -1095,7 +1097,7 @@ impl eframe::App for Viewer {
                     }
                 }
             }
-            clipboard.set_focused(connected && ctx.input(|input| input.focused));
+            clipboard.set_focused(connected && viewer_has_focus(ctx));
             if let Some(notice) = clipboard.take_notice() {
                 self.clipboard_notice = Some((Instant::now(), notice.into()));
             }
@@ -2318,6 +2320,16 @@ impl eframe::App for Viewer {
         self.handle_native_shortcuts(ctx);
         self.send_keys_window(ctx);
     }
+}
+
+fn viewer_has_focus(_ctx: &egui::Context) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        // Match the native keyboard hook's foreground check even when egui's focus is stale.
+        super::windows_keyboard::viewer_has_foreground()
+    }
+    #[cfg(not(target_os = "windows"))]
+    _ctx.input(|input| input.focused)
 }
 
 fn key_sequence(keys: &[u32]) -> impl Iterator<Item = (u32, bool)> + '_ {

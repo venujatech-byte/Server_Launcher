@@ -255,17 +255,18 @@ pub(crate) fn forget_component(
     Ok(removed)
 }
 
-pub(crate) fn owned_desktop_package(
+// Metapackages first, so the APK transaction preview can identify its root target.
+pub(crate) const XFCE_REMOVAL_PACKAGES: &[&str] = &[
+    "xfce4", "kali-desktop-xfce", "xfce4-meta", "xfce4-session", "xfce4-panel",
+    "xfce4-settings", "xfdesktop4", "xfdesktop", "xfwm4", "xfce4-appfinder",
+];
+
+pub(crate) fn owned_desktop_packages(
     host: &SshRemoteHost,
     report: &ServiceInventoryReport,
-) -> Result<Option<String>, String> {
-    let Some(package) = super::registry::xfce_package(report) else {
-        return Ok(None);
-    };
-    if report.package_scan_complete != Some(true)
-        || !report.installed_packages.iter().any(|installed| installed.name == package)
-    {
-        return Ok(None);
+) -> Result<Vec<String>, String> {
+    if report.package_scan_complete != Some(true) {
+        return Ok(Vec::new());
     }
     let path = ownership_path()?;
     let _guard = OWNERSHIP_LOCK
@@ -278,13 +279,13 @@ pub(crate) fn owned_desktop_package(
         )
         .map_err(|error| format!("Could not read local package ownership data: {error}"))?,
         Ok(_) => return Err("Local package ownership data exceeds its safety limit.".into()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("Could not read local package ownership data: {error}")),
     };
     if file.version != 1 {
         return Err("Local package ownership data uses an unsupported version.".into());
     }
-    Ok(file
+    let Some(entry) = file
         .hosts
         .iter()
         .find(|entry| {
@@ -295,8 +296,16 @@ pub(crate) fn owned_desktop_package(
                 && Some(entry.os_id.as_str()) == report.os_id.as_deref()
                 && Some(entry.os_version.as_str()) == report.os_version.as_deref()
         })
-        .filter(|entry| entry.packages.iter().any(|owned| owned.name == package))
-        .map(|_| package.to_owned()))
+    else {
+        return Ok(Vec::new());
+    };
+    let desktop = entry.components.iter().find(|component| component.component == "desktop");
+    Ok(XFCE_REMOVAL_PACKAGES.iter().copied().filter(|package| {
+        report.installed_packages.iter().any(|installed| installed.name == *package)
+            && (desktop.is_some_and(|component| component.packages.iter().any(|owned| owned.name == *package))
+                || (matches!(*package, "xfce4" | "kali-desktop-xfce")
+                    && entry.packages.iter().any(|owned| owned.name == *package)))
+    }).map(str::to_owned).collect())
 }
 
 pub(crate) fn owned_component_companions(

@@ -159,3 +159,5 @@ Implement one family and commit at a time from Appendix A. Verify each command o
 - Follow-up audit fixes shorten Windows inventory to 7,890 encoded command characters, separate clean Ubuntu XRDP package installation from guarded loopback configuration, and give XFCE removal an explicit XRDP process result and a confirmed-absent VNC unit path. Debian/Ubuntu TigerVNC removal can disable the stopped, mapped display :1 when it is the only enabled VNC unit. Linux includes visible XRDP/Xvnc processes on custom listener ports and excludes known unrelated listeners from VNC port suggestions while retaining occupancy checks. Executed local syntax checks, encoded-length measurement, and a mocked guarded XRDP installation and configuration. Live installer and Windows tests remain pending.
 
 See the [XRDP and TigerVNC uninstall reference](UNINSTALL.md) for OS-specific package, service, and vendor workflows.
+
+See the [XFCE uninstall guide](XFCE_UNINSTALL.md) for package-manager commands and manual recovery.

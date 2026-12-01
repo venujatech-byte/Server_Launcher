@@ -469,11 +469,11 @@ fn setup_action_plan(
     protocol: DesktopProtocol,
     intent: super::setup::plan::Intent,
 ) -> Result<super::setup::plan::ActionPlan, String> {
-    if intent == super::setup::plan::Intent::RemoveDesktop {
-        let package = super::setup::ownership::owned_desktop_package(host, report)?
-            .ok_or_else(|| "The XFCE package is not recorded as installed by Server Launcher.".to_string())?;
-        return super::setup::plan::build_desktop_removal_plan(report, &package)
-            .map_err(str::to_owned);
+    if matches!(intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) {
+        let packages = super::setup::ownership::owned_desktop_packages(host, report)?;
+        return super::setup::plan::build_desktop_removal_plan(
+            report, &packages, intent == Intent::RemoveDesktopData,
+        ).map_err(str::to_owned);
     }
     let mut plan = super::setup::plan::build_plan(report, protocol, intent)
         .map_err(str::to_owned)?;
@@ -775,7 +775,7 @@ fn show_setup_inventory(
                             let installed = match intent {
                                 plan::Intent::InstallAndStart => report.service(protocol).installed == Some(true),
                                 plan::Intent::InstallDesktop => report.has_xfce_session()
-                                    || super::setup::ownership::owned_desktop_package(host, report).is_ok_and(|package| package.is_some()),
+                                    || super::setup::ownership::owned_desktop_packages(host, report).is_ok_and(|packages| !packages.is_empty()),
                                 plan::Intent::ConfigureSession => match protocol {
                                     DesktopProtocol::Rdp => report.rdp_session_file == Some(true) || report.rdp_session_owned.is_some(),
                                     DesktopProtocol::Vnc => report.vnc_session_file == Some(true) || report.vnc_session_owned.is_some(),
@@ -902,10 +902,9 @@ fn show_setup_inventory(
                     ("Install", plan::Intent::InstallDesktop),
                     ("Uninstall", plan::Intent::RemoveDesktop),
                 ];
-                let owned_desktop = super::setup::ownership::owned_desktop_package(host, report)
-                    .ok()
-                    .flatten();
-                action_row(ui, "XFCE desktop", if owned_desktop.is_some() { "App-installed package recorded" } else if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &xfce_actions);
+                let owned_desktop = super::setup::ownership::owned_desktop_packages(host, report)
+                    .unwrap_or_default();
+                action_row(ui, "XFCE desktop", if !owned_desktop.is_empty() { "App-installed package recorded" } else if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &xfce_actions);
                 if protocol == DesktopProtocol::Rdp {
                     action_row(ui, "xrdp server", match report.rdp.installed {
                         Some(true) => "Installed",
@@ -3270,6 +3269,13 @@ HostDetails,
                             .collect();
                         show_manual_commands(ui, "Current automatic uninstall plan", &commands, manual_copied, palette);
                     }
+                    if report.os_id.as_deref() != Some("windows") {
+                        let commands = super::setup::manual::xfce_uninstall_commands(report);
+                        if !commands.is_empty() {
+                            ui.weak("Log out of all XFCE sessions. Preview and review package changes before removing a manually installed desktop.");
+                            show_manual_commands(ui, "Uninstall XFCE manually", &commands, manual_copied, palette);
+                        }
+                    }
                     if ui.button("I did it manually, check again").clicked() {
                         *request_manual_scan = true;
                     }
@@ -3299,13 +3305,18 @@ HostDetails,
         let mut remove_desktop_confirmed = action.remove_desktop_confirmed;
         let offer_rdp_stop_choices = action.intent == Intent::Stop
             && action.plan.steps.iter().any(|step| step.id == "end-xrdp-sessions");
-        let reset_plan = if action.intent == Intent::Uninstall {
+        let reset_intent = if action.intent == Intent::RemoveDesktop {
+            Intent::RemoveDesktopData
+        } else {
+            Intent::UninstallReset
+        };
+        let reset_plan = if matches!(action.intent, Intent::Uninstall | Intent::RemoveDesktop) {
             self.last.as_ref().and_then(|(tested, result, _)| {
                 if tested != key {
                     return None;
                 }
                 let report = result.as_ref().ok()?;
-                setup_action_plan(&action.host, report, action.protocol, Intent::UninstallReset).ok()
+                setup_action_plan(&action.host, report, action.protocol, reset_intent).ok()
             })
         } else {
             None
@@ -3439,7 +3450,7 @@ HostDetails,
                 let credentials_height = if action.needs_password { 54.0 } else { 26.0 }
                     + if action.intent == Intent::SetVncPassword { 100.0 } else { 0.0 };
                 let footer_height = credentials_height
-                    + if action.intent == Intent::RemoveDesktop { 58.0 } else { 0.0 }
+                    + if matches!(action.intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) { 58.0 } else { 0.0 }
                     + if offer_rdp_stop_choices { 76.0 } else { 42.0 }
                     + if self.action_status.starts_with("Sudo password was rejected") { 22.0 } else { 0.0 };
                 let steps_height = (screen.height() - 132.0 - footer_height).clamp(60.0, 310.0);
@@ -3554,7 +3565,7 @@ HostDetails,
                 ui.add_space(8.0);
                 card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    if action.intent == Intent::RemoveDesktop {
+                    if matches!(action.intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) {
                         ui.add_space(6.0);
                         ui.checkbox(
                             &mut remove_desktop_confirmed,
@@ -3662,7 +3673,7 @@ HostDetails,
                             }
                             let can_run = action.sudo_available
                                 && commands.iter().all(Result::is_ok)
-                                && (action.intent != Intent::RemoveDesktop || remove_desktop_confirmed)
+                                && (!matches!(action.intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) || remove_desktop_confirmed)
                                 && (!action.needs_password || !self.action_password.is_empty())
                                 && (action.intent != Intent::SetVncPassword
                                     || (super::setup::plan::valid_vnc_password(&self.action_vnc_password)
@@ -3680,9 +3691,9 @@ HostDetails,
                                 can_run,
                                 compact_tonal_button(
                                     match action.intent {
-                                        Intent::Uninstall if reset_plan.is_some() => "Uninstall",
-                                        Intent::Uninstall => "Confirm uninstall",
-                                        Intent::UninstallReset => "Confirm uninstall & delete data",
+                                        Intent::Uninstall | Intent::RemoveDesktop if reset_plan.is_some() => "Uninstall",
+                                        Intent::Uninstall | Intent::RemoveDesktop => "Confirm uninstall",
+                                        Intent::UninstallReset | Intent::RemoveDesktopData => "Confirm uninstall & delete data",
                                         _ if destructive => "Run destructive action",
                                         _ => "▶  Run",
                                     },
@@ -3707,7 +3718,8 @@ HostDetails,
             current.remove_desktop_confirmed = remove_desktop_confirmed;
             if review_reset {
                 if let Some(plan) = reset_plan {
-                    current.intent = Intent::UninstallReset;
+                    current.intent = reset_intent;
+                    current.remove_desktop_confirmed = false;
                     current.plan = plan;
                     current.focus_requested = false;
                     ctx.request_repaint();
@@ -3917,15 +3929,20 @@ HostDetails,
                                 ));
                                 ctx.request_repaint();
                             }
-                        } else if intent == Intent::RemoveDesktop {
+                        } else if matches!(intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) {
                             let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify XFCE package removal: {error}"))?;
                             let expected = plan.steps.iter().find(|step| step.id == "uninstall")
-                                .and_then(|step| step.command.split_whitespace().last());
-                            if report.package_scan_complete != Some(true)
-                                || expected.is_none_or(|package| report.installed_packages.iter().any(|installed| installed.name == package))
+                                .map(|step| step.command.split_ascii_whitespace().filter(|token| {
+                                    super::setup::ownership::XFCE_REMOVAL_PACKAGES.contains(token)
+                                }).collect::<Vec<_>>()).unwrap_or_default();
+                            if report.package_scan_complete != Some(true) || expected.is_empty()
+                                || report.installed_packages.iter().any(|installed| expected.contains(&installed.name.as_str()))
                             {
-                                return Err("The scan could not confirm removal of the selected XFCE package.".into());
+                                return Err("The scan could not confirm removal of all selected XFCE packages.".into());
+                            }
+                            if report.has_xfce_session() {
+                                return Err("The selected packages were removed, but an XFCE session entry remains. Review the remaining desktop components manually.".into());
                             }
                             let ownership_update = super::setup::ownership::forget_absent(&host, &report)
                                 .and_then(|_| super::setup::ownership::forget_component(&host, &report, "desktop"));
@@ -4054,10 +4071,13 @@ HostDetails,
                     if matches!(intent, Intent::InstallAndStart | Intent::InstallDesktop | Intent::InstallAudio)
                         && completed_steps.iter().any(|step| step == "install")
                     {
-                        let requested = plan.steps.iter()
+                        let mut requested = plan.steps.iter()
                             .filter(|step| step.id == "install")
                             .flat_map(|step| super::setup::ownership::requested_packages(&step.command))
                             .collect::<Vec<_>>();
+                        if intent == Intent::InstallDesktop {
+                            requested.extend(super::setup::ownership::XFCE_REMOVAL_PACKAGES.iter().copied().map(str::to_owned));
+                        }
                         let component = match intent {
                             Intent::InstallAndStart if protocol == DesktopProtocol::Rdp => "rdp",
                             Intent::InstallAndStart => "vnc",
@@ -4090,7 +4110,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!verify_xrdp_start && !verify_vnc_start && !verify_service_stop && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::UninstallReset | Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::RemoveDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
+                                || (!verify_xrdp_start && !verify_vnc_start && !verify_service_stop && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::UninstallReset | Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::RemoveDesktop | Intent::RemoveDesktopData | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,
@@ -4784,7 +4804,7 @@ fn reviewed_stop_scope(
 fn is_destructive_intent(intent: Intent) -> bool {
     matches!(
         intent,
-        Intent::Stop | Intent::RestrictXrdp | Intent::Uninstall | Intent::UninstallReset | Intent::RemoveAudio | Intent::RemoveDesktop | Intent::DisableWindowsRdp
+        Intent::Stop | Intent::RestrictXrdp | Intent::Uninstall | Intent::UninstallReset | Intent::RemoveAudio | Intent::RemoveDesktop | Intent::RemoveDesktopData | Intent::DisableWindowsRdp
     )
 }
 

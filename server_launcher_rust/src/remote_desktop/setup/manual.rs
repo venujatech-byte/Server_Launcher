@@ -78,6 +78,26 @@ fn linux_package_profile(
 }
 
 /// Copyable guidance for removal paths that need a human to inspect the host.
+pub(crate) fn xfce_uninstall_commands(report: &ServiceInventoryReport) -> Vec<String> {
+    let removal = match report.package_manager.as_deref() {
+        Some("apt") => "sudo apt-get -s -o APT::Get::AutomaticRemove=false remove PACKAGE\nsudo apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove PACKAGE",
+        Some("dnf" | "yum") => "sudo rpm -e --test PACKAGE\nsudo rpm -e PACKAGE",
+        Some("zypper") => "sudo zypper remove --dry-run PACKAGE\nsudo zypper remove PACKAGE",
+        Some("pacman") => "sudo pacman -R --print PACKAGE\nsudo pacman -R PACKAGE",
+        Some("apk") => "# Check the APK world file and select the installed XFCE world entry.\nsudo apk del --simulate PACKAGE\nsudo apk del PACKAGE",
+        _ if report.os_id.as_deref() == Some("gentoo") => "ls -d /var/db/pkg/xfce-base/* 2>/dev/null\nsudo emerge --pretend --verbose --depclean PACKAGE",
+        _ => return Vec::new(),
+    };
+    let installed = super::ownership::XFCE_REMOVAL_PACKAGES.iter().copied()
+        .filter(|package| report.installed_packages.iter().any(|entry| entry.name == *package))
+        .collect::<Vec<_>>().join(" ");
+    vec![
+        "pgrep -a -x xfce4-session".into(),
+        format!("# Detected XFCE package names: {installed}\n# Replace PACKAGE with only the installed XFCE packages you have approved. Run the preview separately.\n{removal}"),
+        "command -v startxfce4 xfce4-session xfce4-panel xfdesktop xfwm4".into(),
+    ]
+}
+
 pub(crate) fn uninstall_instructions(
     report: &ServiceInventoryReport,
     protocol: DesktopProtocol,

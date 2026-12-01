@@ -17,6 +17,7 @@ pub(crate) enum Intent {
     DisableWindowsRdp,
     InstallDesktop,
     RemoveDesktop,
+    RemoveDesktopData,
     RemoveSession,
     GrantXrdpKeyAccess,
     EnableBuilderRepository,
@@ -37,6 +38,7 @@ impl Intent {
                 | Self::RemoveAudio
                 | Self::InstallDesktop
                 | Self::RemoveDesktop
+                | Self::RemoveDesktopData
                 | Self::InstallEpelRelease
                 | Self::Uninstall
                 | Self::UninstallReset
@@ -97,7 +99,7 @@ pub(crate) fn build_plan(
     if intent == Intent::InstallAndStart && report.service(protocol).installed != Some(false) {
         return Err("Install is available only when the scan confirms this server is not installed.");
     }
-    if intent == Intent::RemoveDesktop {
+    if matches!(intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) {
         return Err("Desktop removal requires a recorded app-owned package and an explicit confirmation.");
     }
     let fresh_ubuntu_xrdp = protocol == DesktopProtocol::Rdp
@@ -856,7 +858,7 @@ pub(crate) fn build_plan(
         Intent::SetVncPassword => return Err("Use the TigerVNC password planner."),
         Intent::EnableBuilderRepository | Intent::InstallEpelRelease => return Err("Use the repository planner."),
         Intent::GrantXrdpKeyAccess => return Err("Use the XRDP key access planner."),
-        Intent::InstallDesktop | Intent::RemoveDesktop => return Err("Use the desktop planner."),
+        Intent::InstallDesktop | Intent::RemoveDesktop | Intent::RemoveDesktopData => return Err("Use the desktop planner."),
         Intent::DisableWindowsRdp => return Err("Use the Windows RDP planner."),
     };
 
@@ -954,41 +956,92 @@ pub(crate) fn build_plan(
 
 pub(crate) fn build_desktop_removal_plan(
     report: &ServiceInventoryReport,
-    package: &str,
+    packages: &[String],
+    delete_data: bool,
 ) -> Result<ActionPlan, &'static str> {
     if super::registry::resolve(report) != super::registry::Release::Listed
-        || report.package_manager.as_deref() != Some("apt")
-        || !matches!(report.os_id.as_deref(), Some("ubuntu" | "debian" | "kali"))
-        || report.init_system != Some(InitSystem::Systemd)
-        || super::registry::xfce_package(report) != Some(package)
         || report.package_scan_complete != Some(true)
-        || !report.installed_packages.iter().any(|installed| installed.name == package)
+        || packages.is_empty()
+        || packages.iter().any(|package| {
+            !super::ownership::XFCE_REMOVAL_PACKAGES.contains(&package.as_str())
+                || !report.installed_packages.iter().any(|installed| installed.name == *package)
+        })
     {
-        return Err("Only the exact recorded XFCE package on a listed APT release can be removed automatically.");
+        return Err("Automatic removal requires installed XFCE packages recorded by Server Launcher.");
     }
-    let services = [&report.rdp, &report.vnc];
-    if services.iter().any(|service| {
+    let manager = report.package_manager.as_deref();
+    let command = match manager {
+        Some("apt") => "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y",
+        Some("dnf" | "yum" | "zypper") => "sudo rpm -e",
+        Some("pacman") => "sudo pacman -R --noconfirm",
+        Some("apk") if packages.first().is_some_and(|package| package == "xfce4") => "sudo apk --no-network del",
+        _ => return Err("Use the manual XFCE removal instructions for this package manager or installation."),
+    };
+    if [&report.rdp, &report.vnc].iter().any(|service| {
         !service.listener_scan_complete
             || !service.listeners.is_empty()
             || !service.displays.is_empty()
-            || service.manual_process != Some(false)
+            || service.manual_process == Some(true)
             || !(service.unit_active == Some(false)
                 || (service.unit_present == Some(false) && service.unit_active.is_none()))
-    }) || report.xrdp_sesman_unit_active != Some(false)
+    }) || (report.init_system == Some(InitSystem::Systemd) && report.xrdp_sesman_unit_active != Some(false))
     {
         return Err("Stop both remote desktop services and sessions, then scan again before removing XFCE.");
     }
-    Ok(ActionPlan {
-        summary: "Remove the app-installed XFCE package",
-        steps: vec![ActionStep {
-            id: "uninstall",
-            title: "Remove only the recorded XFCE package",
-            command: format!("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y {package}").into(),
-            effect: "Removes only the recorded XFCE package. It does not purge configuration or autoremove dependencies.",
+    if delete_data && !matches!(report.uid, Some(uid) if uid >= 1000) {
+        return Err("Connect as the regular XFCE desktop user to delete that user's settings.");
+    }
+    let targets = packages.join(" ");
+    let mut steps = vec![ActionStep {
+        id: "check-xfce-sessions",
+        title: "Check that XFCE sessions are logged out",
+        command: Cow::Borrowed("sudo setup-check-xfce-sessions"),
+        effect: "Blocks removal when a running XFCE session is detected.",
+        needs_root: true,
+        undo_note: "This check does not change the host.",
+    }];
+    if matches!(manager, Some("dnf" | "yum" | "zypper")) {
+        steps.push(ActionStep {
+            id: "rpm-removal-check",
+            title: "Preview the exact XFCE RPM removal",
+            command: format!("sudo rpm -e --test {targets}").into(),
+            effect: "Checks dependencies without removing packages.",
             needs_root: true,
-            undo_note: "Install the same XFCE package again if needed.",
-        }],
-        warnings: vec!["Removing XFCE can make other desktop sessions unusable. The checkbox is off by default; confirm only after reviewing the package and saving session work.".into()],
+            undo_note: "The test transaction does not change the host.",
+        });
+    }
+    if manager == Some("pacman") {
+        steps.push(ActionStep {
+            id: "pacman-removal-check",
+            title: "Preview XFCE removal",
+            command: format!("sudo pacman -R --print {targets}").into(),
+            effect: "Shows the planned packages without removing them.",
+            needs_root: true,
+            undo_note: "The preview does not change the host.",
+        });
+    }
+    steps.push(ActionStep {
+        id: "uninstall",
+        title: "Remove recorded XFCE packages",
+        command: format!("{command} {targets}").into(),
+        effect: "Removes selected app-installed XFCE packages without requesting autoremove or deleting user settings.",
+        needs_root: true,
+        undo_note: "Reinstall the packages if you need XFCE again.",
+    });
+    if delete_data {
+        steps.push(ActionStep {
+            id: "delete-xfce-data",
+            title: "Delete the SSH user’s XFCE settings",
+            command: Cow::Borrowed("setup-delete-xfce-data"),
+            effect: "Deletes only this regular user’s default XFCE settings directory after validating its path and ownership.",
+            needs_root: false,
+            undo_note: "Restore a backup to recover preferences, panels and shortcuts.",
+        });
+    }
+    Ok(ActionPlan {
+        summary: if delete_data { "Uninstall XFCE & Delete Data" } else { "Uninstall XFCE" },
+        steps,
+        warnings: vec!["Removing XFCE can make local and remote desktop sessions unusable. Pre-existing or untracked XFCE packages may remain.".into()],
     })
 }
 
@@ -2344,20 +2397,20 @@ mod tests {
         report.vnc.manual_process = Some(false);
         report.vnc.unit_active = Some(false);
 
-        let plan = build_desktop_removal_plan(&report, "xfce4").unwrap();
-        assert!(plan.steps[0].command.contains("remove -y xfce4"));
-        assert!(plan.steps[0].command.contains("AutomaticRemove=false"));
-        assert!(build_desktop_removal_plan(&report, "dbus-x11").is_err());
+        let plan = build_desktop_removal_plan(&report, &["xfce4".into()], false).unwrap();
+        assert!(plan.steps[1].command.contains("remove -y xfce4"));
+        assert!(plan.steps[1].command.contains("AutomaticRemove=false"));
+        assert!(build_desktop_removal_plan(&report, &["dbus-x11".into()], false).is_err());
 
         report.vnc.unit_present = Some(false);
         report.vnc.unit_active = None;
-        assert!(build_desktop_removal_plan(&report, "xfce4").is_ok());
+        assert!(build_desktop_removal_plan(&report, &["xfce4".into()], false).is_ok());
 
         report.vnc.unit_active = Some(true);
-        assert!(build_desktop_removal_plan(&report, "xfce4").is_err());
+        assert!(build_desktop_removal_plan(&report, &["xfce4".into()], false).is_err());
         report.vnc.unit_active = Some(false);
         report.xrdp_sesman_unit_active = Some(true);
-        assert!(build_desktop_removal_plan(&report, "xfce4").is_err());
+        assert!(build_desktop_removal_plan(&report, &["xfce4".into()], false).is_err());
     }
 
     #[test]

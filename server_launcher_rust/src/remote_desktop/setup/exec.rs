@@ -57,6 +57,9 @@ pub(crate) fn run_approved_plan(
     } else {
         None
     };
+    let desktop_cleanup = plan.steps.iter().find(|step| step.id == "delete-xfce-data")
+        .map(|step| command_for_step(step, host.user == "root", password.is_some()))
+        .transpose()?;
     let report = std::cell::RefCell::new(report);
     let sudo_secret = password.clone();
     let input_secret = vnc_password.clone().or_else(|| sudo_secret.clone());
@@ -79,6 +82,20 @@ pub(crate) fn run_approved_plan(
                         || (service.unit_active == Some(false) && service.unit_enabled == Some(false)))
                 {
                     return Err(std::io::Error::other("TigerVNC still has a session, listener or active service, or its state is unknown. No package removal command ran."));
+                }
+            }
+            if desktop_cleanup.as_deref() == Some(remote_command) {
+                let inventory = super::detect::scan(&host, super::detect::SERVICE_SCAN_TIMEOUT)
+                    .map_err(|error| std::io::Error::other(format!("Could not verify XFCE removal before deleting settings: {error}")))?;
+                let targets = plan.steps.iter().find(|step| step.id == "uninstall")
+                    .ok_or_else(|| std::io::Error::other("XFCE cleanup requires a reviewed package-removal step."))?;
+                if inventory.package_scan_complete != Some(true) || inventory.has_xfce_session()
+                    || targets.command.split_ascii_whitespace().any(|token| {
+                        super::ownership::XFCE_REMOVAL_PACKAGES.contains(&token)
+                            && inventory.installed_packages.iter().any(|package| package.name == token)
+                    })
+                {
+                    return Err(std::io::Error::other("XFCE removal is incomplete. The SSH user's settings were preserved."));
                 }
             }
             let command = crate::remote::build_ssh_command(&host, remote_command);
@@ -459,6 +476,13 @@ pub(crate) fn command_for_step(
     ssh_as_root: bool,
     has_sudo_password: bool,
 ) -> Result<String, String> {
+    if step.command == "setup-delete-xfce-data" {
+        if ssh_as_root || step.needs_root {
+            return Err("XFCE settings can only be removed by their regular owner.".into());
+        }
+        let script = crate::remote::shell_quote(include_str!("scripts/remove-xfce.sh"));
+        return Ok(format!("sh -c {script} setup-delete-xfce-data delete-data"));
+    }
     if let Some(spec) = step.command.strip_prefix("stop-vnc-for-uninstall ") {
         let (wrapper, display) = spec.split_once(' ').ok_or("Invalid TigerVNC stop action.")?;
         if ssh_as_root || step.needs_root || !matches!(wrapper, "tigervncserver" | "vncserver") {
@@ -592,7 +616,10 @@ pub(crate) fn command_for_step(
         .map(crate::remote::shell_quote)
         .collect::<Vec<_>>()
         .join(" ");
-    let quoted = if reset_xrdp {
+    let quoted = if step.command == "sudo setup-check-xfce-sessions" && step.needs_root {
+        let script = crate::remote::shell_quote(include_str!("scripts/remove-xfce.sh"));
+        format!("sh -c {script} setup-check-xfce-sessions")
+    } else if reset_xrdp {
         let script = crate::remote::shell_quote(include_str!("scripts/reset-xrdp.sh"));
         format!("sh -c {script} setup-reset-xrdp")
     } else if end_xrdp_sessions {

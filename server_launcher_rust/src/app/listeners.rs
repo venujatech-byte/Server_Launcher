@@ -139,7 +139,7 @@ impl LauncherApp {
                         font_id: egui::FontId::proportional(10.5), color: p.text_muted,
                         ..Default::default()
                     });
-                    let heading_width = (ui.available_width() - 226.0).max(0.0);
+                    let heading_width = (ui.available_width() - 162.0).max(0.0);
                     ui.allocate_ui_with_layout(egui::vec2(heading_width, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.set_width(heading_width);
                         ui.add(egui::Label::new(heading).truncate().halign(egui::Align::Min))
@@ -158,9 +158,6 @@ impl LauncherApp {
                             egui::Button::new(RichText::new(format!("{} {}", icon, label)).size(10.5))
                                 .rounding(Rounding::same(6.0)).min_size(egui::vec2(width, 24.0))
                         };
-                        if ui.add(button(crate::lucide::X, "Close", 58.0)).hover_tip("Close command console").clicked() {
-                            self.open_inline_terminals.remove(&port);
-                        }
                         if ui.add(button(crate::lucide::REFRESH_CW, "Refresh Logs", 92.0)).hover_tip("Load available process logs; commands run separately from the server process").clicked() {
                             self.refresh_inline_logs(port, pid, cwd);
                         }
@@ -228,7 +225,7 @@ impl LauncherApp {
         // Separate status from controls so the search field never competes with the heading.
         let is_scanning = self.scanner.is_scanning.lock().map(|value| *value).unwrap_or(false);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Servers on this PC").size(19.0).strong().color(p.text_primary));
+            ui.label(RichText::new("Local Processes").size(19.0).strong().color(p.text_primary));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if is_scanning {
                     ui.label(RichText::new("Scanning…").size(11.5).color(p.text_muted));
@@ -236,6 +233,23 @@ impl LauncherApp {
                 } else {
                     ui.label(RichText::new(format!("Last scan {}", self.scanner.get_last_scan_time()))
                         .size(11.5).color(p.text_muted));
+                }
+                ui.add_space(10.0);
+                ui.label(RichText::new("Show CPU & RAM usage").size(11.5).color(p.text_secondary));
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 16.0), egui::Sense::click());
+                if response.clicked() {
+                    self.show_other_process_metrics = !self.show_other_process_metrics;
+                }
+                let enabled = self.show_other_process_metrics;
+                response.widget_info(|| egui::WidgetInfo::selected(
+                    egui::WidgetType::Checkbox, true, enabled, "Show CPU & RAM usage",
+                ));
+                ui.painter().rect_filled(rect, 99.0, if enabled { p.accent } else { p.bg_button });
+                let x = if enabled { rect.right() - 8.0 } else { rect.left() + 8.0 };
+                ui.painter().circle_filled(egui::pos2(x, rect.center().y), 5.0,
+                    if enabled { p.accent_text } else { p.text_secondary });
+                if response.has_focus() {
+                    ui.painter().rect_stroke(rect.expand(2.0), 99.0, Stroke::new(1.0_f32, p.accent));
                 }
             });
         });
@@ -253,9 +267,9 @@ impl LauncherApp {
                         let response = ui.add_sized([input_width, 20.0],
                             egui::TextEdit::singleline(&mut self.overview_search_query)
                                 .font(egui::FontId::proportional(13.0))
-                                .hint_text(RichText::new("Search servers, ports or commands").color(p.text_muted))
+                                .hint_text(RichText::new("Search processes, ports or commands").color(p.text_muted))
                                 .desired_width(input_width).frame(false))
-                            .hover_tip("Search by server name, port or command · Ctrl+F");
+                            .hover_tip("Search by process name, port or command · Ctrl+F");
                         if self.focus_overview_search {
                             response.request_focus();
                             self.focus_overview_search = false;
@@ -276,7 +290,7 @@ impl LauncherApp {
             if ui.add_enabled(!is_scanning, egui::Button::new(
                 RichText::new(format!("{} {refresh_label}", crate::lucide::REFRESH_CW)).size(12.0).color(p.accent))
                 .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(6.0))
-                .min_size(egui::vec2(96.0, 28.0))).hover_tip("Scan for running servers").clicked() {
+                .min_size(egui::vec2(96.0, 28.0))).hover_tip("Scan for listening processes").clicked() {
                 self.refresh_server_list();
             }
         });
@@ -285,110 +299,96 @@ impl LauncherApp {
 
         let q = self.overview_search_query.trim().to_lowercase();
 
+        let listeners = self.scanner.get_listeners();
+        let managed_pids: BTreeSet<u32> = self.services.iter()
+            .filter(|service| service.is_active()).filter_map(|service| service.pid).collect();
+        let managed_ports: BTreeSet<u16> = self
+            .services
+            .iter()
+            .filter(|service| service.is_active())
+            .map(|s| s.config.port)
+            .filter(|&p| p > 0)
+            .collect();
+
+        let mut to_kill_pid = None;
+        let mut to_restart_pid = None;
+        let mut to_start_stopped: Option<(u16, String, String)> = None;
+        let mut to_remove_stopped: Option<u16> = None;
+        let mut to_launch_external_terminal: Option<(String, Option<u32>, u16, String, String)> = None;
+
+        let unmanaged_raw: Vec<_> = listeners
+            .iter()
+            .filter(|listener| !listener_is_managed(listener, &managed_pids, &self.sys))
+            .collect();
+
+        let unmanaged_listeners: Vec<_> = if q.is_empty() {
+            unmanaged_raw
+        } else {
+            unmanaged_raw
+                .into_iter()
+                .filter(|l| {
+                    if l.name.to_lowercase().contains(&q)
+                        || l.port.to_string().contains(&q)
+                        || l.proto.to_lowercase().contains(&q)
+                        || l.pid.map(|p| p.to_string().contains(&q)).unwrap_or(false)
+                    {
+                        return true;
+                    }
+                    if let Some(pid) = l.pid {
+                        let (cmd, _) = self.get_proc_cmd_and_cwd(pid);
+                        if let Some(c) = cmd {
+                            if c.to_lowercase().contains(&q) {
+                                return true;
+                            }
+                        }
+                    }
+                    false
+                })
+                .collect()
+        };
+
+        let running_ports: BTreeSet<u16> = listeners.iter().map(|l| l.port).collect();
+
+        let visible_stopped: Vec<_> = self
+            .stopped_external
+            .iter()
+            .filter(|(&port, (name, cmd, _))| {
+                if running_ports.contains(&port) || managed_ports.contains(&port) {
+                    return false;
+                }
+                if q.is_empty() {
+                    return true;
+                }
+                name.to_lowercase().contains(&q)
+                    || port.to_string().contains(&q)
+                    || cmd.to_lowercase().contains(&q)
+            })
+            .map(|(&port, (name, cmd, cwd))| (port, name.clone(), cmd.clone(), cwd.clone()))
+            .collect();
+
+        let metrics_on = self.show_other_process_metrics;
+        let table_width = ui.available_width() - 24.0;
+        let wide = listener_name_width(table_width, metrics_on) >= 115.0;
+        if wide && (!unmanaged_listeners.is_empty() || !visible_stopped.is_empty()) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = LISTENER_COLUMN_GAP;
+                ui.add_space(12.0 - LISTENER_COLUMN_GAP);
+                let title = |text| RichText::new(text).size(9.5).strong().color(p.text_muted);
+                listener_label(ui, listener_name_width(table_width, metrics_on), title("PROCESS"));
+                for &(label, width) in listener_columns(metrics_on) {
+                    listener_label(ui, width, title(label));
+                }
+                listener_label(ui, LISTENER_ACTIONS_WIDTH, title("ACTIONS"));
+            });
+        }
+
+        // Keep the scrolling rows aligned with the fixed header.
+        let floating_scrollbar = ui.spacing().scroll.floating;
+        ui.spacing_mut().scroll.floating = true;
         ScrollArea::vertical()
             .id_salt("overview_scroll_body")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // Other processes listening on this PC
-                let listeners = self.scanner.get_listeners();
-                let managed_pids: BTreeSet<u32> = self.services.iter()
-                    .filter(|service| service.is_active()).filter_map(|service| service.pid).collect();
-                let managed_ports: BTreeSet<u16> = self
-                    .services
-                    .iter()
-                    .filter(|service| service.is_active())
-                    .map(|s| s.config.port)
-                    .filter(|&p| p > 0)
-                    .collect();
-
-                let mut to_kill_pid = None;
-                let mut to_restart_pid = None;
-                let mut to_start_stopped: Option<(u16, String, String)> = None;
-                let mut to_remove_stopped: Option<u16> = None;
-                let mut to_launch_external_terminal: Option<(String, Option<u32>, u16, String, String)> = None;
-
-                let unmanaged_raw: Vec<_> = listeners
-                    .iter()
-                    .filter(|listener| !listener_is_managed(listener, &managed_pids, &self.sys))
-                    .collect();
-
-                let unmanaged_listeners: Vec<_> = if q.is_empty() {
-                    unmanaged_raw
-                } else {
-                    unmanaged_raw
-                        .into_iter()
-                        .filter(|l| {
-                            if l.name.to_lowercase().contains(&q)
-                                || l.port.to_string().contains(&q)
-                                || l.proto.to_lowercase().contains(&q)
-                                || l.pid.map(|p| p.to_string().contains(&q)).unwrap_or(false)
-                            {
-                                return true;
-                            }
-                            if let Some(pid) = l.pid {
-                                let (cmd, _) = self.get_proc_cmd_and_cwd(pid);
-                                if let Some(c) = cmd {
-                                    if c.to_lowercase().contains(&q) {
-                                        return true;
-                                    }
-                                }
-                            }
-                            false
-                        })
-                        .collect()
-                };
-
-                let running_ports: BTreeSet<u16> = listeners.iter().map(|l| l.port).collect();
-
-                let visible_stopped: Vec<_> = self
-                    .stopped_external
-                    .iter()
-                    .filter(|(&port, (name, cmd, _))| {
-                        if running_ports.contains(&port) || managed_ports.contains(&port) {
-                            return false;
-                        }
-                        if q.is_empty() {
-                            return true;
-                        }
-                        name.to_lowercase().contains(&q)
-                            || port.to_string().contains(&q)
-                            || cmd.to_lowercase().contains(&q)
-                    })
-                    .map(|(&port, (name, cmd, cwd))| (port, name.clone(), cmd.clone(), cwd.clone()))
-                    .collect();
-
-                let other_title = if q.is_empty() {
-                    "Other processes listening on this PC".to_string()
-                } else {
-                    format!(
-                        "Other processes listening on this PC ({})",
-                        unmanaged_listeners.len() + visible_stopped.len()
-                    )
-                };
-
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(other_title).size(13.5).strong().color(p.text_primary));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new("Show CPU & RAM usage").size(11.5).color(p.text_secondary));
-                        let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 16.0), egui::Sense::click());
-                        if response.clicked() {
-                            self.show_other_process_metrics = !self.show_other_process_metrics;
-                        }
-                        let enabled = self.show_other_process_metrics;
-                        response.widget_info(|| egui::WidgetInfo::selected(
-                            egui::WidgetType::Checkbox, true, enabled, "Show CPU & RAM usage",
-                        ));
-                        ui.painter().rect_filled(rect, 99.0, if enabled { p.accent } else { p.bg_button });
-                        let x = if enabled { rect.right() - 8.0 } else { rect.left() + 8.0 };
-                        ui.painter().circle_filled(egui::pos2(x, rect.center().y), 5.0,
-                            if enabled { p.accent_text } else { p.text_secondary });
-                        if response.has_focus() {
-                            ui.painter().rect_stroke(rect.expand(2.0), 99.0, Stroke::new(1.0, p.accent));
-                        }
-                    });
-                });
-                ui.add_space(8.0);
-
                 if unmanaged_listeners.is_empty() && visible_stopped.is_empty() {
                     Frame::none()
                         .fill(p.bg_card)
@@ -397,9 +397,9 @@ impl LauncherApp {
                         .inner_margin(egui::Margin::symmetric(14.0, 12.0))
                         .show(ui, |ui| {
                             let msg = if q.is_empty() {
-                                "No unmanaged listening processes detected.".to_string()
+                                "No listening processes to show.".to_string()
                             } else {
-                                format!("No other listening processes matching \"{}\"", q)
+                                format!("No processes matching \"{}\"", q)
                             };
                             ui.label(
                                 RichText::new(msg)
@@ -408,21 +408,6 @@ impl LauncherApp {
                             );
                         });
                 } else {
-                    let metrics_on = self.show_other_process_metrics;
-                    let table_width = ui.available_width() - 24.0;
-                    let wide = listener_name_width(table_width, metrics_on) >= 115.0;
-                    if wide {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = LISTENER_COLUMN_GAP;
-                            ui.add_space(12.0 - LISTENER_COLUMN_GAP);
-                            let title = |text| RichText::new(text).size(9.5).strong().color(p.text_muted);
-                            listener_label(ui, listener_name_width(table_width, metrics_on), title("PROCESS"));
-                            for &(label, width) in listener_columns(metrics_on) {
-                                listener_label(ui, width, title(label));
-                            }
-                            listener_label(ui, LISTENER_ACTIONS_WIDTH, title("ACTIONS"));
-                        });
-                    }
                     let scale = ui.ctx().pixels_per_point().to_bits();
                     let running_row = |ui: &Ui, app: &Self, listener: &crate::scanner::ListenerInfo| {
                         let metrics = if app.show_other_process_metrics {
@@ -530,12 +515,13 @@ impl LauncherApp {
                                     if is_expanded {
                                         ui.add_space(8.0);
                                         Frame::none()
-                                            .fill(p.bg_main)
-                                            .stroke(Stroke::NONE)
+                                            .fill(p.bg_subtle)
+                                            .stroke(Stroke::new(1.0_f32, p.border))
                                             .rounding(Rounding::same(8.0))
-                                            .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                                            .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                                             .show(ui, |ui| {
                                                 ui.vertical(|ui| {
+                                                    ui.set_width(ui.available_width());
                                                     if !cwd_str.is_empty() {
                                                         ui.horizontal(|ui| {
                                                             ui.label(RichText::new(format!("{} Location:", crate::lucide::FOLDER)).size(11.0).strong().color(p.accent));
@@ -553,7 +539,7 @@ impl LauncherApp {
                                                     }
                                                     if cwd_str.is_empty() && cmd_str.is_empty() {
                                                         ui.label(
-                                                            RichText::new("Directory and command details unavailable.")
+                                                            RichText::new("Working directory and command line are unavailable.")
                                                                 .size(10.5)
                                                                 .color(p.text_secondary),
                                                         );
@@ -593,6 +579,19 @@ impl LauncherApp {
                                                                 cmd_str.clone(),
                                                                 cwd_str.clone(),
                                                             ));
+                                                        }
+
+                                                        if self.open_inline_terminals.contains(&listener.port) {
+                                                            let close = egui::Button::new(
+                                                                RichText::new(format!("{} Close Console", crate::lucide::X))
+                                                                    .size(11.0).color(p.text_secondary),
+                                                            )
+                                                            .fill(p.bg_button)
+                                                            .stroke(Stroke::NONE)
+                                                            .rounding(Rounding::same(999.0));
+                                                            if ui.add(close).clicked() {
+                                                                self.open_inline_terminals.remove(&listener.port);
+                                                            }
                                                         }
 
                                                         if !cwd_str.is_empty() {
@@ -711,12 +710,13 @@ impl LauncherApp {
                                     if is_expanded {
                                         ui.add_space(8.0);
                                         Frame::none()
-                                            .fill(p.bg_main)
-                                            .stroke(Stroke::NONE)
+                                            .fill(p.bg_subtle)
+                                            .stroke(Stroke::new(1.0_f32, p.border))
                                             .rounding(Rounding::same(8.0))
-                                            .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                                            .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                                             .show(ui, |ui| {
                                                 ui.vertical(|ui| {
+                                                    ui.set_width(ui.available_width());
                                                     if !cwd.is_empty() {
                                                         ui.horizontal(|ui| {
                                                             ui.label(RichText::new(format!("{} Location:", crate::lucide::FOLDER)).size(11.0).strong().color(p.accent));
@@ -775,6 +775,19 @@ impl LauncherApp {
                                                                 cmd.clone(),
                                                                 cwd.clone(),
                                                             ));
+                                                        }
+
+                                                        if self.open_inline_terminals.contains(port) {
+                                                            let close = egui::Button::new(
+                                                                RichText::new(format!("{} Close Console", crate::lucide::X))
+                                                                    .size(11.0).color(p.text_secondary),
+                                                            )
+                                                            .fill(p.bg_button)
+                                                            .stroke(Stroke::NONE)
+                                                            .rounding(Rounding::same(999.0));
+                                                            if ui.add(close).clicked() {
+                                                                self.open_inline_terminals.remove(port);
+                                                            }
                                                         }
 
                                                         if !cwd.is_empty() {
@@ -903,5 +916,6 @@ impl LauncherApp {
                     self.stopped_external.remove(&port);
                 }
             });
+        ui.spacing_mut().scroll.floating = floating_scrollbar;
     }
 }

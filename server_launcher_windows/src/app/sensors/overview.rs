@@ -63,7 +63,9 @@ impl LauncherApp {
                     ));
                 }
 
-                sensor_card_columns(ui, 4 + storage.len(), |ui, column| match column {
+                let columns = sensor_grid_columns(ui.available_width(), ui.spacing().item_spacing.x, 4).max(1);
+                let card_count = 4 + storage.len();
+                let mut render_card = |ui: &mut Ui, column| match column {
                     0 => {
                         let mut details = Vec::new();
                         if snap.cpu_cores_physical > 0 {
@@ -139,25 +141,17 @@ impl LauncherApp {
                             snap.timestamp,
                             temperature,
                         );
-                        let width = ui.available_width().min(220.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(width, 0.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                ui.set_width(width);
-                                overview_metric(
-                                    ui,
-                                    &p,
-                                    accent,
-                                    crate::lucide::THERMOMETER,
-                                    "TEMPERATURE",
-                                    temperature,
-                                    "°C",
-                                    "Hottest reported sensor",
-                                    &history,
-                                    120.0,
-                                );
-                            },
+                        overview_metric(
+                            ui,
+                            &p,
+                            accent,
+                            crate::lucide::THERMOMETER,
+                            "TEMPERATURE",
+                            temperature,
+                            "°C",
+                            "Hottest reported sensor",
+                            &history,
+                            120.0,
                         );
                     }
                     3 => {
@@ -227,10 +221,18 @@ impl LauncherApp {
                             100.0,
                         );
                     }
-                });
+                };
+                for start in (0..card_count).step_by(columns) {
+                    ui.columns(columns, |cells| {
+                        for (offset, cell) in cells.iter_mut().take(card_count - start).enumerate() {
+                            render_card(cell, start + offset);
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
 
-                ui.add_space(10.0);
-                let network_width = ui.available_width().min(320.0);
+                ui.add_space(4.0);
+                let network_width = ui.available_width();
                 ui.allocate_ui_with_layout(
                     egui::vec2(network_width, 0.0),
                     egui::Layout::top_down(egui::Align::Min),

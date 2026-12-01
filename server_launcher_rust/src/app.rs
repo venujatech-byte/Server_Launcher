@@ -3234,7 +3234,7 @@ impl eframe::App for LauncherApp {
                                 ui,
                                 gui_popup,
                                 &gui,
-                                egui::popup::PopupCloseBehavior::CloseOnClick,
+                                egui::popup::PopupCloseBehavior::CloseOnClickOutside,
                                 |ui| {
                                     use crate::remote_desktop::{credentials::DesktopProtocol, probe};
                                         ui.set_min_width(300.0);
@@ -3245,10 +3245,10 @@ impl eframe::App for LauncherApp {
                                             .show(ui, |ui| {
                                                 ui.horizontal(|ui| {
                                                     ui.label(RichText::new(crate::lucide::MONITOR).size(12.0).color(p.info));
-                                                    ui.label(RichText::new("REMOTE DESKTOP").size(10.0).strong().color(p.text_muted));
+                                                    ui.label(RichText::new("Remote Desktop").size(12.0).strong().color(p.text_primary));
                                                     if open_count > 0 {
                                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                            ui.label(RichText::new(format!("{open_count} OPEN")).size(9.0).color(p.info));
+                                                            ui.label(RichText::new(format!("{open_count} open")).size(9.0).color(p.info));
                                                         });
                                                     }
                                                 });
@@ -3279,24 +3279,37 @@ impl eframe::App for LauncherApp {
                                                             ui.horizontal(|ui| {
                                                                 ui.spacing_mut().item_spacing.x = 6.0;
                                                                 let action = egui::Button::new(
-                                                                    RichText::new(format!("{}  {label}", crate::lucide::MONITOR))
+                                                                    RichText::new(format!("{}  Open {label}", crate::lucide::MONITOR))
                                                                         .size(11.0).strong().color(p.text_primary),
                                                                 )
                                                                 .fill(p.bg_button)
                                                                 .stroke(Stroke::NONE)
                                                                 .rounding(Rounding::same(7.0))
-                                                                .min_size(egui::vec2(88.0, 29.0));
+                                                                .min_size(egui::vec2(87.0, 27.0));
                                                                 let connect = ui.add(action).hover_tip(action_hint).clicked();
 
-                                                                let badge = Frame::none()
-                                                                    .fill(fill)
-                                                                    .rounding(Rounding::same(999.0))
-                                                                    .inner_margin(egui::Margin::symmetric(7.0, 5.0))
-                                                                    .show(ui, |ui| {
-                                                                        ui.label(RichText::new(status).size(9.5).color(color));
-                                                                    });
-                                                                if let Some(detail) = detail {
-                                                                    badge.response.hover_tip(detail);
+                                                                let (test_label, tooltip) = match status {
+                                                                    "○ Not configured" => ("Not configured", format!("Enable {label} in Edit to test the connection.")),
+                                                                    "Checking…" => ("Checking…", format!("Checking the {label} handshake.")),
+                                                                    "○ Not tested" => ("Test", format!("Check the {label} handshake.")),
+                                                                    _ => (status, detail.map_or_else(
+                                                                        || format!("Test {label} again"),
+                                                                        |detail| format!("{detail}\nClick to test again."),
+                                                                    )),
+                                                                };
+                                                                let test = ui.add_enabled(
+                                                                    !matches!(status, "○ Not configured" | "Checking…"),
+                                                                    egui::Button::new(RichText::new(test_label).size(10.5).color(color))
+                                                                        .fill(fill)
+                                                                        .stroke(Stroke::NONE)
+                                                                        .rounding(Rounding::same(7.0))
+                                                                        .min_size(egui::vec2(91.0, 27.0)),
+                                                                ).on_disabled_hover_text(tooltip.as_str()).on_hover_text(tooltip.clone());
+                                                                if test.clicked() {
+                                                                    probe::test_from_menu(
+                                                                        ui.ctx(), host, protocol, &self.config_path,
+                                                                        Duration::from_secs(u64::from(self.ssh_probe_timeouts.connection_test_seconds.clamp(5, 120))),
+                                                                    );
                                                                 }
 
                                                                 let settings = egui::Button::new(
@@ -3306,7 +3319,7 @@ impl eframe::App for LauncherApp {
                                                                 .fill(p.bg_button)
                                                                 .stroke(Stroke::NONE)
                                                                 .rounding(Rounding::same(7.0))
-                                                                .min_size(egui::vec2(54.0, 29.0));
+                                                                .min_size(egui::vec2(50.0, 27.0));
                                                                 let edit = ui.add(settings)
                                                                     .hover_tip(format!("Edit {label} connection settings"))
                                                                     .clicked();

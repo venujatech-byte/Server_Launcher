@@ -1,12 +1,34 @@
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.ServiceProcess;
 using System.Text.Json;
 using LibreHardwareMonitor.Hardware;
+using Microsoft.Win32;
+
+if (args is ["--install-pawnio"])
+{
+    using var driver = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\PawnIO");
+    if (driver is not null)
+        return 0;
+
+    using var setup = Process.Start(new ProcessStartInfo(
+        Path.Combine(AppContext.BaseDirectory, "PawnIO_setup.exe"), "-install -silent")
+    {
+        UseShellExecute = false,
+        WorkingDirectory = AppContext.BaseDirectory
+    }) ?? throw new InvalidOperationException("Could not start PawnIO setup.");
+    setup.WaitForExit();
+    // Windows Installer treats a nonzero EXE custom action result as a failure.
+    if (setup.ExitCode == 3010)
+        Console.WriteLine("PawnIO installed. Restart Windows to finish driver setup.");
+    return setup.ExitCode is 0 or 183 or 3010 ? 0 : setup.ExitCode;
+}
 
 using var service = new SensorService();
 ServiceBase.Run(service);
+return 0;
 
 sealed class SensorService : ServiceBase
 {

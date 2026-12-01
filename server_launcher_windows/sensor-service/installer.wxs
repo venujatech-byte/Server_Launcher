@@ -1,0 +1,26 @@
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="ProgramFiles64Folder">
+      <!-- Keep privileged files outside the configurable application directory. -->
+      <Directory Id="SensorServiceFolder" Name="Server Launcher Sensors">
+        <Component Id="SensorService" Guid="*" Win64="yes">
+          <File Id="SensorServiceExe" Source="PAYLOAD\ServerLauncherSensors.exe" KeyPath="yes" />
+          <ServiceInstall Id="InstallSensorService" Name="ServerLauncherSensors"
+                          DisplayName="Server Launcher Sensors" Type="ownProcess"
+                          Start="auto" ErrorControl="normal" />
+          <ServiceControl Id="ControlSensorService" Name="ServerLauncherSensors"
+                          Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+        </Component>
+      </Directory>
+    </DirectoryRef>
+    <ComponentGroup Id="SensorServicePayload" Directory="SensorServiceFolder">
+      <ComponentRef Id="SensorService" />
+      <!-- payload files -->
+    </ComponentGroup>
+    <CustomAction Id="InstallPawnIO" FileKey="SensorServiceExe" ExeCommand="--install-pawnio"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="InstallPawnIO" Before="InstallServices">$SensorService = 3</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

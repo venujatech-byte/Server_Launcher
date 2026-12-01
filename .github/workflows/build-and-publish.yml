@@ -201,6 +201,28 @@ jobs:
             throw 'Official PawnIO installer signature failed validation.'
           }
 
+          $payload = (Resolve-Path $dir).Path
+          $files = Get-ChildItem -LiteralPath $payload -File |
+            Where-Object Name -ne 'ServerLauncherSensors.exe'
+          if ($files.Count -ne @(Get-ChildItem -LiteralPath $payload -File -Recurse).Count - 1) {
+            throw 'Unexpected nested files in the Windows sensor payload.'
+          }
+          $ids = @{}
+          $components = foreach ($file in $files) {
+            $id = 'SensorFile_' + ($file.Name -replace '[^a-zA-Z0-9_.]', '_')
+            if ($id.Length -gt 72 -or $ids.ContainsKey($id)) {
+              throw "Invalid or duplicate WiX file identifier for $($file.Name)."
+            }
+            $ids[$id] = $true
+            $source = [Security.SecurityElement]::Escape($file.FullName)
+            '<Component Id="{0}" Guid="*" Win64="yes"><File Source="{1}" KeyPath="yes" /></Component>' -f $id, $source
+          }
+          $fragment = (Get-Content sensor-service/installer.wxs -Raw).
+            Replace('PAYLOAD', [Security.SecurityElement]::Escape($payload)).
+            Replace('<!-- payload files -->', ($components -join "`n      "))
+          [xml]$fragment | Out-Null
+          Set-Content -LiteralPath target/sensor-service.wxs -Value $fragment -Encoding utf8
+
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version '^2' --locked
 
@@ -211,10 +233,10 @@ jobs:
           SERVER_LAUNCHER_RELEASE_VERSION: ${{ steps.package_version.outputs.version }}
         working-directory: server_launcher_windows
         run: |
-          base_config="{\"version\":\"${PACKAGE_VERSION}\"}"
+          msi_config="{\"version\":\"${PACKAGE_VERSION}\",\"bundle\":{\"windows\":{\"wix\":{\"fragmentPaths\":[\"target/sensor-service.wxs\"],\"componentGroupRefs\":[\"SensorServicePayload\"]}}}}"
           nsis_config="{\"version\":\"${PACKAGE_VERSION}\",\"bundle\":{\"resources\":{\"target/sensor-service/\":\"sensor-service/\"},\"windows\":{\"nsis\":{\"installMode\":\"perMachine\",\"installerHooks\":\"sensor-service/installer.nsh\"}}}}"
           for attempt in 1 2 3; do
-            if cargo tauri build --bundles msi --config "$base_config" &&
+            if cargo tauri build --bundles msi --config "$msi_config" &&
                cargo tauri bundle --bundles nsis --config "$nsis_config"; then
               exit 0
             fi
@@ -311,7 +333,7 @@ jobs:
             printf -- '- **Commit**: [%s](%s/%s/commit/%s)\n' "$BUILD_SHA" "$SERVER_URL" "$REPOSITORY" "$BUILD_SHA"
             printf -- '- **Branch**: `%s`\n' "$BRANCH_NAME"
             printf '%s\n' '- **Linux packages**: `.deb`, `.rpm`, `.AppImage`, and `server_launcher-linux-x86_64.tar.gz`'
-            printf '%s\n' '- **Windows packages**: `.msi`, NSIS `-setup.exe`, Store `.msix`, and `server_launcher-windows-x86_64.zip`. The NSIS setup includes the measured CPU and GPU power service'
+            printf '%s\n' '- **Windows packages**: `.msi`, NSIS `-setup.exe`, Store `.msix`, and `server_launcher-windows-x86_64.zip`. The MSI and NSIS installers include PawnIO and the measured CPU and GPU power service.'
             printf '\n%s\n' '### Commit messages since the previous build'
             if [[ -n "$PREVIOUS_BUILD" ]]; then
               git log --reverse --format='- %s (`%h`)' "$PREVIOUS_BUILD..$BUILD_SHA"

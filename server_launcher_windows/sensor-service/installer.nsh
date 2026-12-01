@@ -17,11 +17,13 @@
   ; Never register a privileged executable from a per-user or custom directory.
   ${If} $INSTDIR == "$PROGRAMFILES64\Server Launcher"
   ${AndIf} ${FileExists} "$INSTDIR\sensor-service\ServerLauncherSensors.exe"
-    IfFileExists "$PROGRAMFILES64\PawnIO\uninstall.exe" sensor_driver_ready
+    ReadRegStr $0 HKLM "SYSTEM\CurrentControlSet\Services\PawnIO" "ImagePath"
+    StrCmp $0 "" 0 sensor_driver_ready
     ExecWait '"$INSTDIR\sensor-service\PawnIO_setup.exe" -install -silent' $0
     ${If} $0 == "3010"
       SetRebootFlag true
     ${ElseIf} $0 != "0"
+    ${AndIf} $0 != "183"
       DetailPrint "PawnIO setup returned $0. Advanced hardware readings may be unavailable."
     ${EndIf}
 sensor_driver_ready:

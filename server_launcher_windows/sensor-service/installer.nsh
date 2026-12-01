@@ -27,10 +27,19 @@
 sensor_driver_ready:
     nsExec::ExecToLog '"$SYSDIR\sc.exe" create ServerLauncherSensors binPath= "\"$INSTDIR\sensor-service\ServerLauncherSensors.exe\"" start= auto DisplayName= "Server Launcher Sensors"'
     Pop $0
-    ${If} $0 == "0"
-    ${OrIf} $0 == "1073"
+    ${If} $0 == "1073"
+      nsExec::ExecToLog '"$SYSDIR\sc.exe" config ServerLauncherSensors binPath= "\"$INSTDIR\sensor-service\ServerLauncherSensors.exe\"" start= auto'
+      Pop $0
+    ${EndIf}
+    ${If} $0 != "0"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Server Launcher Sensors could not be registered (error $0). Measured CPU and GPU power may be unavailable." /SD IDOK
+    ${Else}
       nsExec::ExecToLog '"$SYSDIR\sc.exe" start ServerLauncherSensors'
       Pop $0
+      ${If} $0 != "0"
+      ${AndIf} $0 != "1056"
+        MessageBox MB_OK|MB_ICONEXCLAMATION "Server Launcher Sensors could not start (error $0). Measured CPU and GPU power may be unavailable." /SD IDOK
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 !macroend

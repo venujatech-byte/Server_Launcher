@@ -311,7 +311,7 @@ jobs:
             printf -- '- **Commit**: [%s](%s/%s/commit/%s)\n' "$BUILD_SHA" "$SERVER_URL" "$REPOSITORY" "$BUILD_SHA"
             printf -- '- **Branch**: `%s`\n' "$BRANCH_NAME"
             printf '%s\n' '- **Linux packages**: `.deb`, `.rpm`, `.AppImage`, and `server_launcher-linux-x86_64.tar.gz`'
-            printf '%s\n' '- **Windows packages**: `.msi`, NSIS `-setup.exe`, Store `.msix`, and `server_launcher-windows-x86_64.zip`'
+            printf '%s\n' '- **Windows packages**: `.msi`, NSIS `-setup.exe`, Store `.msix`, and `server_launcher-windows-x86_64.zip`. The NSIS setup includes the measured CPU and GPU power service'
             printf '\n%s\n' '### Commit messages since the previous build'
             if [[ -n "$PREVIOUS_BUILD" ]]; then
               git log --reverse --format='- %s (`%h`)' "$PREVIOUS_BUILD..$BUILD_SHA"

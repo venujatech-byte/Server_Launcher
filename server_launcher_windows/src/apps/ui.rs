@@ -504,6 +504,7 @@ fn render_apps_table(
                             ui.id().with(("app_row_sel", app_idx)),
                             egui::Sense::click(),
                         );
+                        let info_resp = info_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                         if info_resp.clicked() {
                             state.selected_index = Some(app_idx);
                             state.inspector_scroll_to_top = true;
@@ -516,6 +517,7 @@ fn render_apps_table(
                                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
                         );
                         row_ui.spacing_mut().item_spacing.x = 4.0;
+                        row_ui.style_mut().interaction.selectable_labels = false;
 
                         // Name + Update indicator
                         cell_ui(&mut row_ui, col_name_w, 24.0, false, |ui| {
@@ -808,6 +810,7 @@ fn render_repos_table(state: &AppsManagerState, ui: &mut Ui, p: &ThemePalette, h
                                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
                         );
                         row_ui.spacing_mut().item_spacing.x = 4.0;
+                        row_ui.style_mut().interaction.selectable_labels = false;
                         cell_ui(&mut row_ui, col_name_w, 26.0, false, |ui| {
                             ui.add(
                                 egui::Label::new(

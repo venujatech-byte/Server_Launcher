@@ -25,45 +25,78 @@ impl LauncherApp {
         if host_id.is_none() {
             let p = self.palette();
             let accent = self.sensors_accent_color(&p);
-            ScrollArea::vertical().id_salt("windows_power_scroll").auto_shrink([false, false]).show(ui, |ui| {
-            ui.heading("Windows power and battery");
-            if snap.power.batteries.is_empty() { ui.label("No battery telemetry is available."); }
-            for (index, battery) in snap.power.batteries.iter().enumerate() {
-                let duplicate_name = snap.power.batteries.iter().filter(|item| item.name == battery.name).count() > 1;
-                let label = if duplicate_name { format!("{} · {}", battery.name, index + 1) } else { battery.name.clone() };
-                let energy_label = if battery.energy_estimated { "Remaining energy (est.)" } else { "Remaining energy" };
-                let metrics = [
-                    ("Charge", battery.capacity_pct.map(|value| format!("{value:.0}%"))),
-                    (energy_label, battery.energy_wh.map(|value| format!("{value:.1} Wh"))),
-                    ("Full-charge capacity", battery.energy_full_wh.map(|value| format!("{value:.1} Wh"))),
-                    ("Design capacity", battery.energy_design_wh.map(|value| format!("{value:.1} Wh"))),
-                    ("Retention", battery_capacity_retention(battery).map(|value| format!("{value:.1}%"))),
-                    ("Design voltage", battery.voltage_volts.map(|value| format!("{value:.2} V"))),
-                ];
-                Frame::none().fill(p.bg_card).rounding(Rounding::same(12.0))
-                    .inner_margin(egui::Margin::symmetric(12.0, 10.0)).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(label).size(12.0).strong().color(p.text_primary));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(RichText::new(&battery.status).size(10.0).color(p.text_secondary));
-                                ui.label(RichText::new(crate::lucide::ZAP).size(15.0).color(accent));
-                            });
-                        });
-                        ui.add_space(8.0);
-                        sensor_card_columns(ui, metrics.len(), |ui, column| {
-                            let (name, value) = &metrics[column];
-                            ui.label(RichText::new(*name).size(9.5).color(p.text_muted));
-                            ui.label(RichText::new(value.as_deref().unwrap_or("—")).size(13.0).monospace().color(p.text_primary));
+            ScrollArea::vertical()
+                .id_salt("windows_power_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(crate::lucide::ZAP).size(16.0).color(accent));
+                        ui.label(RichText::new("Power & battery").size(18.0).strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let button = egui::Button::new(RichText::new(format!("{} Power settings", crate::lucide::EXTERNAL_LINK)).size(11.0))
+                                .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(7.0))
+                                .min_size(egui::vec2(0.0, 26.0));
+                            if ui.add(button).clicked() {
+                                let _ = std::process::Command::new("explorer.exe").arg("ms-settings:powersleep").spawn();
+                            }
                         });
                     });
-                ui.add_space(6.0);
-            }
-            ui.label(RichText::new("Battery cycle count, charge limits, and measured package power are not reported by this Windows provider.").size(10.0).color(p.text_muted));
-            render_animated_power_estimate(ui, snap, accent);
-            if ui.button("Open Windows power settings").clicked() {
-                let _ = std::process::Command::new("cmd.exe").args(["/D", "/C", "start", "", "ms-settings:powersleep"]).spawn();
-            }
-            });
+                    ui.add_space(8.0);
+
+                    if snap.power.batteries.is_empty() {
+                        let source = match snap.power.ac_online {
+                            Some(true) => "Connected to AC power",
+                            Some(false) => "AC power disconnected",
+                            None => "Power source unavailable",
+                        };
+                        ui.label(RichText::new(source).size(12.0).color(p.text_secondary));
+                    }
+                    for (index, battery) in snap.power.batteries.iter().enumerate() {
+                        let label = if snap.power.batteries.len() == 1 {
+                            "Battery".to_owned()
+                        } else {
+                            format!("Battery {}", index + 1)
+                        };
+                        Frame::none().fill(p.bg_card).rounding(Rounding::same(12.0))
+                            .inner_margin(egui::Margin::symmetric(16.0, 14.0)).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(label).size(13.0).strong()).hover_tip(&battery.name);
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.label(RichText::new(&battery.status).size(11.0).color(accent));
+                                    });
+                                });
+                                if let Some(charge) = battery.capacity_pct {
+                                    ui.label(RichText::new(format!("{charge:.0}%")).size(30.0).strong());
+                                    ui.add(egui::ProgressBar::new(charge / 100.0).desired_height(6.0).fill(accent));
+                                }
+                                let metrics: Vec<_> = [
+                                    (if battery.energy_estimated { "Remaining energy (estimate)" } else { "Remaining energy" }, battery.energy_wh.map(|value| format!("{value:.1} Wh"))),
+                                    ("Full-charge capacity", battery.energy_full_wh.map(|value| format!("{value:.1} Wh"))),
+                                    ("Design capacity", battery.energy_design_wh.map(|value| format!("{value:.1} Wh"))),
+                                    ("Capacity retained", battery_capacity_retention(battery).map(|value| format!("{value:.1}%"))),
+                                    ("Design voltage", battery.voltage_volts.map(|value| format!("{value:.2} V"))),
+                                ].into_iter().filter_map(|(label, value)| value.map(|value| (label, value))).collect();
+                                if !metrics.is_empty() {
+                                    ui.add_space(8.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        for (label, value) in metrics {
+                                            Frame::none().fill(p.bg_subtle).rounding(Rounding::same(7.0))
+                                                .inner_margin(egui::Margin::symmetric(10.0, 6.0)).show(ui, |ui| {
+                                                    ui.label(RichText::new(label).size(10.5).color(p.text_muted));
+                                                    ui.label(RichText::new(value).size(13.0).strong());
+                                                });
+                                        }
+                                    });
+                                }
+                            });
+                        ui.add_space(8.0);
+                    }
+                    ui.collapsing("Estimated system power", |ui| {
+                        render_animated_power_estimate(ui, snap, accent);
+                    });
+                });
             return;
         }
 

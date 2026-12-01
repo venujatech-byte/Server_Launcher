@@ -1248,7 +1248,7 @@ impl eframe::App for Viewer {
             visuals.widgets.active.weak_bg_fill = TOOLBAR_BLUE;
             visuals.selection.bg_fill = TOOLBAR_BLUE;
             *ui.visuals_mut() = visuals;
-            let gap = if compact || rates_inline { 4.0 } else { 7.0 };
+            let gap = 4.0;
             ui.spacing_mut().item_spacing.x = gap;
             ui.spacing_mut().interact_size.y = 30.0;
             ui.set_min_height(30.0);
@@ -1647,9 +1647,6 @@ impl eframe::App for Viewer {
                             }
                         }
                     }
-                }
-                if !connected && self.texture.is_some() && !self.test_pattern {
-                    ui.label(&status);
                 }
                 let screenshot_tooltip = if self.screenshot_queued {
                     "Waiting for a remote frame"

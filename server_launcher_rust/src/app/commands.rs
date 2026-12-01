@@ -16,9 +16,9 @@ impl LauncherApp {
         ui.set_width(ui.available_width());
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
-            ui.add_space(10.0);
+            ui.add_space(6.0);
             let toolbar = |ui: &mut Ui, app: &mut Self| {
-                ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
+                ui.spacing_mut().button_padding = egui::vec2(7.0, 3.0);
                 let items = [
                     (crate::lucide::UPLOAD, "Import", "Import commands from a JSON file"),
                     (crate::lucide::DOWNLOAD, "Export", "Export saved commands as a JSON file"),
@@ -27,13 +27,13 @@ impl LauncherApp {
                 for (icon, label, tip) in items {
                     let primary = label == "Save";
                     let button = egui::Button::new(
-                        RichText::new(format!("{icon}  {label}")).size(12.0)
+                        RichText::new(format!("{icon} {label}")).size(11.0)
                             .color(if primary { p.accent_text } else { p.text_primary }),
                     )
                     .fill(if primary { p.accent } else { p.bg_button })
                     .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(12.0))
-                    .min_size(egui::vec2(0.0, 30.0));
+                    .rounding(Rounding::same(8.0))
+                    .min_size(egui::vec2(0.0, 24.0));
                     if ui.add(button).hover_tip(tip).clicked() {
                         match label {
                             "Import" => app.import_commands_from_file_dialog(host_id),
@@ -43,20 +43,14 @@ impl LauncherApp {
                     }
                 }
             };
-            let wide = ui.available_width() >= 510.0;
+            let wide = ui.available_width() >= 320.0;
             ui.horizontal(|ui| {
                 Frame::none().fill(p.info_subtle).rounding(Rounding::same(10.0))
-                    .inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
-                        ui.label(RichText::new(crate::lucide::TERMINAL).size(18.0).color(p.info));
+                    .inner_margin(egui::Margin::same(6.0)).show(ui, |ui| {
+                        ui.label(RichText::new(crate::lucide::TERMINAL).size(13.0).color(p.info));
                     });
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new("Saved Commands").size(17.0).strong().color(p.text_primary));
-                    ui.add(egui::Label::new(
-                        RichText::new("Manage and run your saved commands").size(11.0).color(p.text_muted)
-                    ).truncate());
-                });
-                if wide {
+                ui.label(RichText::new("Saved Commands").size(13.0).strong().color(p.text_primary));
+                 if wide {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.horizontal(|ui| toolbar(ui, self));
                     });
@@ -86,11 +80,11 @@ impl LauncherApp {
 
             // Keep search visible while the command cards scroll.
             Frame::none().fill(p.bg_button)
-                .rounding(Rounding::same(12.0)).inner_margin(egui::Margin::symmetric(12.0, 10.0)).show(ui, |ui| {
+                .rounding(Rounding::same(8.0)).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(crate::lucide::SEARCH).size(14.0).color(p.text_muted));
+                        ui.label(RichText::new(crate::lucide::SEARCH).size(12.0).color(p.text_muted));
                         ui.add(egui::TextEdit::singleline(&mut self.saved_command_search)
-                            .font(egui::FontId::proportional(12.0)).text_color(p.text_secondary)
+                            .font(egui::FontId::proportional(11.5)).text_color(p.text_secondary)
                             .hint_text(RichText::new("Filter commands…").color(p.text_muted))
                             .frame(false).margin(egui::Vec2::ZERO).clip_text(true).desired_width(ui.available_width()));
                     });
@@ -123,7 +117,7 @@ impl LauncherApp {
 
             // ComboBox selector for quick direct access to any category
             ui.horizontal(|ui| {
-                ui.set_min_height(26.0);
+                ui.set_min_height(22.0);
                 ui.label(RichText::new("Category").size(11.0).color(p.text_muted));
                 let cur_cat = &self.saved_command_category;
                 let count = categories
@@ -135,7 +129,7 @@ impl LauncherApp {
 
                 egui::ComboBox::from_id_salt("cmd_cat_combo")
                     .selected_text(RichText::new(combo_label).size(11.0).color(p.text_secondary))
-                    .width(ui.available_width().clamp(40.0, 210.0))
+                    .width(ui.available_width().clamp(40.0, 156.0))
                     .height(260.0).wrap_mode(egui::TextWrapMode::Truncate)
                     .show_ui(ui, |ui| {
                         ui.spacing_mut().interact_size.y = 24.0;
@@ -170,7 +164,7 @@ impl LauncherApp {
                             let fg = if is_active { p.accent_text } else { p.text_secondary };
                             let btn = egui::Button::new(RichText::new(cat).size(10.5).color(fg))
                                 .fill(bg)
-                                .stroke(Stroke::NONE).rounding(Rounding::same(99.0)).min_size(egui::vec2(0.0, 26.0));
+                                .stroke(Stroke::NONE).rounding(Rounding::same(99.0)).min_size(egui::vec2(0.0, 22.0));
                             if ui.add(btn).clicked() {
                                 self.saved_command_category = cat.clone();
                             }
@@ -223,11 +217,11 @@ impl LauncherApp {
                 return;
             }
 
-            ui.spacing_mut().item_spacing.y = 10.0;
+            ui.spacing_mut().item_spacing.y = 6.0;
             ScrollArea::vertical()
                 .id_salt("saved_commands_scroll")
                 .auto_shrink([false, false])
-                .show_rows(ui, 116.0, filtered_indices.len(), |ui, row_range| {
+                .show_rows(ui, 88.0, filtered_indices.len(), |ui, row_range| {
                     ui.set_width(ui.available_width());
                     ui.set_max_width(ui.available_width());
                     let mut to_run_cmd: Option<(String, bool)> = None;
@@ -239,15 +233,15 @@ impl LauncherApp {
                     for idx in row_range {
                         let c = &self.saved_commands[filtered_indices[idx]];
                         ui.push_id(("saved_command_card", host_id, &c.id), |ui| Frame::none()
-                            .fill(p.bg_card).stroke(Stroke::NONE).rounding(Rounding::same(16.0))
-                            .inner_margin(egui::Margin::symmetric(12.0, 10.0)).show(ui, |ui| {
+                            .fill(p.bg_card).stroke(Stroke::NONE).rounding(Rounding::same(12.0))
+                            .inner_margin(egui::Margin::symmetric(9.0, 7.0)).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.set_max_width(ui.available_width());
-                                ui.spacing_mut().item_spacing = egui::vec2(6.0, 3.0);
+                                ui.spacing_mut().item_spacing = egui::vec2(5.0, 2.0);
                                 ui.spacing_mut().button_padding = egui::vec2(7.0, 3.0);
-                                ui.set_min_height(96.0);
+                                ui.set_min_height(74.0);
                                 ui.horizontal(|ui| {
-                                    let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 26.0), egui::Sense::hover());
+                                    let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 20.0), egui::Sense::hover());
                                     ui.painter().rect_filled(rect, 8.0, p.info_subtle);
                                     let icon = if c.category == "Package Management" {
                                         crate::lucide::LAYERS
@@ -255,37 +249,37 @@ impl LauncherApp {
                                         crate::lucide::TERMINAL
                                     };
                                     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon,
-                                        egui::FontId::proportional(14.0), p.info);
+                                        egui::FontId::proportional(11.0), p.info);
                                     let width = ui.available_width();
-                                    let badge_width = (width * 0.38).clamp(46.0, 138.0);
+                                    let badge_width = (width * 0.32).clamp(42.0, 106.0);
                                     let name_width = (width - badge_width - ui.spacing().item_spacing.x).max(0.0);
-                                    ui.add_sized([name_width, 24.0], egui::Label::new(
-                                        RichText::new(&c.name).size(13.0).strong().color(p.text_primary))
+                                    ui.add_sized([name_width, 20.0], egui::Label::new(
+                                        RichText::new(&c.name).size(12.0).strong().color(p.text_primary))
                                         .truncate().halign(egui::Align::Min)).hover_tip(&c.name);
                                     Frame::none().fill(p.bg_button).rounding(Rounding::same(99.0))
                                         .inner_margin(egui::Margin::symmetric(6.0, 2.0)).show(ui, |ui| {
-                                            ui.add_sized([badge_width - 12.0, 16.0], egui::Label::new(
+                                            ui.add_sized([badge_width - 12.0, 14.0], egui::Label::new(
                                                 RichText::new(&c.category).size(10.0).color(p.text_secondary))
                                                 .truncate().halign(egui::Align::Center)).hover_tip(&c.category);
                                         });
                                 });
-                                ui.add_sized([ui.available_width(), 18.0], egui::Label::new(
-                                    RichText::new(&c.command).size(11.5).monospace().color(p.info))
+                                ui.add_sized([ui.available_width(), 15.0], egui::Label::new(
+                                    RichText::new(&c.command).size(11.0).monospace().color(p.info))
                                     .truncate().halign(egui::Align::Min)).hover_tip(&c.command);
                                 if c.description.is_empty() {
-                                    ui.add_space(15.0);
+                                    ui.add_space(11.0);
                                 } else {
                                     ui.add_sized([ui.available_width(), 15.0], egui::Label::new(
-                                        RichText::new(&c.description).size(11.0).color(p.text_muted))
+                                        RichText::new(&c.description).size(10.0).color(p.text_muted))
                                         .truncate().halign(egui::Align::Min)).hover_tip(&c.description);
                                 }
                                 ui.horizontal(|ui| {
-                                    ui.set_min_height(26.0);
+                                    ui.set_min_height(22.0);
                                     let mut run_in_ext = c.run_in_terminal;
                                     // Button is only "Run"; the checkbox chooses its destination.
                                     let run = egui::Button::new(RichText::new(format!("{} Run", crate::lucide::PLAY_FILLED)).size(10.5).color(p.accent_text))
                                         .fill(p.accent).stroke(Stroke::NONE).rounding(Rounding::same(99.0))
-                                        .min_size(egui::vec2(60.0, 26.0));
+                                        .min_size(egui::vec2(55.0, 22.0));
                                     let run_hover = if run_in_ext { "Execute in external desktop terminal window" } else { "Execute in terminal" };
                                     if ui.add(run).hover_tip(run_hover).clicked() {
                                         to_run_cmd = Some((c.command.clone(), run_in_ext));
@@ -298,17 +292,17 @@ impl LauncherApp {
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         let delete = egui::Button::new(RichText::new(crate::lucide::TRASH).size(10.5).color(p.text_muted))
                                             .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(8.0));
-                                        if ui.add_sized([25.0, 26.0], delete).hover_tip("Delete command").clicked() {
+                                        if ui.add_sized([22.0, 22.0], delete).hover_tip("Delete command").clicked() {
                                             to_delete = Some(c.id.clone());
                                         }
                                         let edit = egui::Button::new(RichText::new(crate::lucide::PENCIL).size(10.5).color(p.text_secondary))
                                             .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(8.0));
-                                        if ui.add_sized([25.0, 26.0], edit).hover_tip("Edit command").clicked() {
+                                        if ui.add_sized([22.0, 22.0], edit).hover_tip("Edit command").clicked() {
                                             to_edit = Some(c.clone());
                                         }
                                         let copy = egui::Button::new(RichText::new(crate::lucide::COPY).size(10.5).color(p.text_secondary))
                                             .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(8.0));
-                                        if ui.add_sized([25.0, 26.0], copy).hover_tip("Copy command").clicked() {
+                                        if ui.add_sized([22.0, 22.0], copy).hover_tip("Copy command").clicked() {
                                             ui.ctx().copy_text(c.command.clone());
                                         }
                                     });

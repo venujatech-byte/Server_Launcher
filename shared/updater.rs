@@ -123,6 +123,8 @@ fn fetch_legacy_release() -> Result<Manifest, String> {
             "windows-x64-exe"
         } else if name.contains("x64") && name.ends_with(".msi") {
             "windows-x64-msi"
+        } else if name == "server_launcher-windows-x86_64.zip" {
+            "windows-x64-zip"
         } else if name.contains("amd64") && name.ends_with(".deb") {
             "linux-x64-deb"
         } else if name.contains("x86_64") && name.ends_with(".rpm") {
@@ -264,10 +266,21 @@ fn package_for_install() -> Option<Package> {
             ])
             .output()
             .ok()?;
-        return (String::from_utf8_lossy(&result.stdout).trim() == "1").then_some(Package {
-            key: "windows-x64-msi",
-            name: "Windows MSI",
-            filename: "server-launcher.msi",
+        if !result.status.success() {
+            return None;
+        }
+        return Some(if String::from_utf8_lossy(&result.stdout).trim() == "1" {
+            Package {
+                key: "windows-x64-msi",
+                name: "Windows MSI",
+                filename: "server-launcher.msi",
+            }
+        } else {
+            Package {
+                key: "windows-x64-zip",
+                name: "Windows portable ZIP",
+                filename: "server_launcher-windows-x86_64.zip",
+            }
         });
     }
     #[cfg(target_os = "linux")]
@@ -362,7 +375,55 @@ fn download(package: Package, asset: &Asset) -> Result<State, String> {
     {
         return Err("Package integrity check failed.".into());
     }
+    #[cfg(windows)]
+    if package.key == "windows-x64-zip" {
+        drop(file);
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let stage = stage_windows_zip(&path, &exe).map_err(|error| error.to_string())?;
+        return Ok(State::Ready(package, stage, exe));
+    }
     Ok(State::Ready(package, folder, path))
+}
+
+#[cfg(windows)]
+fn stage_windows_zip(zip: &Path, exe: &Path) -> io::Result<tempfile::TempDir> {
+    use std::os::windows::process::CommandExt;
+    let parent = exe.parent().ok_or_else(|| io::Error::other("Invalid executable path"))?;
+    let folder = tempfile::Builder::new()
+        .prefix(".server-launcher-update-")
+        .tempdir_in(parent)
+        .map_err(|error| io::Error::other(format!("Could not stage update next to the app: {error}")))?;
+    let output = Command::new("powershell.exe")
+        .creation_flags(0x08000000)
+        .env("SL_UPDATE_ZIP", zip)
+        .env("SL_UPDATE_STAGE", folder.path())
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath $env:SL_UPDATE_ZIP -DestinationPath $env:SL_UPDATE_STAGE",
+        ])
+        .stdin(Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "Could not extract update ZIP: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    for entry in std::fs::read_dir(folder.path())? {
+        let entry = entry?;
+        if !matches!(entry.file_name().to_str(), Some("server_launcher_windows.exe" | "WebView2Loader.dll"))
+            || !entry.file_type()?.is_file()
+            || entry.metadata()?.len() == 0
+        {
+            return Err(io::Error::other("Unexpected file in the portable update ZIP"));
+        }
+    }
+    if !folder.path().join("server_launcher_windows.exe").is_file() {
+        return Err(io::Error::other("The portable update ZIP is missing the executable"));
+    }
+    Ok(folder)
 }
 
 #[cfg(target_os = "linux")]
@@ -434,6 +495,23 @@ pub(crate) fn install_pending() {
 #[cfg(windows)]
 fn install(package: Package, folder: tempfile::TempDir, path: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;
+    if package.key == "windows-x64-zip" {
+        Command::new("powershell.exe")
+            .creation_flags(0x08000000)
+            .env("SL_UPDATE_PID", std::process::id().to_string())
+            .env("SL_UPDATE_EXE", path)
+            .env("SL_UPDATE_STAGE", folder.path())
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                include_str!("update_windows_portable.ps1"),
+            ])
+            .stdin(Stdio::null())
+            .spawn()?;
+        let _ = folder.keep();
+        return Ok(());
+    }
     // Wait for the old process to release its executable before starting setup.
     Command::new("powershell.exe")
         .creation_flags(0x08000000)

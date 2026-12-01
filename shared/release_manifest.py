@@ -15,6 +15,7 @@ version = tag[1:]
 packages = (
     ("windows-x64-exe", "*-setup.exe", f"server-launcher-{version}-windows-x64-setup.exe"),
     ("windows-x64-msi", "*.msi", f"server-launcher-{version}-windows-x64.msi"),
+    ("windows-x64-zip", "server_launcher-windows-x86_64.zip", "server_launcher-windows-x86_64.zip"),
     ("linux-x64-deb", "*.deb", f"server-launcher-{version}-linux-x64.deb"),
     ("linux-x64-rpm", "*.rpm", f"server-launcher-{version}-linux-x64.rpm"),
     ("linux-x64-appimage", "*.AppImage", f"server-launcher-{version}-linux-x64.AppImage"),

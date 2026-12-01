@@ -307,6 +307,24 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
     }
 }
 
+fn configure_saved_ssh_askpass(command: &mut Command, host: &SshRemoteHost) -> bool {
+    if host.password.is_empty() || host.credential_ref.is_none() {
+        return false;
+    }
+    let Ok(executable) = std::env::current_exe() else {
+        return false;
+    };
+    command
+        .args(["-o", "NumberOfPasswordPrompts=1"])
+        .env("SSH_ASKPASS", executable)
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .env("DISPLAY", "server-launcher-askpass")
+        .env("SERVER_LAUNCHER_ASKPASS_CONFIG", crate::config::ConfigFile::default_path())
+        .env("SERVER_LAUNCHER_ASKPASS_HOST", &host.id)
+        .env("SERVER_LAUNCHER_ASKPASS_BINDING", crate::ssh_credentials::binding(host));
+    true
+}
+
 /// Prepare a Command that executes a shell command on the remote host over SSH
 pub(crate) fn build_scp_command(host: &SshRemoteHost) -> Command {
     let mut command = if !host.password.trim().is_empty() && is_sshpass_available() {
@@ -315,7 +333,9 @@ pub(crate) fn build_scp_command(host: &SshRemoteHost) -> Command {
         command
     } else {
         let mut command = Command::new("scp");
-        command.arg("-B");
+        if !configure_saved_ssh_askpass(&mut command, host) {
+            command.arg("-B");
+        }
         command
     };
     command.args(ssh_policy_args(host))
@@ -345,7 +365,7 @@ pub(crate) fn build_ssh_command_with_connect_timeout(
         cmd.env("SSHPASS", host.password.trim());
     } else {
         cmd = Command::new("ssh");
-        if !has_password {
+        if !configure_saved_ssh_askpass(&mut cmd, host) && !has_password {
             cmd.arg("-o").arg("BatchMode=yes");
         }
     }

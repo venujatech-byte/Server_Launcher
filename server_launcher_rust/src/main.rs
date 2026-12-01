@@ -45,6 +45,15 @@ fn write_ssh_askpass_secret() -> Result<(), String> {
         .find(|host| host.id == id)
         .ok_or_else(|| "Saved SSH host was not found.".to_owned())?;
     let binding = ssh_credentials::binding(host);
+    if let Ok(expected) = std::env::var("SERVER_LAUNCHER_ASKPASS_BINDING") {
+        if expected != binding {
+            return Err("The saved SSH host has changed.".into());
+        }
+        let prompt = std::env::args().nth(1).unwrap_or_default();
+        if !prompt.trim().to_ascii_lowercase().ends_with("password:") {
+            return Err("OpenSSH requested a credential other than the saved password.".into());
+        }
+    }
     let password = if let Some(reference) = host.credential_ref.as_deref() {
         Zeroizing::new(ssh_credentials::load(reference, &binding)?)
     } else {

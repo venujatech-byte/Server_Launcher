@@ -247,7 +247,6 @@ impl Drop for DesktopTransfer {
 #[derive(Default)]
 pub(crate) struct DesktopDirectoryPicker {
     files: RemoteFiles,
-    selected: Option<String>,
 }
 
 impl DesktopDirectoryPicker {
@@ -266,130 +265,133 @@ impl DesktopDirectoryPicker {
         self.files.poll(host, ctx);
 
         let current = self.files.directory().map(str::to_owned);
-        let mut entries = self
+        let mut folders = self
             .files
             .listing
-            .as_ref()
-            .map(|listing| {
-                listing
-                    .entries
-                    .iter()
-                    .map(|entry| (entry.name.clone(), entry.kind))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        entries.sort_by_cached_key(|(name, kind)| (*kind != Kind::Folder, name.to_lowercase()));
-        let folders = entries
             .iter()
-            .filter(|(_, kind)| *kind == Kind::Folder)
-            .map(|(name, _)| name.as_str())
-            .collect::<std::collections::BTreeSet<_>>();
-        let ready = self.files.worker.is_none() && self.files.notice.is_none();
-        let mut open = true;
+            .flat_map(|listing| &listing.entries)
+            .filter(|entry| entry.kind == Kind::Folder)
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>();
+        folders.sort_by_cached_key(|name| name.to_lowercase());
+
+        let loading = self.files.worker.is_some();
+        let ready = current.is_some() && !loading && self.files.notice.is_none();
         let mut navigate = None;
         let mut confirm = false;
         let mut cancel = false;
+        let width = (ctx.screen_rect().width() - 52.0).clamp(230.0, 480.0);
+        let list_height = (ctx.screen_rect().height() - 245.0).clamp(95.0, 260.0);
         egui::Window::new("Choose SSH upload folder")
             .id(id)
-            .open(&mut open)
+            .title_bar(false)
             .collapsible(false)
-            .resizable(true)
-            .default_size(egui::vec2(480.0, 360.0))
-            .frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(14.0)))
+            .resizable(false)
+            .movable(false)
+            .min_width(width)
+            .max_width(width)
+            .frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(16.0)))
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.horizontal_wrapped(|ui| {
-                    let path = current.as_deref().unwrap_or("Loading remote folders…");
-                    let can_go_up = current
-                        .as_deref()
-                        .is_some_and(|path| path != "/")
-                        && self.files.worker.is_none();
-                    if ui.add_enabled(can_go_up, egui::Button::new("Up")).clicked() {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                let colors = ui.visuals().clone();
+                let button = |label: String| {
+                    egui::Button::new(egui::RichText::new(label).size(12.0))
+                        .rounding(egui::Rounding::same(7.0))
+                        .min_size(egui::vec2(0.0, 28.0))
+                };
+
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(crate::lucide::UPLOAD).size(16.0).color(colors.hyperlink_color));
+                    ui.label(egui::RichText::new("Upload files").size(17.0).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        cancel |= ui.add(button(crate::lucide::X.into()).frame(false)).on_hover_text("Close").clicked();
+                    });
+                });
+                ui.label(egui::RichText::new(&host.name).size(12.0).color(colors.weak_text_color()));
+                ui.add_space(4.0);
+
+                ui.horizontal(|ui| {
+                    let can_go_up = !loading && current.as_deref().is_some_and(|path| path != "/");
+                    if ui.add_enabled(can_go_up, button(format!("{} Up", crate::lucide::ARROW_UP))).clicked() {
                         navigate = current.as_deref().and_then(remote_parent);
                     }
-                    if ui
-                        .add_enabled(self.files.worker.is_none(), egui::Button::new("Refresh"))
-                        .clicked()
-                    {
-                        navigate = Some(
-                            current
-                                .clone()
-                                .unwrap_or_else(|| upload_directory(host).into()),
-                        );
+                    if ui.add_enabled(!loading, button(crate::lucide::REFRESH_CW.into())).on_hover_text("Refresh folders").clicked() {
+                        navigate = Some(current.clone().unwrap_or_else(|| upload_directory(host).into()));
                     }
-                    ui.label(egui::RichText::new(path).monospace());
+                    let path = current.as_deref().unwrap_or_else(|| upload_directory(host));
+                    ui.add(egui::Label::new(egui::RichText::new(path).monospace().size(11.5)).truncate())
+                        .on_hover_text(path);
                 });
-                ui.add_space(6.0);
-                if self.files.worker.is_some() {
-                    ui.spinner();
-                    ui.label("Reading SSH folders…");
-                } else if let Some((message, failed)) = &self.files.notice {
-                    let color = if *failed {
-                        ui.visuals().error_fg_color
-                    } else {
-                        ui.visuals().text_color()
-                    };
-                    ui.colored_label(color, message);
-                } else if let Some(path) = current.as_deref() {
-                    egui::ScrollArea::vertical()
-                        .max_height((ui.available_height() - 48.0).max(100.0))
-                        .show(ui, |ui| {
-                        for (name, kind) in &entries {
-                            if *kind == Kind::Folder {
-                                let response = ui.selectable_label(
-                                    self.selected.as_deref() == Some(name),
-                                    format!("{}  {name}", crate::lucide::FOLDER),
-                                );
-                                if response.clicked() {
-                                    self.selected = Some(name.clone());
-                                }
-                                if response.double_clicked() {
-                                    navigate = Some(model::join(path, name));
-                                }
+
+                egui::Frame::none()
+                    .fill(colors.extreme_bg_color)
+                    .rounding(egui::Rounding::same(8.0))
+                    .inner_margin(egui::Margin::same(6.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.set_min_height(list_height);
+                        if loading {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("Reading SSH folders…");
+                            });
+                        } else if let Some((message, failed)) = &self.files.notice {
+                            ui.label(egui::RichText::new(message).color(if *failed {
+                                colors.error_fg_color
                             } else {
-                                ui.label(format!("{}  {name}", crate::lucide::FILE_TEXT));
-                            }
+                                colors.text_color()
+                            }));
+                        } else if folders.is_empty() {
+                            ui.label(egui::RichText::new("No subfolders. You can upload to this folder.").color(colors.weak_text_color()));
+                        } else if let Some(path) = current.as_deref() {
+                            egui::ScrollArea::vertical()
+                                .id_salt(id.with("folders"))
+                                .max_height(list_height)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    for name in &folders {
+                                        let row = button(format!("{}   {name}", crate::lucide::FOLDER))
+                                            .frame(false)
+                                            .wrap_mode(egui::TextWrapMode::Truncate);
+                                        let response = ui.allocate_ui_with_layout(
+                                            egui::vec2(ui.available_width(), 28.0),
+                                            egui::Layout::left_to_right(egui::Align::Center).with_main_justify(true),
+                                            |ui| ui.add(row),
+                                        ).inner;
+                                        if response.on_hover_text(*name).clicked() {
+                                            navigate = Some(model::join(path, name));
+                                        }
+                                    }
+                                });
                         }
-                        });
-                    if entries.is_empty() {
-                        ui.label("This folder is empty.");
-                    }
-                }
-                ui.add_space(8.0);
+                    });
+
+                ui.add_space(4.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Cancel").clicked()
-                        || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-                    {
-                        cancel = true;
-                    }
-                    confirm = ui
-                        .add_enabled(current.is_some() && ready, egui::Button::new("Upload here"))
-                        .clicked();
-                    let open_folder = self
-                        .selected
-                        .as_ref()
-                        .is_some_and(|name| folders.contains(name.as_str()));
-                    if ui
-                        .add_enabled(open_folder && ready, egui::Button::new("Open folder"))
-                        .clicked()
-                    {
-                        if let (Some(path), Some(name)) = (current.as_deref(), self.selected.as_deref()) {
-                            navigate = Some(model::join(path, name));
-                        }
-                    }
+                    confirm = ui.add_enabled(
+                        ready,
+                        egui::Button::new(egui::RichText::new(format!("{} Upload here", crate::lucide::UPLOAD))
+                            .size(12.0).strong().color(colors.widgets.active.fg_stroke.color))
+                            .rounding(egui::Rounding::same(7.0))
+                            .min_size(egui::vec2(0.0, 30.0))
+                            .fill(colors.selection.bg_fill),
+                    ).clicked();
+                    cancel |= ui.add(button("Cancel".into())).clicked()
+                        || ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
                 });
             });
 
+        if cancel {
+            return Some(None);
+        }
         if let Some(path) = navigate {
-            self.selected = None;
             self.files.start(host, ctx, Job::List(path));
         }
         if confirm {
             return current.map(Some);
-        }
-        if !open || cancel {
-            return Some(None);
         }
         None
     }

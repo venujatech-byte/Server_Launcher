@@ -311,16 +311,17 @@ impl LauncherApp {
                                                 if ui.add(run).hover_tip(run_hover).clicked() {
                                                     to_run_cmd = Some((c.command.clone(), run_in_ext));
                                                 }
+                                                ui.add_space(5.0);
                                                 let (rect, external) = ui.allocate_exact_size(egui::vec2(64.0, 22.0), egui::Sense::click());
                                                 let external = external.hover_tip("Run this command in an external desktop terminal");
                                                 external.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, run_in_ext, "External"));
                                                 let center = egui::pos2(rect.left() + 8.0, rect.center().y);
                                                 if run_in_ext {
-                                                    ui.painter().circle_filled(center, 6.5, p.accent);
+                                                    ui.painter().circle_filled(center, 5.0, p.accent);
                                                     ui.painter().text(center, egui::Align2::CENTER_CENTER, crate::lucide::CHECK,
-                                                        egui::FontId::proportional(9.0), p.accent_text);
+                                                        egui::FontId::proportional(7.5), p.accent_text);
                                                 } else {
-                                                    ui.painter().circle_stroke(center, 6.0, Stroke::new(1.5_f32, p.text_muted));
+                                                    ui.painter().circle_stroke(center, 4.5, Stroke::new(1.25_f32, p.text_muted));
                                                 }
                                                 ui.painter().text(egui::pos2(rect.left() + 19.0, rect.center().y), egui::Align2::LEFT_CENTER,
                                                     "External", egui::FontId::proportional(10.5), p.text_secondary);

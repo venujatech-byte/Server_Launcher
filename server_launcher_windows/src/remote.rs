@@ -345,7 +345,7 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
 }
 
 fn configure_saved_ssh_askpass(command: &mut Command, host: &SshRemoteHost) -> bool {
-    if host.password.is_empty() || host.credential_ref.is_none() {
+    if host.credential_ref.is_none() {
         return false;
     }
     let Ok(executable) = std::env::current_exe() else {

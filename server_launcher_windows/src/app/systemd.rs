@@ -1,11 +1,19 @@
 use super::*;
 
+fn windows_startup_label(mode: &str) -> &str {
+    match mode {
+        "" => "Unknown",
+        mode => mode,
+    }
+}
+
 impl LauncherApp {
     // ═════════════════════════════════════════════════════════════════════════
     // SYSTEMD TAB: Services List, Controller, and Journalctl Viewer
     // ═════════════════════════════════════════════════════════════════════════
     pub(in crate::app) fn render_systemd_left_panel(&mut self, ui: &mut Ui, host_id: Option<&str>) {
         let p = self.palette();
+        let local_windows = cfg!(windows) && host_id.is_none();
         let user_mode = if let Some(hid) = host_id {
             *self
                 .remote_services_user
@@ -27,7 +35,7 @@ impl LauncherApp {
             ui.horizontal(|ui| {
                 ui.set_min_height(26.0);
                 ui.label(
-                    RichText::new(if cfg!(windows) && host_id.is_none() {
+                    RichText::new(if local_windows {
                         "Windows services"
                     } else {
                         "Systemd services"
@@ -46,10 +54,13 @@ impl LauncherApp {
                     .stroke(Stroke::NONE)
                     .rounding(Rounding::same(8.0))
                     .min_size(egui::vec2(0.0, 24.0));
-                    if ui
-                        .add_enabled(!cfg!(windows) || host_id.is_some(), btn_new)
-                        .clicked()
-                    {
+                    if local_windows {
+                        if ui.button("Open Services console").clicked() {
+                            if let Err(error) = std::process::Command::new("mmc.exe").arg("services.msc").spawn() {
+                                self.service_action_msg = Some(format!("Could not open the Services console: {error}"));
+                            }
+                        }
+                    } else if ui.add(btn_new).clicked() {
                         self.systemd_modal.open();
                         self.systemd_modal.def.is_user = user_mode;
                     }
@@ -61,43 +72,15 @@ impl LauncherApp {
             // Scope & Refresh Row
             ui.horizontal(|ui| {
                 ui.set_min_height(26.0);
-                let user_btn = egui::Button::new(RichText::new("User (--user)").size(10.5).color(
-                    if user_mode {
-                        p.accent
-                    } else {
-                        p.text_secondary
-                    },
-                ))
-                .fill(if user_mode {
-                    p.accent_subtle
-                } else {
-                    p.bg_button
-                })
-                .stroke(Stroke::NONE)
-                .rounding(Rounding::same(8.0))
-                .min_size(egui::vec2(0.0, 24.0));
-                if ui
-                    .add_enabled(!cfg!(windows) || host_id.is_some(), user_btn)
-                    .clicked()
-                {
-                    if let Some(hid) = host_id {
-                        self.remote_services_user.insert(hid.to_string(), true);
-                        if let Some(host) = &host_opt {
-                            self.trigger_remote_services_list(host, true);
-                        }
-                    } else {
-                        self.local_services_user = true;
-                        self.trigger_local_services_list(true);
-                    }
-                }
-
-                let sys_btn =
-                    egui::Button::new(RichText::new("System").size(10.5).color(if !user_mode {
-                        p.accent
-                    } else {
-                        p.text_secondary
-                    }))
-                    .fill(if !user_mode {
+                if !local_windows {
+                    let user_btn = egui::Button::new(RichText::new("User (--user)").size(10.5).color(
+                            if user_mode {
+                                p.accent
+                        } else {
+                            p.text_secondary
+                        },
+                    ))
+                    .fill(if user_mode {
                         p.accent_subtle
                     } else {
                         p.bg_button
@@ -105,19 +88,50 @@ impl LauncherApp {
                     .stroke(Stroke::NONE)
                     .rounding(Rounding::same(8.0))
                     .min_size(egui::vec2(0.0, 24.0));
-                if ui.add(sys_btn).clicked() {
-                    if let Some(hid) = host_id {
-                        self.remote_services_user.insert(hid.to_string(), false);
-                        if let Some(host) = &host_opt {
-                            self.trigger_remote_services_list(host, false);
+                    if ui
+                        .add_enabled(!cfg!(windows) || host_id.is_some(), user_btn)
+                        .clicked()
+                    {
+                        if let Some(hid) = host_id {
+                            self.remote_services_user.insert(hid.to_string(), true);
+                            if let Some(host) = &host_opt {
+                                self.trigger_remote_services_list(host, true);
+                            }
+                        } else {
+                            self.local_services_user = true;
+                            self.trigger_local_services_list(true);
                         }
-                    } else {
-                        self.local_services_user = false;
-                        self.trigger_local_services_list(false);
                     }
+
+                    let sys_btn =
+                        egui::Button::new(RichText::new("System").size(10.5).color(if !user_mode {
+                            p.accent
+                        } else {
+                            p.text_secondary
+                        }))
+                        .fill(if !user_mode {
+                            p.accent_subtle
+                        } else {
+                            p.bg_button
+                        })
+                        .stroke(Stroke::NONE)
+                        .rounding(Rounding::same(8.0))
+                        .min_size(egui::vec2(0.0, 24.0));
+                    if ui.add(sys_btn).clicked() {
+                        if let Some(hid) = host_id {
+                            self.remote_services_user.insert(hid.to_string(), false);
+                            if let Some(host) = &host_opt {
+                                self.trigger_remote_services_list(host, false);
+                            }
+                        } else {
+                            self.local_services_user = false;
+                            self.trigger_local_services_list(false);
+                        }
+                    }
+
                 }
 
-                if host_id.is_none() && !self.local_sudo_password.is_empty() {
+                if !local_windows && host_id.is_none() && !self.local_sudo_password.is_empty() {
                     ui.add_space(4.0);
                     if ui
                         .button(
@@ -457,6 +471,7 @@ impl LauncherApp {
         host_id: Option<&str>,
     ) {
         let p = self.palette();
+        let local_windows = cfg!(windows) && host_id.is_none();
         let user_mode = if let Some(hid) = host_id {
             *self
                 .remote_services_user
@@ -592,7 +607,9 @@ impl LauncherApp {
                                         let name_width = (ui.available_width() - 128.0).max(0.0);
                                         ui.add_sized([name_width, 20.0], egui::Label::new(RichText::new(&s.name).size(13.0).strong().color(p.text_primary))
                                             .truncate().halign(egui::Align::Min)).hover_tip(&s.name);
-                                        let status_tag = if is_active {
+                                        let status_tag = if local_windows {
+                                            RichText::new(&s.sub_state).size(11.0).strong().color(if is_active { p.success } else { p.text_secondary })
+                                        } else if is_active {
                                             RichText::new(format!("{} Active (Running)", crate::lucide::CHECK)).size(11.0).strong().color(p.success)
                                         } else if is_failed {
                                             RichText::new(format!("{} Failed", crate::lucide::X)).size(11.0).strong().color(p.danger)
@@ -603,12 +620,14 @@ impl LauncherApp {
                                     });
 
                                     ui.label(
-                                        RichText::new(format!(
+                                        RichText::new(if local_windows {
+                                            format!("Startup: {}", windows_startup_label(&s.load_state))
+                                        } else { format!(
                                             "Load: {} | Sub: {} | Scope: {}",
                                             s.load_state,
                                             s.sub_state,
                                             if user_mode { "User (--user)" } else { "System" }
-                                        ))
+                                        ) })
                                         .size(11.0)
                                         .color(p.text_muted),
                                     );
@@ -624,7 +643,9 @@ impl LauncherApp {
                             // Control buttons row:
                             // - if running: only show stop; if stopped: only show start
                             // - if disabled: only show enable; if enabled: only show disable
-                            let is_enabled = self.get_or_query_service_enabled(&s.name, user_mode, host_opt.as_ref());
+                            let is_enabled = if local_windows { None } else {
+                                self.get_or_query_service_enabled(&s.name, user_mode, host_opt.as_ref())
+                            };
                             let mut action_to_run = None;
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -633,62 +654,86 @@ impl LauncherApp {
                                     ui.add_space(4.0);
                                     ui.label(RichText::new("Executing action…").size(11.0).color(p.accent));
                                 } else {
-                                    if is_active {
-                                        let btn_stop = egui::Button::new(RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED)).size(11.0).color(Color32::WHITE))
-                                            .fill(p.danger)
-                                            .stroke(Stroke::NONE)
-                                            .rounding(Rounding::same(999.0))
-                                            .min_size(egui::vec2(76.0, 26.0));
-                                        if ui.add(btn_stop).clicked() {
-                                            action_to_run = Some("stop");
+                                    if local_windows {
+                                        let state = s.sub_state.as_str();
+                                        let disabled = s.load_state == "Disabled";
+                                        for (label, action, available) in [
+                                            ("Start", "start", state == "Stopped" && !disabled),
+                                            ("Stop", "stop", matches!(state, "Running" | "Paused")),
+                                            ("Restart", "restart", state == "Running" && !disabled),
+                                            ("Resume", "resume", state == "Paused"),
+                                        ] {
+                                            if ui.add_enabled(available, egui::Button::new(label)).clicked() {
+                                                action_to_run = Some(action);
+                                            }
                                         }
+                                        egui::ComboBox::from_id_salt(("windows_startup", &s.name))
+                                            .selected_text(windows_startup_label(&s.load_state))
+                                            .show_ui(ui, |ui| {
+                                                for (mode, action) in [("Automatic", "enable"), ("Manual", "manual"), ("Disabled", "disable")] {
+                                                    if ui.selectable_label(s.load_state == mode, windows_startup_label(mode)).clicked() && s.load_state != mode {
+                                                        action_to_run = Some(action);
+                                                    }
+                                                }
+                                            });
                                     } else {
-                                        let btn_start = egui::Button::new(RichText::new(format!("{} Start", crate::lucide::PLAY_FILLED)).size(11.0).color(p.accent_text))
-                                            .fill(p.accent)
-                                            .stroke(Stroke::NONE)
-                                            .rounding(Rounding::same(999.0))
-                                            .min_size(egui::vec2(76.0, 26.0));
-                                        if ui.add(btn_start).clicked() {
-                                            action_to_run = Some("start");
+                                        if is_active {
+                                            let btn_stop = egui::Button::new(RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED)).size(11.0).color(Color32::WHITE))
+                                                .fill(p.danger)
+                                                .stroke(Stroke::NONE)
+                                                .rounding(Rounding::same(999.0))
+                                                .min_size(egui::vec2(76.0, 26.0));
+                                            if ui.add(btn_stop).clicked() {
+                                                action_to_run = Some("stop");
+                                            }
+                                        } else {
+                                            let btn_start = egui::Button::new(RichText::new(format!("{} Start", crate::lucide::PLAY_FILLED)).size(11.0).color(p.accent_text))
+                                                .fill(p.accent)
+                                                .stroke(Stroke::NONE)
+                                                .rounding(Rounding::same(999.0))
+                                                .min_size(egui::vec2(76.0, 26.0));
+                                            if ui.add(btn_start).clicked() {
+                                                action_to_run = Some("start");
+                                            }
                                         }
-                                    }
 
-                                    let btn_restart = egui::Button::new(RichText::new(format!("{} Restart", crate::lucide::REFRESH_CW)).size(11.0).color(p.text_primary))
-                                        .fill(p.bg_button)
-                                        .stroke(Stroke::NONE)
-                                        .rounding(Rounding::same(999.0))
-                                        .min_size(egui::vec2(86.0, 26.0));
-                                    if ui.add(btn_restart).clicked() {
-                                        action_to_run = Some("restart");
-                                    }
-
-                                    if is_enabled == Some(true) {
-                                        let btn_disable = egui::Button::new(RichText::new(format!("{} Disable", crate::lucide::X)).size(11.0).color(p.text_primary))
+                                        let btn_restart = egui::Button::new(RichText::new(format!("{} Restart", crate::lucide::REFRESH_CW)).size(11.0).color(p.text_primary))
                                             .fill(p.bg_button)
                                             .stroke(Stroke::NONE)
                                             .rounding(Rounding::same(999.0))
                                             .min_size(egui::vec2(86.0, 26.0));
-                                        if ui.add(btn_disable).clicked() {
-                                            action_to_run = Some("disable");
+                                        if ui.add(btn_restart).clicked() {
+                                            action_to_run = Some("restart");
                                         }
-                                    } else {
-                                        let btn_enable = egui::Button::new(RichText::new(format!("{} Enable", crate::lucide::CHECK)).size(11.0).color(p.text_primary))
+
+                                        if is_enabled == Some(true) {
+                                            let btn_disable = egui::Button::new(RichText::new(format!("{} Disable", crate::lucide::X)).size(11.0).color(p.text_primary))
+                                                .fill(p.bg_button)
+                                                .stroke(Stroke::NONE)
+                                                .rounding(Rounding::same(999.0))
+                                                .min_size(egui::vec2(86.0, 26.0));
+                                            if ui.add(btn_disable).clicked() {
+                                                action_to_run = Some("disable");
+                                            }
+                                        } else {
+                                            let btn_enable = egui::Button::new(RichText::new(format!("{} Enable", crate::lucide::CHECK)).size(11.0).color(p.text_primary))
+                                                .fill(p.bg_button)
+                                                .stroke(Stroke::NONE)
+                                                .rounding(Rounding::same(999.0))
+                                                .min_size(egui::vec2(86.0, 26.0));
+                                            if ui.add_enabled(is_enabled.is_some(), btn_enable).hover_tip("Enable at startup; available after querying the unit state").clicked() {
+                                                action_to_run = Some("enable");
+                                            }
+                                        }
+
+                                        let btn_reload = egui::Button::new(RichText::new(format!("{} Reload Daemon", crate::lucide::REFRESH_CW)).size(11.0).color(p.text_secondary))
                                             .fill(p.bg_button)
                                             .stroke(Stroke::NONE)
                                             .rounding(Rounding::same(999.0))
-                                            .min_size(egui::vec2(86.0, 26.0));
-                                        if ui.add_enabled(is_enabled.is_some(), btn_enable).hover_tip("Enable at startup; available after querying the unit state").clicked() {
-                                            action_to_run = Some("enable");
+                                            .min_size(egui::vec2(120.0, 26.0));
+                                        if ui.add(btn_reload).clicked() {
+                                            action_to_run = Some("daemon-reload");
                                         }
-                                    }
-
-                                    let btn_reload = egui::Button::new(RichText::new(format!("{} Reload Daemon", crate::lucide::REFRESH_CW)).size(11.0).color(p.text_secondary))
-                                        .fill(p.bg_button)
-                                        .stroke(Stroke::NONE)
-                                        .rounding(Rounding::same(999.0))
-                                        .min_size(egui::vec2(120.0, 26.0));
-                                    if ui.add(btn_reload).clicked() {
-                                        action_to_run = Some("daemon-reload");
                                     }
                                 }
                             });
@@ -729,7 +774,7 @@ impl LauncherApp {
                             (SystemdTab::Dependencies, format!("{} Dependencies", crate::lucide::LAYERS)),
                         ];
                         for (tab, label) in tabs {
-                            if cfg!(windows) && host_id.is_none() && tab != SystemdTab::Status { continue; }
+                            if local_windows && tab == SystemdTab::Files { continue; }
                             let is_sel = self.systemd_tab == tab;
                             let btn = egui::Button::new(
                                 RichText::new(label)
@@ -749,7 +794,8 @@ impl LauncherApp {
 
                     ui.add_space(8.0);
 
-                    match self.systemd_tab {
+                    let tab = if local_windows && self.systemd_tab == SystemdTab::Files { SystemdTab::Status } else { self.systemd_tab };
+                    match tab {
                         SystemdTab::Status => {
                             // Journalctl Logs Viewer
                             ui.horizontal(|ui| {
@@ -761,14 +807,14 @@ impl LauncherApp {
                                 ui.visuals_mut().widgets.hovered.rounding = Rounding::same(6.0);
                                 ui.visuals_mut().widgets.active.rounding = Rounding::same(6.0);
                                 let title_width = (ui.available_width() - 232.0 - if is_journal_in_flight { 24.0 } else { 0.0 }).max(0.0);
-                                ui.add_sized([title_width, 24.0], egui::Label::new(RichText::new(if cfg!(windows) && host_id.is_none() { "Service events" } else { "Service logs" }).size(11.5).strong().color(p.text_muted))
+                                ui.add_sized([title_width, 24.0], egui::Label::new(RichText::new(if local_windows { "Service events" } else { "Service logs" }).size(11.5).strong().color(p.text_muted))
                                     .truncate().halign(egui::Align::Min));
                                 if is_journal_in_flight {
                                     ui.add_space(4.0);
                                     ui.spinner();
                                 }
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    let btn_ref_log = egui::Button::new(RichText::new(format!("{} Refresh Logs", crate::lucide::REFRESH_CW)).size(11.0).color(p.text_secondary))
+                                    let btn_ref_log = egui::Button::new(RichText::new(format!("{} {}", crate::lucide::REFRESH_CW, if local_windows { "Refresh Events" } else { "Refresh Logs" })).size(11.0).color(p.text_secondary))
                                         .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(6.0));
                                     if ui.add_sized([104.0, 24.0], btn_ref_log).clicked() {
                                         if let Some(host) = &host_opt {
@@ -844,10 +890,10 @@ impl LauncherApp {
                                 let local_key = format!("{}:{}", s.name, if user_mode { "user" } else { "system" });
                                 self.local_journal_logs.lock().map(|m| m.get(&local_key).cloned()).unwrap_or(None).unwrap_or_else(|| {
                                     if is_journal_in_flight {
-                                        "Fetching journal logs in background...".to_string()
+                                        if local_windows { "Fetching service events..." } else { "Fetching journal logs in background..." }.to_string()
 
                                     } else {
-                                        format!("No journal logs recorded yet. Click '{} Refresh Logs'.", crate::lucide::REFRESH_CW)
+                                        if local_windows { "Click Refresh Events to load service events.".into() } else { format!("No journal logs recorded yet. Click '{} Refresh Logs'.", crate::lucide::REFRESH_CW) }
                                     }
                                 })
                             };
@@ -867,7 +913,7 @@ impl LauncherApp {
                                         .auto_shrink([false, false])
                                         .show(ui, |ui| {
                                             if display_logs.trim().is_empty() {
-                                                ui.label(RichText::new("No journal logs recorded for this service.").size(11.5).color(p.text_muted));
+                                                ui.label(RichText::new(if local_windows { "No matching events in the latest 1,000 Service Control Manager records." } else { "No journal logs recorded for this service." }).size(11.5).color(p.text_muted));
                                             } else {
                                                 ui.label(
                                                     RichText::new(&display_logs)
@@ -1482,6 +1528,7 @@ impl LauncherApp {
         services_list: &[SystemdService],
     ) {
         let p = self.palette();
+        let local_windows = cfg!(windows) && host_opt.is_none();
         let (deps, is_deps_loading) =
             self.load_systemd_unit_dependencies(&s.name, user_mode, host_opt);
 
@@ -1533,7 +1580,7 @@ impl LauncherApp {
                                 .color(p.text_muted),
                         );
                         ui.add_enabled(
-                            self.systemd_deps_view_mode == 0,
+                            local_windows || self.systemd_deps_view_mode == 0,
                             egui::TextEdit::singleline(&mut self.systemd_deps_filter)
                                 .font(egui::FontId::proportional(11.5))
                                 .text_color(p.text_secondary)
@@ -1548,39 +1595,41 @@ impl LauncherApp {
                     });
                 });
 
-            // View Mode segmented buttons
-            let btn_cat = egui::Button::new(RichText::new("Categorized").size(11.0).color(
-                if self.systemd_deps_view_mode == 0 {
-                    p.accent_text
+            if !local_windows {
+                // View Mode segmented buttons
+                    let btn_cat = egui::Button::new(RichText::new("Categorized").size(11.0).color(
+                        if self.systemd_deps_view_mode == 0 {
+                            p.accent_text
+                    } else {
+                        p.text_secondary
+                    },
+                ))
+                .fill(if self.systemd_deps_view_mode == 0 {
+                    p.accent
                 } else {
-                    p.text_secondary
-                },
-            ))
-            .fill(if self.systemd_deps_view_mode == 0 {
-                p.accent
-            } else {
-                p.bg_button
-            })
-            .rounding(Rounding::same(999.0));
-            if ui.add(btn_cat).clicked() {
-                self.systemd_deps_view_mode = 0;
-            }
+                    p.bg_button
+                })
+                .rounding(Rounding::same(999.0));
+                if ui.add(btn_cat).clicked() {
+                    self.systemd_deps_view_mode = 0;
+                }
 
-            let btn_tree = egui::Button::new(RichText::new("Dependency Tree").size(11.0).color(
-                if self.systemd_deps_view_mode == 1 {
-                    p.accent_text
+                let btn_tree = egui::Button::new(RichText::new("Dependency Tree").size(11.0).color(
+                    if self.systemd_deps_view_mode == 1 {
+                        p.accent_text
+                    } else {
+                        p.text_secondary
+                    },
+                ))
+                .fill(if self.systemd_deps_view_mode == 1 {
+                    p.accent
                 } else {
-                    p.text_secondary
-                },
-            ))
-            .fill(if self.systemd_deps_view_mode == 1 {
-                p.accent
-            } else {
-                p.bg_button
-            })
-            .rounding(Rounding::same(999.0));
-            if ui.add(btn_tree).clicked() {
-                self.systemd_deps_view_mode = 1;
+                    p.bg_button
+                })
+                .rounding(Rounding::same(999.0));
+                if ui.add(btn_tree).clicked() {
+                    self.systemd_deps_view_mode = 1;
+                }
             }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1619,7 +1668,7 @@ impl LauncherApp {
                 ui.spinner();
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new("Resolving systemd dependency graph...")
+                    RichText::new(if local_windows { "Loading service dependencies..." } else { "Resolving systemd dependency graph..." })
                         .size(12.0)
                         .color(p.text_muted),
                 );
@@ -1627,7 +1676,7 @@ impl LauncherApp {
             return;
         }
 
-        if self.systemd_deps_view_mode == 0 {
+        if local_windows || self.systemd_deps_view_mode == 0 {
             // Categorized View
             ScrollArea::vertical()
                 .id_salt("systemd_deps_scroll")
@@ -1635,7 +1684,11 @@ impl LauncherApp {
                 .show(ui, |ui| {
                     let filter = self.systemd_deps_filter.trim().to_lowercase();
 
-                    let categories = [
+                    let windows_categories = [
+                        ("Depends on", "Services required by this service.", &deps.requires, p.danger),
+                        ("Dependent services", "Services that require this service.", &deps.required_by, p.warning),
+                    ];
+                    let systemd_categories = [
                         ("Requires (Hard Dependencies)", "Units pulled in when this unit starts. Ordering is controlled separately by After and Before.", &deps.requires, p.danger),
                         ("Wants (Soft Dependencies)", "Suggested units that start alongside this unit. A failure does not stop this unit.", &deps.wants, p.info),
                         ("After (Order After)", "Orders this unit after these units when both are started; does not pull them in.", &deps.after, p.accent),
@@ -1648,7 +1701,8 @@ impl LauncherApp {
                     ];
 
                     let mut any_shown = false;
-                    for (cat_title, cat_desc, cat_units, accent_color) in categories {
+                    let categories: &[_] = if local_windows { &windows_categories } else { &systemd_categories };
+                    for &(cat_title, cat_desc, cat_units, accent_color) in categories {
                         let filtered_units: Vec<&String> = cat_units.iter()
                             .filter(|u| filter.is_empty() || u.to_lowercase().contains(&filter))
                             .collect();

@@ -2920,7 +2920,9 @@ impl LauncherApp {
         }
 
         // 2. Pre-fetch unit files & dependencies in the background for zero-lag tab switches!
-        self.trigger_systemd_unit_files_fetch(unit, user_mode, host_opt);
+        if !cfg!(windows) || host_opt.is_some() {
+            self.trigger_systemd_unit_files_fetch(unit, user_mode, host_opt);
+        }
         self.trigger_systemd_unit_dependencies_fetch(unit, user_mode, host_opt);
     }
 
@@ -8166,7 +8168,8 @@ impl LauncherApp {
                     } else {
                         self.service_action_msg = Some(format!("Error: {}", error));
                     }
-                    if !matches!(action, PendingSudoAction::UnlockSensorAccess)
+                    if (!cfg!(windows) || result.host_id.is_some())
+                        && !matches!(action, PendingSudoAction::UnlockSensorAccess)
                         && crate::systemd::needs_sudo_password(&error)
                     {
                         if let Some(id) = &result.host_id {

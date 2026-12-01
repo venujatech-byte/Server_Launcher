@@ -116,6 +116,7 @@ impl LauncherApp {
 
         egui::Window::new("Add Connection or Device")
             .id(egui::Id::new("add_device_selector_dialog"))
+            .order(egui::Order::Foreground)
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
@@ -304,6 +305,7 @@ impl LauncherApp {
 
         egui::Window::new("Connect Android Device (ADB)")
             .id(egui::Id::new("adb_add_device_dialog"))
+            .order(egui::Order::Foreground)
             .title_bar(false)
             .collapsible(false)
             .resizable(false)

@@ -1217,7 +1217,20 @@ impl eframe::App for Viewer {
         let mut begin_clipboard_download = false;
         let mut begin_clipboard_upload = false;
         let toolbar = |ui: &mut egui::Ui| {
-            let compact = ui.available_width() < if self.show_update_rate && connected { 1270.0 } else { 1000.0 };
+            let width = ui.available_width();
+            let rates = (self.show_update_rate && connected).then(|| format!(
+                "{} {:.1} FPS   {} {}/s   {} {}/s",
+                crate::lucide::GAUGE, self.live_fps,
+                crate::lucide::DOWNLOAD, crate::sensors::format_bytes(self.download_bytes_per_second as u64),
+                crate::lucide::UPLOAD, crate::sensors::format_bytes(self.upload_bytes_per_second as u64),
+            ));
+            let rate_font = egui::FontId::proportional(11.0);
+            let rates_inline = rates.is_some() && width >= 970.0;
+            let rate_width = rates.as_ref().filter(|_| rates_inline).map_or(0.0, |rate| {
+                ui.painter().layout_no_wrap(rate.clone(), rate_font.clone(), egui::Color32::WHITE).size().x + 16.0
+            });
+            let controls_width = (width - rate_width).max(0.0);
+            let compact = controls_width < 930.0;
             let mut visuals = egui::Visuals::dark();
             for widget in [
                 &mut visuals.widgets.noninteractive,
@@ -1227,6 +1240,7 @@ impl eframe::App for Viewer {
                 &mut visuals.widgets.open,
             ] {
                 widget.bg_stroke = egui::Stroke::NONE;
+                widget.rounding = egui::Rounding::same(7.0);
             }
             visuals.window_stroke = egui::Stroke::NONE;
             visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
@@ -1234,21 +1248,18 @@ impl eframe::App for Viewer {
             visuals.widgets.active.weak_bg_fill = TOOLBAR_BLUE;
             visuals.selection.bg_fill = TOOLBAR_BLUE;
             *ui.visuals_mut() = visuals;
-            let gap = if compact { 5.0 } else { (ui.available_width() / 100.0).clamp(8.0, 14.0) };
+            let gap = if compact || rates_inline { 4.0 } else { 7.0 };
             ui.spacing_mut().item_spacing.x = gap;
             ui.spacing_mut().interact_size.y = 30.0;
             ui.set_min_height(30.0);
-            let show_rates = self.show_update_rate && connected;
-            let rates_width = if show_rates { 270.0 } else { 0.0 };
-            let controls_width = (ui.available_width() - rates_width - 8.0).max(0.0);
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(
-                    egui::vec2(controls_width, 30.0),
+                    egui::vec2(controls_width, 34.0),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         egui::ScrollArea::horizontal()
                             .id_salt("remote_desktop_toolbar_controls")
-                            .auto_shrink([false, false])
+                            .auto_shrink([false, true])
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                 let status_text = if self.test_pattern {
@@ -1657,38 +1668,13 @@ impl eframe::App for Viewer {
                 {
                     self.take_screenshot(ctx);
                 }
-                if let Some(recorder) = &self.recording {
-                    ui.label(
-                        egui::RichText::new(format!("{} REC", crate::lucide::CIRCLE_DOT))
-                            .color(ui.visuals().error_fg_color),
-                    );
-                    let pause = if recorder.paused() {
-                        "Resume recording"
-                    } else {
-                        "Pause recording"
-                    };
-                    if toolbar_icon_button(
+                if self.recording.is_none()
+                    && toolbar_icon_button(
                         ui,
-                        if recorder.paused() { crate::lucide::PLAY } else { crate::lucide::PAUSE },
-                        pause,
-                        true,
-                    )
-                    .clicked()
-                    {
-                        recorder.toggle_pause();
-                        ctx.request_repaint();
-                    }
-                    if toolbar_icon_button(ui, crate::lucide::STOP, "Stop recording", true).clicked() {
-                        recorder.stop();
-                    }
-                } else if ui
-                    .add_enabled(
+                        crate::lucide::CIRCLE_DOT,
+                        "Start recording",
                         connected && self.texture.is_some(),
-                        egui::Button::new(toolbar_icon_text(crate::lucide::CIRCLE_DOT))
-                            .min_size(egui::vec2(30.0, 28.0)),
-                    )
-                    .hover_tip("Start recording")
-                    .clicked()
+                    ).clicked()
                 {
                     self.toggle_recording(ctx);
                 }
@@ -1806,18 +1792,16 @@ impl eframe::App for Viewer {
                             });
                     },
                 );
-                if show_rates {
-                    ui.separator();
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.label(format!("{} {}/s", crate::lucide::UPLOAD, crate::sensors::format_bytes(self.upload_bytes_per_second as u64)));
-                            ui.label(format!("{} {}/s", crate::lucide::DOWNLOAD, crate::sensors::format_bytes(self.download_bytes_per_second as u64)));
-                            ui.label(format!("{} {:.1} FPS", crate::lucide::GAUGE, self.live_fps));
-                        },
-                    );
+                if rates_inline {
+                    toolbar_divider(ui);
+                    if let Some(rate) = &rates {
+                        ui.label(egui::RichText::new(rate).font(rate_font.clone()).color(egui::Color32::GRAY));
+                    }
                 }
             });
+            if let Some(rate) = rates.filter(|_| !rates_inline) {
+                ui.label(egui::RichText::new(rate).font(rate_font).color(egui::Color32::GRAY));
+            }
         };
         if pinned {
             egui::TopBottomPanel::top("viewer_tools")
@@ -2105,47 +2089,84 @@ impl eframe::App for Viewer {
             }
         }
         if self.recording.is_some() || self.recording_result.is_some() {
+            let width = (screen.width() - 44.0).clamp(160.0, 280.0);
             egui::Area::new(egui::Id::new("recording_indicator"))
                 .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 70.0))
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    toolbar_frame().show(ui, |ui| {
+                        ui.set_width(width);
+                        let mut visuals = egui::Visuals::dark();
+                        visuals.widgets.inactive.weak_bg_fill = egui::Color32::from_gray(37);
+                        visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                        *ui.visuals_mut() = visuals;
                         if let Some(recorder) = &self.recording {
-                            let status = if recorder.paused() {
-                                "Recording paused"
-                            } else {
-                                "● REC"
-                            };
+                            let paused = recorder.paused();
+                            let status = if paused { "Recording paused" } else { "Recording" };
+                            let color = if paused { egui::Color32::from_rgb(245, 189, 82) } else { egui::Color32::LIGHT_RED };
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(format!("● {status}")).size(12.0).strong().color(color));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let stop = egui::Button::new(toolbar_icon_text(crate::lucide::STOP)
+                                        .color(egui::Color32::LIGHT_RED))
+                                        .rounding(egui::Rounding::same(7.0)).min_size(egui::vec2(28.0, 26.0));
+                                    if toolbar_tip(ui.add(stop), "Stop and save recording").clicked() {
+                                        recorder.stop();
+                                    }
+                                    let (icon, tip) = if paused {
+                                        (crate::lucide::PLAY, "Resume recording")
+                                    } else {
+                                        (crate::lucide::PAUSE, "Pause recording")
+                                    };
+                                    let pause = egui::Button::new(toolbar_icon_text(icon))
+                                        .rounding(egui::Rounding::same(7.0)).min_size(egui::vec2(28.0, 26.0));
+                                    if toolbar_tip(ui.add(pause), tip).clicked() {
+                                        recorder.toggle_pause();
+                                        ctx.request_repaint();
+                                    }
+                                });
+                            });
                             let seconds = recorder.duration().as_secs();
-                            ui.colored_label(
-                                egui::Color32::LIGHT_RED,
-                                format!(
-                                    "{status} {:02}:{:02} · {}",
-                                    seconds / 60,
-                                    seconds % 60,
-                                    crate::sensors::format_bytes(recorder.output_bytes())
-                                ),
-                            );
-                            if !recorder.paused() {
+                            ui.label(egui::RichText::new(format!(
+                                "{:02}:{:02}  ·  {}",
+                                seconds / 60, seconds % 60,
+                                crate::sensors::format_bytes(recorder.output_bytes()),
+                            )).size(11.0).monospace().color(egui::Color32::LIGHT_GRAY));
+                            if !paused {
                                 ctx.request_repaint_after(Duration::from_secs(1));
                             }
                         } else if let Some(result) = &self.recording_result {
-                            match result {
-                                Ok(path) => {
-                                    ui.label(format!(
-                                        "{} {}",
-                                        recording_result_label(
-                                            self.recording_format,
-                                            path.is_dir(),
-                                        ),
-                                        path.display()
-                                    ));
-                                }
-                                Err(error) => {
-                                    ui.label(error);
-                                }
-                            }
-                            if ui.button("Dismiss").clicked() {
+                            let (title, detail, color) = match result {
+                                Ok(path) => (
+                                    recording_result_label(self.recording_format, path.is_dir()).trim_end_matches(" to"),
+                                    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy(),
+                                    egui::Color32::LIGHT_GREEN,
+                                ),
+                                Err(error) => ("Recording failed", std::borrow::Cow::Borrowed(error.as_str()), egui::Color32::LIGHT_RED),
+                            };
+                            let tooltip = match result {
+                                Ok(path) => path.to_string_lossy(),
+                                Err(error) => std::borrow::Cow::Borrowed(error.as_str()),
+                            };
+                            let mut dismiss = false;
+                            ui.horizontal(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2((width - 34.0).max(0.0), 24.0),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.add(egui::Label::new(egui::RichText::new(title).size(12.0)
+                                            .strong().color(color)).truncate()).hover_tip(title);
+                                    },
+                                );
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let close = egui::Button::new(toolbar_icon_text(crate::lucide::X))
+                                        .rounding(egui::Rounding::same(7.0)).min_size(egui::vec2(26.0, 24.0));
+                                    dismiss = toolbar_tip(ui.add(close), "Dismiss recording notice").clicked();
+                                });
+                            });
+                            ui.add(egui::Label::new(egui::RichText::new(detail.as_ref()).size(11.0)).truncate())
+                                .hover_tip(tooltip.as_ref());
+                            if dismiss {
                                 self.recording_result = None;
                             }
                         }

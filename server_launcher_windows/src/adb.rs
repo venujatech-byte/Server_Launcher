@@ -262,9 +262,41 @@ pub struct AdbPhotoItem {
     pub date_str: String,
 }
 
+fn find_platform_tool(name: &str) -> Option<std::path::PathBuf> {
+    let executable = format!("{name}.exe");
+    let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+    let mut directories: Vec<_> = ["ANDROID_HOME", "ANDROID_SDK_ROOT"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .filter(|path| !path.is_empty())
+        .map(|path| std::path::PathBuf::from(path).join("platform-tools"))
+        .collect();
+    if let Some(local) = local {
+        directories.push(local.join("Android").join("Sdk").join("platform-tools"));
+        directories.push(local.join("Microsoft").join("WinGet").join("Links"));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        directories.extend(std::env::split_paths(&path).filter(|directory| directory.is_absolute()));
+    }
+    directories
+        .into_iter()
+        .map(|directory| directory.join(&executable))
+        .find(|path| path.is_file())
+}
+
+fn platform_tool_command(name: &str) -> Command {
+    let mut command = Command::new(find_platform_tool(name).unwrap_or_else(|| name.into()));
+    crate::commands::hide_console(&mut command);
+    command
+}
+
+fn adb_command() -> Command {
+    platform_tool_command("adb")
+}
+
 /// Executes an adb command with optional device serial target.
 pub fn adb_cmd(serial: Option<&str>, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("adb");
+    let mut cmd = adb_command();
     if let Some(s) = serial {
         if !s.is_empty() {
             cmd.arg("-s").arg(s);
@@ -469,6 +501,9 @@ pub fn discover_device_endpoints(serial: &str) -> Vec<AdbNetworkEndpoint> {
 /// Connects to a wireless ADB target (IP:Port) with robust output verification.
 pub fn connect_wireless(target: &str) -> Result<String, String> {
     let target = target.trim();
+    if target.is_empty() {
+        return Err("Enter an Android device address.".into());
+    }
     let formatted = if !target.contains(':') {
         format!("{}:5555", target)
     } else {
@@ -1672,7 +1707,7 @@ pub fn send_text(serial: &str, text: &str) -> Result<(), String> {
 
 /// Takes a device screenshot and writes PNG bytes directly to the host filesystem.
 pub fn take_screenshot(serial: &str, dest_path: &Path) -> Result<(), String> {
-    let mut cmd = Command::new("adb");
+    let mut cmd = adb_command();
     if !serial.is_empty() {
         cmd.arg("-s").arg(serial);
     }
@@ -1828,7 +1863,7 @@ pub fn install_apk(serial: &str, apk_path: &Path) -> Result<String, String> {
 
 /// Captures the device screen and returns raw PNG bytes in memory.
 pub fn capture_screen_raw(serial: &str) -> Result<Vec<u8>, String> {
-    let mut cmd = Command::new("adb");
+    let mut cmd = adb_command();
     if !serial.is_empty() {
         cmd.arg("-s").arg(serial);
     }
@@ -2049,7 +2084,7 @@ pub fn generate_bugreport(serial: &str, dest_zip: &Path) -> Result<String, Strin
 /// Checks attached fastboot devices.
 pub fn list_fastboot_devices() -> Vec<String> {
     let mut list = Vec::new();
-    let mut cmd = Command::new("fastboot");
+    let mut cmd = platform_tool_command("fastboot");
     cmd.arg("devices");
     if let Ok(out) = cmd.output() {
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -2065,7 +2100,7 @@ pub fn list_fastboot_devices() -> Vec<String> {
 /// Flashes a partition image via Fastboot (e.g. `boot`, `recovery`, `init_boot`).
 pub fn fastboot_flash(partition: &str, img_path: &Path) -> Result<String, String> {
     let img_str = img_path.to_string_lossy().to_string();
-    let mut cmd = Command::new("fastboot");
+    let mut cmd = platform_tool_command("fastboot");
     cmd.args(["flash", partition, &img_str]);
 
     match cmd.output() {

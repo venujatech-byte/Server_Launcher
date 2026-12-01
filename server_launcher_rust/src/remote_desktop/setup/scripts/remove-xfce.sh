@@ -2,9 +2,16 @@ set -eu
 
 command -v pgrep >/dev/null || { echo 'Could not check for running XFCE sessions.' >&2; exit 1; }
 status=0
-pgrep -x xfce4-session >/dev/null || status=$?
+sessions=$(pgrep -x xfce4-session) || status=$?
 case "$status" in
-    0) echo 'Log out of every XFCE session before removing the desktop.' >&2; exit 1 ;;
+    0)
+        echo 'XFCE is still running. Sign out of the listed desktops before uninstalling.' >&2
+        for pid in $sessions; do
+            case "$pid" in ''|*[!0-9]*) continue ;; esac
+            ps -p "$pid" -o user= -o pid= -o tty= -o comm= 2>/dev/null || true
+        done
+        exit 1
+        ;;
     1) ;;
     *) echo 'Could not confirm that XFCE sessions are stopped.' >&2; exit 1 ;;
 esac

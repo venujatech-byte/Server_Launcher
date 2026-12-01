@@ -63,6 +63,7 @@ fn icon_button(
     hover_tip: &str,
     p: &crate::theme::ThemePalette,
 ) -> egui::Response {
+    let background = ui.painter().add(egui::Shape::Noop);
     let btn = egui::Button::new(egui::RichText::new(icon).size(13.0))
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
@@ -70,12 +71,13 @@ fn icon_button(
         .min_size(egui::vec2(34.0, 34.0));
     let resp = ui.add(btn).on_hover_text(hover_tip);
     if resp.hovered() {
-        ui.ctx().request_repaint();
-        let rect = resp.rect;
-        ui.painter().rect_filled(
-            rect,
-            Rounding::same(10.0),
-            mix_tint(tier_fill(p, 5), Color32::WHITE, 0.08),
+        ui.painter().set(
+            background,
+            egui::Shape::rect_filled(
+                resp.rect,
+                Rounding::same(10.0),
+                mix_tint(tier_fill(p, 5), Color32::WHITE, 0.08),
+            ),
         );
     }
     resp
@@ -469,6 +471,9 @@ fn setup_action_plan(
     protocol: DesktopProtocol,
     intent: super::setup::plan::Intent,
 ) -> Result<super::setup::plan::ActionPlan, String> {
+    if report.scan_issue.is_some() {
+        return Err("Scan again for a complete inventory before running setup actions.".into());
+    }
     if matches!(intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) {
         let packages = super::setup::ownership::owned_desktop_packages(host, report)?;
         return super::setup::plan::build_desktop_removal_plan(
@@ -1759,6 +1764,10 @@ impl ServerDetection {
             .last
             .as_ref()
             .is_some_and(|(tested, _, _)| tested == &key);
+        let scan_failed = self.last.as_ref().is_some_and(|(tested, result, _)| tested == &key && result.is_err());
+        let scan_partial = self.last.as_ref().is_some_and(|(tested, result, _)| {
+            tested == &key && result.as_ref().is_ok_and(|report| report.scan_issue.is_some())
+        });
         let checking = self.pending.is_some();
 
         let name = match protocol {
@@ -1790,18 +1799,15 @@ impl ServerDetection {
                     }
                 }
                 let scan_enabled = can_scan && !checking && ui.is_enabled();
-                let scan_response = ui.add_enabled(
-                    scan_enabled,
+                let button = if !checking && (scan_failed || scan_partial) {
+                    let (label, color) = if scan_failed { ("Scan failed", palette.danger) } else { ("Scan incomplete", palette.warning) };
+                    compact_tonal_button(label, tonal_fill(palette.bg_card, color, 20.0), color)
+                } else {
                     kit::compact_button_widget_enabled(
-                        palette,
-                        if has_current_result {
-                            "Scan again"
-                        } else {
-                            "Scan"
-                        },
-                        scan_enabled,
-                    ),
-                );
+                        palette, if has_current_result { "Scan again" } else { "Scan" }, scan_enabled,
+                    )
+                };
+                let scan_response = ui.add_enabled(scan_enabled, button).on_hover_text("Run the service scan again");
                 kit::focus_ring(ui, palette, &scan_response, scan_response.rect, 10.0);
                 if scan_response.clicked() {
                     self.scan_window_open = true;
@@ -2000,6 +2006,8 @@ impl ServerDetection {
             .filter(|(tested, result, _)| tested == &key && result.is_ok())
             .and_then(|(_, result, _)| result.as_ref().ok())
             .cloned();
+        let partial_scan = current_report.as_ref().is_some_and(|report| report.scan_issue.is_some());
+        let scan_failed = self.last.as_ref().is_some_and(|(tested, result, _)| tested == &key && result.is_err());
         let busy = self.action_review.is_some()
             || self.action_pending.is_some()
             || self
@@ -2090,7 +2098,13 @@ impl ServerDetection {
                                 open = false;
                             }
                             let scan_enabled = can_scan && self.pending.is_none();
-                            let scan_resp = icon_button(ui, crate::lucide::REFRESH_CW, "Scan again", palette);
+                            let scan_resp = if scan_enabled && (scan_failed || partial_scan) {
+                                let (label, color) = if scan_failed { ("Scan failed", palette.danger) } else { ("Scan incomplete", palette.warning) };
+                                ui.add(compact_tonal_button(label, tonal_fill(palette.bg_card, color, 20.0), color))
+                                    .on_hover_text("Retry the service scan")
+                            } else {
+                                icon_button(ui, crate::lucide::REFRESH_CW, "Scan again", palette)
+                            };
                             if scan_enabled && scan_resp.clicked() {
                                 self.start(host.clone(), key.clone(), timeout, ui.ctx().clone());
                             }
@@ -2175,6 +2189,11 @@ impl ServerDetection {
                         match result {
                             Ok(report) => {
                                 let report = (*report).clone();
+                                if let Some(issue) = &report.scan_issue {
+                                    ui.colored_label(palette.warning, "Scan incomplete · showing recognized data");
+                                    ui.weak("Scan again before changing the service.");
+                                    show_scan_details(ui, issue, &report.raw_output, palette);
+                                }
                                 let history = self
                                     .history_cache
                                     .as_ref()
@@ -2187,7 +2206,7 @@ impl ServerDetection {
                                             &report,
                                             protocol,
                                             host.vnc.as_ref().map_or(0, |profile| profile.port),
-                                            busy || checking,
+                                            busy || checking || partial_scan,
                                             auth_result.as_ref(),
                                             palette,
                                         );
@@ -2324,7 +2343,7 @@ HostDetails,
                                             protocol,
                                             &report,
                                             history,
-                                            self.action_review.is_none() && self.action_pending.is_none(),
+                                            !partial_scan && self.action_review.is_none() && self.action_pending.is_none(),
                                             palette,
                                         );
                                     }
@@ -2337,27 +2356,7 @@ HostDetails,
                                 );
                                 let (detail, output) = error.split_once(super::setup::detect::SCAN_OUTPUT_SEPARATOR)
                                     .unwrap_or((error.as_str(), "SSH returned no output."));
-                                ui.add(egui::Label::new(detail).wrap());
-                                ui.add_space(6.0);
-                                ui.horizontal(|ui| {
-                                    ui.strong("SSH output");
-                                    if ui.button("Copy output").clicked() {
-                                        ui.ctx().copy_text(output.to_owned());
-                                    }
-                                });
-                                egui::Frame::none()
-                                    .fill(palette.bg_input)
-                                    .inner_margin(egui::Margin::same(8.0))
-                                    .show(ui, |ui| {
-                                        ui.set_width(ui.available_width());
-                                        egui::ScrollArea::both()
-                                            .id_salt(("service_scan_error_output", protocol as u8))
-                                            .max_height(220.0)
-                                            .auto_shrink([false, true])
-                                            .show(ui, |ui| {
-                                                ui.add(egui::Label::new(egui::RichText::new(output).monospace()).extend());
-                                            });
-                                    });
+                                show_scan_details(ui, detail, output, palette);
                             }
                         }
                     }
@@ -2371,7 +2370,7 @@ HostDetails,
                                 ui,
                                 current_report.as_ref(),
                                 palette,
-                                busy,
+                                busy || partial_scan,
                                 checking,
                                 &mut requested_vnc_action,
                                 &mut requested_intent,
@@ -2386,7 +2385,7 @@ HostDetails,
                                 current_report.as_ref(),
                                 protocol,
                                 palette,
-                                busy,
+                                busy || partial_scan,
                                 checking,
                                 pending_intent,
                                 &mut requested_intent,
@@ -4231,7 +4230,10 @@ HostDetails,
         let (_, result, _) = self.last.as_ref().filter(|(tested, _, scanned)| {
             tested == &key && scanned.elapsed() < Duration::from_secs(60)
         })?;
-        let report = result.as_ref().ok()?;
+        let Ok(report) = result.as_ref() else { return Some("!") };
+        if report.scan_issue.is_some() {
+            return Some("◐");
+        }
         if let Some(handshake) = report.handshake(protocol) {
             return Some(match (handshake, report.service(protocol).state()) {
                 (
@@ -4262,8 +4264,9 @@ HostDetails,
         let (_, result, _) = self.last.as_ref().filter(|(tested, _, scanned)| {
             tested == &key && scanned.elapsed() < Duration::from_secs(60)
         })?;
+        let report = result.as_ref().ok().filter(|report| report.scan_issue.is_none())?;
         find_port_suggestion(
-            result.as_ref().ok()?.service(protocol),
+            report.service(protocol),
             protocol,
             configured_port,
         )
@@ -4336,7 +4339,8 @@ HostDetails,
             .last
             .as_ref()
             .filter(|(tested, _, scanned)| tested == key && scanned >= started)
-            .and_then(|(_, result, _)| result.as_ref().ok());
+            .and_then(|(_, result, _)| result.as_ref().ok())
+            .filter(|report| report.scan_issue.is_none());
         let verified = *verified_loopback_port;
         let port = verified.map(|port| (port, true)).or_else(|| report.and_then(|report| {
             let configured = match protocol {
@@ -4364,6 +4368,7 @@ HostDetails,
                 tested == &key && scanned.elapsed() < Duration::from_secs(60)
             })
             .and_then(|(_, result, _)| result.as_ref().ok())
+            .filter(|report| report.scan_issue.is_none())
             .map_or_else(Vec::new, |report| report.vnc.displays.clone())
     }
 
@@ -4443,6 +4448,27 @@ fn action_error_hint(error: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+fn show_scan_details(ui: &mut egui::Ui, detail: &str, output: &str, palette: &crate::theme::ThemePalette) {
+    ui.collapsing("Scan details", |ui| {
+        ui.add(egui::Label::new(detail).wrap());
+        let tail = output.char_indices().rev().nth(8191).map_or(0, |(offset, _)| offset);
+        let output: String = output[tail..].chars()
+            .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+            .collect();
+        if ui.button("Copy SSH output").clicked() {
+            ui.ctx().copy_text(output.clone());
+        }
+        egui::Frame::none()
+            .fill(palette.bg_input)
+            .inner_margin(egui::Margin::same(8.0))
+            .show(ui, |ui| {
+                egui::ScrollArea::both().max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(output).monospace()).extend());
+                });
+            });
+    });
 }
 
 fn scan_error_hint(error: &str) -> Option<&'static str> {
@@ -4533,7 +4559,10 @@ fn detect_servers(
     test_protocol: Option<DesktopProtocol>,
 ) -> DetectionResult {
     let scan_timeout = timeout.max(super::setup::detect::SERVICE_SCAN_TIMEOUT);
-    let mut report = super::setup::detect::scan(host, scan_timeout)?;
+    let mut report = super::setup::detect::scan_for_display(host, scan_timeout)?;
+    if report.scan_issue.is_some() {
+        return Ok(report);
+    }
     if let Some(profile) = host.rdp.as_ref().filter(|profile| profile.enabled) {
         if let Some(port) = if test_protocol == Some(DesktopProtocol::Rdp) {
             Some(profile.port)

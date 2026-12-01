@@ -1,4 +1,4 @@
-use super::model::{parse_inventory, ServiceInventoryReport};
+use super::model::{parse_inventory, parse_inventory_for_display, ServiceInventoryReport};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{process::Output, time::{Duration, Instant}};
 
@@ -29,6 +29,21 @@ pub(crate) fn scan(
     host: &crate::config::SshRemoteHost,
     timeout: Duration,
 ) -> Result<ServiceInventoryReport, String> {
+    scan_inventory(host, timeout, false)
+}
+
+pub(crate) fn scan_for_display(
+    host: &crate::config::SshRemoteHost,
+    timeout: Duration,
+) -> Result<ServiceInventoryReport, String> {
+    scan_inventory(host, timeout, true)
+}
+
+fn scan_inventory(
+    host: &crate::config::SshRemoteHost,
+    timeout: Duration,
+    allow_partial: bool,
+) -> Result<ServiceInventoryReport, String> {
     let host = setup_ssh_host(host);
     let started = Instant::now();
     let step = |stage: &str, remote: &str, limit: Duration| {
@@ -53,16 +68,43 @@ pub(crate) fn scan(
         }
         windows_inventory_command()
     };
-    let output = step("Service inventory", &inventory, timeout)?;
-    if !output.status.success() {
-        return Err(with_scan_output(
-            format!("SSH inventory exited with status {}.", output.status),
-            &output.stdout,
-            &output.stderr,
-        ));
+    let output = match step("Service inventory", &inventory, timeout) {
+        Ok(output) => output,
+        Err(error) if allow_partial => {
+            if let Some((reason, stdout)) = error.split_once(SCAN_OUTPUT_SEPARATOR)
+                .and_then(|(reason, output)| output.strip_prefix("Standard output\n").map(|stdout| (reason, stdout)))
+            {
+                let stdout = stdout.split("\n\nStandard error").next().unwrap_or_default();
+                if let Ok(report) = parse_inventory_for_display(stdout) {
+                    return Ok(incomplete_report(report, reason.to_owned()));
+                }
+            }
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
+    let failure = (!output.status.success()).then(|| format!("SSH inventory exited with status {}.", output.status));
+    if let Some(error) = failure.as_ref().filter(|_| !allow_partial) {
+        return Err(with_scan_output(error.clone(), &output.stdout, &output.stderr));
     }
-    let report = String::from_utf8_lossy(&output.stdout);
-    parse_inventory(&report).map_err(|error| with_scan_output(error, &output.stdout, &output.stderr))
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let parsed = if allow_partial { parse_inventory_for_display(&raw) } else { parse_inventory(&raw) };
+    let mut report = parsed.map_err(|error| {
+        let error = failure.clone().unwrap_or(error);
+        with_scan_output(error, &output.stdout, &output.stderr)
+    })?;
+    if let Some(error) = failure {
+        report = incomplete_report(report, error);
+    }
+    Ok(report)
+}
+
+fn incomplete_report(mut report: ServiceInventoryReport, reason: String) -> ServiceInventoryReport {
+    report.scan_issue = Some(reason);
+    report.package_scan_complete = None;
+    report.rdp.listener_scan_complete = false;
+    report.vnc.listener_scan_complete = false;
+    report
 }
 
 fn with_scan_output(mut error: String, stdout: &[u8], stderr: &[u8]) -> String {

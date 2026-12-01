@@ -183,6 +183,7 @@ pub(crate) enum VncLocalhostConfig {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ServiceInventoryReport {
+    pub scan_issue: Option<String>,
     pub os_id: Option<String>,
     pub os_like: Option<String>,
     pub os_version: Option<String>,
@@ -304,6 +305,14 @@ impl ServiceInventoryReport {
 }
 
 pub(crate) fn parse_inventory(input: &str) -> Result<ServiceInventoryReport, String> {
+    parse_inventory_records(input, false)
+}
+
+pub(super) fn parse_inventory_for_display(input: &str) -> Result<ServiceInventoryReport, String> {
+    parse_inventory_records(input, true)
+}
+
+fn parse_inventory_records(input: &str, allow_partial: bool) -> Result<ServiceInventoryReport, String> {
     if input.len() > MAX_REPORT_BYTES {
         return Err("The remote service inventory exceeded the 1 MiB limit.".into());
     }
@@ -318,19 +327,34 @@ pub(crate) fn parse_inventory(input: &str) -> Result<ServiceInventoryReport, Str
 
     for line in input.lines() {
         if line.len() > MAX_FIELD_BYTES * 2 {
-            return Err("The remote service inventory contains an oversized record.".into());
+            let error = "The remote service inventory contains an oversized record.";
+            if !allow_partial {
+                return Err(error.into());
+            }
+            report.scan_issue.get_or_insert_with(|| error.into());
+            continue;
         }
         let fields = line.split('\t').collect::<Vec<_>>();
         if fields.len() == 2 && fields[0] == "SLD/1" && fields[1] == "begin" {
             if in_records || ended {
-                return Err("The remote service inventory has invalid record boundaries.".into());
+                let error = "The remote service inventory has invalid record boundaries.";
+                if !allow_partial {
+                    return Err(error.into());
+                }
+                report.scan_issue.get_or_insert_with(|| error.into());
+                break;
             }
             in_records = true;
             continue;
         }
         if fields.len() == 2 && fields[0] == "SLD/1" && fields[1] == "end" {
             if !in_records || ended {
-                return Err("The remote service inventory has invalid record boundaries.".into());
+                let error = "The remote service inventory has invalid record boundaries.";
+                if !allow_partial {
+                    return Err(error.into());
+                }
+                report.scan_issue.get_or_insert_with(|| error.into());
+                break;
             }
             in_records = false;
             ended = true;
@@ -341,69 +365,98 @@ pub(crate) fn parse_inventory(input: &str) -> Result<ServiceInventoryReport, Str
         }
         if fields.first() != Some(&"SLD/1") {
             if fields.first().is_some_and(|field| field.starts_with("SLD/")) {
-                return Err("The remote service inventory uses an unsupported format version.".into());
+                let error = "The remote service inventory uses an unsupported format version.";
+                if !allow_partial {
+                    return Err(error.into());
+                }
+                report.scan_issue.get_or_insert_with(|| error.into());
+                continue;
             }
             continue;
         }
-        match fields.get(1).copied() {
-            Some("field") if fields.len() == 5 => {
-                let scope = fields[2];
-                let key = fields[3];
-                let value = decode_field(fields[4])?;
-                if value.len() > MAX_FIELD_BYTES {
-                    return Err("The remote service inventory contains an oversized value.".into());
+        let record = (|| -> Result<(), String> {
+            match fields.get(1).copied() {
+                Some("field") if fields.len() == 5 => {
+                    let scope = fields[2];
+                    let key = fields[3];
+                    let value = decode_field(fields[4])?;
+                    if value.len() > MAX_FIELD_BYTES {
+                        return Err("The remote service inventory contains an oversized value.".into());
+                    }
+                    let repeated = (scope == "host"
+                        && matches!(key, "desktop_session" | "firewall_hint" | "xrdp_audio_removed" | "installed_package" | "rpm_rdp_available_package" | "rpm_vnc_available_package"))
+                        || (scope == "vnc" && key == "display");
+                    let unique_key = format!("{scope}.{key}");
+                    if !repeated && !seen.insert(unique_key.clone()) {
+                        return Err(format!("The remote service inventory repeats {scope}.{key}."));
+                    }
+                    set_field(&mut report, scope, key, &value)?;
                 }
-                let repeated = (scope == "host"
-                    && matches!(key, "desktop_session" | "firewall_hint" | "xrdp_audio_removed" | "installed_package" | "rpm_rdp_available_package" | "rpm_vnc_available_package"))
-                    || (scope == "vnc" && key == "display");
-                let unique_key = format!("{scope}.{key}");
-                if !repeated && !seen.insert(unique_key.clone()) {
-                    return Err(format!("The remote service inventory repeats {scope}.{key}."));
+                Some("listener") if fields.len() == 8 => {
+                    let listener = Listener {
+                        address: decode_field(fields[3])?,
+                        port: parse_number(fields[4], "listener port")?,
+                        process: optional_field(fields[5])?,
+                        pid: optional_number(fields[6], "listener PID")?,
+                        owner: optional_field(fields[7])?,
+                    };
+                    if listener.port == 0 || listener.address.is_empty() {
+                        return Err("The remote service inventory contains an invalid listener.".into());
+                    }
+                    service_mut(&mut report, fields[2])?
+                        .listeners
+                        .push(listener);
                 }
-                set_field(&mut report, scope, key, &value)?;
+                Some("display") if fields.len() == 6 && fields[2] == "vnc" => {
+                    let display = decode_field(fields[3])?;
+                    if !display
+                        .strip_prefix(':')
+                        .is_some_and(|number| number.parse::<u16>().is_ok())
+                    {
+                        return Err("The remote service inventory contains an invalid VNC display.".into());
+                    }
+                    let port = parse_number(fields[4], "VNC display port")?;
+                    if port == 0 {
+                        return Err("The remote service inventory contains an invalid VNC display port.".into());
+                    }
+                    report.vnc.displays.push(VncDisplay {
+                        display,
+                        port,
+                        user: optional_field(fields[5])?,
+                    });
+                }
+                Some("field") | Some("listener") | Some("display") => {
+                    return Err("The remote service inventory contains a malformed SLD/1 record.".into())
+                }
+                _ => {}
             }
-            Some("listener") if fields.len() == 8 => {
-                let listener = Listener {
-                    address: decode_field(fields[3])?,
-                    port: parse_number(fields[4], "listener port")?,
-                    process: optional_field(fields[5])?,
-                    pid: optional_number(fields[6], "listener PID")?,
-                    owner: optional_field(fields[7])?,
-                };
-                if listener.port == 0 || listener.address.is_empty() {
-                    return Err("The remote service inventory contains an invalid listener.".into());
-                }
-                service_mut(&mut report, fields[2])?
-                    .listeners
-                    .push(listener);
+            Ok(())
+        })();
+        if let Err(error) = record {
+            if !allow_partial {
+                return Err(error);
             }
-            Some("display") if fields.len() == 6 && fields[2] == "vnc" => {
-                let display = decode_field(fields[3])?;
-                if !display
-                    .strip_prefix(':')
-                    .is_some_and(|number| number.parse::<u16>().is_ok())
-                {
-                    return Err("The remote service inventory contains an invalid VNC display.".into());
-                }
-                let port = parse_number(fields[4], "VNC display port")?;
-                if port == 0 {
-                    return Err("The remote service inventory contains an invalid VNC display port.".into());
-                }
-                report.vnc.displays.push(VncDisplay {
-                    display,
-                    port,
-                    user: optional_field(fields[5])?,
-                });
-            }
-            Some("field") | Some("listener") | Some("display") => {
-                return Err("The remote service inventory contains a malformed SLD/1 record.".into())
-            }
-            _ => {}
+            report.scan_issue.get_or_insert(error);
         }
     }
 
     if !ended || in_records {
-        return Err("The remote service inventory is incomplete.".into());
+        let error = "The remote service inventory is incomplete.";
+        if !allow_partial {
+            return Err(error.into());
+        }
+        report.scan_issue.get_or_insert_with(|| error.into());
+    }
+    if report.scan_issue.is_some() {
+        if report.os_id.is_none() && report.user.is_none() && report.os_pretty_name.is_none()
+            && report.rdp.installed.is_none() && report.vnc.installed.is_none()
+            && report.rdp.listeners.is_empty() && report.vnc.listeners.is_empty()
+        {
+            return Err(report.scan_issue.unwrap_or_default());
+        }
+        report.package_scan_complete = None;
+        report.rdp.listener_scan_complete = false;
+        report.vnc.listener_scan_complete = false;
     }
 
     Ok(report)
@@ -769,6 +822,23 @@ mod tests {
         assert_eq!(report.xrdp_audio_package.as_deref(), Some("pipewire-module-xrdp"));
         assert_eq!(report.xrdp_audio_files_present, Some(true));
         assert_eq!(report.xrdp_audio_removed, ["pulseaudio-module-xrdp"]);
+    }
+
+    #[test]
+    fn partial_display_scan_keeps_fields_around_bad_records() {
+        let input = concat!(
+            "SLD/1\tbegin\n",
+            "SLD/1\tfield\thost\tos_id\tubuntu\n",
+            "SLD/1\tfield\thost\tinstalled_package\tunknown-package@1.0\n",
+            "SLD/1\tfield\tvnc\tinstalled\t0\n",
+            "SLD/1\tfield\tvnc\tlistener_scan_complete\t1\n",
+        );
+        assert!(parse_inventory(input).is_err());
+        let report = parse_inventory_for_display(input).unwrap();
+        assert_eq!(report.os_id.as_deref(), Some("ubuntu"));
+        assert_eq!(report.vnc.installed, Some(false));
+        assert!(report.scan_issue.is_some());
+        assert!(!report.vnc.listener_scan_complete);
     }
 
     #[test]

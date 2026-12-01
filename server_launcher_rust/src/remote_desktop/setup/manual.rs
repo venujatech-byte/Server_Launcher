@@ -88,7 +88,7 @@ pub(crate) fn xfce_uninstall_commands(report: &ServiceInventoryReport) -> Vec<St
         _ if report.os_id.as_deref() == Some("gentoo") => "ls -d /var/db/pkg/xfce-base/* 2>/dev/null\nsudo emerge --pretend --verbose --depclean PACKAGE",
         _ => return Vec::new(),
     };
-    let installed = super::ownership::XFCE_REMOVAL_PACKAGES.iter().copied()
+    let installed = super::model::XFCE_REMOVAL_PACKAGES.iter().copied()
         .filter(|package| report.installed_packages.iter().any(|entry| entry.name == *package))
         .collect::<Vec<_>>().join(" ");
     vec![

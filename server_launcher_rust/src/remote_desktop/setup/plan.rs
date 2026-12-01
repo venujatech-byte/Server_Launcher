@@ -989,7 +989,7 @@ pub(crate) fn build_desktop_removal_plan(
         || report.package_scan_complete != Some(true)
         || packages.is_empty()
         || packages.iter().any(|package| {
-            !super::ownership::XFCE_REMOVAL_PACKAGES.contains(&package.as_str())
+            !super::model::XFCE_REMOVAL_PACKAGES.contains(&package.as_str())
                 || !report.installed_packages.iter().any(|installed| installed.name == *package)
         })
     {

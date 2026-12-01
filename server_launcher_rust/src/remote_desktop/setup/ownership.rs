@@ -1,4 +1,4 @@
-use super::model::{InstalledPackage, ServiceInventoryReport};
+use super::model::{InstalledPackage, ServiceInventoryReport, XFCE_REMOVAL_PACKAGES};
 use crate::config::SshRemoteHost;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, io::Write, sync::Mutex};
@@ -254,12 +254,6 @@ pub(crate) fn forget_component(
     }
     Ok(removed)
 }
-
-// Metapackages first, so the APK transaction preview can identify its root target.
-pub(crate) const XFCE_REMOVAL_PACKAGES: &[&str] = &[
-    "xfce4", "kali-desktop-xfce", "xfce4-meta", "xfce4-session", "xfce4-panel",
-    "xfce4-settings", "xfdesktop4", "xfdesktop", "xfwm4", "xfce4-appfinder",
-];
 
 pub(crate) fn owned_desktop_packages(
     host: &SshRemoteHost,

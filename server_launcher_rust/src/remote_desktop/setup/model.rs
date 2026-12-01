@@ -1,3 +1,9 @@
+// Metapackages first, so the APK transaction preview can identify its root target.
+pub(crate) const XFCE_REMOVAL_PACKAGES: &[&str] = &[
+    "xfce4", "kali-desktop-xfce", "xfce4-meta", "xfce4-session", "xfce4-panel",
+    "xfce4-settings", "xfdesktop4", "xfdesktop", "xfwm4", "xfce4-appfinder",
+];
+
 use super::super::credentials::DesktopProtocol;
 use std::net::IpAddr;
 
@@ -438,7 +444,7 @@ fn set_field(
                 let (name, version) = value
                     .split_once('@')
                     .ok_or("The inventory contains an invalid installed package record.")?;
-                if !matches!(
+                let known_server_package = matches!(
                     name,
                     "xrdp"
                         | "xrdp-openrc"
@@ -450,14 +456,13 @@ fn set_field(
                         | "tigervnc-standalone-server"
                         | "tigervnc-tools"
                         | "tigervnc-server"
+                        | "tigervnc-server-minimal"
                         | "tigervnc-x11-server"
                         | "tigervnc-openrc"
                         | "xorg-x11-Xvnc"
                         | "dbus-x11"
-                        | "xfce4"
-                        | "kali-desktop-xfce"
-                ) || version.is_empty()
-                {
+                );
+                if version.is_empty() || (!known_server_package && !XFCE_REMOVAL_PACKAGES.contains(&name)) {
                     return Err("The inventory contains an unsupported installed package record.".into());
                 }
                 report.installed_packages.push(InstalledPackage {
@@ -764,6 +769,19 @@ mod tests {
         assert_eq!(report.xrdp_audio_package.as_deref(), Some("pipewire-module-xrdp"));
         assert_eq!(report.xrdp_audio_files_present, Some(true));
         assert_eq!(report.xrdp_audio_removed, ["pulseaudio-module-xrdp"]);
+    }
+
+    #[test]
+    fn accepts_remaining_desktop_packages_and_tigervnc_minimal_inventory() {
+        let mut inventory = String::from("SLD/1\tbegin\n");
+        for name in XFCE_REMOVAL_PACKAGES.iter().copied().chain(["tigervnc-server-minimal"]) {
+            inventory.push_str(&format!("SLD/1\tfield\thost\tinstalled_package\t{name}@1.0\n"));
+        }
+        inventory.push_str("SLD/1\tfield\trdp\tinstalled\t0\nSLD/1\tfield\tvnc\tinstalled\t0\nSLD/1\tend\n");
+        let report = parse_inventory(&inventory).unwrap();
+        assert_eq!(report.installed_packages.len(), XFCE_REMOVAL_PACKAGES.len() + 1);
+        assert_eq!(report.rdp.installed, Some(false));
+        assert_eq!(report.vnc.installed, Some(false));
     }
 
     #[test]

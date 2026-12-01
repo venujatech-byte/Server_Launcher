@@ -3998,7 +3998,7 @@ HostDetails,
                                 .map_err(|error| format!("Could not verify XFCE package removal: {error}"))?;
                             let expected = plan.steps.iter().find(|step| step.id == "uninstall")
                                 .map(|step| step.command.split_ascii_whitespace().filter(|token| {
-                                    super::setup::ownership::XFCE_REMOVAL_PACKAGES.contains(token)
+                                    super::setup::model::XFCE_REMOVAL_PACKAGES.contains(token)
                                 }).collect::<Vec<_>>()).unwrap_or_default();
                             if report.package_scan_complete != Some(true) || expected.is_empty()
                                 || report.installed_packages.iter().any(|installed| expected.contains(&installed.name.as_str()))
@@ -4140,7 +4140,7 @@ HostDetails,
                             .flat_map(|step| super::setup::ownership::requested_packages(&step.command))
                             .collect::<Vec<_>>();
                         if intent == Intent::InstallDesktop {
-                            requested.extend(super::setup::ownership::XFCE_REMOVAL_PACKAGES.iter().copied().map(str::to_owned));
+                            requested.extend(super::setup::model::XFCE_REMOVAL_PACKAGES.iter().copied().map(str::to_owned));
                         }
                         let component = match intent {
                             Intent::InstallAndStart if protocol == DesktopProtocol::Rdp => "rdp",

@@ -92,7 +92,7 @@ pub(crate) fn run_approved_plan(
                     .ok_or_else(|| std::io::Error::other("XFCE cleanup requires a reviewed package-removal step."))?;
                 if inventory.package_scan_complete != Some(true) || inventory.has_xfce_session()
                     || targets.command.split_ascii_whitespace().any(|token| {
-                        super::ownership::XFCE_REMOVAL_PACKAGES.contains(&token)
+                        super::model::XFCE_REMOVAL_PACKAGES.contains(&token)
                             && inventory.installed_packages.iter().any(|package| package.name == token)
                     })
                 {

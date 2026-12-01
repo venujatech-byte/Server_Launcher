@@ -596,6 +596,27 @@ fn setup_button(
         .min_size(egui::vec2(0.0, 28.0))
 }
 
+fn setup_tooltip(ui: &mut egui::Ui, palette: &crate::theme::ThemePalette, title: &str, detail: &str) {
+    ui.set_max_width(220.0);
+    egui::Frame::none()
+        .fill(tier_fill(palette, 4))
+        .rounding(Rounding::same(8.0))
+        .inner_margin(egui::Margin::symmetric(9.0, 7.0))
+        .shadow(egui::epaint::Shadow {
+            offset: egui::vec2(0.0, 4.0),
+            blur: 12.0,
+            spread: 0.0,
+            color: Color32::from_black_alpha(135),
+        })
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.label(egui::RichText::new(title).size(11.5).strong().color(palette.text_primary));
+            ui.add(egui::Label::new(
+                egui::RichText::new(detail).size(10.5).color(palette.text_secondary),
+            ).wrap());
+        });
+}
+
 fn show_setup_inventory(
     ui: &mut egui::Ui,
     host: &crate::config::SshRemoteHost,
@@ -839,32 +860,22 @@ fn show_setup_inventory(
                             );
                             let button = if busy {
                                 button.on_disabled_hover_ui(|ui| {
-                                    ui.set_max_width(260.0);
-                                    ui.strong("Setup is busy");
-                                    ui.label("Wait for the current scan or action to finish.");
+                                    setup_tooltip(ui, palette, "Setup is busy", "Wait for the scan or action to finish.");
                                 })
                             } else if let Some(error) = error {
-                                if manual_uninstall {
+                                if manual_guidance {
+                                    let title = if manual_uninstall { "Manual removal" } else { "Manual setup" };
                                     button.on_hover_ui(|ui| {
-                                        ui.set_max_width(260.0);
-                                        ui.strong("Manual removal");
-                                        ui.add(egui::Label::new(error).wrap());
-                                        ui.weak("Click to review the commands.");
+                                        setup_tooltip(ui, palette, title, &error);
                                     })
-                                } else if manual_guidance {
-                                    button.on_hover_text(format!("Automatic action unavailable: {error} Open Manual steps for the OS-specific commands."))
                                 } else {
                                     button.on_disabled_hover_ui(|ui| {
-                                        ui.set_max_width(260.0);
-                                        ui.strong("Action unavailable");
-                                        ui.add(egui::Label::new(error).wrap());
+                                        setup_tooltip(ui, palette, "Action unavailable", &error);
                                     })
                                 }
                             } else if desktop_removal {
                                 button.on_hover_ui(|ui| {
-                                    ui.set_max_width(260.0);
-                                    ui.strong("Review XFCE removal");
-                                    ui.label("See the exact packages and commands before confirming.");
+                                    setup_tooltip(ui, palette, "Review XFCE removal", "See the exact packages and commands before confirming.");
                                 })
                             } else {
                                 button

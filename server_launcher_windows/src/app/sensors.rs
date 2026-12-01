@@ -401,14 +401,14 @@ impl LauncherApp {
                             (SensorsSubTab::Overview, "Overview", crate::lucide::ACTIVITY),
                             (
                                 SensorsSubTab::TopApps,
-                                "Top Apps",
+                                if cfg!(windows) && host_id.is_none() { "Processes" } else { "Top Apps" },
                                 crate::lucide::LAYOUT_GRID,
                             ),
                             (SensorsSubTab::Cpu, "CPU", crate::lucide::CPU),
                             (SensorsSubTab::Ram, "RAM", crate::lucide::RAM),
                             (SensorsSubTab::Gpu, "GPU", crate::lucide::GPU),
                             (SensorsSubTab::Storage, "Storage", crate::lucide::STORAGE),
-                            (SensorsSubTab::Wifi, "Wi-Fi", crate::lucide::WIFI),
+                            (SensorsSubTab::Wifi, if cfg!(windows) && host_id.is_none() { "Network" } else { "Wi-Fi" }, crate::lucide::WIFI),
                             (
                                 SensorsSubTab::DataUsage,
                                 "Data Usage",
@@ -462,7 +462,7 @@ impl LauncherApp {
                                 if tab == SensorsSubTab::TopApps {
                                     self.sensors_top_apps_visited = true;
                                     if self.selected_machine == "local"
-                                        && self.sensors_snapshot.top_apps.is_empty()
+                                        && !self.sensors_snapshot.processes_collected
                                     {
                                         self.trigger_local_sensors_query(
                                             true,
@@ -479,6 +479,8 @@ impl LauncherApp {
                                             self.trigger_remote_sensors_query(host);
                                         }
                                     }
+                                } else if tab == SensorsSubTab::Ram && host_id.is_none() && !self.sensors_snapshot.processes_collected {
+                                    self.trigger_local_sensors_query(true, Some(ui.ctx().clone()));
                                 } else if tab == SensorsSubTab::Ram && host_id.is_some() {
                                     if let Some(host) = self
                                         .ssh_hosts
@@ -745,8 +747,6 @@ impl LauncherApp {
                     ui.label(RichText::new(format!("Hardware sample {sample_age}")).size(10.5).color(p.text_secondary));
                     ui.label(RichText::new(format!("Last complete inventory {inventory_age}")).size(10.5).color(p.text_muted));
                 });
-                ui.label(RichText::new("Device disk throughput, SMART, socket counts and per-process network counters are unavailable; their zero fields do not indicate measured inactivity.")
-                    .size(10.5).color(p.text_muted));
             }
 
             #[cfg(windows)]

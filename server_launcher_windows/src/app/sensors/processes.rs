@@ -1279,7 +1279,9 @@ impl LauncherApp {
         let p = self.palette();
         let accent = self.sensors_accent_color(&p);
 
-        // Fixed column widths and compact spacing matching Windows 11 Task Manager
+        let local_windows = cfg!(windows) && host_id.is_none();
+
+        // Fixed widths keep process metrics aligned.
         const COL_CPU_W: f32 = 78.0;
         const COL_MEM_W: f32 = 90.0;
         const COL_DISK_W: f32 = 86.0;
@@ -1411,7 +1413,17 @@ impl LauncherApp {
                                 ui.label(RichText::new(count_text).size(10.5).color(p.text_muted));
                             });
 
-                        // Right: Elegant Nocturnal Command actions aligned to the far right
+                        if local_windows && ui.small_button(crate::lucide::EXTERNAL_LINK)
+                            .hover_tip("Open Windows Task Manager").clicked()
+                        {
+                            if let Err(error) = std::process::Command::new("taskmgr.exe").spawn() {
+                                self.sensors_top_apps_status_msg = Some((
+                                    format!("Could not open Task Manager: {error}"), true, Instant::now(),
+                                ));
+                            }
+                        }
+
+                        // Process actions and search
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
 
@@ -2378,7 +2390,7 @@ impl LauncherApp {
                     .unwrap_or(f32::NAN);
                 let sel_mem = sel_proc.map(|p| p.memory_bytes).unwrap_or(0);
 
-                let windows_process_host = snap.os_name.to_ascii_lowercase().contains("windows");
+                let windows_process_host = local_windows || snap.os_name.to_ascii_lowercase().contains("windows");
                 if windows_process_host && ctrl && ui.ctx().input(|i| i.key_pressed(Key::T)) {
                     proc_action = Some(ProcAction::Terminate { pid: sel_pid });
                 } else if windows_process_host && ctrl && ui.ctx().input(|i| i.key_pressed(Key::K))

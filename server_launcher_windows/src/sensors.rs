@@ -6291,9 +6291,11 @@ impl SystemSensorsCollector {
                 let disk = process.disk_usage();
                 let identity = (pid.as_u32(), process.start_time());
                 let current = (disk.total_read_bytes, disk.total_written_bytes);
+                let previous = self.prev_proc_disk.get(&identity).copied();
+                let cpu_usage = process.cpu_usage();
                 current_proc_disk.insert(identity, current);
                 let (read, write) = counter_rates(
-                    self.prev_proc_disk.get(&identity).copied(),
+                    previous,
                     current,
                     elapsed,
                 );
@@ -6301,8 +6303,8 @@ impl SystemSensorsCollector {
                     pid: pid.as_u32(),
                     start_marker: crate::procmgr::windows_process_start_marker(pid.as_u32()),
                     name: process.name().to_string_lossy().into_owned(),
-                    cpu_usage: process.cpu_usage(),
-                    cpu_usage_available: true,
+                    cpu_usage,
+                    cpu_usage_available: process_cpu_sample_available(previous.is_some(), cpu_usage),
                     memory_bytes: process.memory(),
                     disk_read_bytes: disk.total_read_bytes,
                     disk_written_bytes: disk.total_written_bytes,
@@ -6310,7 +6312,7 @@ impl SystemSensorsCollector {
                     disk_write_rate_bps: write,
                     disk_rate_bps: read + write,
                     disk_rate_available: process_rate_available(
-                        self.prev_proc_disk.contains_key(&identity),
+                        previous.is_some(),
                         elapsed,
                     ),
                     status: format!("{:?}", process.status()),
@@ -6325,6 +6327,7 @@ impl SystemSensorsCollector {
                     .then(b.memory_bytes.cmp(&a.memory_bytes))
             });
             snap.process_count = Some(snap.top_apps.len());
+            snap.processes_collected = true;
         }
         snap.os_name = System::name().unwrap_or_else(|| "Windows".into());
         snap.os_version = System::os_version().unwrap_or_default();

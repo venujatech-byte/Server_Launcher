@@ -486,6 +486,11 @@ fn setup_action_plan(
             super::setup::ownership::append_owned_removal_packages(&mut plan, &packages);
         }
     }
+    if matches!(intent, Intent::Uninstall | Intent::ResetXrdp)
+        && report.os_id.as_deref() != Some("windows")
+    {
+        plan.warnings.push(super::setup::ownership::uninstall_warning(host, report, protocol));
+    }
     Ok(plan)
 }
 
@@ -2474,14 +2479,7 @@ HostDetails,
             if let Some((_, Ok(report), _)) =
                 self.last.as_ref().filter(|(tested, _, _)| tested == &key)
             {
-                if let Ok(mut plan) = setup_action_plan(host, report, protocol, intent) {
-                    if intent == super::setup::plan::Intent::Uninstall
-                        && report.os_id.as_deref() != Some("windows")
-                    {
-                        plan.warnings.push(super::setup::ownership::uninstall_warning(
-                            host, report, protocol,
-                        ));
-                    }
+                if let Ok(plan) = setup_action_plan(host, report, protocol, intent) {
                     self.action_password.clear();
                     self.action_vnc_password.clear();
                     self.action_vnc_password_confirm.clear();
@@ -3301,6 +3299,18 @@ HostDetails,
         let mut remove_desktop_confirmed = action.remove_desktop_confirmed;
         let offer_rdp_stop_choices = action.intent == Intent::Stop
             && action.plan.steps.iter().any(|step| step.id == "end-xrdp-sessions");
+        let reset_plan = if action.intent == Intent::Uninstall && action.protocol == DesktopProtocol::Rdp {
+            self.last.as_ref().and_then(|(tested, result, _)| {
+                if tested != key {
+                    return None;
+                }
+                let report = result.as_ref().ok()?;
+                setup_action_plan(&action.host, report, action.protocol, Intent::ResetXrdp).ok()
+            })
+        } else {
+            None
+        };
+        let mut review_reset = false;
         let mut approve = false;
         let mut stop_rdp_only = false;
         let mut cancel = false;
@@ -3657,17 +3667,30 @@ HostDetails,
                                 && (action.intent != Intent::SetVncPassword
                                     || (super::setup::plan::valid_vnc_password(&self.action_vnc_password)
                                         && self.action_vnc_password == self.action_vnc_password_confirm));
+                            if reset_plan.is_some() {
+                                review_reset = ui.add(compact_tonal_button(
+                                    "Uninstall & Reset",
+                                    palette.danger_subtle,
+                                    palette.danger,
+                                )).on_hover_text("Review the purge and cleanup commands before confirming.").clicked();
+                            }
                             let run_fill = if destructive { palette.danger } else { palette.accent };
                             let run_text = if destructive { Color32::WHITE } else { palette.accent_text };
                             let run_btn = ui.add_enabled(
                                 can_run,
                                 compact_tonal_button(
-                                    if action.intent == Intent::Uninstall { "Confirm uninstall" } else if destructive { "Run destructive action" } else { "▶  Run" },
+                                    match action.intent {
+                                        Intent::Uninstall if reset_plan.is_some() => "Uninstall",
+                                        Intent::Uninstall => "Confirm uninstall",
+                                        Intent::ResetXrdp => "Confirm uninstall & reset",
+                                        _ if destructive => "Run destructive action",
+                                        _ => "▶  Run",
+                                    },
                                     run_fill,
                                     run_text,
                                 ),
                             );
-                            focus_lock(&ctx, &run_btn, id.with("run_focus"), focus_once && can_run && !action.needs_password);
+                            focus_lock(&ctx, &run_btn, id.with("run_focus"), focus_once && can_run && !destructive && !action.needs_password);
                             if run_btn.clicked() {
                                 approve = true;
                             }
@@ -3682,6 +3705,14 @@ HostDetails,
         {
             current.review_copied = review_copied;
             current.remove_desktop_confirmed = remove_desktop_confirmed;
+            if review_reset {
+                if let Some(plan) = reset_plan {
+                    current.intent = Intent::ResetXrdp;
+                    current.plan = plan;
+                    current.focus_requested = false;
+                    ctx.request_repaint();
+                }
+            }
             if focus_once {
                 current.focus_requested = true;
             }
@@ -3815,7 +3846,7 @@ HostDetails,
                             {
                                 return Err("Stop could not be verified: the XRDP session manager is not confirmed stopped.".into());
                             }
-                        } else if intent == Intent::Uninstall {
+                        } else if matches!(intent, Intent::Uninstall | Intent::ResetXrdp) {
                             let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify package removal: {error}"))?;
                             if let Some(reason) = removal_verification_failure(&report, protocol) {
@@ -4054,7 +4085,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!verify_xrdp_start && !verify_vnc_start && !verify_service_stop && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::RemoveDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
+                                || (!verify_xrdp_start && !verify_vnc_start && !verify_service_stop && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::ResetXrdp | Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::RemoveDesktop | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,
@@ -4067,7 +4098,7 @@ HostDetails,
                             action_completed,
                             match (result.is_ok(), intent) {
                                 (true, Intent::InstallAndStart) => Some(true),
-                                (true, Intent::Uninstall) => Some(false),
+                                (true, Intent::Uninstall | Intent::ResetXrdp) => Some(false),
                                 _ => None,
                             },
                         ) {
@@ -4748,7 +4779,7 @@ fn reviewed_stop_scope(
 fn is_destructive_intent(intent: Intent) -> bool {
     matches!(
         intent,
-        Intent::Stop | Intent::RestrictXrdp | Intent::Uninstall | Intent::RemoveAudio | Intent::RemoveDesktop | Intent::DisableWindowsRdp
+        Intent::Stop | Intent::RestrictXrdp | Intent::Uninstall | Intent::ResetXrdp | Intent::RemoveAudio | Intent::RemoveDesktop | Intent::DisableWindowsRdp
     )
 }
 

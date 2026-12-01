@@ -79,6 +79,7 @@ fn verify_apt_removal(
         step.id == "uninstall" && step.command.split_whitespace().any(|arg| arg == "apt-get")
     }) {
         let packages = apt_removal_packages(&step.command)?;
+        let purge = step.command.split_ascii_whitespace().any(|token| token == "purge");
         let display_packages = packages.join(", ");
         let mut simulation = step.clone();
         simulation.command = format!("{} --simulate", step.command).into();
@@ -99,7 +100,7 @@ fn verify_apt_removal(
             let detail = String::from_utf8_lossy(&result.stderr);
             return Err(format!("APT removal preview failed ({}): {detail}", result.status));
         }
-        check_apt_removal(&packages, lines.iter().map(String::as_str))?;
+        check_apt_removal(&packages, purge, lines.iter().map(String::as_str))?;
         report(ActionEvent::Output(format!("APT preview confirms removal of {display_packages} only.")));
     }
     Ok(())
@@ -154,13 +155,9 @@ fn verify_apk_removal(
 
 fn apt_removal_packages(command: &str) -> Result<Vec<String>, String> {
     let mut tokens = command.split_ascii_whitespace();
-    if !tokens.any(|token| token == "remove") {
-        return Err("The approved APT plan is missing its remove action.".into());
+    if !tokens.any(|token| matches!(token, "remove" | "purge")) {
+        return Err("The approved APT plan is missing its removal action.".into());
     }
-    let mut tokens = command
-        .split_ascii_whitespace()
-        .skip_while(|token| *token != "remove");
-    tokens.next();
     if tokens.next() != Some("-y") {
         return Err("The approved APT removal has unexpected arguments.".into());
     }
@@ -253,12 +250,12 @@ fn check_apk_removal<'a>(packages: &[String], lines: impl IntoIterator<Item = &'
     Ok(())
 }
 
-fn check_apt_removal<'a>(packages: &[String], lines: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+fn check_apt_removal<'a>(packages: &[String], purge: bool, lines: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
     let mut removals = std::collections::BTreeSet::new();
     for line in lines {
         let mut fields = line.split_ascii_whitespace();
         match fields.next() {
-            Some("Remv") => {
+            Some(operation) if operation == if purge { "Purg" } else { "Remv" } => {
                 let package = fields.next().unwrap_or_default();
                 if !packages.iter().any(|expected| expected == package)
                     || !removals.insert(package.to_owned())
@@ -267,7 +264,7 @@ fn check_apt_removal<'a>(packages: &[String], lines: impl IntoIterator<Item = &'
                     return Err(format!("APT preview includes an unapproved operation: {operation}"));
                 }
             }
-            Some("Purg" | "Inst" | "Conf") => {
+            Some("Purg" | "Remv" | "Inst" | "Conf") => {
                 let operation = line.escape_debug().take(200).collect::<String>();
                 return Err(format!("APT preview includes an unapproved operation: {operation}"));
             }
@@ -514,6 +511,10 @@ pub(crate) fn command_for_step(
             "$ErrorActionPreference='Stop'; {cmdlet} -Name '{name}'; (Get-Service -Name '{name}').WaitForStatus('{state}', [TimeSpan]::FromSeconds(25))"
         )));
     }
+    let reset_xrdp = step.command == "sudo setup-reset-xrdp";
+    if reset_xrdp && !step.needs_root {
+        return Err("Cleaning XRDP configuration requires administrative access.".into());
+    }
     let end_xrdp_sessions = step.command == "sudo setup-end-xrdp-sessions";
     if end_xrdp_sessions && !step.needs_root {
         return Err("Ending XRDP sessions requires administrative access.".into());
@@ -540,7 +541,10 @@ pub(crate) fn command_for_step(
         .map(crate::remote::shell_quote)
         .collect::<Vec<_>>()
         .join(" ");
-    let quoted = if end_xrdp_sessions {
+    let quoted = if reset_xrdp {
+        let script = crate::remote::shell_quote(include_str!("scripts/reset-xrdp.sh"));
+        format!("sh -c {script} setup-reset-xrdp")
+    } else if end_xrdp_sessions {
         let script = crate::remote::shell_quote(include_str!("scripts/end-xrdp-sessions.sh"));
         format!("sh -c {script} setup-end-xrdp-sessions")
     } else if guarded_bind || existing_bind || guarded_install.is_some() {
@@ -594,17 +598,20 @@ mod tests {
     #[test]
     fn apt_preview_requires_only_the_approved_removal() {
         let one = vec!["xrdp".to_owned()];
-        assert!(check_apt_removal(&one, ["Remv xrdp [1.0]"]).is_ok());
+        assert!(check_apt_removal(&one, false, ["Remv xrdp [1.0]"]).is_ok());
+        assert!(check_apt_removal(&one, true, ["Purg xrdp [1.0]"]).is_ok());
+        assert!(check_apt_removal(&one, true, ["Purg xrdp [1.0]", "Remv xfce4"]).is_err());
         let several = vec!["xrdp".to_owned(), "xorgxrdp".to_owned()];
         assert!(check_apt_removal(
             &several,
+            false,
             ["Remv xrdp [1.0]", "Remv xorgxrdp [1.0]"]
         )
         .is_ok());
         for extra in ["Remv xorgxrdp [1.0]", "Remv xfce4 [1.0]", "Purg xrdp [1.0]", "Conf xfce4", "Output limit reached"] {
-            assert!(check_apt_removal(&one, ["Remv xrdp [1.0]", extra]).is_err());
+            assert!(check_apt_removal(&one, false, ["Remv xrdp [1.0]", extra]).is_err());
         }
-        assert!(check_apt_removal(&one, ["Nothing to do"]).is_err());
+        assert!(check_apt_removal(&one, false, ["Nothing to do"]).is_err());
         assert_eq!(
             apt_removal_packages(
                 "sudo apt-get -o DPkg::Lock::Timeout=60 remove -y xrdp xorgxrdp"

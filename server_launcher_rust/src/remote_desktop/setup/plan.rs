@@ -24,6 +24,7 @@ pub(crate) enum Intent {
     ConfigureSession,
     SetVncPassword,
     Uninstall,
+    ResetXrdp,
     RestoreState,
 }
 
@@ -38,6 +39,7 @@ impl Intent {
                 | Self::RemoveDesktop
                 | Self::InstallEpelRelease
                 | Self::Uninstall
+                | Self::ResetXrdp
         )
     }
 }
@@ -71,6 +73,14 @@ pub(crate) fn build_plan(
 ) -> Result<ActionPlan, &'static str> {
     if super::manual::unsupported_enterprise_linux(report) {
         return Err("Unsupported version. See the manual guidance for GNOME Remote Desktop.");
+    }
+    if intent == Intent::ResetXrdp
+        && (protocol != DesktopProtocol::Rdp
+            || !matches!(report.os_id.as_deref(), Some("ubuntu" | "debian" | "kali"))
+            || report.package_manager.as_deref() != Some("apt")
+            || report.init_system != Some(InitSystem::Systemd))
+    {
+        return Err("XRDP reset requires a listed APT/systemd host.");
     }
     let registered_xrdp_removal = protocol == DesktopProtocol::Rdp
         && intent == Intent::Uninstall
@@ -155,7 +165,7 @@ pub(crate) fn build_plan(
             warnings: vec!["This may disconnect active RDP sessions. Connect through the SSH tunnel after the change.".into()],
         });
     }
-    if protocol == DesktopProtocol::Rdp && intent == Intent::Uninstall && !report.rdp.listener_scan_complete {
+    if protocol == DesktopProtocol::Rdp && matches!(intent, Intent::Uninstall | Intent::ResetXrdp) && !report.rdp.listener_scan_complete {
         return Err("The XRDP listener scan did not complete. Scan again before removing the package.");
     }
     let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian" | "kali"))
@@ -776,23 +786,45 @@ pub(crate) fn build_plan(
                 "Restarts xrdp now; active remote desktop sessions may disconnect.",
             )],
         ),
-        Intent::Uninstall => {
+        Intent::Uninstall | Intent::ResetXrdp => {
+            let reset = intent == Intent::ResetXrdp;
             if report.rdp.installed != Some(true) {
                 return Err("xrdp is not confirmed installed. Scan again before removing it.");
             }
             let mut steps = xrdp_systemd_uninstall_steps(report)?;
+            let verb = if reset { "purge" } else { "remove" };
             steps.push(ActionStep {
                 id: "uninstall",
-                title: "Uninstall xrdp",
-                command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y xrdp"),
-                effect: "Removes only the xrdp package and preserves its configuration; waits up to 60 seconds for APT locks.",
+                title: if reset { "Purge xrdp" } else { "Uninstall xrdp" },
+                command: format!("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false {verb} -y xrdp").into(),
+                effect: if reset {
+                    "Removes xrdp and its package-managed configuration."
+                } else {
+                    "Removes only the xrdp package and preserves its configuration; waits up to 60 seconds for APT locks."
+                },
                 needs_root: true,
-                undo_note: "Reinstall xrdp with apt-get if needed.",
+                undo_note: if reset {
+                    "Reinstall xrdp and restore a configuration backup if needed."
+                } else {
+                    "Reinstall xrdp with apt-get if needed."
+                },
             });
+            let mut warnings = uninstall_warnings(report, DesktopProtocol::Rdp);
+            if reset {
+                steps.push(ActionStep {
+                    id: "reset-xrdp",
+                    title: "Remove the verified XRDP startup guard",
+                    command: Cow::Borrowed("sudo setup-reset-xrdp"),
+                    effect: "Checks that dpkg no longer records XRDP configuration. Removes the exact unmodified Server Launcher startup guard if present.",
+                    needs_root: true,
+                    undo_note: "Custom overrides, session files and configuration backups are preserved.",
+                });
+                warnings.push("Purge permanently removes package-managed XRDP settings. Save session work and back up settings you want to keep.".into());
+            }
             return Ok(ActionPlan {
-                summary: "Uninstall xrdp",
+                summary: if reset { "Uninstall & Reset XRDP" } else { "Uninstall xrdp" },
                 steps,
-                warnings: uninstall_warnings(report, DesktopProtocol::Rdp),
+                warnings,
             });
         }
         Intent::InstallAndStart => (
@@ -2695,6 +2727,21 @@ mod tests {
         assert_eq!(plan.steps[1].command, "sudo systemctl stop xrdp-sesman.service");
         assert!(plan.steps[4].command.ends_with("remove -y xrdp"));
         assert!(plan.steps[4].command.contains("DPkg::Lock::Timeout=60"));
+    }
+
+    #[test]
+    fn apt_xrdp_reset_purges_only_xrdp_and_reviews_cleanup_separately() {
+        let mut report = verified_ubuntu();
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::ResetXrdp).unwrap();
+        let [.., purge, cleanup] = plan.steps.as_slice() else {
+            panic!("expected purge and cleanup steps");
+        };
+        assert_eq!(purge.id, "uninstall");
+        assert!(purge.command.ends_with("purge -y xrdp"));
+        assert_eq!(cleanup.command, "sudo setup-reset-xrdp");
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ResetXrdp).is_err());
+        report.rdp.listener_scan_complete = false;
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ResetXrdp).is_err());
     }
 
     #[test]

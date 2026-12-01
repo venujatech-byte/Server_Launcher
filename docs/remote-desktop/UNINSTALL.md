@@ -103,6 +103,18 @@ For a remaining manually launched process, verify its executable and PID, then s
 
 **Targets:** Ubuntu 22.04/24.04/26.04 LTS; Debian 12/13; Kali Rolling.
 
+For an installed XRDP package on a listed APT/systemd host, Server Launcher offers two choices inside the uninstall review:
+
+- **Uninstall** uses APT removal to preserve package configuration.
+- **Uninstall & Reset** opens a second review with the purge and cleanup commands. APT must preview only the removal of `xrdp` before the app runs:
+
+  ```sh
+  sudo -n -- env DEBIAN_FRONTEND=noninteractive \
+    apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false purge -y xrdp
+  ```
+
+  After the purge, the app verifies that dpkg no longer records XRDP configuration. It removes the Server Launcher startup guard only if its exact contents, path, ownership, and permissions match. The app preserves custom overrides, backups, desktop startup files, and unrelated packages.
+
 List installed packages and leftover dpkg configuration records:
 
 ```sh

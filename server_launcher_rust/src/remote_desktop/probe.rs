@@ -772,7 +772,7 @@ fn show_setup_inventory(
             };
             let mut manual_fallback_requested = false;
             let review_id = ui.id().with(("manual_uninstall_review", &host.id, protocol as u8));
-            let mut uninstall_review = ui.data(|data| data.get_temp::<String>(review_id));
+            let mut uninstall_review = ui.data(|data| data.get_temp::<(String, bool)>(review_id));
             let mut action_row = |ui: &mut egui::Ui, label, status, protocol, actions: &[(&str, plan::Intent)]| {
                 component(ui, label, status, true, &mut |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -791,13 +791,34 @@ fn show_setup_inventory(
                             if installed {
                                 continue;
                             }
+                            let absent = match intent {
+                                plan::Intent::Uninstall => report.service(protocol).installed == Some(false),
+                                plan::Intent::RemoveDesktop => {
+                                    report.package_scan_complete == Some(true)
+                                        && !report.has_xfce_session()
+                                        && !report.installed_packages.iter().any(|package| {
+                                            super::setup::model::XFCE_REMOVAL_PACKAGES.contains(&package.name.as_str())
+                                        })
+                                }
+                                plan::Intent::RemoveSession => match protocol {
+                                    DesktopProtocol::Rdp => report.rdp_session_file == Some(false) && report.rdp_session_owned.is_none(),
+                                    DesktopProtocol::Vnc => report.vnc_session_file == Some(false) && report.vnc_session_owned.is_none(),
+                                },
+                                plan::Intent::RemoveAudio => report.xrdp_audio_installed == Some(false),
+                                _ => false,
+                            };
+                            if absent {
+                                continue;
+                            }
                             let error = setup_action_plan(host, report, protocol, intent).err();
+                            let desktop_removal = intent == plan::Intent::RemoveDesktop;
+                            let manual_uninstall = error.is_some()
+                                && (setup_manual_uninstall_available(report, protocol, intent)
+                                    || (desktop_removal && report.has_xfce_session()));
                             let manual_guidance = error.is_some()
                                 && ((label == "Install"
                                     && setup_install_missing(report, protocol, intent))
-                                    || (label == "Uninstall"
-                                        && setup_manual_uninstall_available(report, protocol, intent)));
-                            let manual_uninstall = intent == plan::Intent::Uninstall && manual_guidance;
+                                    || manual_uninstall);
                             let enabled = !busy && (error.is_none() || manual_guidance);
                             let destructive = matches!(label, "Uninstall" | "Disable");
                             let glyph = match label {
@@ -828,7 +849,8 @@ fn show_setup_inventory(
                             };
                             if button.clicked() {
                                 if manual_uninstall {
-                                    uninstall_review = setup_action_plan(host, report, protocol, intent).err();
+                                    uninstall_review = setup_action_plan(host, report, protocol, intent)
+                                        .err().map(|reason| (reason, desktop_removal));
                                 } else if manual_guidance {
                                     manual_fallback_requested = true;
                                     *manual_protocol = Some(protocol);
@@ -881,8 +903,10 @@ fn show_setup_inventory(
                         if report.vnc.installed != Some(true) {
                             open_manual |= ui.button("Install instructions").clicked();
                         }
-                        if ui.add_enabled(!busy, egui::Button::new("Review uninstall")).clicked() {
-                            uninstall_review = Some("Use the confirmed TigerVNC vendor uninstaller on Windows.".into());
+                        if report.vnc.installed != Some(false)
+                            && ui.add_enabled(!busy, egui::Button::new("Review uninstall")).clicked()
+                        {
+                            uninstall_review = Some(("Use the confirmed TigerVNC vendor uninstaller on Windows.".into(), false));
                         }
                     });
                     detail(ui, report.vnc.version.as_deref(), report.vnc.windows_service.as_deref().unwrap_or("Unknown"));
@@ -1003,11 +1027,19 @@ fn show_setup_inventory(
                 }
             }
             open_manual |= manual_fallback_requested;
-            if let Some(reason) = &uninstall_review {
+            if let Some((reason, desktop)) = &uninstall_review {
                 let mut review_open = true;
-                let (note, commands) = super::setup::manual::uninstall_instructions(report, protocol);
+                let (note, commands) = if *desktop {
+                    (
+                        "Log out of all XFCE sessions before removal. Review the package preview and keep SSH, XRDP, TigerVNC, and any desktop packages you still need.",
+                        super::setup::manual::xfce_uninstall_commands(report),
+                    )
+                } else {
+                    super::setup::manual::uninstall_instructions(report, protocol)
+                };
+                let title = if *desktop { "Review manual XFCE uninstall" } else { "Review manual uninstall" };
                 let mut copied = None;
-                egui::Window::new("Review manual uninstall")
+                egui::Window::new(title)
                     .id(review_id)
                     .order(Order::Foreground)
                     .collapsible(false)
@@ -1034,7 +1066,7 @@ fn show_setup_inventory(
                 if let Some(reason) = uninstall_review {
                     data.insert_temp(review_id, reason);
                 } else {
-                    data.remove::<String>(review_id);
+                    data.remove::<(String, bool)>(review_id);
                 }
             });
             let service = report.service(protocol);

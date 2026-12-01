@@ -4473,7 +4473,13 @@ fn show_service_inventory(
         let packages = super::setup::registry::status_packages(report, protocol);
         if !packages.is_empty() {
             status_card(ui, p, crate::lucide::LAYERS, "Setup prerequisites", |ui| {
-                let mut prerequisite = |label: &str, status: &str, present: Option<bool>| {
+                ui.add_space(3.0);
+                let mut prerequisite = |label: &str, status: &str, present: Option<bool>, divider: bool| {
+                    if divider {
+                        let row = ui.available_rect_before_wrap();
+                        let y = row.top() - ui.spacing().item_spacing.y / 2.0;
+                        ui.painter().hline(row.x_range(), y, status_divider(p));
+                    }
                     ui.horizontal_top(|ui| {
                         let (mark, color) = match present {
                             Some(true) => (crate::lucide::CHECK, p.success),
@@ -4494,7 +4500,7 @@ fn show_service_inventory(
                     });
                 };
                 let xfce = report.has_xfce_session().then_some(true);
-                prerequisite("XFCE desktop", if xfce.is_some() { "Detected" } else { "Session entry not detected" }, xfce);
+                prerequisite("XFCE desktop", if xfce.is_some() { "Detected" } else { "Session entry not detected" }, xfce, false);
                 for package in packages {
                     let installed = report.installed_packages.iter().find(|entry| entry.name == package);
                     let (status, present) = match installed {
@@ -4502,7 +4508,7 @@ fn show_service_inventory(
                         None if report.package_scan_complete == Some(true) => ("Not installed".into(), Some(false)),
                         None => ("Unknown".into(), None),
                     };
-                    prerequisite(package, &status, present);
+                    prerequisite(package, &status, present, true);
                 }
             });
         }
@@ -4523,29 +4529,47 @@ fn show_service_inventory(
             ui.weak("Review the available setup actions and their commands.");
         });
     };
+    let next_steps = |ui: &mut egui::Ui| {
+        status_card(ui, p, crate::lucide::MONITOR, "Next steps", |ui| {
+            let mut number = 0;
+            let mut step = |text: &str| {
+                number += 1;
+                ui.horizontal_top(|ui| {
+                    egui::Frame::none()
+                        .fill(tier_fill(p, 3))
+                        .rounding(Rounding::same(999.0))
+                        .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                        .show(ui, |ui| { ui.small(number.to_string()); });
+                    ui.add(egui::Label::new(text).wrap());
+                });
+            };
+            if service.installed != Some(true) {
+                step("Review and install missing packages in Setup.");
+            }
+            if protocol == DesktopProtocol::Vnc && report.os_id.as_deref() != Some("windows") {
+                if report.vnc_session_file != Some(true) {
+                    step("Configure the VNC desktop session in Setup.");
+                }
+                if report.vnc_password_file_status == Some(super::setup::model::VncPasswordFileStatus::Missing) {
+                    step("Set a VNC password in Setup.");
+                }
+            }
+            if !matches!(service.state(), super::setup::model::ServiceState::RunningSystemd | super::setup::model::ServiceState::RunningManual) {
+                step("Start the service when setup is complete.");
+            }
+            step("Use Test connection to check the desktop handshake.");
+        });
+    };
     if handshake.is_some_and(Result::is_ok) {
         setup_method(ui);
-    } else {
+    } else if ui.available_width() >= 440.0 {
         ui.columns(2, |columns| {
             setup_method(&mut columns[0]);
-            status_card(&mut columns[1], p, crate::lucide::MONITOR, "Next steps", |ui| {
-                if service.installed != Some(true) {
-                    ui.label("Review and install missing packages in Setup.");
-                }
-                if protocol == DesktopProtocol::Vnc && report.os_id.as_deref() != Some("windows") {
-                    if report.vnc_session_file != Some(true) {
-                        ui.label("Configure the VNC desktop session in Setup.");
-                    }
-                    if report.vnc_password_file_status == Some(super::setup::model::VncPasswordFileStatus::Missing) {
-                        ui.label("Set a VNC password in Setup.");
-                    }
-                }
-                if !matches!(service.state(), super::setup::model::ServiceState::RunningSystemd | super::setup::model::ServiceState::RunningManual) {
-                    ui.label("Start the service when setup is complete.");
-                }
-                ui.label("Use Test connection to check the desktop handshake.");
-            });
+            next_steps(&mut columns[1]);
         });
+    } else {
+        setup_method(ui);
+        next_steps(ui);
     }
     action
 }
@@ -4564,10 +4588,15 @@ fn status_card(
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(icon).size(15.0).color(palette.text_secondary));
-                ui.strong(title);
+                ui.label(egui::RichText::new(title).size(13.0).strong());
             });
+            ui.add_space(4.0);
             content(ui);
         });
+}
+
+fn status_divider(palette: &crate::theme::ThemePalette) -> Stroke {
+    Stroke::new(1.0, tonal_fill(tier_fill(palette, 2), palette.text_muted, 22.0))
 }
 
 fn status_line(
@@ -4890,7 +4919,7 @@ fn show_check_strip(
     let column_width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
     for (index, chunk) in items.chunks(columns).enumerate() {
         if index > 0 { ui.add_space(3.0); }
-        ui.horizontal_top(|ui| {
+        let row = ui.horizontal_top(|ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.x = gap;
             for &(title, ok, val) in chunk {
@@ -4903,7 +4932,11 @@ fn show_check_strip(
                     },
                 );
             }
-        });
+        }).response.rect;
+        for column in 1..chunk.len() {
+            let x = row.left() + (column_width + gap) * column as f32 - gap / 2.0;
+            ui.painter().vline(x, (row.top() + 2.0)..=(row.bottom() - 2.0), status_divider(p));
+        }
     }
 
 }

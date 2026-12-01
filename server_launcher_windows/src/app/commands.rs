@@ -17,49 +17,49 @@ impl LauncherApp {
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
             ui.add_space(6.0);
-            let toolbar = |ui: &mut Ui, app: &mut Self| {
+            let show_action_labels = ui.available_width() >= 290.0;
+            let show_title_icon = ui.available_width() >= 225.0;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().button_padding = egui::vec2(7.0, 3.0);
+                // Right-to-left allocation places Save at the right edge.
                 let items = [
-                    (crate::lucide::UPLOAD, "Import", "Import commands from a JSON file"),
-                    (crate::lucide::DOWNLOAD, "Export", "Export saved commands as a JSON file"),
                     (crate::lucide::PLUS, "Save", "Save a new command"),
+                    (crate::lucide::DOWNLOAD, "Export", "Export saved commands as a JSON file"),
+                    (crate::lucide::UPLOAD, "Import", "Import commands from a JSON file"),
                 ];
                 for (icon, label, tip) in items {
                     let primary = label == "Save";
-                    let button = egui::Button::new(
-                        RichText::new(format!("{icon} {label}")).size(11.0)
-                            .color(if primary { p.accent_text } else { p.text_primary }),
-                    )
-                    .fill(if primary { p.accent } else { p.bg_button })
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(8.0))
-                    .min_size(egui::vec2(0.0, 24.0));
-                    if ui.add(button).hover_tip(tip).clicked() {
+                    let text = if show_action_labels { format!("{icon} {label}") } else { icon.to_owned() };
+                    let button = egui::Button::new(RichText::new(text).size(11.0)
+                        .color(if primary { p.accent_text } else { p.text_primary }))
+                        .fill(if primary { p.accent } else { p.bg_button })
+                        .stroke(Stroke::NONE)
+                        .rounding(Rounding::same(8.0))
+                        .min_size(egui::vec2(24.0, 24.0));
+                    let response = ui.add(button).hover_tip(tip);
+                    if !show_action_labels {
+                        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+                    }
+                    if response.clicked() {
                         match label {
-                            "Import" => app.import_commands_from_file_dialog(host_id),
-                            "Export" => app.export_commands_to_file_dialog(host_id),
-                            _ => app.command_modal.open_create(host_id.map(str::to_owned)),
+                            "Import" => self.import_commands_from_file_dialog(host_id),
+                            "Export" => self.export_commands_to_file_dialog(host_id),
+                            _ => self.command_modal.open_create(host_id.map(str::to_owned)),
                         }
                     }
                 }
-            };
-            let wide = ui.available_width() >= 320.0;
-            ui.horizontal(|ui| {
-                Frame::none().fill(p.info_subtle).rounding(Rounding::same(10.0))
-                    .inner_margin(egui::Margin::same(6.0)).show(ui, |ui| {
-                        ui.label(RichText::new(crate::lucide::TERMINAL).size(13.0).color(p.info));
-                    });
-                ui.label(RichText::new("Saved Commands").size(13.0).strong().color(p.text_primary));
-                 if wide {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.horizontal(|ui| toolbar(ui, self));
-                    });
-                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if show_title_icon {
+                        Frame::none().fill(p.info_subtle).rounding(Rounding::same(8.0))
+                            .inner_margin(egui::Margin::same(6.0)).show(ui, |ui| {
+                                ui.label(RichText::new(crate::lucide::TERMINAL).size(13.0).color(p.info));
+                            });
+                    }
+                    ui.add(egui::Label::new(
+                        RichText::new("Saved Commands").size(13.0).strong().color(p.text_primary)
+                    ).truncate()).hover_tip("Saved Commands");
+                });
             });
-            if !wide {
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| toolbar(ui, self));
-            }
 
             if let Some((ref msg, is_err, ref time)) = self.saved_command_status_msg {
                 if time.elapsed().as_secs() < 4 {

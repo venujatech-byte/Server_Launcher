@@ -304,6 +304,15 @@ impl ServiceInventoryReport {
     pub(crate) fn has_xfce_session(&self) -> bool {
         self.desktop_sessions.iter().any(|name| name.eq_ignore_ascii_case("xfce"))
     }
+
+    pub(crate) fn xfce_removal_verified(&self) -> bool {
+        self.package_scan_complete == Some(true)
+            && !self.has_xfce_session()
+            && self.xfce_core_executables.as_deref() == Some("")
+            && !self.installed_packages.iter().any(|package| {
+                XFCE_REMOVAL_PACKAGES.contains(&package.name.as_str())
+            })
+    }
 }
 
 pub(crate) fn parse_inventory(input: &str) -> Result<ServiceInventoryReport, String> {

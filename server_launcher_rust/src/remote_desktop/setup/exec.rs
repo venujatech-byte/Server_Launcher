@@ -88,12 +88,7 @@ pub(crate) fn run_approved_plan(
             if desktop_cleanup.as_deref() == Some(remote_command) {
                 let inventory = super::detect::scan(&host, super::detect::SERVICE_SCAN_TIMEOUT)
                     .map_err(|error| std::io::Error::other(format!("Could not verify XFCE removal before deleting settings: {error}")))?;
-                if inventory.package_scan_complete != Some(true) || inventory.has_xfce_session()
-                    || inventory.xfce_core_executables.as_deref() != Some("")
-                    || inventory.installed_packages.iter().any(|package| {
-                        super::model::XFCE_REMOVAL_PACKAGES.contains(&package.name.as_str())
-                    })
-                {
+                if !inventory.xfce_removal_verified() {
                     return Err(std::io::Error::other("XFCE removal is incomplete. The SSH user's settings were preserved."));
                 }
             }
@@ -469,9 +464,9 @@ fn run_approved_plan_with(
                 output_tail(&redact_secret(&output, secret.map(String::as_str)), 8 * 1024)
             },
         });
-        if cancel.load(Ordering::Relaxed) {
-            return Err(format!("Cancelled after {completed} completed step(s)."));
-        }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(format!("Cancelled after {completed} completed step(s)."));
     }
     Ok(completed)
 }
@@ -1081,6 +1076,42 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, "Cancelled after 1 completed step(s).");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancellation_is_reported_when_final_optional_cleanup_fails() {
+        let mut plan = sample_two_step_plan();
+        plan.steps[0].id = "uninstall";
+        plan.steps[0].command = "sudo apt-get remove -y xfce4".into();
+        plan.steps[1].id = "delete-xfce-data";
+        plan.steps[1].command = "setup-delete-xfce-data".into();
+        plan.steps[1].needs_root = false;
+
+        for cleanup_result in [
+            Ok(fake_output(1, b"", b"cleanup failed")),
+            Err(std::io::Error::other("cleanup failed")),
+        ] {
+            let cancel = AtomicBool::new(false);
+            let mut cleanup_result = Some(cleanup_result);
+            let result = run_approved_plan_with(
+                false,
+                &plan,
+                None,
+                None,
+                &cancel,
+                |_| {},
+                |command, _, _| {
+                    if command.ends_with(" delete-data") {
+                        cancel.store(true, Ordering::Relaxed);
+                        cleanup_result.take().unwrap()
+                    } else {
+                        Ok(fake_output(0, b"", b""))
+                    }
+                },
+            );
+            assert_eq!(result.unwrap_err(), "Cancelled after 1 completed step(s).");
+        }
     }
 
     #[cfg(unix)]

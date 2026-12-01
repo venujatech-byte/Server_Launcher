@@ -964,12 +964,8 @@ fn show_setup_inventory(
                     ("Install", plan::Intent::InstallDesktop),
                     ("Uninstall", plan::Intent::RemoveDesktop),
                 ];
-                if !xfce
-                    && report.xfce_settings_present == Some(true)
-                    && report.package_scan_complete == Some(true)
-                    && !report.installed_packages.iter().any(|package| {
-                        super::setup::model::XFCE_REMOVAL_PACKAGES.contains(&package.name.as_str())
-                    })
+                if report.xfce_settings_present == Some(true)
+                    && report.xfce_removal_verified()
                 {
                     xfce_actions.push(("Delete XFCE settings", plan::Intent::RemoveDesktopData));
                 }

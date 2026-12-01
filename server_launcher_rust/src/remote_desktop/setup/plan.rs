@@ -998,8 +998,7 @@ pub(crate) fn build_desktop_removal_plan(
     }
     if delete_data && packages.is_empty()
         && super::registry::resolve(report) == super::registry::Release::Listed
-        && report.package_scan_complete == Some(true)
-        && !report.has_xfce_session()
+        && report.xfce_removal_verified()
         && report.xfce_settings_present == Some(true)
     {
         return Ok(ActionPlan {
@@ -2441,6 +2440,11 @@ mod tests {
         report.package_scan_complete = Some(true);
         report.desktop_sessions.clear();
         report.xfce_settings_present = Some(true);
+        report.xfce_core_executables = None;
+        assert!(build_desktop_removal_plan(&report, &[], true).is_err());
+        report.xfce_core_executables = Some("xfwm4".into());
+        assert!(build_desktop_removal_plan(&report, &[], true).is_err());
+        report.xfce_core_executables = Some(String::new());
         let plan = build_desktop_removal_plan(&report, &[], true).unwrap();
         assert_eq!(plan.steps.len(), 1);
         assert_eq!(plan.steps[0].id, "delete-xfce-data");

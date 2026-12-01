@@ -11,6 +11,7 @@ pub(crate) enum ActionEvent {
     StepFinished { index: usize, total: usize, title: &'static str, output: String },
     Output(String),
     HistoryWarning(String),
+    UnusedAptPackages(Vec<String>),
     Finished {
         result: Result<usize, String>,
         completed_step_titles: Vec<String>,
@@ -106,6 +107,53 @@ pub(crate) fn run_approved_plan(
     )
 }
 
+pub(crate) fn unused_apt_packages(host: &SshRemoteHost) -> Result<Vec<String>, String> {
+    let mut host = super::detect::setup_ssh_host(host);
+    host.strict_host_key = true;
+    // This read-only preview requires no sudo. The selected transaction is
+    // checked again using the same privileges as the actual removal.
+    let command = crate::remote::build_ssh_command(
+        &host, "env LC_ALL=C apt-get --simulate -o Debug::NoLocking=true autoremove",
+    );
+    let output = crate::remote::ssh_probe_output(command, Duration::from_secs(20))
+        .map_err(|error| format!("Could not read unused APT packages: {error}"))?;
+    if !output.status.success() {
+        return Err("APT could not preview unused packages.".into());
+    }
+    parse_unused_apt_packages(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_unused_apt_packages(output: &str) -> Result<Vec<String>, String> {
+    let mut packages = std::collections::BTreeSet::new();
+    for line in output.lines() {
+        let mut fields = line.split_ascii_whitespace();
+        match fields.next() {
+            Some("Remv") => {
+                let package = fields.next().filter(|name| valid_apt_package_name(name))
+                    .ok_or("APT listed an invalid package name.")?;
+                packages.insert(package.to_owned());
+                if packages.len() > 512 {
+                    return Err("APT listed too many unused packages for a safe review.".into());
+                }
+            }
+            Some("Purg" | "Inst" | "Conf") => return Err("APT preview included unexpected package changes.".into()),
+            _ => {}
+        }
+    }
+    Ok(packages.into_iter().collect())
+}
+
+pub(super) fn valid_apt_package_name(name: &str) -> bool {
+    let mut segments = name.split(':');
+    let valid_segment = |segment: &str| {
+        segment.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            && segment.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"+.-".contains(&byte))
+    };
+    segments.next().is_some_and(valid_segment)
+        && segments.next().is_none_or(valid_segment)
+        && segments.next().is_none()
+}
+
 fn verify_apt_removal(
     host: &SshRemoteHost,
     plan: &ActionPlan,
@@ -116,6 +164,12 @@ fn verify_apt_removal(
         step.id == "uninstall" && step.command.split_whitespace().any(|arg| arg == "apt-get")
     }) {
         let packages = apt_removal_packages(&step.command)?;
+        if plan.summary == super::plan::APT_DEPENDENCY_REMOVAL {
+            let unused = unused_apt_packages(host)?;
+            if packages.iter().any(|package| !unused.contains(package)) {
+                return Err("The selected packages are no longer all reported unused by APT. Review them again before removing anything.".into());
+            }
+        }
         let purge = step.command.split_ascii_whitespace().any(|token| token == "purge");
         let display_packages = packages.join(", ");
         let mut simulation = step.clone();
@@ -214,14 +268,7 @@ fn apt_removal_packages(command: &str) -> Result<Vec<String>, String> {
         return Err("The approved APT removal has unexpected arguments.".into());
     }
     let packages = tokens.map(str::to_owned).collect::<Vec<_>>();
-    if packages.is_empty()
-        || packages.iter().any(|package| {
-            package.is_empty()
-                || !package.bytes().all(|byte| {
-                    byte.is_ascii_alphanumeric() || b"+._-".contains(&byte)
-                })
-        })
-    {
+    if packages.is_empty() || packages.iter().any(|package| !valid_apt_package_name(package)) {
         return Err("The approved APT removal has an invalid package list.".into());
     }
     Ok(packages)
@@ -672,6 +719,16 @@ fn parse_fixed_command(command: &str) -> Result<(&str, Vec<&str>), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unused_apt_preview_keeps_exact_package_names() {
+        assert_eq!(
+            parse_unused_apt_packages("Reading package lists…\nRemv libfuse2t64:amd64 [2.9]\nRemv tigervnc-common [1.13]\n").unwrap(),
+            ["libfuse2t64:amd64", "tigervnc-common"],
+        );
+        assert!(parse_unused_apt_packages("Remv -y").is_err());
+        assert!(parse_unused_apt_packages("Inst openssh-server [1]").is_err());
+    }
 
     #[test]
     fn apt_preview_requires_only_the_approved_removal() {

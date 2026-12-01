@@ -114,6 +114,8 @@ TigerVNC reset substitutes `tigervnc-standalone-server` on APT. On RPM, Pacman a
 
 When the scan can identify the SSH user’s manual TigerVNC displays or a mapped systemd display, the removal plan lists and stops them. A fresh scan must confirm the host has no remaining VNC listeners, displays, processes, or active/enabled VNC service before the package command runs. Use the manual workflow for sessions owned by someone else, ambiguous service states, and vendor or source installations.
 
+After a verified XRDP or TigerVNC uninstall on APT, the action window offers an optional review of packages APT now reports unused. All choices start unchecked. APT reports the whole host’s unused packages, so the list may include packages unrelated to the server just removed. The app rechecks the chosen names and previews the exact removal transaction before removing anything. Dependency removal appends output to the same terminal log.
+
 List installed packages and leftover dpkg configuration records:
 
 ```sh

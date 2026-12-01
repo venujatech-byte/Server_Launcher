@@ -26,6 +26,7 @@ pub(crate) enum Intent {
     SetVncPassword,
     Uninstall,
     UninstallReset,
+    RemoveUnusedAptDependencies,
     RestoreState,
 }
 
@@ -42,8 +43,32 @@ impl Intent {
                 | Self::InstallEpelRelease
                 | Self::Uninstall
                 | Self::UninstallReset
+                | Self::RemoveUnusedAptDependencies
         )
     }
+}
+
+pub(crate) const APT_DEPENDENCY_REMOVAL: &str = "Remove selected unused APT packages";
+
+pub(crate) fn apt_dependency_removal(packages: &[String]) -> Option<ActionPlan> {
+    if packages.is_empty() || packages.iter().any(|package| !super::exec::valid_apt_package_name(package)) {
+        return None;
+    }
+    Some(ActionPlan {
+        summary: APT_DEPENDENCY_REMOVAL,
+        steps: vec![ActionStep {
+            id: "uninstall",
+            title: "Remove only the selected packages",
+            command: format!(
+                "sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y {}",
+                packages.join(" "),
+            ).into(),
+            effect: "Removes the approved unused packages and keeps their configuration.",
+            needs_root: true,
+            undo_note: "Reinstall individual packages if needed.",
+        }],
+        warnings: vec!["APT reports unused packages for the whole host. Only the explicitly selected packages will be removed, after a fresh APT preview.".into()],
+    })
 }
 
 pub(crate) fn valid_vnc_password(password: &str) -> bool {
@@ -818,6 +843,7 @@ pub(crate) fn build_plan(
             });
         }
         Intent::UninstallReset => return Err("Use the reviewed reset planner."),
+        Intent::RemoveUnusedAptDependencies => return Err("Use the explicit APT dependency selection."),
         Intent::InstallAndStart => (
             "Install and start xrdp",
             &[

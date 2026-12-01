@@ -1712,6 +1712,7 @@ pub(crate) struct ServerDetection {
     action_logs: String,
     action_history_warning: Option<String>,
     action_result: Option<ActionResult>,
+    unused_apt_packages: Vec<(String, bool)>,
     started_xrdp: Option<(String, u16, bool)>,
     desktop_sign_in_error: Option<String>,
     action_port_update: Option<(String, String, DesktopProtocol, Instant, Option<u16>)>,
@@ -1867,6 +1868,9 @@ impl ServerDetection {
                 }
                 super::setup::exec::ActionEvent::Output(output) => {
                     append_setup_output(&mut self.action_logs, &output);
+                }
+                super::setup::exec::ActionEvent::UnusedAptPackages(packages) => {
+                    self.unused_apt_packages = packages.into_iter().map(|package| (package, false)).collect();
                 }
                 super::setup::exec::ActionEvent::HistoryWarning(warning) => {
                     self.action_history_warning = Some(warning);
@@ -3322,6 +3326,7 @@ HostDetails,
             None
         };
         let mut review_reset = false;
+        let mut review_dependencies = None;
         let mut approve = false;
         let mut stop_rdp_only = false;
         let mut cancel = false;
@@ -3417,8 +3422,38 @@ HostDetails,
                     if let Some(warning) = &self.action_history_warning {
                         ui.colored_label(palette.warning, warning);
                     }
-                    let output_height = (screen.height() - 170.0).clamp(90.0, 280.0);
+                    let offer_dependencies = self.action_result.as_ref().is_some_and(Result::is_ok)
+                        && !self.unused_apt_packages.is_empty();
+                    let output_height = if offer_dependencies {
+                        (screen.height() - 305.0).clamp(65.0, 180.0)
+                    } else {
+                        (screen.height() - 170.0).clamp(90.0, 280.0)
+                    };
                     show_setup_terminal(ui, id.with("logs"), &mut self.action_logs, output_height, palette);
+                    if offer_dependencies {
+                        status_card(ui, palette, crate::lucide::PACKAGE, "Remove unused dependencies?", |ui| {
+                            ui.add(egui::Label::new("APT lists unused packages for the whole host. Select only packages you want to remove.").wrap());
+                            egui::ScrollArea::vertical().id_salt(id.with("unused-packages"))
+                                .max_height(90.0).auto_shrink([false, true]).show(ui, |ui| {
+                                    for (package, selected) in &mut self.unused_apt_packages {
+                                        ui.checkbox(selected, package.as_str());
+                                    }
+                                });
+                            ui.horizontal_wrapped(|ui| {
+                                let selected = self.unused_apt_packages.iter()
+                                    .filter_map(|(package, selected)| selected.then(|| package.clone()))
+                                    .collect::<Vec<_>>();
+                                if ui.add_enabled(!selected.is_empty(), compact_tonal_button(
+                                    "Review selected removal", palette.danger_subtle, palette.danger,
+                                )).clicked() {
+                                    review_dependencies = super::setup::plan::apt_dependency_removal(&selected);
+                                }
+                                if kit::secondary_button(ui, "Keep packages", palette).clicked() {
+                                    self.unused_apt_packages.clear();
+                                }
+                            });
+                        });
+                    }
                     ui.add_space(6.0);
                     ui.allocate_ui_with_layout(
                         egui::vec2(ui.available_width(), 30.0),
@@ -3435,6 +3470,9 @@ HostDetails,
                     return;
                 }
 
+                if action.intent == Intent::RemoveUnusedAptDependencies {
+                    show_setup_terminal(ui, id.with("logs"), &mut self.action_logs, 95.0, palette);
+                }
                 let commands: Vec<Result<String, String>> = action
                     .plan
                     .steps
@@ -3453,7 +3491,8 @@ HostDetails,
                     + if matches!(action.intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) { 58.0 } else { 0.0 }
                     + if offer_rdp_stop_choices { 76.0 } else { 42.0 }
                     + if self.action_status.starts_with("Sudo password was rejected") { 22.0 } else { 0.0 };
-                let steps_height = (screen.height() - 132.0 - footer_height).clamp(60.0, 310.0);
+                let prior_output_height = if action.intent == Intent::RemoveUnusedAptDependencies { 135.0 } else { 0.0 };
+                let steps_height = (screen.height() - 132.0 - footer_height - prior_output_height).clamp(60.0, 310.0);
                 card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     egui::ScrollArea::vertical()
@@ -3694,6 +3733,7 @@ HostDetails,
                                         Intent::Uninstall | Intent::RemoveDesktop if reset_plan.is_some() => "Uninstall",
                                         Intent::Uninstall | Intent::RemoveDesktop => "Confirm uninstall",
                                         Intent::UninstallReset | Intent::RemoveDesktopData => "Confirm uninstall & delete data",
+                                        Intent::RemoveUnusedAptDependencies => "Remove selected packages",
                                         _ if destructive => "Run destructive action",
                                         _ => "▶  Run",
                                     },
@@ -3716,6 +3756,16 @@ HostDetails,
         {
             current.review_copied = review_copied;
             current.remove_desktop_confirmed = remove_desktop_confirmed;
+            if let Some(plan) = review_dependencies {
+                current.intent = Intent::RemoveUnusedAptDependencies;
+                current.plan = plan;
+                current.review_copied = None;
+                current.focus_requested = false;
+                self.action_result = None;
+                self.action_progress = None;
+                self.unused_apt_packages.clear();
+                ctx.request_repaint();
+            }
             if review_reset {
                 if let Some(plan) = reset_plan {
                     current.intent = reset_intent;
@@ -3746,6 +3796,7 @@ HostDetails,
             self.action_history_warning = None;
             self.action_status.clear();
             self.action_progress = None;
+            self.unused_apt_packages.clear();
             self.action_logs.clear();
         }
         if approve {
@@ -3772,7 +3823,12 @@ HostDetails,
                 self.action_pending = Some(receiver);
                 self.action_status.clear();
                 self.action_progress = None;
-                self.action_logs.clear();
+                self.unused_apt_packages.clear();
+                if intent == Intent::RemoveUnusedAptDependencies {
+                    append_setup_output(&mut self.action_logs, "\nRemoving selected unused APT packages\n");
+                } else {
+                    self.action_logs.clear();
+                }
                 self.action_result = None;
                 self.desktop_sign_in_error = None;
                 self.action_history_warning = None;
@@ -3812,6 +3868,14 @@ HostDetails,
                                         return Ok(());
                                     }
                                     return Err("XRDP service state or loopback configuration changed. Scan again and review the restore.".into());
+                                }
+                                if intent == Intent::RemoveUnusedAptDependencies {
+                                    if report.package_manager.as_deref() == Some("apt")
+                                        && report.package_scan_complete == Some(true)
+                                    {
+                                        return Ok(());
+                                    }
+                                    return Err("A complete APT package inventory is required before removing dependencies.".into());
                                 }
                                 let current_plan = setup_action_plan(&host, &report, protocol, intent)
                                     .map(|plan| reviewed_stop_scope(plan, stop_rdp_only));
@@ -4130,6 +4194,21 @@ HostDetails,
                             let _ = sender
                                 .send(super::setup::exec::ActionEvent::HistoryWarning(warning));
                         }
+                    }
+                    if result.is_ok() && matches!(intent, Intent::Uninstall | Intent::UninstallReset)
+                        && plan.steps.iter().any(|step| {
+                            step.id == "uninstall" && step.command.split_ascii_whitespace().any(|word| word == "apt-get")
+                        })
+                    {
+                        let _ = sender.send(super::setup::exec::ActionEvent::Output(
+                            "\nChecking for unused APT packages…\n".into(),
+                        ));
+                        ctx.request_repaint();
+                        let event = match super::setup::exec::unused_apt_packages(&host) {
+                            Ok(packages) => super::setup::exec::ActionEvent::UnusedAptPackages(packages),
+                            Err(error) => super::setup::exec::ActionEvent::Output(format!("{error}\n")),
+                        };
+                        let _ = sender.send(event);
                     }
                     let _ = sender.send(super::setup::exec::ActionEvent::Finished {
                         result,
@@ -4804,7 +4883,7 @@ fn reviewed_stop_scope(
 fn is_destructive_intent(intent: Intent) -> bool {
     matches!(
         intent,
-        Intent::Stop | Intent::RestrictXrdp | Intent::Uninstall | Intent::UninstallReset | Intent::RemoveAudio | Intent::RemoveDesktop | Intent::RemoveDesktopData | Intent::DisableWindowsRdp
+        Intent::Stop | Intent::RestrictXrdp | Intent::Uninstall | Intent::UninstallReset | Intent::RemoveUnusedAptDependencies | Intent::RemoveAudio | Intent::RemoveDesktop | Intent::RemoveDesktopData | Intent::DisableWindowsRdp
     )
 }
 

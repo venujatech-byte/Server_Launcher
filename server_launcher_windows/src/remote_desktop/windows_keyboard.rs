@@ -237,6 +237,22 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         }
     };
     let key = &*(data as *const KBDLLHOOKSTRUCT);
+    const PRINT_SCREEN: u32 = 0x2c;
+    if key.vkCode == PRINT_SCREEN {
+        // Windows can report Print Screen as a release without a preceding press.
+        if let Some(event) = remote_key(state.protocol, PRINT_SCREEN, 0x37, true, true) {
+            if pressed {
+                state.input.send(event.clone());
+                state.held.insert(0x137, event);
+            } else if let Some(event) = state.held.remove(&0x137) {
+                state.input.send(released(event));
+            } else {
+                state.input.send(event.clone());
+                state.input.send(released(event));
+            }
+        }
+        return 1;
+    }
     let extended = key.flags & LLKHF_EXTENDED != 0;
     let identity = (key.scanCode & 0xff) | if extended { 0x100 } else { 0 };
     // Keep ordinary typing and clipboard shortcuts on the viewer's window event path.
@@ -497,5 +513,6 @@ mod tests {
         assert_eq!(virtual_key_keysym(0x5b, 0x5b, true), Some(0xffeb));
         assert_eq!(virtual_key_keysym(0x25, 0x4b, true), Some(0xff51));
         assert_eq!(virtual_key_keysym(0x10, 0x36, false), Some(0xffe2));
+        assert_eq!(virtual_key_keysym(0x2c, 0x37, true), Some(0xff61));
     }
 }

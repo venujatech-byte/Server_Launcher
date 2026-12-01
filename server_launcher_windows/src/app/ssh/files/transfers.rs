@@ -105,7 +105,8 @@ pub(super) fn run(
                 let name = source.rsplit('/').next()
                     .filter(|name| model::valid_name(name))
                     .ok_or("Invalid remote file name.")?;
-                if !names.insert(name) {
+                let destination_name = if cfg!(windows) { name.to_lowercase() } else { name.to_owned() };
+                if !names.insert(destination_name) {
                     return Err("Remote clipboard files contain duplicate names.");
                 }
                 Ok::<_, &str>(directory.join(name))

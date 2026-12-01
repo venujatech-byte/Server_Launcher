@@ -4072,6 +4072,9 @@ impl eframe::App for LauncherApp {
                 }
                 if self.try_persist_config() {
                     staged.keep();
+                    if let Some(saved) = self.ssh_hosts.iter().find(|host| host.id == host_id) {
+                        self.ssh_host_modal.refresh_saved_profiles(saved);
+                    }
                     self.ssh_host_modal.clear_desktop_passwords();
                     if let Some(old) = &old_id {
                         if changed {

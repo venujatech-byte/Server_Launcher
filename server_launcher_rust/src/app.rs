@@ -371,6 +371,7 @@ pub struct LauncherApp {
     pub saved_commands: Vec<SavedCommand>,
     command_catalog_view: Option<commands::CommandCatalogView>,
     config_path: PathBuf,
+    config_load_error: Option<String>,
     services: Vec<Service>,
     active_tab: String, // "overview" or service.key
     server_tab_order: Vec<String>,
@@ -852,7 +853,10 @@ impl LauncherApp {
 
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config_path = ConfigFile::default_path();
-        let config_file = ConfigFile::load_from_file(&config_path);
+        let (config_file, config_load_error) = match ConfigFile::try_load_from_file(&config_path) {
+            Ok(config) => (config, None),
+            Err(error) => (ConfigFile::default(), Some(error)),
+        };
 
         let mut services: Vec<Service> = config_file
             .servers
@@ -950,6 +954,7 @@ impl LauncherApp {
             saved_commands,
             command_catalog_view: None,
             config_path,
+            config_load_error: config_load_error.clone(),
             services,
             active_tab: "overview".to_string(),
             server_tab_order: config_file.server_tab_order,
@@ -1137,7 +1142,9 @@ impl LauncherApp {
             sensors_cached_sort_desc: false,
             sudo_popup: SudoPopupState::default(),
             local_sudo_password: String::new(),
-            import_status_msg: credential_warning,
+            import_status_msg: config_load_error.map(|error| {
+                (format!("{error}. Restore the settings file and restart before saving."), true, Instant::now())
+            }).or(credential_warning),
             notified_ssh_error: None,
             settings_modal_open: false,
 
@@ -1440,6 +1447,14 @@ impl LauncherApp {
     }
 
     fn try_persist_config(&mut self) -> bool {
+        if let Some(error) = &self.config_load_error {
+            self.import_status_msg = Some((
+                format!("{error}. Restore the settings file and restart before saving."),
+                true,
+                Instant::now(),
+            ));
+            return false;
+        }
         let mut ssh_hosts = self.ssh_hosts.clone();
         let mut staged_refs = Vec::new();
         for host in &mut ssh_hosts {

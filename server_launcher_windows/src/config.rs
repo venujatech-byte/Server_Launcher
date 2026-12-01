@@ -342,6 +342,10 @@ impl ConfigFile {
     }
 
     pub fn load_from_file(path: &Path) -> Self {
+        Self::try_load_from_file(path).unwrap_or_default()
+    }
+
+    pub(crate) fn try_load_from_file(path: &Path) -> Result<Self, String> {
         let content = fs::read_to_string(path);
         #[cfg(windows)]
         let content = match content {
@@ -360,15 +364,16 @@ impl ConfigFile {
             }
             result => result,
         };
-        if let Ok(content) = content {
-            if let Ok(cfg) = serde_json::from_str::<ConfigFile>(&content) {
-                return cfg;
-            }
+        match content {
+            Ok(content) => serde_json::from_str(&content)
+                .map_err(|error| format!("Invalid settings for {}: {error}", path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("Could not read {}: {error}", path.display())),
         }
-        Self::default()
     }
 
     pub fn save_to_file(&self, path: &Path) -> Result<(), String> {
+        Self::try_load_from_file(path)?;
         if self.ssh_hosts.iter().any(|host| !host.password.is_empty()) {
             return Err("Cannot save an unprotected SSH password.".into());
         }

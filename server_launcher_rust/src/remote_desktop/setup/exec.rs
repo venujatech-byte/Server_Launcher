@@ -50,6 +50,13 @@ pub(crate) fn run_approved_plan(
     }
     verify_apt_removal(&host, plan, password.as_deref().map(String::as_str), &mut report)?;
     verify_apk_removal(&host, plan, password.as_deref().map(String::as_str), &mut report)?;
+    let recheck_vnc = if plan.steps.iter().any(|step| step.id == "stop-vnc-for-uninstall") {
+        plan.steps.iter().find(|step| step.id == "uninstall")
+            .map(|step| command_for_step(step, host.user == "root", password.is_some()))
+            .transpose()?
+    } else {
+        None
+    };
     let report = std::cell::RefCell::new(report);
     let sudo_secret = password.clone();
     let input_secret = vnc_password.clone().or_else(|| sudo_secret.clone());
@@ -61,6 +68,19 @@ pub(crate) fn run_approved_plan(
         cancel,
         |event| report.borrow_mut()(event),
         |remote_command, timeout, input| {
+            if recheck_vnc.as_deref() == Some(remote_command) {
+                report.borrow_mut()(ActionEvent::Output("Checking that TigerVNC stopped before package removal.\n".into()));
+                let inventory = super::detect::scan(&host, super::detect::SERVICE_SCAN_TIMEOUT)
+                    .map_err(|error| std::io::Error::other(format!("Could not confirm TigerVNC stopped: {error}")))?;
+                let service = &inventory.vnc;
+                if !service.listener_scan_complete || !service.listeners.is_empty()
+                    || !service.displays.is_empty() || service.manual_process != Some(false)
+                    || !(service.unit_present == Some(false)
+                        || (service.unit_active == Some(false) && service.unit_enabled == Some(false)))
+                {
+                    return Err(std::io::Error::other("TigerVNC still has a session, listener or active service, or its state is unknown. No package removal command ran."));
+                }
+            }
             let command = crate::remote::build_ssh_command(&host, remote_command);
             output::run(command, timeout, input, input_secret.as_deref().map(String::as_str), |line| {
                 report.borrow_mut()(ActionEvent::Output(line));
@@ -439,6 +459,22 @@ pub(crate) fn command_for_step(
     ssh_as_root: bool,
     has_sudo_password: bool,
 ) -> Result<String, String> {
+    if let Some(spec) = step.command.strip_prefix("stop-vnc-for-uninstall ") {
+        let (wrapper, display) = spec.split_once(' ').ok_or("Invalid TigerVNC stop action.")?;
+        if ssh_as_root || step.needs_root || !matches!(wrapper, "tigervncserver" | "vncserver") {
+            return Err("Stopping a manual TigerVNC session requires its regular owner.".into());
+        }
+        let display = display.parse::<u16>().ok().filter(|value| *value <= 59535)
+            .ok_or("Invalid TigerVNC display.")?;
+        return Ok(format!("{wrapper} -kill :{display}"));
+    }
+    if let Some(mode) = step.command.strip_prefix("remove-vnc-password ") {
+        if ssh_as_root || step.needs_root || !matches!(mode, "legacy" | "xdg") {
+            return Err("TigerVNC password cleanup requires its regular owner and a known path.".into());
+        }
+        let script = crate::remote::shell_quote(include_str!("scripts/vnc-password.sh"));
+        return Ok(format!("sh -c {script} remove-vnc-password {mode} remove"));
+    }
     if !step.needs_root && !ssh_as_root {
         if let Some(mode) = step.command.strip_prefix("setup-vnc-password ").filter(|mode| matches!(*mode, "legacy" | "xdg")) {
             let script = include_str!("scripts/vnc-password.sh");

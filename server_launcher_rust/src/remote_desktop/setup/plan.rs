@@ -24,7 +24,7 @@ pub(crate) enum Intent {
     ConfigureSession,
     SetVncPassword,
     Uninstall,
-    ResetXrdp,
+    UninstallReset,
     RestoreState,
 }
 
@@ -39,7 +39,7 @@ impl Intent {
                 | Self::RemoveDesktop
                 | Self::InstallEpelRelease
                 | Self::Uninstall
-                | Self::ResetXrdp
+                | Self::UninstallReset
         )
     }
 }
@@ -74,13 +74,8 @@ pub(crate) fn build_plan(
     if super::manual::unsupported_enterprise_linux(report) {
         return Err("Unsupported version. See the manual guidance for GNOME Remote Desktop.");
     }
-    if intent == Intent::ResetXrdp
-        && (protocol != DesktopProtocol::Rdp
-            || !matches!(report.os_id.as_deref(), Some("ubuntu" | "debian" | "kali"))
-            || report.package_manager.as_deref() != Some("apt")
-            || report.init_system != Some(InitSystem::Systemd))
-    {
-        return Err("XRDP reset requires a listed APT/systemd host.");
+    if intent == Intent::UninstallReset {
+        return reset_uninstall_plan(report, protocol);
     }
     let registered_xrdp_removal = protocol == DesktopProtocol::Rdp
         && intent == Intent::Uninstall
@@ -165,8 +160,22 @@ pub(crate) fn build_plan(
             warnings: vec!["This may disconnect active RDP sessions. Connect through the SSH tunnel after the change.".into()],
         });
     }
-    if protocol == DesktopProtocol::Rdp && matches!(intent, Intent::Uninstall | Intent::ResetXrdp) && !report.rdp.listener_scan_complete {
+    if protocol == DesktopProtocol::Rdp && intent == Intent::Uninstall && !report.rdp.listener_scan_complete {
         return Err("The XRDP listener scan did not complete. Scan again before removing the package.");
+    }
+    if protocol == DesktopProtocol::Vnc && intent == Intent::Uninstall {
+        if let Some(steps) = vnc_uninstall_stop_steps(report) {
+            let mut idle = report.clone();
+            idle.vnc.manual_process = Some(false);
+            idle.vnc.unit_active = Some(false);
+            idle.vnc.unit_enabled = Some(false);
+            idle.vnc.displays.clear();
+            idle.vnc.listeners.clear();
+            let mut plan = build_plan(&idle, protocol, intent)?;
+            plan.steps.splice(0..0, steps);
+            plan.warnings.extend(uninstall_warnings(report, protocol));
+            return Ok(plan);
+        }
     }
     let apt_systemd = matches!(report.os_id.as_deref(), Some("ubuntu" | "debian" | "kali"))
         && report.init_system == Some(InitSystem::Systemd);
@@ -786,47 +795,26 @@ pub(crate) fn build_plan(
                 "Restarts xrdp now; active remote desktop sessions may disconnect.",
             )],
         ),
-        Intent::Uninstall | Intent::ResetXrdp => {
-            let reset = intent == Intent::ResetXrdp;
+        Intent::Uninstall => {
             if report.rdp.installed != Some(true) {
                 return Err("xrdp is not confirmed installed. Scan again before removing it.");
             }
             let mut steps = xrdp_systemd_uninstall_steps(report)?;
-            let verb = if reset { "purge" } else { "remove" };
             steps.push(ActionStep {
                 id: "uninstall",
-                title: if reset { "Purge xrdp" } else { "Uninstall xrdp" },
-                command: format!("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false {verb} -y xrdp").into(),
-                effect: if reset {
-                    "Removes xrdp and its package-managed configuration."
-                } else {
-                    "Removes only the xrdp package and preserves its configuration; waits up to 60 seconds for APT locks."
-                },
+                title: "Uninstall xrdp",
+                command: Cow::Borrowed("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false remove -y xrdp"),
+                effect: "Removes the xrdp package and preserves its configuration; waits up to 60 seconds for APT locks.",
                 needs_root: true,
-                undo_note: if reset {
-                    "Reinstall xrdp and restore a configuration backup if needed."
-                } else {
-                    "Reinstall xrdp with apt-get if needed."
-                },
+                undo_note: "Reinstall xrdp with apt-get if needed.",
             });
-            let mut warnings = uninstall_warnings(report, DesktopProtocol::Rdp);
-            if reset {
-                steps.push(ActionStep {
-                    id: "reset-xrdp",
-                    title: "Remove the verified XRDP startup guard",
-                    command: Cow::Borrowed("sudo setup-reset-xrdp"),
-                    effect: "Checks that dpkg no longer records XRDP configuration. Removes the exact unmodified Server Launcher startup guard if present.",
-                    needs_root: true,
-                    undo_note: "Custom overrides, session files and configuration backups are preserved.",
-                });
-                warnings.push("Purge permanently removes package-managed XRDP settings. Save session work and back up settings you want to keep.".into());
-            }
             return Ok(ActionPlan {
-                summary: if reset { "Uninstall & Reset XRDP" } else { "Uninstall xrdp" },
+                summary: "Uninstall xrdp",
                 steps,
-                warnings,
+                warnings: uninstall_warnings(report, DesktopProtocol::Rdp),
             });
         }
+        Intent::UninstallReset => return Err("Use the reviewed reset planner."),
         Intent::InstallAndStart => (
             "Install and start xrdp",
             &[
@@ -1001,6 +989,146 @@ pub(crate) fn build_desktop_removal_plan(
         }],
         warnings: vec!["Removing XFCE can make other desktop sessions unusable. The checkbox is off by default; confirm only after reviewing the package and saving session work.".into()],
     })
+}
+
+fn vnc_uninstall_stop_steps(report: &ServiceInventoryReport) -> Option<Vec<ActionStep>> {
+    use super::model::VncDisplayMapping;
+
+    let service = &report.vnc;
+    if !service.listener_scan_complete || service.installed != Some(true)
+        || (service.manual_process != Some(true) && service.unit_active != Some(true))
+    {
+        return None;
+    }
+    let owner = report.user.as_deref()?;
+    if service.displays.is_empty()
+        || service.displays.iter().any(|display| display.user.as_deref() != Some(owner))
+        || service.listeners.iter().any(|listener| {
+            !service.displays.iter().any(|display| display.port == listener.port)
+                || listener.owner.as_deref().is_some_and(|user| user != owner)
+                || listener.process.as_deref().is_some_and(|name| !matches!(name, "Xtigervnc" | "Xvnc"))
+        })
+    {
+        return None;
+    }
+    let apt = report.package_manager.as_deref() == Some("apt");
+    if service.unit_active == Some(true) {
+        if report.init_system != Some(InitSystem::Systemd)
+            || report.vnc_display_one_unit_active != Some(true)
+            || report.vnc_display_one_template_available != Some(true)
+            || report.vnc_display_one_mapping != Some(VncDisplayMapping::SshUser)
+            || service.displays.len() != 1
+            || service.displays[0].display != ":1"
+        {
+            return None;
+        }
+        let unit = if matches!(report.os_id.as_deref(), Some("debian" | "ubuntu")) {
+            "tigervncserver@:1.service"
+        } else {
+            "vncserver@:1.service"
+        };
+        let action = if service.unit_enabled == Some(true) {
+            "disable --now"
+        } else if service.unit_enabled == Some(false) {
+            "stop"
+        } else {
+            return None;
+        };
+        return Some(vec![ActionStep {
+            id: "stop-vnc-for-uninstall",
+            title: "Stop the mapped TigerVNC service",
+            command: format!("sudo systemctl {action} {unit}").into(),
+            effect: "Disconnects the SSH user's mapped display :1 before removal. The app rescans before removing packages.",
+            needs_root: true,
+            undo_note: "Use the service manager to set up and restart the display if needed.",
+        }]);
+    }
+    if service.manual_process != Some(true)
+        || !matches!(report.uid, Some(uid) if uid >= 1000)
+        || !(service.unit_present == Some(false)
+            || (service.unit_active == Some(false) && service.unit_enabled == Some(false)))
+    {
+        return None;
+    }
+    let wrapper = if apt { "tigervncserver" } else { "vncserver" };
+    let mut displays = std::collections::BTreeSet::new();
+    for display in &service.displays {
+        let number = display.display.strip_prefix(':')?.parse::<u16>().ok()?;
+        if number > 59535 {
+            return None;
+        }
+        displays.insert(number);
+    }
+    Some(displays.into_iter().map(|display| ActionStep {
+        id: "stop-vnc-for-uninstall",
+        title: "Stop the SSH user's TigerVNC session",
+        command: format!("stop-vnc-for-uninstall {wrapper} {display}").into(),
+        effect: "Disconnects this VNC display as its owner. The app rescans before removing packages.",
+        needs_root: false,
+        undo_note: "Start a new session if needed.",
+    }).collect())
+}
+
+fn reset_uninstall_plan(
+    report: &ServiceInventoryReport,
+    protocol: DesktopProtocol,
+) -> Result<ActionPlan, &'static str> {
+    if report.os_id.as_deref() == Some("windows") {
+        return Err("Use the Windows or vendor instructions for configuration cleanup.");
+    }
+    let mut plan = build_plan(report, protocol, Intent::Uninstall)?;
+    plan.summary = match protocol {
+        DesktopProtocol::Rdp => "Uninstall & Reset XRDP",
+        DesktopProtocol::Vnc => "Uninstall & Reset TigerVNC",
+    };
+    let apt = report.package_manager.as_deref() == Some("apt");
+    if apt {
+        let step = plan.steps.iter_mut().find(|step| step.id == "uninstall")
+            .ok_or("The uninstall plan does not contain a package removal.")?;
+        step.command = step.command.replacen(" remove -y ", " purge -y ", 1).into();
+        step.title = "Purge the server package";
+        step.effect = "Removes the selected server package and its package-managed configuration.";
+        plan.warnings.push("APT purge permanently removes the selected package’s configuration. Back up settings you want to keep.".into());
+    }
+    if apt && protocol == DesktopProtocol::Rdp {
+        plan.steps.push(ActionStep {
+            id: "reset-xrdp",
+            title: "Remove the verified XRDP startup guard",
+            command: Cow::Borrowed("sudo setup-reset-xrdp"),
+            effect: "Verifies the package purge and removes the unchanged Server Launcher startup guard, if present.",
+            needs_root: true,
+            undo_note: "Custom overrides and backups are preserved.",
+        });
+    }
+    if let Ok(session) = build_plan(report, protocol, Intent::RemoveSession) {
+        plan.steps.extend(session.steps);
+    }
+    if protocol == DesktopProtocol::Vnc
+        && report.vnc_password_file_status == Some(super::model::VncPasswordFileStatus::Ready)
+        && matches!(report.uid, Some(uid) if uid >= 1000)
+    {
+        let mode = match (report.os_id.as_deref(), report.os_version.as_deref(), vnc_session_config_mode(report)) {
+            (_, _, Some("rpm-legacy")) | (Some("debian"), Some("12"), _) |
+                (Some("ubuntu"), Some("22.04" | "24.04"), _) => Some("legacy"),
+            (_, _, Some(_)) | (Some("debian"), Some("13"), _) |
+                (Some("ubuntu"), Some("26.04"), _) => Some("xdg"),
+            _ => None,
+        };
+        if let Some(mode) = mode {
+            plan.steps.push(ActionStep {
+                id: "remove-vnc-password",
+                title: "Delete the SSH user’s TigerVNC password file",
+                command: format!("remove-vnc-password {mode}").into(),
+                effect: "Deletes the inspected owner-only TigerVNC password file for this SSH user.",
+                needs_root: false,
+                undo_note: "A new TigerVNC password must be set before reconnecting.",
+            });
+        }
+    }
+    if !apt && plan.steps.last().is_none_or(|step| step.id == "uninstall") {
+        plan.warnings.push("The scan found no verified residual files. Only the selected package will be removed.".into());
+    }
+    Ok(plan)
 }
 
 pub(in crate::remote_desktop) fn vnc_session_config_mode(
@@ -2732,16 +2860,16 @@ mod tests {
     #[test]
     fn apt_xrdp_reset_purges_only_xrdp_and_reviews_cleanup_separately() {
         let mut report = verified_ubuntu();
-        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::ResetXrdp).unwrap();
+        let plan = build_plan(&report, DesktopProtocol::Rdp, Intent::UninstallReset).unwrap();
         let [.., purge, cleanup] = plan.steps.as_slice() else {
             panic!("expected purge and cleanup steps");
         };
         assert_eq!(purge.id, "uninstall");
         assert!(purge.command.ends_with("purge -y xrdp"));
         assert_eq!(cleanup.command, "sudo setup-reset-xrdp");
-        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::ResetXrdp).is_err());
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::UninstallReset).is_err());
         report.rdp.listener_scan_complete = false;
-        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::ResetXrdp).is_err());
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::UninstallReset).is_err());
     }
 
     #[test]

@@ -22,6 +22,19 @@ case "$account_shell" in /*) [ -x "$account_shell" ] || { echo 'The SSH account 
 [ -d "$home" ] && [ ! -L "$home" ] || { echo 'The SSH user home is unsafe.' >&2; exit 2; }
 target=$home/$relative_dir/$relative_file
 dir=${target%/*}
+if [ "${2:-}" = remove ]; then
+    [ "$(realpath -e -- "$dir")" = "$dir" ] &&
+        [ -f "$target" ] && [ ! -L "$target" ] &&
+        [ "$(stat -c %u "$target")" = "$account_uid" ] ||
+        { echo 'The TigerVNC password path or owner changed; the file was preserved.' >&2; exit 3; }
+    case "$(stat -c %a "$target")" in
+        400|600) ;;
+        *) echo 'The TigerVNC password file permissions changed; the file was preserved.' >&2; exit 3 ;;
+    esac
+    rm -- "$target"
+    echo 'Removed the SSH user’s TigerVNC password file.'
+    exit 0
+fi
 [ ! -e "$target" ] && [ ! -L "$target" ] || { echo 'A TigerVNC password file already exists; it was not changed.' >&2; exit 3; }
 
 if [ "$mode" = xdg ]; then

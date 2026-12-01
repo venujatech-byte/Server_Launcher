@@ -103,17 +103,16 @@ For a remaining manually launched process, verify its executable and PID, then s
 
 **Targets:** Ubuntu 22.04/24.04/26.04 LTS; Debian 12/13; Kali Rolling.
 
-For an installed XRDP package on a listed APT/systemd host, Server Launcher offers two choices inside the uninstall review:
+Server Launcher’s Linux package review offers **Uninstall** and **Uninstall & Reset** for XRDP and TigerVNC where automatic removal is available. Ordinary uninstall keeps the package manager’s normal configuration behavior. APT reset purges the selected server package after previewing the same target set. For example, XRDP reset uses:
 
-- **Uninstall** uses APT removal to preserve package configuration.
-- **Uninstall & Reset** opens a second review with the purge and cleanup commands. APT must preview only the removal of `xrdp` before the app runs:
+```sh
+sudo -n -- env DEBIAN_FRONTEND=noninteractive \
+  apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false purge -y xrdp
+```
 
-  ```sh
-  sudo -n -- env DEBIAN_FRONTEND=noninteractive \
-    apt-get -o DPkg::Lock::Timeout=60 -o APT::Get::AutomaticRemove=false purge -y xrdp
-  ```
+TigerVNC reset substitutes `tigervnc-standalone-server` on APT. On RPM, Pacman and APK hosts the reset uses the normal native removal plan and adds only verified file cleanup. The confirmation lists each command. The app can remove unchanged session files it created, the verified XRDP startup guard on APT hosts, and a detected owner-only TigerVNC password file at the SSH user’s known path. Password removal applies only to that server-side file. Custom overrides, configuration backups, shared desktops, and unrelated packages remain outside the cleanup.
 
-  After the purge, the app verifies that dpkg no longer records XRDP configuration. It removes the Server Launcher startup guard only if its exact contents, path, ownership, and permissions match. The app preserves custom overrides, backups, desktop startup files, and unrelated packages.
+When the scan can identify the SSH user’s manual TigerVNC displays or a mapped systemd display, the removal plan lists and stops them. A fresh scan must confirm the host has no remaining VNC listeners, displays, processes, or active/enabled VNC service before the package command runs. Use the manual workflow for sessions owned by someone else, ambiguous service states, and vendor or source installations.
 
 List installed packages and leftover dpkg configuration records:
 

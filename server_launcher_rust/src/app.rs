@@ -5721,7 +5721,7 @@ fn render_notebook_tab(ui: &mut Ui, mut label: egui::text::LayoutJob, width: f32
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), active, &label.text));
     let fill = if response.is_pointer_button_down_on() { p.accent_subtle }
         else if response.hovered() { p.bg_button_hover }
-        else if active { p.accent_subtle } else { Color32::TRANSPARENT };
+        else if active { p.accent } else { Color32::TRANSPARENT };
     ui.painter().rect_filled(rect, Rounding::same(6.0), fill);
     let padding = (width / 8.0).min(10.0);
     label.wrap = egui::text::TextWrapping::truncate_at_width((width - padding * 2.0).max(0.0));

@@ -44,7 +44,7 @@ impl LauncherApp {
                             egui::TextFormat {
                                 font_id: egui::FontId::proportional(12.0),
                                 color: if overview_active {
-                                    p.text_primary
+                                    p.accent_text
                                 } else {
                                     p.text_secondary
                                 },
@@ -56,7 +56,7 @@ impl LauncherApp {
                             0.0,
                             egui::TextFormat {
                                 font_id: egui::FontId::proportional(10.5),
-                                color: if online_count > 0 {
+                                color: if overview_active { p.accent_text } else if online_count > 0 {
                                     p.success
                                 } else {
                                     p.text_muted
@@ -105,7 +105,7 @@ impl LauncherApp {
                                 egui::TextFormat {
                                     font_id: egui::FontId::proportional(12.0),
                                     color: if active {
-                                        p.text_primary
+                                        p.accent_text
                                     } else {
                                         p.text_secondary
                                     },

@@ -33,12 +33,12 @@ impl LauncherApp {
                         let mut label = egui::text::LayoutJob::default();
                         label.append(&format!("{} Overview", crate::lucide::SERVER), 0.0, egui::TextFormat {
                             font_id: egui::FontId::proportional(12.0),
-                            color: if overview_active { p.text_primary } else { p.text_secondary },
+                            color: if overview_active { p.accent_text } else { p.text_secondary },
                             ..Default::default()
                         });
                         label.append(&format!("  {online_count}/{total_count}"), 0.0, egui::TextFormat {
                             font_id: egui::FontId::proportional(10.5),
-                            color: if online_count > 0 { p.success } else { p.text_muted },
+                            color: if overview_active { p.accent_text } else if online_count > 0 { p.success } else { p.text_muted },
                             ..Default::default()
                         });
                         let response = ui.push_id("tab_overview", |ui| render_notebook_tab(ui, label, tab_width, overview_active, &p))
@@ -64,7 +64,7 @@ impl LauncherApp {
                             });
                             label.append(&server.config.name, 0.0, egui::TextFormat {
                                 font_id: egui::FontId::proportional(12.0),
-                                color: if active { p.text_primary } else { p.text_secondary },
+                                color: if active { p.accent_text } else { p.text_secondary },
                                 ..Default::default()
                             });
                             let response = ui.push_id(("server_tab", &server.config.key), |ui| render_notebook_tab(ui, label, tab_width, active, &p))

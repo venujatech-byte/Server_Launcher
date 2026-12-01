@@ -7159,7 +7159,7 @@ fn render_notebook_tab(
         p.accent_subtle
     } else if response.hovered() {
         p.bg_button_hover
-    } else if active { p.accent_subtle } else {
+    } else if active { p.accent } else {
         Color32::TRANSPARENT
     };
     ui.painter().rect_filled(rect, Rounding::same(6.0), fill);

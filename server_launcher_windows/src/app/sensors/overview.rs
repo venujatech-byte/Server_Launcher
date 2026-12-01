@@ -65,7 +65,7 @@ impl LauncherApp {
 
                 let columns = sensor_grid_columns(ui.available_width(), ui.spacing().item_spacing.x, 4).max(1);
                 let card_count = 4 + storage.len();
-                let mut render_card = |ui: &mut Ui, column| match column {
+                let render_card = |ui: &mut Ui, column| match column {
                     0 => {
                         let mut details = Vec::new();
                         if snap.cpu_cores_physical > 0 {

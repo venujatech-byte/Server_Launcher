@@ -125,7 +125,7 @@ pub(crate) fn build_plan(
         return Err("Install is available only when the scan confirms this server is not installed.");
     }
     if matches!(intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) {
-        return Err("Desktop removal requires a recorded app-owned package and an explicit confirmation.");
+        return Err("Desktop removal requires detected packages and explicit confirmation.");
     }
     let fresh_ubuntu_xrdp = protocol == DesktopProtocol::Rdp
         && intent == Intent::InstallAndStart
@@ -993,7 +993,7 @@ pub(crate) fn build_desktop_removal_plan(
                 || !report.installed_packages.iter().any(|installed| installed.name == *package)
         })
     {
-        return Err("Automatic removal requires installed XFCE packages recorded by Server Launcher.");
+        return Err("Automatic removal needs a listed release and a complete scan that identifies installed XFCE packages.");
     }
     let manager = report.package_manager.as_deref();
     let command = match manager {
@@ -1048,9 +1048,9 @@ pub(crate) fn build_desktop_removal_plan(
     }
     steps.push(ActionStep {
         id: "uninstall",
-        title: "Remove recorded XFCE packages",
+        title: "Remove the detected XFCE packages",
         command: format!("{command} {targets}").into(),
-        effect: "Removes selected app-installed XFCE packages without requesting autoremove or deleting user settings.",
+        effect: "Removes the reviewed XFCE packages without requesting autoremove or deleting user settings.",
         needs_root: true,
         undo_note: "Reinstall the packages if you need XFCE again.",
     });
@@ -1067,7 +1067,7 @@ pub(crate) fn build_desktop_removal_plan(
     Ok(ActionPlan {
         summary: if delete_data { "Uninstall XFCE & Delete Data" } else { "Uninstall XFCE" },
         steps,
-        warnings: vec!["Removing XFCE can make local and remote desktop sessions unusable. Pre-existing or untracked XFCE packages may remain.".into()],
+        warnings: vec!["The listed packages may have been installed outside Server Launcher. Removing XFCE can make local and remote desktop sessions unusable.".into()],
     })
 }
 

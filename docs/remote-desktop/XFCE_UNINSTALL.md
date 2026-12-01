@@ -36,6 +36,8 @@ The release labels are the requested targets, not claims that all releases or XF
 - Preview and obtain approval before applying. Package dependency rules and maintainer scripts vary; no package-removal script can guarantee zero side effects. Keep package operations serialized and review a fresh transaction if the package database changes.
 - Package removal does not delete per-user configuration. Optional settings reset is a different user-approved operation.
 
+Server Launcher can remove confirmed XFCE metapackages and core packages on supported hosts regardless of how they were installed. The review lists the exact targets and requires an explicit acknowledgement before removal.
+
 ## 3. Manual commands by distribution
 
 The lists below are common examples, not exhaustive. Select only installed packages. Preview first; remove the `--dry-run`, `-s`, `--assumeno`, or `--print` flag only after reviewing. Do not accept a transaction that removes protected software or anything outside the approved XFCE set. The automatic script in section 4 discovers installed package names instead of relying on these examples.

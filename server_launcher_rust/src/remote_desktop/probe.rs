@@ -475,7 +475,10 @@ fn setup_action_plan(
         return Err("Scan again for a complete inventory before running setup actions.".into());
     }
     if matches!(intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) {
-        let packages = super::setup::ownership::owned_desktop_packages(host, report)?;
+        let packages = super::setup::model::XFCE_REMOVAL_PACKAGES.iter().copied()
+            .filter(|name| report.installed_packages.iter().any(|package| package.name == *name))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         return super::setup::plan::build_desktop_removal_plan(
             report, &packages, intent == Intent::RemoveDesktopData,
         ).map_err(str::to_owned);
@@ -835,15 +838,34 @@ fn show_setup_inventory(
                                 ),
                             );
                             let button = if busy {
-                                button.on_disabled_hover_text("Wait for the current scan or action to finish.")
+                                button.on_disabled_hover_ui(|ui| {
+                                    ui.set_max_width(260.0);
+                                    ui.strong("Setup is busy");
+                                    ui.label("Wait for the current scan or action to finish.");
+                                })
                             } else if let Some(error) = error {
                                 if manual_uninstall {
-                                    button.on_hover_text("Review the uninstall commands and why manual removal is needed.")
+                                    button.on_hover_ui(|ui| {
+                                        ui.set_max_width(260.0);
+                                        ui.strong("Manual removal");
+                                        ui.add(egui::Label::new(error).wrap());
+                                        ui.weak("Click to review the commands.");
+                                    })
                                 } else if manual_guidance {
                                     button.on_hover_text(format!("Automatic action unavailable: {error} Open Manual steps for the OS-specific commands."))
                                 } else {
-                                    button.on_disabled_hover_text(error)
+                                    button.on_disabled_hover_ui(|ui| {
+                                        ui.set_max_width(260.0);
+                                        ui.strong("Action unavailable");
+                                        ui.add(egui::Label::new(error).wrap());
+                                    })
                                 }
+                            } else if desktop_removal {
+                                button.on_hover_ui(|ui| {
+                                    ui.set_max_width(260.0);
+                                    ui.strong("Review XFCE removal");
+                                    ui.label("See the exact packages and commands before confirming.");
+                                })
                             } else {
                                 button
                             };
@@ -3639,7 +3661,7 @@ HostDetails,
                         ui.add_space(6.0);
                         ui.checkbox(
                             &mut remove_desktop_confirmed,
-                            "I reviewed the XFCE package removal and want to remove this app-installed desktop package",
+                            "I reviewed the XFCE packages and understand this can remove the host’s desktop.",
                         );
                     }
 

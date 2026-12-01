@@ -985,6 +985,29 @@ pub(crate) fn build_desktop_removal_plan(
     packages: &[String],
     delete_data: bool,
 ) -> Result<ActionPlan, &'static str> {
+    let delete_settings = ActionStep {
+        id: "delete-xfce-data",
+        title: "Delete the SSH user’s XFCE settings",
+        command: Cow::Borrowed("setup-delete-xfce-data"),
+        effect: "Deletes only this regular user’s default XFCE settings directory after validating its path and ownership.",
+        needs_root: false,
+        undo_note: "Restore a backup to recover preferences, panels and shortcuts.",
+    };
+    if delete_data && !matches!(report.uid, Some(uid) if uid >= 1000) {
+        return Err("Connect as the regular XFCE desktop user to delete that user's settings.");
+    }
+    if delete_data && packages.is_empty()
+        && super::registry::resolve(report) == super::registry::Release::Listed
+        && report.package_scan_complete == Some(true)
+        && !report.has_xfce_session()
+        && report.xfce_settings_present == Some(true)
+    {
+        return Ok(ActionPlan {
+            summary: "Delete leftover XFCE settings",
+            steps: vec![delete_settings],
+            warnings: vec!["This permanently deletes the SSH user’s XFCE preferences. Back them up if needed.".into()],
+        });
+    }
     if super::registry::resolve(report) != super::registry::Release::Listed
         || report.package_scan_complete != Some(true)
         || packages.is_empty()
@@ -1013,9 +1036,6 @@ pub(crate) fn build_desktop_removal_plan(
     }) || (report.init_system == Some(InitSystem::Systemd) && report.xrdp_sesman_unit_active != Some(false))
     {
         return Err("Stop both remote desktop services and sessions, then scan again before removing XFCE.");
-    }
-    if delete_data && !matches!(report.uid, Some(uid) if uid >= 1000) {
-        return Err("Connect as the regular XFCE desktop user to delete that user's settings.");
     }
     let targets = packages.join(" ");
     let mut steps = vec![ActionStep {
@@ -1055,14 +1075,7 @@ pub(crate) fn build_desktop_removal_plan(
         undo_note: "Reinstall the packages if you need XFCE again.",
     });
     if delete_data {
-        steps.push(ActionStep {
-            id: "delete-xfce-data",
-            title: "Delete the SSH user’s XFCE settings",
-            command: Cow::Borrowed("setup-delete-xfce-data"),
-            effect: "Deletes only this regular user’s default XFCE settings directory after validating its path and ownership.",
-            needs_root: false,
-            undo_note: "Restore a backup to recover preferences, panels and shortcuts.",
-        });
+        steps.push(delete_settings);
     }
     Ok(ActionPlan {
         summary: if delete_data { "Uninstall XFCE & Delete Data" } else { "Uninstall XFCE" },
@@ -2419,6 +2432,22 @@ mod tests {
         assert!(plan.steps[0].command.ends_with("kali-desktop-xfce dbus-x11"));
         report.desktop_sessions.push("xfce".into());
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallDesktop).is_err());
+    }
+
+    #[test]
+    fn leftover_xfce_settings_have_a_separate_review() {
+        let mut report = verified_ubuntu();
+        report.uid = Some(1000);
+        report.package_scan_complete = Some(true);
+        report.desktop_sessions.clear();
+        report.xfce_settings_present = Some(true);
+        let plan = build_desktop_removal_plan(&report, &[], true).unwrap();
+        assert_eq!(plan.steps.len(), 1);
+        assert_eq!(plan.steps[0].id, "delete-xfce-data");
+        assert!(!plan.steps[0].needs_root);
+        assert!(build_desktop_removal_plan(&report, &[], false).is_err());
+        report.desktop_sessions.push("xfce".into());
+        assert!(build_desktop_removal_plan(&report, &[], true).is_err());
     }
 
     #[test]

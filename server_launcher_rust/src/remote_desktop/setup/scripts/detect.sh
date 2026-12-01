@@ -580,6 +580,14 @@ done
 case "${HOME:-}" in
     /*)
         if [ -n "$uid" ] && [ "$uid" != 0 ] && [ -d "$HOME" ] && [ -x "$HOME" ]; then
+            if [ ! -L "$HOME/.config" ] &&
+               { [ ! -e "$HOME/.config" ] || { [ -d "$HOME/.config" ] && [ -x "$HOME/.config" ]; }; }; then
+                if [ -e "$HOME/.config/xfce4" ] || [ -L "$HOME/.config/xfce4" ]; then
+                    field host xfce_settings_present 1
+                else
+                    field host xfce_settings_present 0
+                fi
+            fi
             if [ -e "$HOME/.xsession" ] || [ -L "$HOME/.xsession" ] ||
                [ -e "$HOME/.Xsession" ] || [ -L "$HOME/.Xsession" ] ||
                [ -e "$HOME/.xinitrc" ] || [ -L "$HOME/.xinitrc" ] ||

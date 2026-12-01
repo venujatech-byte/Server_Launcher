@@ -26,15 +26,23 @@ case "$home" in /*[!A-Za-z0-9_./-]*|/|'') exit 1 ;; /*) ;; *) exit 1 ;; esac
 [ "${XDG_CONFIG_HOME:-$home/.config}" = "$home/.config" ] ||
     { echo 'Custom XFCE settings paths require manual review.' >&2; exit 1; }
 
-target=$home/.config/xfce4
+config=$home/.config
+if [ -e "$config" ] || [ -L "$config" ]; then
+    [ -d "$config" ] && [ -x "$config" ] && [ "$(realpath -- "$config")" = "$config" ] ||
+        { echo 'Preserved a nonstandard or inaccessible XFCE configuration parent.' >&2; exit 1; }
+fi
+target=$config/xfce4
 [ -e "$target" ] || [ -L "$target" ] || exit 0
 [ -d "$target" ] && [ "$(realpath -- "$target")" = "$target" ] ||
     { echo 'Preserved a nonstandard or symlinked XFCE settings path.' >&2; exit 1; }
 [ -r /proc/self/mountinfo ] &&
     awk -v path="$target" '$5 == path || index($5, path "/") == 1 { found=1 } END { exit found }' /proc/self/mountinfo ||
     { echo 'Preserved XFCE settings because the directory contains a mount or mount state is unknown.' >&2; exit 1; }
-unexpected=$(find "$target" -xdev \( ! -uid "$uid" -o -type l \) -print -quit)
-[ -z "$unexpected" ] ||
-    { echo 'Preserved XFCE settings containing a symlink or a file owned by another user.' >&2; exit 1; }
+foreign=$(find "$target" -xdev ! -uid "$uid" -print -quit)
+if [ -n "$foreign" ]; then
+    printf 'Preserved XFCE settings because this entry is owned by another user: %s\n' "$foreign" >&2
+    exit 1
+fi
+# rm unlinks nested symlinks without traversing their targets.
 rm -rf -- "$target"
 echo 'Deleted the SSH user’s XFCE settings.'

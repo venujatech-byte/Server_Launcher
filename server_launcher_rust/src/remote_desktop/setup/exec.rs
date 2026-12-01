@@ -88,12 +88,9 @@ pub(crate) fn run_approved_plan(
             if desktop_cleanup.as_deref() == Some(remote_command) {
                 let inventory = super::detect::scan(&host, super::detect::SERVICE_SCAN_TIMEOUT)
                     .map_err(|error| std::io::Error::other(format!("Could not verify XFCE removal before deleting settings: {error}")))?;
-                let targets = plan.steps.iter().find(|step| step.id == "uninstall")
-                    .ok_or_else(|| std::io::Error::other("XFCE cleanup requires a reviewed package-removal step."))?;
                 if inventory.package_scan_complete != Some(true) || inventory.has_xfce_session()
-                    || targets.command.split_ascii_whitespace().any(|token| {
-                        super::model::XFCE_REMOVAL_PACKAGES.contains(&token)
-                            && inventory.installed_packages.iter().any(|package| package.name == token)
+                    || inventory.installed_packages.iter().any(|package| {
+                        super::model::XFCE_REMOVAL_PACKAGES.contains(&package.name.as_str())
                     })
                 {
                     return Err(std::io::Error::other("XFCE removal is incomplete. The SSH user's settings were preserved."));

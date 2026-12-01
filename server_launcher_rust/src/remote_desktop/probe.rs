@@ -844,9 +844,9 @@ fn show_setup_inventory(
                                     && setup_install_missing(report, protocol, intent))
                                     || manual_uninstall);
                             let enabled = !busy && (error.is_none() || manual_guidance);
-                            let destructive = matches!(label, "Uninstall" | "Disable");
+                            let destructive = matches!(label, "Uninstall" | "Disable" | "Delete XFCE settings");
                             let glyph = match label {
-                                "Uninstall" => crate::lucide::TRASH,
+                                "Uninstall" | "Delete XFCE settings" => crate::lucide::TRASH,
                                 "Install" | "Install EPEL" => crate::lucide::DOWNLOAD,
                                 "Grant key access" | "Set password" => crate::lucide::KEY,
                                 _ => crate::lucide::SETTINGS,
@@ -960,10 +960,19 @@ fn show_setup_inventory(
                     }, DesktopProtocol::Rdp, &[("Enable builder repo", plan::Intent::EnableBuilderRepository), ("Install EPEL", plan::Intent::InstallEpelRelease)]);
                 }
                 let xfce = report.has_xfce_session();
-                let xfce_actions = vec![
+                let mut xfce_actions = vec![
                     ("Install", plan::Intent::InstallDesktop),
                     ("Uninstall", plan::Intent::RemoveDesktop),
                 ];
+                if !xfce
+                    && report.xfce_settings_present == Some(true)
+                    && report.package_scan_complete == Some(true)
+                    && !report.installed_packages.iter().any(|package| {
+                        super::setup::model::XFCE_REMOVAL_PACKAGES.contains(&package.name.as_str())
+                    })
+                {
+                    xfce_actions.push(("Delete XFCE settings", plan::Intent::RemoveDesktopData));
+                }
                 let owned_desktop = super::setup::ownership::owned_desktop_packages(host, report)
                     .unwrap_or_default();
                 action_row(ui, "XFCE desktop", if !owned_desktop.is_empty() { "App-installed package recorded" } else if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &xfce_actions);
@@ -3367,6 +3376,8 @@ HostDetails,
             return;
         };
         let running = self.action_pending.is_some();
+        let xfce_settings_only = action.intent == Intent::RemoveDesktopData
+            && !action.plan.steps.iter().any(|step| step.id == "uninstall");
         let focus_once = !action.focus_requested;
         let destructive = is_destructive_intent(action.intent);
         let mut review_copied = action.review_copied;
@@ -3692,7 +3703,11 @@ HostDetails,
                         ui.add_space(6.0);
                         ui.checkbox(
                             &mut remove_desktop_confirmed,
-                            "I reviewed the XFCE packages and understand this can remove the host’s desktop.",
+                            if xfce_settings_only {
+                                "I want to delete this SSH user’s XFCE settings."
+                            } else {
+                                "I reviewed the XFCE packages and understand this can remove the host’s desktop."
+                            },
                         );
                     }
 
@@ -3821,6 +3836,7 @@ HostDetails,
                                         }
                                         Intent::Uninstall | Intent::RemoveDesktop if reset_plan.is_some() => "Uninstall",
                                         Intent::Uninstall | Intent::RemoveDesktop => "Confirm uninstall",
+                                        Intent::RemoveDesktopData if xfce_settings_only => "Confirm settings deletion",
                                         Intent::UninstallReset | Intent::RemoveDesktopData => "Confirm uninstall & delete data",
                                         Intent::RemoveUnusedAptDependencies => "Remove selected packages",
                                         _ if destructive => "Run destructive action",
@@ -4146,13 +4162,16 @@ HostDetails,
                                 .map(|step| step.command.split_ascii_whitespace().filter(|token| {
                                     super::setup::model::XFCE_REMOVAL_PACKAGES.contains(token)
                                 }).collect::<Vec<_>>()).unwrap_or_default();
-                            if report.package_scan_complete != Some(true) || expected.is_empty()
+                            if report.package_scan_complete != Some(true)
                                 || report.installed_packages.iter().any(|installed| expected.contains(&installed.name.as_str()))
                             {
                                 return Err("The scan could not confirm removal of all selected XFCE packages.".into());
                             }
                             if report.has_xfce_session() {
                                 return Err("The selected packages were removed, but an XFCE session entry remains. Review the remaining desktop components manually.".into());
+                            }
+                            if intent == Intent::RemoveDesktopData && report.xfce_settings_present != Some(false) {
+                                return Err("The scan could not confirm deletion of the SSH user’s XFCE settings.".into());
                             }
                             let ownership_update = super::setup::ownership::forget_absent(&host, &report)
                                 .and_then(|_| super::setup::ownership::forget_component(&host, &report, "desktop"));

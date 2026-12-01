@@ -1502,7 +1502,9 @@ impl LauncherApp {
                 Ok(content) => {
                     match self.import_from_json_str(&content) {
                         Ok((imported_count, updated_count)) => {
-                            self.persist_config();
+                            if !self.try_persist_config() {
+                                return;
+                            }
                             self.import_status_msg = Some((
                                 format!("{} Imported {} new, {} updated server(s)", crate::lucide::CHECK, imported_count, updated_count),
                                 false,
@@ -1638,7 +1640,10 @@ impl LauncherApp {
             match std::fs::read_to_string(&path) {
                 Ok(content) => match self.import_commands_from_json_str(&content, host_id) {
                     Ok((imported, updated)) => {
-                        self.persist_config();
+                        if !self.try_persist_config() {
+                            self.saved_command_status_msg = self.import_status_msg.clone();
+                            return;
+                        }
                         self.saved_command_status_msg = Some((
                             format!("{} Imported {} new, {} updated command(s)", crate::lucide::CHECK, imported, updated),
                             false,

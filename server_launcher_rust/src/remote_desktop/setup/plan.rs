@@ -72,7 +72,12 @@ pub(crate) fn build_plan(
     if super::manual::unsupported_enterprise_linux(report) {
         return Err("Unsupported version. See the manual guidance for GNOME Remote Desktop.");
     }
-    if super::registry::protocol_manual_only(report, protocol) {
+    let registered_xrdp_removal = protocol == DesktopProtocol::Rdp
+        && intent == Intent::Uninstall
+        && matches!((report.os_id.as_deref(), report.package_manager.as_deref()),
+            (Some("arch"), Some("pacman")) | (Some("amzn"), Some("dnf")))
+        && report.installed_packages.iter().any(|package| package.name == "xrdp");
+    if super::registry::protocol_manual_only(report, protocol) && !registered_xrdp_removal {
         return Err("This protocol is manual only for the detected OS release. See the manual instructions.");
     }
     if report.os_id.as_deref() == Some("windows") {
@@ -1354,6 +1359,22 @@ fn linux_package_plan(
     let (rdp, vnc, _) = super::manual::linux_packages(report)
         .ok_or("No supported package profile matches this distribution and package manager.")?;
     let package = match protocol {
+        DesktopProtocol::Vnc if intent == Intent::Uninstall
+            && matches!(report.package_manager.as_deref(), Some("dnf" | "yum")) =>
+        {
+            let mut confirmed = ["tigervnc-server", "tigervnc-x11-server", "tigervnc-server-minimal"]
+                .into_iter()
+                .filter(|package| report.installed_packages.iter().any(|entry| entry.name == *package));
+            let package = confirmed.next().unwrap_or(vnc);
+            if confirmed.next().is_some() {
+                return Err("Multiple TigerVNC server packages were detected. Review their dependencies in the manual uninstall instructions.");
+            }
+            package
+        }
+        DesktopProtocol::Rdp if intent == Intent::Uninstall && rdp.is_none()
+            && matches!((report.os_id.as_deref(), report.package_manager.as_deref()),
+                (Some("arch"), Some("pacman")) | (Some("amzn"), Some("dnf")))
+            && report.installed_packages.iter().any(|package| package.name == "xrdp") => "xrdp",
         DesktopProtocol::Rdp => rdp.ok_or("Use the manual instructions for this xrdp package.")?,
         DesktopProtocol::Vnc => vnc,
     };

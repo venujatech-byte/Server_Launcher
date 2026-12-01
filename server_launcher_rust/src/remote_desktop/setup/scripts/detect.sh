@@ -184,7 +184,7 @@ package_rows=$(
         manager == "apt" && $2 != "installed" { next }
         manager == "apk" && match($1, /-[0-9]/) { $2=substr($1, RSTART+1); $1=substr($1, 1, RSTART-1) }
         $1 == "tigervnc" && manager != "pacman" && manager != "apk" { next }
-        $1 ~ /^(epel-release|epel-next-release|oracle-epel-release-el[89]|xrdp|xrdp-openrc|xorgxrdp|xrdp-selinux|pipewire-module-xrdp|pulseaudio-module-xrdp|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|kali-desktop-xfce)$/ {
+        $1 ~ /^(epel-release|epel-next-release|oracle-epel-release-el[89]|xrdp|xrdp-openrc|xorgxrdp|xrdp-selinux|pipewire-module-xrdp|pulseaudio-module-xrdp|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-server-minimal|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|kali-desktop-xfce)$/ {
             version = manager == "apt" ? $3 : $2
             if (version != "") print $1, version
         }
@@ -196,7 +196,7 @@ field host package_scan_complete "$package_scan_complete"
 if [ "$package_scan_complete" -eq 1 ]; then
     printf '%s\n' "$package_rows" | awk '
         $1 == "audio-state" && $3 == "installed" { print $2 "@" $4; next }
-        $1 ~ /^(xrdp|xrdp-openrc|xorgxrdp|xrdp-selinux|pipewire-module-xrdp|pulseaudio-module-xrdp|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|kali-desktop-xfce)$/ && $2 != "" { print $1 "@" $2 }
+        $1 ~ /^(xrdp|xrdp-openrc|xorgxrdp|xrdp-selinux|pipewire-module-xrdp|pulseaudio-module-xrdp|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-server-minimal|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|kali-desktop-xfce)$/ && $2 != "" { print $1 "@" $2 }
     ' |
     while IFS= read -r package; do field host installed_package "$package"; done
 fi
@@ -366,7 +366,7 @@ vnc_binary=0
 for binary in Xtigervnc tigervncserver vncserver Xvnc; do
     if command -v "$binary" >/dev/null 2>&1; then vnc_binary=1; break; fi
 done
-vnc_version=$(printf '%s\n' "$package_rows" | awk '$1 ~ /^(tigervnc|tigervnc-standalone-server|tigervnc-server|tigervnc-x11-server|xorg-x11-Xvnc)$/ { print $2; exit }')
+vnc_version=$(printf '%s\n' "$package_rows" | awk '$1 ~ /^(tigervnc|tigervnc-standalone-server|tigervnc-server|tigervnc-server-minimal|tigervnc-x11-server|xorg-x11-Xvnc)$/ { print $2; exit }')
 if [ "$vnc_binary" -eq 1 ] || [ -n "$vnc_version" ]; then
     field vnc installed 1
 elif [ "$package_scan_complete" -eq 1 ]; then

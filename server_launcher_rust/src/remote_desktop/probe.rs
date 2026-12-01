@@ -515,9 +515,8 @@ fn setup_manual_uninstall_available(
     intent: super::setup::plan::Intent,
 ) -> bool {
     intent == super::setup::plan::Intent::Uninstall
-        && report.os_id.as_deref() == Some("alpine")
-        && report.package_scan_complete == Some(true)
-        && report.service(protocol).installed == Some(true)
+        && (report.service(protocol).installed == Some(true)
+            || report.package_scan_complete != Some(true))
 }
 
 fn vnc_setup_status(report: &super::setup::model::ServiceInventoryReport) -> &'static str {
@@ -762,6 +761,8 @@ fn show_setup_inventory(
                 });
             };
             let mut manual_fallback_requested = false;
+            let review_id = ui.id().with(("manual_uninstall_review", &host.id, protocol as u8));
+            let mut uninstall_review = ui.data(|data| data.get_temp::<String>(review_id));
             let mut action_row = |ui: &mut egui::Ui, label, status, protocol, actions: &[(&str, plan::Intent)]| {
                 component(ui, label, status, true, &mut |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -772,6 +773,7 @@ fn show_setup_inventory(
                                     && setup_install_missing(report, protocol, intent))
                                     || (label == "Uninstall"
                                         && setup_manual_uninstall_available(report, protocol, intent)));
+                            let manual_uninstall = intent == plan::Intent::Uninstall && manual_guidance;
                             let enabled = !busy && (error.is_none() || manual_guidance);
                             let destructive = matches!(label, "Uninstall" | "Disable");
                             let glyph = match label {
@@ -782,12 +784,17 @@ fn show_setup_inventory(
                             };
                             let button = ui.add_enabled(
                                 enabled,
-                                setup_button(label, glyph, destructive, enabled, palette),
+                                setup_button(
+                                    if manual_uninstall { "Review uninstall" } else { label },
+                                    glyph, destructive, enabled, palette,
+                                ),
                             );
                             let button = if busy {
                                 button.on_disabled_hover_text("Wait for the current scan or action to finish.")
                             } else if let Some(error) = error {
-                                if manual_guidance {
+                                if manual_uninstall {
+                                    button.on_hover_text("Review the uninstall commands and why manual removal is needed.")
+                                } else if manual_guidance {
                                     button.on_hover_text(format!("Automatic action unavailable: {error} Open Manual steps for the OS-specific commands."))
                                 } else {
                                     button.on_disabled_hover_text(error)
@@ -796,7 +803,9 @@ fn show_setup_inventory(
                                 button
                             };
                             if button.clicked() {
-                                if manual_guidance {
+                                if manual_uninstall {
+                                    uninstall_review = setup_action_plan(host, report, protocol, intent).err();
+                                } else if manual_guidance {
                                     manual_fallback_requested = true;
                                     *manual_protocol = Some(protocol);
                                 } else {
@@ -846,7 +855,9 @@ fn show_setup_inventory(
                         ui.add_space(10.0);
                         ui.weak("Manual only · vendor installer");
                         open_manual |= ui.button("Install instructions").clicked();
-                        open_manual |= ui.button("Uninstall instructions").clicked();
+                        if ui.add_enabled(!busy, egui::Button::new("Review uninstall")).clicked() {
+                            uninstall_review = Some("Use the confirmed TigerVNC vendor uninstaller on Windows.".into());
+                        }
                     });
                     detail(ui, report.vnc.version.as_deref(), report.vnc.windows_service.as_deref().unwrap_or("Unknown"));
                 }
@@ -967,6 +978,40 @@ fn show_setup_inventory(
                 }
             }
             open_manual |= manual_fallback_requested;
+            if let Some(reason) = &uninstall_review {
+                let mut review_open = true;
+                let (note, commands) = super::setup::manual::uninstall_instructions(report, protocol);
+                let mut copied = None;
+                egui::Window::new("Review manual uninstall")
+                    .id(review_id)
+                    .order(Order::Foreground)
+                    .collapsible(false)
+                    .default_width(440.0)
+                    .open(&mut review_open)
+                    .show(ui.ctx(), |ui| {
+                        ui.label(reason);
+                        ui.label(note);
+                        egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                            for (index, command) in commands.iter().enumerate() {
+                                modal_code_block(ui, command, review_id.with(index), palette, &mut copied);
+                            }
+                        });
+                        if ui.button("Manual steps").clicked() {
+                            open_manual = true;
+                            *manual_protocol = Some(protocol);
+                        }
+                    });
+                if !review_open || open_manual {
+                    uninstall_review = None;
+                }
+            }
+            ui.data_mut(|data| {
+                if let Some(reason) = uninstall_review {
+                    data.insert_temp(review_id, reason);
+                } else {
+                    data.remove::<String>(review_id);
+                }
+            });
             let service = report.service(protocol);
             let mut ports: Vec<_> = service.listeners.iter().map(|listener| listener.port).collect();
             ports.sort_unstable();
@@ -2200,9 +2245,6 @@ HostDetails,
                                                         if !instructions.install.is_empty() {
                                                             show_manual_commands(ui, "Install", &instructions.install, &mut self.manual_copied, palette);
                                                         }
-                                                        if !instructions.uninstall.is_empty() {
-                                                            show_manual_commands(ui, "Uninstall", &instructions.uninstall, &mut self.manual_copied, palette);
-                                                        }
                                                         if !instructions.start.is_empty() {
                                                             show_manual_commands(ui, "Start", &instructions.start, &mut self.manual_copied, palette);
                                                         }
@@ -2212,6 +2254,9 @@ HostDetails,
                                                     } else {
                                                         ui.label("No automatic recipe is recorded; follow the distribution's official manual steps.");
                                                     }
+                                                    let (note, commands) = super::setup::manual::uninstall_instructions(&reference.report, protocol);
+                                                    ui.weak(note);
+                                                    show_manual_commands(ui, "Uninstall", &commands, &mut self.manual_copied, palette);
                                                     if protocol == DesktopProtocol::Vnc {
                                                         ui.weak("VNC does not carry audio.");
                                                     }
@@ -3158,9 +3203,13 @@ HostDetails,
                     if !instructions.install.is_empty() {
                         show_manual_commands(ui, "Install manually", &instructions.install, manual_copied, palette);
                     }
+                    let (uninstall_note, uninstall_commands) =
+                        super::setup::manual::uninstall_instructions(report, protocol);
+                    ui.label(uninstall_note);
                     if !instructions.uninstall.is_empty() {
-                        show_manual_commands(ui, "Uninstall manually", &instructions.uninstall, manual_copied, palette);
+                        show_manual_commands(ui, "Uninstall detected packages", &instructions.uninstall, manual_copied, palette);
                     }
+                    show_manual_commands(ui, "Uninstall manually", &uninstall_commands, manual_copied, palette);
                     if !instructions.start.is_empty() {
                         show_manual_commands(ui, "Start manually", &instructions.start, manual_copied, palette);
                     }
@@ -3176,7 +3225,7 @@ HostDetails,
                         let commands: Vec<_> = plan.steps.iter()
                             .map(|step| step.command.to_string())
                             .collect();
-                        show_manual_commands(ui, "Uninstall manually", &commands, manual_copied, palette);
+                        show_manual_commands(ui, "Current automatic uninstall plan", &commands, manual_copied, palette);
                     }
                     if ui.button("I did it manually, check again").clicked() {
                         *request_manual_scan = true;
@@ -3568,7 +3617,7 @@ HostDetails,
                             let run_btn = ui.add_enabled(
                                 can_run,
                                 compact_tonal_button(
-                                    if destructive { "Run destructive action" } else { "▶  Run" },
+                                    if action.intent == Intent::Uninstall { "Confirm uninstall" } else if destructive { "Run destructive action" } else { "▶  Run" },
                                     run_fill,
                                     run_text,
                                 ),
@@ -5881,7 +5930,7 @@ mod tests {
     }
 
     #[test]
-    fn alpine_uninstall_button_routes_to_manual_steps_only_with_confirmed_inventory() {
+    fn manual_uninstall_review_is_available_for_installed_or_unknown_packages() {
         let mut report = crate::remote_desktop::setup::model::ServiceInventoryReport::default();
         report.os_id = Some("alpine".into());
         report.package_scan_complete = Some(true);
@@ -5891,7 +5940,8 @@ mod tests {
             DesktopProtocol::Rdp,
             Intent::Uninstall
         ));
-        report.package_scan_complete = None;
+        report.package_scan_complete = Some(true);
+        report.rdp.installed = Some(false);
         assert!(!setup_manual_uninstall_available(
             &report,
             DesktopProtocol::Rdp,

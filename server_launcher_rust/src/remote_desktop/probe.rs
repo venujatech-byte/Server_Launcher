@@ -4526,7 +4526,14 @@ fn show_service_inventory(
                     action = ExposureAction::ManualSteps;
                 }
             });
-            ui.weak("Review the available setup actions and their commands.");
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new("Review the available setup actions and their commands.")
+                        .color(p.text_muted),
+                )
+                .wrap()
+                .halign(egui::Align::Min),
+            );
         });
     };
     let next_steps = |ui: &mut egui::Ui| {
@@ -4596,7 +4603,7 @@ fn status_card(
 }
 
 fn status_divider(palette: &crate::theme::ThemePalette) -> Stroke {
-    Stroke::new(1.0_f32, tonal_fill(tier_fill(palette, 2), palette.text_muted, 22.0))
+    Stroke::new(1.0_f32, tonal_fill(tier_fill(palette, 2), palette.text_muted, 38.0))
 }
 
 fn status_line(

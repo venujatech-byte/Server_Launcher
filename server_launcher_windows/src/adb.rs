@@ -273,7 +273,14 @@ fn find_platform_tool(name: &str) -> Option<std::path::PathBuf> {
         .collect();
     if let Some(local) = local {
         directories.push(local.join("Android").join("Sdk").join("platform-tools"));
-        directories.push(local.join("Microsoft").join("WinGet").join("Links"));
+        let winget = local.join("Microsoft").join("WinGet");
+        directories.extend(winget_platform_tool_dirs(&winget));
+        directories.push(winget.join("Links"));
+    }
+    if let Some(program_files) = std::env::var_os("ProgramFiles") {
+        let winget = std::path::PathBuf::from(program_files).join("WinGet");
+        directories.extend(winget_platform_tool_dirs(&winget));
+        directories.push(winget.join("Links"));
     }
     if let Some(path) = std::env::var_os("PATH") {
         directories.extend(std::env::split_paths(&path).filter(|directory| directory.is_absolute()));
@@ -282,6 +289,14 @@ fn find_platform_tool(name: &str) -> Option<std::path::PathBuf> {
         .into_iter()
         .map(|directory| directory.join(&executable))
         .find(|path| path.is_file())
+}
+
+fn winget_platform_tool_dirs(root: &Path) -> impl Iterator<Item = std::path::PathBuf> {
+    std::fs::read_dir(root.join("Packages")).into_iter().flatten().filter_map(|entry| {
+        let entry = entry.ok()?;
+        entry.file_name().to_str()?.starts_with("Google.PlatformTools_")
+            .then(|| entry.path().join("platform-tools"))
+    })
 }
 
 fn platform_tool_command(name: &str) -> Command {
@@ -385,7 +400,7 @@ pub fn setup_platform_tools() -> Result<Vec<AdbDeviceInfo>, String> {
                 "--scope", "user", "--disable-interactivity", "--accept-source-agreements"])
             .output()
             .map_err(|error| format!("Could not start Windows Package Manager: {error}"))?;
-        if !output.status.success() {
+        if !output.status.success() && !adb_command().arg("version").output().is_ok_and(|check| check.status.success()) {
             let detail = String::from_utf8_lossy(&output.stdout);
             return Err(format!("Could not install Android SDK Platform-Tools. {}", detail.trim()));
         }

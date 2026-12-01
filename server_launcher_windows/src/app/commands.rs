@@ -320,7 +320,7 @@ impl LauncherApp {
                                                     ui.painter().text(center, egui::Align2::CENTER_CENTER, crate::lucide::CHECK,
                                                         egui::FontId::proportional(9.0), p.accent_text);
                                                 } else {
-                                                    ui.painter().circle_stroke(center, 6.0, Stroke::new(1.0_f32, p.border));
+                                                    ui.painter().circle_stroke(center, 6.0, Stroke::new(1.5_f32, p.text_muted));
                                                 }
                                                 ui.painter().text(egui::pos2(rect.left() + 19.0, rect.center().y), egui::Align2::LEFT_CENTER,
                                                     "External", egui::FontId::proportional(10.5), p.text_secondary);

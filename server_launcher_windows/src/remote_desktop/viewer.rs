@@ -1734,7 +1734,7 @@ impl eframe::App for Viewer {
                     let notice = egui::Button::new(egui::RichText::new(format!("{title}  {}", crate::lucide::X))
                         .size(11.0).color(color))
                         .fill(egui::Color32::from_rgb(27, 34, 46)).rounding(egui::Rounding::same(7.0));
-                    if toolbar_tip(ui.add(notice), format!("{detail}\nClick to dismiss")).clicked() {
+                    if toolbar_tip(ui.add(notice), &format!("{detail}\nClick to dismiss")).clicked() {
                         self.recording_result = None;
                     }
                 }

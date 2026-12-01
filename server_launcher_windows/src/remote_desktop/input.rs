@@ -87,18 +87,19 @@ impl Capture {
                 }
             }
             match *event {
-                Event::Copy | Event::Cut | Event::Paste(_) if self.active => {
+                Event::Copy | Event::Cut | Event::Paste(_)
+                    if self.active || self.keyboard_capture =>
+                {
                     let key = match event {
                         Event::Copy => b'c',
                         Event::Cut => b'x',
                         Event::Paste(_) => b'v',
                         _ => unreachable!(),
                     };
-                    let previous = self.modifiers;
                     self.sync_modifiers(
                         Modifiers {
                             ctrl: true,
-                            ..Modifiers::NONE
+                            ..modifiers
                         },
                         &mut send,
                     );
@@ -109,7 +110,7 @@ impl Capture {
                             pressed,
                         });
                     }
-                    self.sync_modifiers(previous, &mut send);
+                    self.sync_modifiers(modifiers, &mut send);
                 }
                 Event::WindowFocused(false) => self.release_inputs(&mut send),
                 Event::PointerButton {
@@ -358,6 +359,32 @@ mod tests {
             |event| packets.push(event),
         );
         assert_eq!(packets, [Input::UnicodeText('é'), Input::UnicodeText('界')]);
+    }
+
+    #[test]
+    fn copy_preserves_shift_with_keyboard_capture_enabled() {
+        let mut capture = Capture::new(false, false);
+        let mut keys = Vec::new();
+        capture.events(
+            &[Event::Copy],
+            Modifiers {
+                ctrl: true,
+                shift: true,
+                ..Modifiers::NONE
+            },
+            true,
+            Rect::NOTHING,
+            Rect::NOTHING,
+            [0, 0],
+            None,
+            |event| {
+                if let Input::Key { keysym, pressed, .. } = event {
+                    keys.push((keysym, pressed));
+                }
+            },
+        );
+        let c = u32::from(b'c');
+        assert_eq!(keys, [(0xffe1, true), (0xffe3, true), (c, true), (c, false)]);
     }
 
     #[test]

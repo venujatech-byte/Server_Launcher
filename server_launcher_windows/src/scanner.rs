@@ -197,7 +197,9 @@ pub fn scan_system_listening_ports() -> Vec<ListenerInfo> {
 
     #[cfg(target_os = "windows")]
     {
-        if let Ok(output) = Command::new("netstat").args(["-ano", "-p", "tcp"]).output() {
+        let mut netstat = Command::new("netstat.exe");
+        crate::commands::hide_console(&mut netstat);
+        if let Ok(output) = netstat.args(["-ano", "-p", "tcp"]).output() {
             let stdout = String::from_utf8_lossy(&output.stdout);
             for line in stdout.lines() {
                 let parts: Vec<&str> = line.split_whitespace().collect();

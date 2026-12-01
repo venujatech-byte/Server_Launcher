@@ -430,13 +430,16 @@ impl LauncherApp {
                                             );
                                             ui.painter().circle_filled(dot.center(), 3.0, colour);
                                             let name_width = (ui.available_width() - 74.0).max(0.0);
-                                            service_aligned_label(ui, name_width, 20.0,
-                                                RichText::new(&s.name).size(11.5).strong().color(if is_selected { p.accent } else { p.text_primary }),
-                                                false,
+                                            ui.add_sized(
+                                                [name_width, 20.0],
+                                                egui::Label::new(RichText::new(&s.name).size(11.5).strong()
+                                                    .color(if is_selected { p.accent } else { p.text_primary }))
+                                                    .truncate().halign(egui::Align::Center),
                                             ).hover_tip(&s.name);
-                                            service_aligned_label(ui, 68.0, 20.0,
-                                                RichText::new(&s.sub_state).size(10.5).color(colour),
-                                                true,
+                                            ui.add_sized(
+                                                [68.0, 20.0],
+                                                egui::Label::new(RichText::new(&s.sub_state).size(10.5).color(colour))
+                                                    .truncate().halign(egui::Align::Max),
                                             ).hover_tip(&s.sub_state);
                                         });
                                         let description = if s.description.is_empty()
@@ -451,9 +454,10 @@ impl LauncherApp {
                                             s.description.clone()
                                         };
                                         let description_width = ui.available_width();
-                                        service_aligned_label(ui, description_width, 15.0,
-                                            RichText::new(&description).size(10.5).color(p.text_muted),
-                                            false,
+                                        ui.add_sized(
+                                            [description_width, 15.0],
+                                            egui::Label::new(RichText::new(&description).size(10.5).color(p.text_muted))
+                                                .truncate().halign(egui::Align::Center),
                                         ).hover_tip(&description);
                                     })
                             })
@@ -687,8 +691,8 @@ impl LauncherApp {
                                                 let state = s.sub_state.as_str();
                                                 let disabled = s.load_state == "Disabled";
                                                 for (icon, label, action, available) in [
-                                                    (crate::lucide::PLAY, "Start", "start", state == "Stopped" && !disabled),
-                                                    (crate::lucide::SQUARE, "Stop", "stop", matches!(state, "Running" | "Paused")),
+                                                    (crate::lucide::PLAY_FILLED, "Start", "start", state == "Stopped" && !disabled),
+                                                    (crate::lucide::STOP_FILLED, "Stop", "stop", matches!(state, "Running" | "Paused")),
                                                     (crate::lucide::REFRESH_CW, "Restart", "restart", state == "Running" && !disabled),
                                                     (crate::lucide::PLAY, "Resume", "resume", state == "Paused"),
                                                 ] {

@@ -2,7 +2,7 @@ use super::*;
 
 mod connection;
 mod files;
-pub(crate) use files::DesktopUpload;
+pub(crate) use files::{DesktopDirectoryPicker, DesktopTransfer};
 mod listeners;
 mod terminal;
 

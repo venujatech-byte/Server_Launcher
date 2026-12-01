@@ -63,6 +63,7 @@ fn icon_button(
     hover_tip: &str,
     p: &crate::theme::ThemePalette,
 ) -> egui::Response {
+    let background = ui.painter().add(egui::Shape::Noop);
     let btn = egui::Button::new(egui::RichText::new(icon).size(13.0))
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::NONE)
@@ -70,12 +71,13 @@ fn icon_button(
         .min_size(egui::vec2(34.0, 34.0));
     let resp = ui.add(btn).on_hover_text(hover_tip);
     if resp.hovered() {
-        ui.ctx().request_repaint();
-        let rect = resp.rect;
-        ui.painter().rect_filled(
-            rect,
-            Rounding::same(10.0),
-            mix_tint(tier_fill(p, 5), Color32::WHITE, 0.08),
+        ui.painter().set(
+            background,
+            egui::Shape::rect_filled(
+                resp.rect,
+                Rounding::same(10.0),
+                mix_tint(tier_fill(p, 5), Color32::WHITE, 0.08),
+            ),
         );
     }
     resp
@@ -213,43 +215,45 @@ fn modal_code_block(
     palette: &crate::theme::ThemePalette,
     copied: &mut Option<Instant>,
 ) {
-    let width = ui.available_width();
     egui::Frame::none()
         .fill(tier_fill(palette, 3))
         .rounding(Rounding::same(10.0))
         .stroke(Stroke::NONE)
         .inner_margin(egui::Margin::symmetric(12.0, 10.0))
         .show(ui, |ui| {
-            ui.set_width(width);
-            ui.horizontal_top(|ui| {
-                let copy = dialog_button(ui, crate::lucide::COPY, "Copy", palette);
-                if copy.clicked() {
-                    ui.ctx().copy_text(code.to_owned());
-                    *copied = Some(Instant::now());
-                }
-                ui.add_space(6.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width().max(40.0), 0.0),
-                    egui::Layout::left_to_right(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(ui.available_width());
-                        egui::ScrollArea::horizontal()
-                            .id_salt(id.with("scroll"))
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(code)
-                                            .monospace()
-                                            .small()
-                                            .color(palette.text_secondary),
-                                    )
-                                    .selectable(false),
-                                );
-                            });
-                    },
-                );
-            });
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 32.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let copy = dialog_button(ui, crate::lucide::COPY, "Copy", palette);
+                    if copy.clicked() {
+                        ui.ctx().copy_text(code.to_owned());
+                        *copied = Some(Instant::now());
+                    }
+                    ui.add_space(6.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width().max(40.0), 0.0),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.label(egui::RichText::new(crate::lucide::TERMINAL).color(palette.accent));
+                            egui::ScrollArea::horizontal()
+                                .id_salt(id.with("scroll"))
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(code)
+                                                .monospace()
+                                                .small()
+                                                .color(palette.text_secondary),
+                                        )
+                                        .selectable(false),
+                                    );
+                                });
+                        },
+                    );
+                },
+            );
             if copied.is_some_and(|at| at.elapsed() < Duration::from_secs(2)) {
                 ui.label(egui::RichText::new("Copied").small().color(palette.success));
             } else {
@@ -258,30 +262,47 @@ fn modal_code_block(
         });
 }
 
-fn vnc_session_command(dialog: &VncSessionDialog) -> String {
+fn valid_vnc_geometry(value: &str) -> bool {
+    let Some((width, height)) = value.split_once('x') else {
+        return false;
+    };
+    if value.matches('x').count() != 1
+        || width.is_empty()
+        || height.is_empty()
+        || !width.bytes().all(|byte| byte.is_ascii_digit())
+        || !height.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return false;
+    }
+    matches!(
+        (width.parse::<u16>(), height.parse::<u16>()),
+        (Ok(width), Ok(height))
+            if (640..=8192).contains(&width) && (480..=8192).contains(&height)
+    )
+}
+
+fn vnc_session_command(dialog: &VncSessionDialog) -> Option<String> {
+    if !(1..=99).contains(&dialog.display) {
+        return None;
+    }
     let resolution = VNC_RESOLUTIONS
         .get(dialog.resolution_idx)
         .map_or("1920x1080", |(_, value)| *value);
     let geometry = if resolution == "custom" {
-        dialog
-            .custom_res
-            .clone()
-            .unwrap_or_else(|| "1920x1080".to_owned())
+        dialog.custom_res.as_deref()?
     } else {
-        resolution.to_owned()
+        resolution
     };
+    if !valid_vnc_geometry(geometry) {
+        return None;
+    }
     let depth = VNC_DEPTHS
         .get(dialog.depth_idx)
         .map_or("24", |(_, value)| *value);
-    let localhost = if dialog.localhost_disabled {
-        "no"
-    } else {
-        "yes"
-    };
-    format!(
-        "vncserver :{} -localhost {} -geometry {} -depth {}",
-        dialog.display, localhost, geometry, depth
-    )
+    Some(format!(
+        "vncserver :{} -localhost yes -geometry {} -depth {}",
+        dialog.display, geometry, depth
+    ))
 }
 
 fn report_owner_from_host(host: &crate::config::SshRemoteHost) -> String {
@@ -348,6 +369,825 @@ fn friendly_firewall_hint(hint: &str) -> (&str, Option<&str>) {
     }
 }
 
+fn show_setup_terminal(ui: &mut egui::Ui, id: egui::Id, output: &mut String, height: f32, palette: &crate::theme::ThemePalette) {
+    let follow_id = id.with("follow");
+    let mut follow = ui.ctx().data(|data| data.get_temp::<bool>(follow_id)).unwrap_or(true);
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("Action output");
+        ui.checkbox(&mut follow, "Follow");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_enabled_ui(!output.is_empty(), |ui| {
+                if kit::secondary_button(ui, format!("{}  Clear", crate::lucide::TRASH), palette).clicked() {
+                    output.clear();
+                }
+                if kit::secondary_button(ui, format!("{}  Copy", crate::lucide::COPY), palette).clicked() {
+                    ui.ctx().copy_text(output.clone());
+                }
+            });
+        });
+    });
+    ui.ctx().data_mut(|data| data.insert_temp(follow_id, follow));
+    let lines: Vec<_> = output
+        .lines()
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
+    egui::Frame::none()
+        .fill(palette.bg_input)
+        .rounding(Rounding::same(10.0))
+        .inner_margin(egui::Margin::same(8.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
+            egui::ScrollArea::both()
+                .id_salt(id)
+                .max_height(height)
+                .auto_shrink([false, false])
+                .stick_to_bottom(follow)
+                .show_rows(ui, row_height, lines.len(), |ui, range| {
+                    for line in &lines[range] {
+                        ui.add(egui::Label::new(egui::RichText::new(*line).monospace()).extend());
+                    }
+                });
+        });
+}
+
+fn append_setup_output(buffer: &mut String, text: &str) {
+    if buffer.ends_with('\r') {
+        buffer.pop();
+        if text != "\n" {
+            if let Some(newline) = buffer.rfind('\n') {
+                buffer.truncate(newline + 1);
+            } else {
+                buffer.clear();
+            }
+        }
+    }
+    let mut chars = text.chars().peekable();
+    let mut width = 0;
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for code in chars.by_ref() {
+                if ('@'..='~').contains(&code) {
+                    break;
+                }
+            }
+        } else if matches!(c, '\r' | '\n') {
+            if c == '\n' && buffer.ends_with('\r') {
+                buffer.pop();
+            }
+            buffer.push(c);
+            width = 0;
+        } else if !c.is_control() || c == '\t' {
+            if buffer.ends_with('\r') {
+                buffer.pop();
+                if let Some(newline) = buffer.rfind('\n') {
+                    buffer.truncate(newline + 1);
+                } else {
+                    buffer.clear();
+                }
+                width = 0;
+            }
+            if width < 512 {
+                buffer.push(c);
+                width += 1;
+            }
+        }
+    }
+    if !text.ends_with('\r') && !text.ends_with('\n') {
+        buffer.push('\n');
+    }
+    let excess = buffer.len().saturating_sub(24 * 1024);
+    if excess > 0 {
+        let boundary = buffer.char_indices().find(|(i, _)| *i >= excess)
+            .map_or(buffer.len(), |(i, _)| i);
+        buffer.drain(..boundary);
+    }
+}
+
+fn setup_action_plan(
+    host: &crate::config::SshRemoteHost,
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
+    intent: super::setup::plan::Intent,
+) -> Result<super::setup::plan::ActionPlan, String> {
+    if report.scan_issue.is_some() {
+        return Err("Scan again for a complete inventory before running setup actions.".into());
+    }
+    if matches!(intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) {
+        let packages = super::setup::model::XFCE_REMOVAL_PACKAGES.iter().copied()
+            .filter(|name| report.installed_packages.iter().any(|package| package.name == *name))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        return super::setup::plan::build_desktop_removal_plan(
+            report, &packages, intent == Intent::RemoveDesktopData,
+        ).map_err(str::to_owned);
+    }
+    let mut plan = super::setup::plan::build_plan(report, protocol, intent)
+        .map_err(str::to_owned)?;
+    if intent == super::setup::plan::Intent::Uninstall
+        && report.os_id.as_deref() != Some("windows")
+    {
+        if let Ok(packages) = super::setup::ownership::owned_component_companions(
+            host, report, protocol,
+        ) {
+            super::setup::ownership::append_owned_removal_packages(&mut plan, &packages);
+        }
+    }
+    if matches!(intent, Intent::Uninstall | Intent::UninstallReset)
+        && report.os_id.as_deref() != Some("windows")
+    {
+        plan.warnings.push(super::setup::ownership::uninstall_warning(host, report, protocol));
+    }
+    Ok(plan)
+}
+
+fn setup_install_missing(
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
+    intent: super::setup::plan::Intent,
+) -> bool {
+    use super::setup::plan::Intent;
+    match intent {
+        Intent::InstallAndStart => report.service(protocol).installed == Some(false),
+        Intent::InstallDesktop => {
+            report.package_scan_complete == Some(true) && !report.has_xfce_session()
+        }
+        Intent::ConfigureSession => match protocol {
+            DesktopProtocol::Rdp => report.rdp_session_file == Some(false),
+            DesktopProtocol::Vnc => report.vnc_session_file == Some(false),
+        },
+        Intent::InstallAudio => report.xrdp_audio_installed == Some(false),
+        _ => false,
+    }
+}
+
+fn setup_manual_uninstall_available(
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
+    intent: super::setup::plan::Intent,
+) -> bool {
+    intent == super::setup::plan::Intent::Uninstall
+        && (report.service(protocol).installed == Some(true)
+            || report.package_scan_complete != Some(true))
+}
+
+fn vnc_setup_status(report: &super::setup::model::ServiceInventoryReport) -> &'static str {
+    let vnc = &report.vnc;
+    if report.handshake(DesktopProtocol::Vnc).is_some_and(Result::is_ok)
+        || vnc.unit_active == Some(true)
+        || vnc.manual_process == Some(true)
+        || report.vnc_display_one_unit_active == Some(true)
+    {
+        "Running"
+    } else if vnc.installed == Some(false) {
+        "Not installed"
+    } else if vnc.installed == Some(true)
+        && vnc.listener_scan_complete
+        && vnc.listeners.is_empty()
+        && vnc.manual_process == Some(false)
+        && (vnc.unit_active == Some(false) || vnc.unit_present == Some(false))
+    {
+        "Not running"
+    } else {
+        "Unknown"
+    }
+}
+
+fn tiger_vnc_setup_step(
+    report: &super::setup::model::ServiceInventoryReport,
+) -> Option<(&'static str, Intent)> {
+    use super::setup::plan;
+    let protocol = DesktopProtocol::Vnc;
+    if report.vnc.installed != Some(true)
+        || vnc_setup_status(report) == "Running"
+    {
+        return None;
+    }
+
+    [
+        ("Start TigerVNC", Intent::Start),
+        ("Configure the VNC desktop session", Intent::ConfigureSession),
+        ("Set the VNC password", Intent::SetVncPassword),
+        ("Install XFCE", Intent::InstallDesktop),
+    ]
+    .into_iter()
+    .find(|(_, intent)| plan::build_plan(report, protocol, *intent).is_ok())
+}
+
+fn setup_button(
+    label: &str,
+    glyph: &str,
+    destructive: bool,
+    enabled: bool,
+    palette: &crate::theme::ThemePalette,
+) -> egui::Button<'static> {
+    let (fill, text) = if !enabled {
+        (palette.bg_subtle, palette.text_muted)
+    } else if destructive {
+        (palette.danger_subtle, palette.danger)
+    } else {
+        (palette.accent, palette.accent_text)
+    };
+    egui::Button::new(egui::RichText::new(format!("{glyph}  {label}")).size(11.0).strong().color(text))
+        .fill(fill)
+        .stroke(Stroke::NONE)
+        .rounding(Rounding::same(8.0))
+        .min_size(egui::vec2(0.0, 28.0))
+}
+
+fn setup_tooltip(ui: &mut egui::Ui, palette: &crate::theme::ThemePalette, title: &str, detail: &str) {
+    ui.set_max_width(220.0);
+    egui::Frame::none()
+        .fill(tier_fill(palette, 4))
+        .rounding(Rounding::same(8.0))
+        .inner_margin(egui::Margin::symmetric(9.0, 7.0))
+        .shadow(egui::epaint::Shadow {
+            offset: egui::vec2(0.0, 4.0),
+            blur: 12.0,
+            spread: 0.0,
+            color: Color32::from_black_alpha(135),
+        })
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.label(egui::RichText::new(title).size(11.5).strong().color(palette.text_primary));
+            ui.add(egui::Label::new(
+                egui::RichText::new(detail).size(10.5).color(palette.text_secondary),
+            ).wrap());
+        });
+}
+
+fn show_setup_inventory(
+    ui: &mut egui::Ui,
+    host: &crate::config::SshRemoteHost,
+    report: &super::setup::model::ServiceInventoryReport,
+    palette: &crate::theme::ThemePalette,
+    protocol: DesktopProtocol,
+    busy: bool,
+    request_scan: &mut bool,
+    requested_action: &mut Option<(DesktopProtocol, super::setup::plan::Intent)>,
+    manual_protocol: &mut Option<DesktopProtocol>,
+) -> bool {
+    use super::setup::{model::ServiceInventory, plan, registry};
+    let service_status = |service: &ServiceInventory| match (service.installed, service.unit_active) {
+        (_, Some(true)) => "Running",
+        (Some(false), _) => "Not installed",
+        (Some(true), Some(false)) => "Stopped or disabled",
+        (Some(true), None) => "Installed",
+        _ => "Unknown",
+    };
+    let file_status = |present| match present {
+        Some(true) => "Startup file found for SSH user",
+        Some(false) => "No startup file found at standard paths",
+        None => "Unknown",
+    };
+    let session_status = |present, owned: Option<&String>| {
+        if owned.is_some() {
+            "Created by Server Launcher"
+        } else {
+            file_status(present)
+        }
+    };
+    let windows = report.os_id.as_deref() == Some("windows");
+    ui
+        .vertical(|ui| {
+            ui.set_width(ui.available_width());
+            let mut open_manual = false;
+            card_frame(palette, 2, 12.0).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    egui::Frame::none()
+                        .fill(palette.accent_subtle)
+                        .rounding(Rounding::same(12.0))
+                        .inner_margin(egui::Margin::same(10.0))
+                        .show(ui, |ui| {
+                            let logo = report.os_id.as_deref()
+                                .and_then(|id| super::os_logo::texture(ui.ctx(), id));
+                            if let Some(texture) = logo {
+                                let size = egui::Vec2::splat(23.0);
+                                ui.image((texture.id(), size));
+                            } else {
+                                ui.label(egui::RichText::new(crate::lucide::TERMINAL).size(15.0).color(palette.accent));
+                            }
+                        });
+                    ui.vertical(|ui| {
+                        let os = report.os_pretty_name.as_deref().or(report.os_id.as_deref())
+                            .unwrap_or("Unknown operating system");
+                        ui.label(egui::RichText::new(os).size(14.0).strong().color(palette.text_primary));
+                        ui.weak(match registry::resolve(report) {
+                            registry::Release::Listed => "Listed release · provisioning unverified",
+                            registry::Release::Unsupported => "Unsupported or unlisted release",
+                            registry::Release::Unknown => "Release could not be identified",
+                        });
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(compact_tonal_button("Manual steps", palette.bg_button, palette.text_primary)).clicked() {
+                            *manual_protocol = Some(protocol);
+                            open_manual = true;
+                        }
+                        if ui.add_enabled(!busy, compact_tonal_button("Scan again", palette.bg_button, palette.text_primary)).clicked() {
+                            *request_scan = true;
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                let init = match report.init_system {
+                    Some(super::setup::model::InitSystem::Systemd) => "systemd",
+                    Some(super::setup::model::InitSystem::OpenRc) => "OpenRC",
+                    Some(super::setup::model::InitSystem::Other) => "other init",
+                    Some(super::setup::model::InitSystem::Unknown) | None => "init unknown",
+                };
+                let privilege = if windows {
+                    match report.windows_admin {
+                        Some(true) => "administrator",
+                        Some(false) => "not administrator",
+                        None => "admin unknown",
+                    }
+                } else {
+                    match report.passwordless_sudo {
+                        Some(true) => "passwordless sudo",
+                        Some(false) => "sudo password required",
+                        None => "sudo unknown",
+                    }
+                };
+                ui.horizontal_wrapped(|ui| {
+                    let package_manager = report.package_manager.as_deref().unwrap_or("Package manager unknown");
+                    let version = report.os_version.as_deref().unwrap_or("Version unknown");
+                    let user = report.user.as_deref().unwrap_or("unknown");
+                    for (glyph, label) in [
+                        (crate::lucide::PACKAGE, format!("{package_manager} · {version}")),
+                        (crate::lucide::SETTINGS, init.to_owned()),
+                        (crate::lucide::USER, format!("User: {user}")),
+                        (crate::lucide::LOCK, privilege.to_owned()),
+                    ] {
+                        egui::Frame::none().fill(tier_fill(palette, 3))
+                            .rounding(Rounding::same(999.0))
+                            .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                            .show(ui, |ui| {
+                                ui.label(egui::RichText::new(format!("{glyph}  {label}"))
+                                    .small().color(palette.text_secondary));
+                            });
+                    }
+                });
+            });
+            let component = |ui: &mut egui::Ui, label: &str, status: &str, has_actions: bool,
+                             actions: &mut dyn FnMut(&mut egui::Ui)| {
+                let glyph = match label {
+                    "Extra repositories" => crate::lucide::LAYERS,
+                    "XFCE desktop" | "RDP desktop session" | "VNC desktop session" => crate::lucide::MONITOR,
+                    "XRDP default TLS key" | "VNC password file" => crate::lucide::KEY,
+                    "RDP audio" => crate::lucide::VOLUME_2,
+                    _ => crate::lucide::SERVER,
+                };
+                let (marker, color) = match status {
+                    "Running" | "Installed" | "Confirmed" | "Available" | "ssl-cert member"
+                    | "X11 session entry found" | "Present · owner-only permissions" =>
+                        (crate::lucide::CHECK, palette.success),
+                    "Stopped" | "Stopped or disabled" | "Not installed" | "Not running" =>
+                        (crate::lucide::CIRCLE_DOT, palette.warning),
+                    _ => (crate::lucide::INFO, palette.text_muted),
+                };
+                ui.add_space(6.0);
+                card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                    let width = ui.available_width();
+                    ui.set_width(width);
+                    let wide = width >= 440.0;
+                    let inline = has_actions && wide;
+                    ui.horizontal_top(|ui| {
+                        let label_width = width * if wide { 0.29 } else { 0.44 };
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(label_width, 0.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_width(label_width);
+                                ui.label(egui::RichText::new(glyph).size(15.0).color(palette.accent));
+                                ui.add(egui::Label::new(egui::RichText::new(label).strong()).wrap());
+                            },
+                        );
+                        let status_width = if inline { width * 0.31 } else { ui.available_width() };
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(status_width, 0.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_width(status_width);
+                                ui.label(egui::RichText::new(marker).color(color));
+                                ui.add(egui::Label::new(egui::RichText::new(status)
+                                    .color(palette.text_secondary)).wrap());
+                            },
+                        );
+                        if inline {
+                            actions(ui);
+                        }
+                    });
+                    if has_actions && !inline {
+                        ui.add_space(4.0);
+                        actions(ui);
+                    }
+                });
+            };
+            let row = |ui: &mut egui::Ui, label: &str, status: &str| {
+                component(ui, label, status, false, &mut |_| {});
+            };
+            let detail = |ui: &mut egui::Ui, version: Option<&str>, service: &str| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.weak(format!("Version: {} · Service: {service}", version.unwrap_or("Unknown")));
+                });
+            };
+            let mut manual_fallback_requested = false;
+            let review_id = ui.id().with(("manual_uninstall_review", &host.id, protocol as u8));
+            let mut uninstall_review = ui.data(|data| data.get_temp::<(String, bool)>(review_id));
+            let mut action_row = |ui: &mut egui::Ui, label, status, protocol, actions: &[(&str, plan::Intent)]| {
+                component(ui, label, status, true, &mut |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for &(label, intent) in actions {
+                            let installed = match intent {
+                                plan::Intent::InstallAndStart => report.service(protocol).installed == Some(true),
+                                plan::Intent::InstallDesktop => report.has_xfce_session()
+                                    || super::setup::ownership::owned_desktop_packages(host, report).is_ok_and(|packages| !packages.is_empty()),
+                                plan::Intent::ConfigureSession => match protocol {
+                                    DesktopProtocol::Rdp => report.rdp_session_file == Some(true) || report.rdp_session_owned.is_some(),
+                                    DesktopProtocol::Vnc => report.vnc_session_file == Some(true) || report.vnc_session_owned.is_some(),
+                                },
+                                plan::Intent::InstallAudio => report.xrdp_audio_installed == Some(true),
+                                _ => false,
+                            };
+                            if installed {
+                                continue;
+                            }
+                            let absent = match intent {
+                                plan::Intent::Uninstall => report.service(protocol).installed == Some(false),
+                                plan::Intent::RemoveDesktop => {
+                                    report.package_scan_complete == Some(true)
+                                        && !report.has_xfce_session()
+                                        && !report.installed_packages.iter().any(|package| {
+                                            super::setup::model::XFCE_REMOVAL_PACKAGES.contains(&package.name.as_str())
+                                        })
+                                }
+                                plan::Intent::RemoveSession => match protocol {
+                                    DesktopProtocol::Rdp => report.rdp_session_file == Some(false) && report.rdp_session_owned.is_none(),
+                                    DesktopProtocol::Vnc => report.vnc_session_file == Some(false) && report.vnc_session_owned.is_none(),
+                                },
+                                plan::Intent::RemoveAudio => report.xrdp_audio_installed == Some(false),
+                                _ => false,
+                            };
+                            if absent {
+                                continue;
+                            }
+                            let error = setup_action_plan(host, report, protocol, intent).err();
+                            let desktop_removal = intent == plan::Intent::RemoveDesktop;
+                            let manual_uninstall = error.is_some()
+                                && (setup_manual_uninstall_available(report, protocol, intent)
+                                    || (desktop_removal && report.has_xfce_session()));
+                            let manual_guidance = error.is_some()
+                                && ((label == "Install"
+                                    && setup_install_missing(report, protocol, intent))
+                                    || manual_uninstall);
+                            let enabled = !busy && (error.is_none() || manual_guidance);
+                            let destructive = matches!(label, "Uninstall" | "Disable" | "Delete XFCE settings");
+                            let glyph = match label {
+                                "Uninstall" | "Delete XFCE settings" => crate::lucide::TRASH,
+                                "Install" | "Install EPEL" => crate::lucide::DOWNLOAD,
+                                "Grant key access" | "Set password" => crate::lucide::KEY,
+                                _ => crate::lucide::SETTINGS,
+                            };
+                            let button = ui.add_enabled(
+                                enabled,
+                                setup_button(
+                                    if manual_uninstall { "Review uninstall" } else { label },
+                                    glyph, destructive, enabled, palette,
+                                ),
+                            );
+                            let button = if busy {
+                                button.on_disabled_hover_ui(|ui| {
+                                    setup_tooltip(ui, palette, "Setup is busy", "Wait for the scan or action to finish.");
+                                })
+                            } else if let Some(error) = error {
+                                if manual_guidance {
+                                    let title = if manual_uninstall { "Manual removal" } else { "Manual setup" };
+                                    button.on_hover_ui(|ui| {
+                                        setup_tooltip(ui, palette, title, &error);
+                                    })
+                                } else {
+                                    button.on_disabled_hover_ui(|ui| {
+                                        setup_tooltip(ui, palette, "Action unavailable", &error);
+                                    })
+                                }
+                            } else if desktop_removal {
+                                button.on_hover_ui(|ui| {
+                                    setup_tooltip(ui, palette, "Review XFCE removal", "See the exact packages and commands before confirming.");
+                                })
+                            } else {
+                                button
+                            };
+                            if button.clicked() {
+                                if manual_uninstall {
+                                    uninstall_review = setup_action_plan(host, report, protocol, intent)
+                                        .err().map(|reason| (reason, desktop_removal));
+                                } else if manual_guidance {
+                                    manual_fallback_requested = true;
+                                    *manual_protocol = Some(protocol);
+                                } else {
+                                    *requested_action = Some((protocol, intent));
+                                }
+                            }
+                        }
+                    });
+                });
+            };
+            if windows {
+                row(ui, "OpenSSH Server", report.windows_sshd_state.as_deref().unwrap_or("Unknown"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(10.0);
+                    ui.weak("Status only · must be available before scanning");
+                    open_manual |= ui.button("Setup instructions").clicked();
+                });
+                if protocol == DesktopProtocol::Rdp {
+                    action_row(ui, "Remote Desktop", match (report.windows_home_edition, report.rdp.connection_enabled) {
+                        (Some(true), _) => "This Windows edition cannot host RDP",
+                        (_, Some(false)) => "Connections disabled",
+                        _ => service_status(&report.rdp),
+                    }, DesktopProtocol::Rdp, &[
+                        ("Disable", plan::Intent::DisableWindowsRdp),
+                    ]);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(10.0);
+                        ui.weak("Enable and start manually after confirming tunnel-only access");
+                        open_manual |= ui.button("Enable instructions").clicked();
+                    });
+                    detail(ui, report.rdp.version.as_deref(), "TermService");
+                    row(ui, "Network Level Authentication", match report.windows_rdp_nla {
+                        Some(true) => "Enabled",
+                        Some(false) => "Disabled",
+                        None => "Unknown",
+                    });
+                    row(ui, "TermService startup", match report.rdp.unit_enabled {
+                        Some(true) => "Automatic",
+                        Some(false) => "Manual or disabled",
+                        None => "Unknown",
+                    });
+                    row(ui, "RDP audio", "Native redirection");
+                }
+                if protocol == DesktopProtocol::Vnc {
+                    row(ui, "VNC server", vnc_setup_status(report));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_space(10.0);
+                        ui.weak("Manual only · vendor installer");
+                        if report.vnc.installed != Some(true) {
+                            open_manual |= ui.button("Install instructions").clicked();
+                        }
+                        if report.vnc.installed != Some(false)
+                            && ui.add_enabled(!busy, egui::Button::new("Review uninstall")).clicked()
+                        {
+                            uninstall_review = Some(("Use the confirmed TigerVNC vendor uninstaller on Windows.".into(), false));
+                        }
+                    });
+                    detail(ui, report.vnc.version.as_deref(), report.vnc.windows_service.as_deref().unwrap_or("Unknown"));
+                }
+            } else {
+                let package_actions = [
+                    ("Install", plan::Intent::InstallAndStart),
+                    ("Uninstall", plan::Intent::Uninstall),
+                ];
+                if report.package_manager.as_deref() == Some("dnf")
+                    && matches!(report.os_id.as_deref(), Some("almalinux" | "rocky" | "centos" | "ol"))
+                    && registry::resolve(report) == registry::Release::Listed
+                {
+                    action_row(ui, "Extra repositories", match report.enabled_extra_repositories.as_deref() {
+                        Some("") => "No recognized extras enabled",
+                        Some(repositories) => repositories,
+                        None => "Unknown",
+                    }, DesktopProtocol::Rdp, &[("Enable builder repo", plan::Intent::EnableBuilderRepository), ("Install EPEL", plan::Intent::InstallEpelRelease)]);
+                }
+                let xfce = report.has_xfce_session();
+                let mut xfce_actions = vec![
+                    ("Install", plan::Intent::InstallDesktop),
+                    ("Uninstall", plan::Intent::RemoveDesktop),
+                ];
+                if report.xfce_settings_present == Some(true)
+                    && report.xfce_removal_verified()
+                {
+                    xfce_actions.push(("Delete XFCE settings", plan::Intent::RemoveDesktopData));
+                }
+                let owned_desktop = super::setup::ownership::owned_desktop_packages(host, report)
+                    .unwrap_or_default();
+                action_row(ui, "XFCE desktop", if !owned_desktop.is_empty() { "App-installed package recorded" } else if xfce { "X11 session entry found" } else { "No XFCE X11 session entry found" }, DesktopProtocol::Rdp, &xfce_actions);
+                if protocol == DesktopProtocol::Rdp {
+                    action_row(ui, "xrdp server", match report.rdp.installed {
+                        Some(true) => "Installed",
+                        Some(false) => "Not installed",
+                        None => "Unknown",
+                    }, DesktopProtocol::Rdp, &package_actions);
+                    detail(ui, report.rdp.version.as_deref(), match report.init_system {
+                        Some(super::setup::model::InitSystem::Systemd) => "xrdp.service",
+                        Some(super::setup::model::InitSystem::OpenRc) => "xrdp (OpenRC)",
+                        _ => "Unknown",
+                    });
+                    if let Some(member) = report.xrdp_ssl_cert_member {
+                        action_row(ui, "XRDP default TLS key", if member { "ssl-cert member" } else { "ssl-cert membership missing" },
+                            DesktopProtocol::Rdp, &[("Grant key access", plan::Intent::GrantXrdpKeyAccess)]);
+                    }
+                    action_row(ui, "RDP desktop session", session_status(report.rdp_session_file, report.rdp_session_owned.as_ref()), DesktopProtocol::Rdp, &[("Install", plan::Intent::ConfigureSession), ("Uninstall", plan::Intent::RemoveSession)]);
+                }
+                let vnc_next_step = (protocol == DesktopProtocol::Vnc)
+                    .then(|| tiger_vnc_setup_step(report))
+                    .flatten();
+                if protocol == DesktopProtocol::Vnc {
+                    action_row(ui, "TigerVNC server", match report.vnc.installed {
+                        Some(true) => "Installed",
+                        Some(false) => "Not installed",
+                        None => "Unknown",
+                    }, DesktopProtocol::Vnc, &package_actions);
+                    if let Some(version) = &report.vnc.version {
+                        ui.weak(format!("Version: {version}"));
+                    }
+                    if let Some((label, intent)) = vnc_next_step {
+                        action_row(ui, "TigerVNC setup", "Next step", DesktopProtocol::Vnc, &[(label, intent)]);
+                    }
+                    action_row(ui, "VNC desktop session", session_status(report.vnc_session_file, report.vnc_session_owned.as_ref()), DesktopProtocol::Vnc, &[("Install", plan::Intent::ConfigureSession), ("Uninstall", plan::Intent::RemoveSession)]);
+                    let vnc_systemd_profile = ((matches!(
+                        report.os_id.as_deref(),
+                        Some("debian" | "ubuntu")
+                    ) && report.package_manager.as_deref() == Some("apt"))
+                        || (matches!(
+                            report.os_id.as_deref(),
+                            Some("fedora" | "almalinux" | "rocky" | "centos" | "ol")
+                        ) && matches!(report.package_manager.as_deref(), Some("dnf" | "yum"))))
+                        && report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                        && registry::resolve(report) == registry::Release::Listed;
+                    let alpine_vnc_profile = report.os_id.as_deref() == Some("alpine")
+                        && super::setup::plan::vnc_session_config_mode(report) == Some("rpm-xdg");
+                    if vnc_systemd_profile || alpine_vnc_profile {
+                        use super::setup::model::{VncLocalhostConfig, VncPasswordFileStatus};
+                        action_row(
+                            ui,
+                            "VNC password file",
+                            match report.vnc_password_file_status {
+                                Some(VncPasswordFileStatus::Ready) => {
+                                    "Present · owner-only permissions"
+                                }
+                                Some(VncPasswordFileStatus::Missing) => "Not set for this user",
+                                Some(VncPasswordFileStatus::Unsafe) => "Needs manual review",
+                                None => "Unknown",
+                            },
+                            DesktopProtocol::Vnc,
+                            &[("Set password", plan::Intent::SetVncPassword)],
+                        );
+                        row(
+                            ui,
+                            "VNC config localhost",
+                            match report.vnc_localhost_config {
+                                Some(VncLocalhostConfig::Confirmed) => "Confirmed",
+                                Some(VncLocalhostConfig::NotConfirmed) => "Not confirmed",
+                                Some(VncLocalhostConfig::Unknown) | None => "Unknown",
+                            },
+                        );
+                    }
+                }
+                if protocol == DesktopProtocol::Rdp {
+                    action_row(ui, "RDP audio", match report.xrdp_audio_installed {
+                        Some(true) if report.xrdp_audio_files_present == Some(true) => "Module installed · playback unverified",
+                        Some(true) => "Package installed · module or startup files unconfirmed",
+                        Some(false) if report.audio_stack.is_none() => "Module missing · sound server unknown",
+                        Some(false) => "Module not installed",
+                        None => "Module status unconfirmed",
+                    }, DesktopProtocol::Rdp, &[("Install", plan::Intent::InstallAudio), ("Uninstall", plan::Intent::RemoveAudio)]);
+                }
+                if protocol == DesktopProtocol::Rdp
+                    && report.rdp.installed == Some(true)
+                    && report.xrdp_audio_installed != Some(true)
+                    && plan::build_plan(report, DesktopProtocol::Rdp, plan::Intent::InstallAudio).is_err()
+                {
+                    if ui.button("RDP audio instructions").clicked() {
+                        *manual_protocol = Some(DesktopProtocol::Rdp);
+                        open_manual = true;
+                    }
+                }
+            }
+            open_manual |= manual_fallback_requested;
+            if let Some((reason, desktop)) = &uninstall_review {
+                let mut review_open = true;
+                let (note, commands) = if *desktop {
+                    (
+                        "Log out of all XFCE sessions before removal. Review the package preview and keep SSH, XRDP, TigerVNC, and any desktop packages you still need.",
+                        super::setup::manual::xfce_uninstall_commands(report),
+                    )
+                } else {
+                    super::setup::manual::uninstall_instructions(report, protocol)
+                };
+                let title = if *desktop { "Review manual XFCE uninstall" } else { "Review manual uninstall" };
+                let mut copied = None;
+                egui::Window::new(title)
+                    .id(review_id)
+                    .order(Order::Foreground)
+                    .collapsible(false)
+                    .default_width(440.0)
+                    .open(&mut review_open)
+                    .show(ui.ctx(), |ui| {
+                        ui.label(reason);
+                        ui.label(note);
+                        egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                            for (index, command) in commands.iter().enumerate() {
+                                modal_code_block(ui, command, review_id.with(index), palette, &mut copied);
+                            }
+                        });
+                        if ui.button("Manual steps").clicked() {
+                            open_manual = true;
+                            *manual_protocol = Some(protocol);
+                        }
+                    });
+                if !review_open || open_manual {
+                    uninstall_review = None;
+                }
+            }
+            ui.data_mut(|data| {
+                if let Some(reason) = uninstall_review {
+                    data.insert_temp(review_id, reason);
+                } else {
+                    data.remove::<(String, bool)>(review_id);
+                }
+            });
+            let service = report.service(protocol);
+            let mut ports: Vec<_> = service.listeners.iter().map(|listener| listener.port).collect();
+            ports.sort_unstable();
+            ports.dedup();
+            let port_status = if ports.is_empty() {
+                if service.listener_scan_complete {
+                    "No listener detected".to_owned()
+                } else {
+                    "Unknown".to_owned()
+                }
+            } else {
+                ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")
+            };
+            let port_label = match protocol {
+                DesktopProtocol::Rdp => "RDP listening port",
+                DesktopProtocol::Vnc => "VNC listening port",
+            };
+            let guidance_id = ui.id().with(("cloud_port_guidance", protocol as u8));
+            let mut show_guidance = ui.data(|data| data.get_temp::<bool>(guidance_id)).unwrap_or(false);
+            component(ui, port_label, &port_status, true, &mut |ui| {
+                if ui.add(compact_tonal_button("Instructions", palette.bg_button, palette.text_primary)).clicked() {
+                    show_guidance = true;
+                }
+            });
+            if show_guidance {
+                let ctx = ui.ctx().clone();
+                let screen = ctx.screen_rect();
+                let width = (screen.width() - 48.0).clamp(220.0, 400.0);
+                let mut close = false;
+                dialog_window("Cloud port instructions", guidance_id, palette, screen)
+                    .default_width(width)
+                    .min_width(width)
+                    .max_width(width)
+                    .frame(card_frame(palette, 1, 14.0))
+                    .show(&ctx, |ui| {
+                        apply_dialog_style(ui, palette);
+                        kit::apply_text_styles(ui);
+                        ui.set_width(width);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(crate::lucide::PLUG).size(16.0).color(palette.accent));
+                            ui.label(egui::RichText::new("Cloud port instructions").size(15.0).strong());
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(ui.available_width(), 32.0),
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    close |= dialog_button(ui, crate::lucide::X, "Close", palette).clicked();
+                                },
+                            );
+                        });
+                        ui.weak(format!("{port_label} · {port_status}"));
+                        egui::ScrollArea::vertical()
+                            .max_height((screen.height() - 130.0).clamp(100.0, 420.0))
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                status_card(ui, palette, crate::lucide::LOCK, "SSH tunnel", |ui| {
+                                    ui.add(egui::Label::new("Allow your configured SSH port from a trusted source. Keep the desktop listener on localhost.").wrap());
+                                });
+                                status_card(ui, palette, crate::lucide::EXTERNAL_LINK, "Direct access on a private network", |ui| {
+                                    ui.add(egui::Label::new("Allow inbound TCP to the desktop port from your client IP or private subnet. Confirm that the listener binds to the private interface and that the guest firewall permits the same traffic.").wrap());
+                                    for (provider, detail, url) in [
+                                        ("AWS EC2", "Security group inbound rules", "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/changing-security-group.html"),
+                                        ("Google Cloud", "VPC ingress firewall rule", "https://docs.cloud.google.com/firewall/docs/firewalls"),
+                                        ("Microsoft Azure", "Network security group inbound rule", "https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-manage-nsg-arm-portal"),
+                                        ("Oracle Cloud", "VNIC network security group ingress", "https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securityrules.htm"),
+                                    ] {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.hyperlink_to(provider, url);
+                                            ui.weak(detail);
+                                        });
+                                    }
+                                });
+                            });
+                    });
+                show_guidance = !close && !ctx.input(|input| input.key_pressed(egui::Key::Escape));
+            }
+            ui.data_mut(|data| data.insert_temp(guidance_id, show_guidance));
+            open_manual
+        })
+        .inner
+}
+
 fn host_detail_row(
     ui: &mut egui::Ui,
     label: &str,
@@ -406,6 +1246,10 @@ fn footer_actions(
                 ("Stop", Intent::Stop, true),
             ]
         }
+        InstalledStopped if protocol == DesktopProtocol::Rdp => vec![
+            ("Start", Intent::Start, true),
+            ("Restart", Intent::Restart, true),
+        ],
         InstalledStopped => vec![("Start", Intent::Start, true)],
         Failed => vec![
             ("Start", Intent::Start, true),
@@ -447,8 +1291,15 @@ fn footer_button(
     pending: bool,
     requested_intent: &mut Option<Intent>,
 ) {
-    let response = ui.add_enabled(enabled, compact_tonal_button(label, fill, text_color));
-    let response = if !enabled {
+    let glyph = match intent {
+        Intent::Start => "▶",
+        Intent::Restart => crate::lucide::REFRESH_CW,
+        Intent::Stop => "■",
+        _ => crate::lucide::DOWNLOAD,
+    };
+    let caption = format!("{glyph}  {label}");
+    let response = ui.add_enabled(enabled, compact_tonal_button(&caption, fill, text_color));
+    let response = if !enabled && !disabled_reason.is_empty() {
         response.on_disabled_hover_text(disabled_reason)
     } else {
         response
@@ -465,6 +1316,7 @@ fn manual_install_button(
     ui: &mut egui::Ui,
     palette: &crate::theme::ThemePalette,
     enabled: bool,
+    reason: &str,
     requested_manual_install: &mut bool,
 ) {
     let response = ui.add_enabled(
@@ -475,13 +1327,38 @@ fn manual_install_button(
             palette.accent,
         ),
     );
-    if response.on_hover_text("Open the OS-specific manual install steps.").clicked() {
+    let response = response.on_hover_text(reason);
+    if response.clicked() {
         *requested_manual_install = true;
     }
 }
 
-/// Switch control: pill track with knob on the left, label + helper text right.
-/// Returns `true` if the toggle changed state this frame.
+fn desktop_connection_buttons(
+    ui: &mut egui::Ui,
+    protocol: DesktopProtocol,
+    enabled: bool,
+    test_enabled: bool,
+    palette: &crate::theme::ThemePalette,
+) -> (bool, bool) {
+    let label = match protocol {
+        DesktopProtocol::Rdp => "Open RDP",
+        DesktopProtocol::Vnc => "Open VNC",
+    };
+    let label = format!("{}  {label}", crate::lucide::EXTERNAL_LINK);
+    let open = ui
+        .add_enabled(enabled, compact_tonal_button(&label, palette.accent, palette.accent_text))
+        .clicked();
+    let test = ui
+        .add_enabled(
+            enabled && test_enabled,
+            compact_tonal_button("Test connection", palette.bg_button, palette.text_primary),
+        )
+        .on_hover_text("Check the protocol handshake using this profile")
+        .on_disabled_hover_text("Enable the desktop profile and wait for the current scan or action to finish.")
+        .clicked();
+    (open, test)
+}
+
 fn show_service_footer(
     ui: &mut egui::Ui,
     report: Option<&super::setup::model::ServiceInventoryReport>,
@@ -492,19 +1369,13 @@ fn show_service_footer(
     pending_intent: Option<Intent>,
     requested_intent: &mut Option<Intent>,
     requested_manual_install: &mut bool,
+    open_desktop: &mut bool,
+    test_enabled: bool,
+    test_connection: &mut bool,
 ) {
-    ui.separator();
-    ui.add_space(4.0);
-    let installed = report.is_some_and(|report| report.service(protocol).installed == Some(true));
     let actions = footer_actions(report, protocol, checking);
-    let mut maintenance: Vec<(&'static str, Intent, Color32, f32)> = if installed {
-        vec![
-            ("Update", Intent::Update, palette.accent, 16.0),
-            ("Uninstall", Intent::Uninstall, palette.danger, 14.0),
-        ]
-    } else {
-        Vec::new()
-    };
+    let mut maintenance = Vec::new();
+
     if report.is_some_and(|report| {
         super::setup::plan::build_plan(report, protocol, Intent::InstallAudio).is_ok()
     }) {
@@ -515,11 +1386,11 @@ fn show_service_footer(
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         for (label, intent, allowed) in actions {
-            if intent == Intent::InstallAndStart && needs_manual_install(report, protocol) {
-                continue;
-            }
             let plan_error = report
                 .and_then(|report| super::setup::plan::build_plan(report, protocol, intent).err());
+            if intent == Intent::InstallAndStart && plan_error.is_some() {
+                continue;
+            }
             if protocol == DesktopProtocol::Vnc && plan_error.is_some() && allowed && !checking {
                 continue;
             }
@@ -527,20 +1398,20 @@ fn show_service_footer(
             let reason = if busy {
                 "Wait for the current action to finish."
             } else if !allowed {
-                "Unavailable while checking the service."
+                ""
             } else {
                 plan_error.unwrap_or("Unavailable for this service state.")
             };
-            let color = match intent {
-                Intent::Stop => palette.warning,
-                Intent::Start | Intent::Restart => palette.success,
-                _ => palette.accent,
+            let (fill, color) = match intent {
+                Intent::Start | Intent::Restart => (palette.accent, palette.accent_text),
+                Intent::Stop => (tonal_fill(Color32::BLACK, palette.danger, 78.0), Color32::WHITE),
+                _ => (palette.accent_subtle, palette.accent),
             };
             footer_button(
                 ui,
                 label,
                 intent,
-                tonal_fill(palette.bg_card, color, 16.0),
+                fill,
                 color,
                 enabled,
                 reason,
@@ -548,10 +1419,17 @@ fn show_service_footer(
                 requested_intent,
             );
         }
-        ui.add_space(8.0);
+        (*open_desktop, *test_connection) =
+            desktop_connection_buttons(ui, protocol, !busy && !checking, test_enabled, palette);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if needs_manual_install(report, protocol) {
-                manual_install_button(ui, palette, !busy && !checking, requested_manual_install);
+                manual_install_button(
+                    ui,
+                    palette,
+                    !busy && !checking,
+                    "No reviewed automatic install plan is available for this OS. Open the OS-specific manual install steps.",
+                    requested_manual_install,
+                );
             }
             for (label, intent, color, percent) in maintenance.into_iter().rev() {
                 let plan_error = report.and_then(|report| {
@@ -591,10 +1469,11 @@ fn show_vnc_footer(
     requested_vnc_action: &mut Option<VncFooterAction>,
     requested_intent: &mut Option<Intent>,
     requested_manual_install: &mut bool,
+    open_desktop: &mut bool,
+    test_enabled: bool,
+    test_connection: &mut bool,
 ) {
     use super::setup::model::ServiceState;
-    ui.separator();
-    ui.add_space(4.0);
     let running = report.is_some_and(|report| {
         matches!(
             report.vnc.state(),
@@ -610,7 +1489,7 @@ fn show_vnc_footer(
     let disabled_reason = if busy {
         "Wait for the current action to finish."
     } else if checking {
-        "Unavailable while checking the service."
+        ""
     } else if not_installed {
         "Install TigerVNC before starting a VNC session."
     } else {
@@ -624,7 +1503,7 @@ fn show_vnc_footer(
             let restart = ui.add_enabled(
                 enabled,
                 compact_tonal_button(
-                    "Restart VNC",
+                    &format!("{}  Restart VNC", crate::lucide::REFRESH_CW),
                     tonal_fill(palette.bg_card, palette.accent, 16.0),
                     palette.accent,
                 ),
@@ -635,9 +1514,9 @@ fn show_vnc_footer(
             let stop = ui.add_enabled(
                 enabled,
                 compact_tonal_button(
-                    "Stop VNC",
-                    tonal_fill(palette.bg_card, palette.danger, 14.0),
-                    palette.danger,
+                    "■  Stop VNC",
+                    tonal_fill(Color32::BLACK, palette.danger, 78.0),
+                    Color32::WHITE,
                 ),
             );
             if stop.clicked() {
@@ -647,7 +1526,7 @@ fn show_vnc_footer(
             let start = ui.add_enabled(
                 enabled,
                 compact_tonal_button(
-                    "Start VNC",
+                    "▶  Start VNC",
                     tonal_fill(palette.bg_card, palette.success, 16.0),
                     palette.success,
                 ),
@@ -658,124 +1537,59 @@ fn show_vnc_footer(
         }
         let test = ui.add_enabled(
             enabled,
-            compact_tonal_button("Test login", tier_fill(palette, 4), palette.text_primary),
+            compact_tonal_button(&format!("{}  Test login", crate::lucide::KEY), tier_fill(palette, 4), palette.text_primary),
         );
         if test.clicked() {
             *requested_vnc_action = Some(VncFooterAction::TestLogin);
         }
-        if !enabled {
+        if !enabled && !disabled_reason.is_empty() {
             ui.label(
                 egui::RichText::new(disabled_reason)
                     .small()
                     .color(palette.text_muted),
             );
         }
+        (*open_desktop, *test_connection) =
+            desktop_connection_buttons(ui, DesktopProtocol::Vnc, !busy && !checking, test_enabled, palette);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let mut maintenance: Vec<(&'static str, Intent, Color32, f32)> = if installed {
-                vec![
-                    ("Update", Intent::Update, palette.accent, 16.0),
-                    ("Uninstall", Intent::Uninstall, palette.danger, 14.0),
-                ]
-            } else {
-                Vec::new()
-            };
+            let mut maintenance = Vec::new();
             if not_installed {
                 if needs_manual_install(report, DesktopProtocol::Vnc) {
+                    if can_manage {
                     manual_install_button(
                         ui,
                         palette,
-                        !busy && !checking,
+                        true,
+                        "No reviewed automatic install plan is available for this OS. Open the OS-specific manual install steps.",
                         requested_manual_install,
                     );
+                    }
                 } else {
                     maintenance.push(("Install", Intent::InstallAndStart, palette.accent, 16.0));
                 }
             }
             for (label, intent, color, percent) in maintenance.into_iter().rev() {
+                let plan_error = report.and_then(|report| {
+                    super::setup::plan::build_plan(report, DesktopProtocol::Vnc, intent).err()
+                });
                 footer_button(
                     ui,
                     label,
                     intent,
                     tonal_fill(palette.bg_card, color, percent),
                     color,
-                    if intent == Intent::InstallAndStart {
+                    (if intent == Intent::InstallAndStart {
                         can_manage
                     } else {
                         enabled
-                    },
-                    disabled_reason,
+                    }) && plan_error.is_none(),
+                    if enabled { plan_error.unwrap_or(disabled_reason) } else { disabled_reason },
                     false,
                     requested_intent,
                 );
             }
         });
     });
-}
-
-fn switch(
-    ui: &mut egui::Ui,
-    on: &mut bool,
-    label: &str,
-    helper: &str,
-    p: &crate::theme::ThemePalette,
-) -> bool {
-    let track_w = 44.0;
-    let track_h = 22.0;
-    let knob_r = 9.0;
-    let mut toggled = false;
-    let row_width = ui.available_width();
-
-    ui.allocate_ui_with_layout(
-        egui::vec2(row_width, 29.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            let (track_rect, track_resp) =
-                ui.allocate_exact_size(egui::vec2(track_w, track_h), egui::Sense::click());
-            if track_resp.clicked() {
-                *on = !*on;
-                toggled = true;
-                ui.ctx().request_repaint();
-            }
-            let hovered = track_resp.hovered();
-            let track_fill = if *on { p.accent } else { tier_fill(p, 4) };
-            let knob_fill = if *on {
-                Color32::WHITE
-            } else {
-                mix_tint(tier_fill(p, 4), Color32::WHITE, 0.55)
-            };
-            let knob_x = if *on {
-                track_rect.max.x - knob_r - 4.0
-            } else {
-                track_rect.min.x + knob_r + 4.0
-            };
-            let track_color = if hovered {
-                mix_tint(track_fill, Color32::WHITE, 0.12)
-            } else {
-                track_fill
-            };
-            ui.painter()
-                .rect_filled(track_rect, Rounding::same(track_h / 2.0), track_color);
-            let knob_center = egui::pos2(knob_x, track_rect.center().y);
-            ui.painter().circle_filled(knob_center, knob_r, knob_fill);
-            if hovered {
-                ui.painter().circle_filled(
-                    knob_center,
-                    knob_r * 1.2,
-                    mix_tint(track_fill, Color32::WHITE, 0.22),
-                );
-            }
-            ui.add_space(10.0);
-            ui.add(
-                egui::Label::new(egui::RichText::new(label).strong().color(p.text_primary)).wrap(),
-            );
-        },
-    );
-    ui.horizontal_top(|ui| {
-        ui.add_space(track_w + 10.0);
-        ui.label(egui::RichText::new(helper).small().color(p.text_muted));
-    });
-
-    toggled
 }
 
 fn with_partial_progress(
@@ -811,9 +1625,74 @@ enum VncFooterAction {
 }
 
 enum VncSessionEvent {
-    StepStarted { title: String },
-    StepFinished { title: String },
-    Finished { result: Result<String, String> },
+    Output(String),
+    Finished(Result<(), String>),
+}
+
+fn run_vnc_session_steps(
+    host: crate::config::SshRemoteHost,
+    timeout: Duration,
+    steps: Vec<(&'static str, String)>,
+    ctx: egui::Context,
+) -> std::sync::mpsc::Receiver<VncSessionEvent> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let emit = |event| {
+            let _ = sender.send(event);
+            ctx.request_repaint();
+        };
+        let result = steps.into_iter().try_for_each(|(title, command)| {
+            emit(VncSessionEvent::Output(title.to_owned()));
+            let command = crate::remote::build_ssh_command(&host, &command);
+            let secret = (!host.password.trim().is_empty()).then(|| host.password.trim());
+            let output = super::setup::exec::output::run(command, timeout, &[], secret, |line| {
+                emit(VncSessionEvent::Output(line));
+            }).map_err(|error| format!("{title}: {error}"))?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(format!("{title} failed ({})", output.status))
+            }
+        });
+        emit(VncSessionEvent::Finished(result));
+    });
+    receiver
+}
+
+fn poll_vnc_session_output(
+    receiver: &std::sync::mpsc::Receiver<VncSessionEvent>,
+    output: &mut String,
+) -> Option<Result<(), String>> {
+    loop {
+        match receiver.try_recv() {
+            Ok(VncSessionEvent::Output(line)) => {
+                append_setup_output(output, &line);
+                append_setup_output(output, "\n");
+            }
+            Ok(VncSessionEvent::Finished(result)) => return Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                return Some(Err("The VNC action ended unexpectedly.".into()));
+            }
+        }
+    }
+}
+
+fn show_vnc_action_output(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    output: &mut String,
+    result: Option<&Result<(), String>>,
+    palette: &crate::theme::ThemePalette,
+) -> bool {
+    match result {
+        Some(Ok(())) => { ui.colored_label(palette.success, "Action completed"); }
+        Some(Err(error)) => { ui.colored_label(palette.danger, error); }
+        None => { ui.spinner(); }
+    }
+    let height = (ui.ctx().screen_rect().height() - 190.0).clamp(70.0, 190.0);
+    show_setup_terminal(ui, id, output, height, palette);
+    result.is_some() && kit::secondary_button(ui, "Close", palette).clicked()
 }
 
 struct VncSessionDialog {
@@ -825,11 +1704,10 @@ struct VncSessionDialog {
     resolution_idx: usize,
     depth_idx: usize,
     custom_res: Option<String>,
-    localhost_disabled: bool,
     prefill_note: bool,
     owner: String,
-    status: String,
-    error: Option<String>,
+    output: String,
+    result: Option<Result<(), String>>,
     copied: Option<Instant>,
     pending: Option<std::sync::mpsc::Receiver<VncSessionEvent>>,
 }
@@ -853,6 +1731,8 @@ struct VncStopConfirm {
     pid: Option<u32>,
     owner: String,
     copied: Option<Instant>,
+    output: String,
+    result: Option<Result<(), String>>,
 }
 
 struct PendingAction {
@@ -861,12 +1741,15 @@ struct PendingAction {
     protocol: DesktopProtocol,
     plan: super::setup::plan::ActionPlan,
     intent: super::setup::plan::Intent,
+    remove_desktop_confirmed: bool,
     needs_password: bool,
     sudo_available: bool,
     password_attempts: u8,
     focus_requested: bool,
     review_copied: Option<Instant>,
     distro: Option<String>,
+    os_id: Option<String>,
+    os_version: Option<String>,
     prior_unit_active: Option<bool>,
     prior_unit_enabled: Option<bool>,
 }
@@ -881,6 +1764,8 @@ pub(crate) struct ServerDetection {
     )>,
     action_review: Option<PendingAction>,
     action_password: zeroize::Zeroizing<String>,
+    action_vnc_password: zeroize::Zeroizing<String>,
+    action_vnc_password_confirm: zeroize::Zeroizing<String>,
     action_pending: Option<std::sync::mpsc::Receiver<super::setup::exec::ActionEvent>>,
     action_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     scan_window_open: bool,
@@ -888,20 +1773,24 @@ pub(crate) struct ServerDetection {
     vnc_display: u8,
     vnc_resolution_idx: usize,
     vnc_depth_idx: usize,
-    vnc_localhost_disabled: bool,
     vnc_custom_res: Option<String>,
     vnc_session_dialog: Option<VncSessionDialog>,
     vnc_login_dialog: Option<VncLoginDialog>,
     vnc_stop_confirm: Option<VncStopConfirm>,
-    vnc_stop_pending: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
-    vnc_stop_error: Option<String>,
+    vnc_stop_pending: Option<std::sync::mpsc::Receiver<VncSessionEvent>>,
     vnc_auth_result: Option<(String, Result<String, String>)>,
     manual_copied: Option<Instant>,
+    manual_protocol: Option<DesktopProtocol>,
+    manual_reference: Option<usize>,
     action_status: String,
+    action_progress: Option<(usize, usize)>,
     action_logs: String,
-    action_history_warning: Option<(String, DesktopProtocol, String)>,
-    action_result: Option<(String, DesktopProtocol, ActionResult)>,
-    action_port_update: Option<(String, String, DesktopProtocol, Instant)>,
+    action_history_warning: Option<String>,
+    action_result: Option<ActionResult>,
+    unused_apt_packages: Vec<(String, bool)>,
+    started_xrdp: Option<(String, u16, bool)>,
+    desktop_sign_in_error: Option<String>,
+    action_port_update: Option<(String, String, DesktopProtocol, Instant, Option<u16>)>,
     active_tab: ServiceTab,
 }
 
@@ -911,6 +1800,7 @@ enum ServiceTab {
     #[default]
     Status,
     HostDetails,
+    Setup,
     ManualSteps,
     RecentChanges,
 }
@@ -944,6 +1834,10 @@ impl ServerDetection {
             .last
             .as_ref()
             .is_some_and(|(tested, _, _)| tested == &key);
+        let scan_failed = self.last.as_ref().is_some_and(|(tested, result, _)| tested == &key && result.is_err());
+        let scan_partial = self.last.as_ref().is_some_and(|(tested, result, _)| {
+            tested == &key && result.as_ref().is_ok_and(|report| report.scan_issue.is_some())
+        });
         let checking = self.pending.is_some();
 
         let name = match protocol {
@@ -975,18 +1869,15 @@ impl ServerDetection {
                     }
                 }
                 let scan_enabled = can_scan && !checking && ui.is_enabled();
-                let scan_response = ui.add_enabled(
-                    scan_enabled,
+                let button = if !checking && (scan_failed || scan_partial) {
+                    let (label, color) = if scan_failed { ("Scan failed", palette.danger) } else { ("Scan incomplete", palette.warning) };
+                    compact_tonal_button(label, tonal_fill(palette.bg_card, color, 20.0), color)
+                } else {
                     kit::compact_button_widget_enabled(
-                        palette,
-                        if has_current_result {
-                            "Scan again"
-                        } else {
-                            "Scan"
-                        },
-                        scan_enabled,
-                    ),
-                );
+                        palette, if has_current_result { "Scan again" } else { "Scan" }, scan_enabled,
+                    )
+                };
+                let scan_response = ui.add_enabled(scan_enabled, button).on_hover_text("Run the service scan again");
                 kit::focus_ring(ui, palette, &scan_response, scan_response.rect, 10.0);
                 if scan_response.clicked() {
                     self.scan_window_open = true;
@@ -1008,7 +1899,8 @@ impl ServerDetection {
         timeout: Duration,
         config_path: &std::path::Path,
         palette: &crate::theme::ThemePalette,
-    ) {
+    ) -> bool {
+        let mut open_desktop = false;
         let key = detection_key(host);
         if !self
             .history_cache
@@ -1029,7 +1921,10 @@ impl ServerDetection {
                     total,
                     title,
                 } => {
-                    self.action_status = format!("Step {index}/{total}: {title}");
+                    self.action_status = title.to_owned();
+                    self.action_progress = Some((index.saturating_sub(1), total));
+                    let time = chrono::Local::now().format("%H:%M:%S");
+                    append_setup_output(&mut self.action_logs, &format!("[{time}] Step {index}/{total}: {title}"));
                 }
                 super::setup::exec::ActionEvent::StepFinished {
                     index,
@@ -1037,30 +1932,30 @@ impl ServerDetection {
                     title,
                     output,
                 } => {
-                    self.action_status = format!("Completed {index}/{total}: {title}");
+                    self.action_progress = Some((index, total));
+                    self.action_status = if index == total {
+                        String::new()
+                    } else {
+                        format!("Completed: {title}")
+                    };
                     if !output.trim().is_empty() {
-                        self.action_logs.push_str(&format!("\n{title}\n{output}"));
-                        let excess = self.action_logs.len().saturating_sub(24 * 1024);
-                        if excess > 0 {
-                            let boundary = self
-                                .action_logs
-                                .char_indices()
-                                .find(|(i, _)| *i >= excess)
-                                .map_or(self.action_logs.len(), |(i, _)| i);
-                            self.action_logs.drain(..boundary);
-                        }
+                        append_setup_output(&mut self.action_logs, &output);
                     }
                 }
+                super::setup::exec::ActionEvent::Output(output) => {
+                    append_setup_output(&mut self.action_logs, &output);
+                }
+                super::setup::exec::ActionEvent::UnusedAptPackages(packages) => {
+                    self.unused_apt_packages = packages.into_iter().map(|package| (package, false)).collect();
+                }
                 super::setup::exec::ActionEvent::HistoryWarning(warning) => {
-                    if let Some(action) = &self.action_review {
-                        self.action_history_warning =
-                            Some((action.key.clone(), action.protocol, warning));
-                    }
+                    self.action_history_warning = Some(warning);
                 }
                 super::setup::exec::ActionEvent::Finished {
                     result,
                     completed_step_titles,
                     total_steps,
+                    verified_loopback_port,
                 } => {
                     self.action_pending = None;
                     self.action_cancel = None;
@@ -1081,7 +1976,7 @@ impl ServerDetection {
                                 action.password_attempts
                             );
                         }
-                    } else if let Some(action) = self.action_review.take() {
+                    } else if let Some(action) = self.action_review.as_ref() {
                         let result = if rejected {
                             Err("Three sudo password attempts failed. Use the manual instructions or verify the account's sudo access.".into())
                         } else {
@@ -1092,16 +1987,31 @@ impl ServerDetection {
                                 action.intent,
                                 super::setup::plan::Intent::Start
                                     | super::setup::plan::Intent::Restart
+                                    | super::setup::plan::Intent::RestrictXrdp
                                     | super::setup::plan::Intent::InstallAndStart
-                                    | super::setup::plan::Intent::InstallAudio
-                                    | super::setup::plan::Intent::Update
                             )
                         {
-                            self.action_port_update = Some((
-                                action.host.id.clone(),
+                            if action.intent != super::setup::plan::Intent::InstallAndStart
+                                || verified_loopback_port.is_some()
+                            {
+                                self.action_port_update = Some((
+                                    action.host.id.clone(),
+                                    action.key.clone(),
+                                    action.protocol,
+                                    Instant::now(),
+                                    verified_loopback_port,
+                                ));
+                            }
+                        }
+                        if result.is_ok() && action.protocol == DesktopProtocol::Rdp
+                            && action.intent == Intent::Start
+                            && action.os_id.as_deref() != Some("windows")
+                        {
+                            // A successful non-loopback start is restricted to Ubuntu's default port.
+                            self.started_xrdp = Some((
                                 action.key.clone(),
-                                action.protocol,
-                                Instant::now(),
+                                verified_loopback_port.unwrap_or(3389),
+                                verified_loopback_port.is_some(),
                             ));
                         }
                         // For destructive actions (Uninstall) or successful installs, clear the
@@ -1111,14 +2021,25 @@ impl ServerDetection {
                             action.intent,
                             super::setup::plan::Intent::Uninstall
                                 | super::setup::plan::Intent::InstallAndStart
-                                | super::setup::plan::Intent::InstallAudio
                         ) {
                             self.last = None;
                         }
-                        self.action_result = Some((action.key.clone(), action.protocol, result));
-                        self.start(action.host, action.key, timeout, ui.ctx().clone());
+                        if result.is_ok()
+                            && action.protocol == DesktopProtocol::Vnc
+                            && action.intent == Intent::InstallAndStart
+                        {
+                            self.active_tab = ServiceTab::Setup;
+                        }
+                        match &result {
+                            Ok(_) => append_setup_output(&mut self.action_logs, "Done"),
+                            Err(error) => append_setup_output(&mut self.action_logs, error),
+                        }
+                        self.action_result = Some(result);
+                        self.start(action.host.clone(), action.key.clone(), timeout, ui.ctx().clone());
                     }
                     self.action_password.clear();
+                    self.action_vnc_password.clear();
+                    self.action_vnc_password_confirm.clear();
                 }
             }
         }
@@ -1155,6 +2076,8 @@ impl ServerDetection {
             .filter(|(tested, result, _)| tested == &key && result.is_ok())
             .and_then(|(_, result, _)| result.as_ref().ok())
             .cloned();
+        let partial_scan = current_report.as_ref().is_some_and(|report| report.scan_issue.is_some());
+        let scan_failed = self.last.as_ref().is_some_and(|(tested, result, _)| tested == &key && result.is_err());
         let busy = self.action_review.is_some()
             || self.action_pending.is_some()
             || self
@@ -1168,6 +2091,10 @@ impl ServerDetection {
             || self.vnc_stop_pending.is_some();
         let pending_intent = self.action_review.as_ref().map(|action| action.intent);
         let checking = self.pending.is_some();
+        let test_enabled = can_scan && match protocol {
+            DesktopProtocol::Rdp => host.rdp.as_ref().is_some_and(|profile| profile.enabled),
+            DesktopProtocol::Vnc => host.vnc.as_ref().is_some_and(|profile| profile.enabled),
+        };
         let auth_result = if protocol == DesktopProtocol::Vnc {
             self.vnc_auth_result
                 .as_ref()
@@ -1178,10 +2105,12 @@ impl ServerDetection {
         };
 
         let mut requested_intent = None;
+        let mut requested_setup_action = None;
         let mut requested_undo = None;
         let mut requested_vnc_action = None;
         let mut requested_manual_install = false;
         let mut request_manual_scan = false;
+        let mut test_connection = false;
         let mut open = self.scan_window_open;
         if open {
             let window_title = match protocol {
@@ -1189,8 +2118,8 @@ impl ServerDetection {
                 DesktopProtocol::Vnc => "Service Manager — TigerVNC",
             };
             let screen = ui.ctx().screen_rect();
-            let window_w = 570.0_f32.min((screen.width() - 32.0).max(380.0));
-            let window_h = 680.0_f32.min((screen.height() - 48.0).max(380.0));
+            let window_w = 600.0_f32.min((screen.width() - 72.0).max(220.0));
+            let window_h = 680.0_f32.min((screen.height() - 64.0).max(260.0));
             egui::Window::new(window_title)
                 .id(egui::Id::new(("service_manager_window", protocol as u8)))
                 .title_bar(false)
@@ -1208,33 +2137,25 @@ impl ServerDetection {
                         }),
                 )
                 .show(ui.ctx(), |ui| {
-                    ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
-                    ui.style_mut().text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(11.5));
-                    ui.style_mut().text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(10.5));
-                    ui.style_mut().text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.0));
+                    kit::apply_text_styles(ui);
                     *ui.visuals_mut() = palette.egui_visuals();
                     // — compact custom title bar —
                     ui.horizontal(|ui| {
                         ui.add_space(2.0);
-                        // Protocol pill icon
-                        let proto_label = match protocol {
-                            DesktopProtocol::Rdp => "RDP",
-                            DesktopProtocol::Vnc => "VNC",
-                        };
                         egui::Frame::none()
-                            .fill(tonal_fill(palette.bg_card, palette.accent, 14.0))
-                            .rounding(egui::Rounding::same(999.0))
-                            .stroke(Stroke::NONE)
-                            .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                            .fill(palette.accent)
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(egui::Margin::same(9.0))
                             .show(ui, |ui| {
-                                ui.label(egui::RichText::new(proto_label).size(10.0).strong().color(palette.accent_text));
+                                ui.label(egui::RichText::new(crate::lucide::MONITOR)
+                                    .size(20.0).color(palette.accent_text));
                             });
                         ui.add_space(8.0);
                         ui.vertical(|ui| {
                             ui.label(egui::RichText::new(match protocol {
                                 DesktopProtocol::Rdp => "xrdp",
                                 DesktopProtocol::Vnc => "TigerVNC",
-                            }).size(13.0).strong().color(palette.text_primary));
+                            }).size(16.0).strong().color(palette.text_primary));
                             ui.label(egui::RichText::new("Service Manager").size(10.5).color(palette.text_muted));
                         });
                         if self.pending.is_some() {
@@ -1247,7 +2168,13 @@ impl ServerDetection {
                                 open = false;
                             }
                             let scan_enabled = can_scan && self.pending.is_none();
-                            let scan_resp = icon_button(ui, crate::lucide::REFRESH_CW, "Scan again", palette);
+                            let scan_resp = if scan_enabled && (scan_failed || partial_scan) {
+                                let (label, color) = if scan_failed { ("Scan failed", palette.danger) } else { ("Scan incomplete", palette.warning) };
+                                ui.add(compact_tonal_button(label, tonal_fill(palette.bg_card, color, 20.0), color))
+                                    .on_hover_text("Retry the service scan")
+                            } else {
+                                icon_button(ui, crate::lucide::REFRESH_CW, "Scan again", palette)
+                            };
                             if scan_enabled && scan_resp.clicked() {
                                 self.start(host.clone(), key.clone(), timeout, ui.ctx().clone());
                             }
@@ -1274,6 +2201,7 @@ impl ServerDetection {
                                         let tabs: &[(&str, ServiceTab)] = &[
                                             ("Status", ServiceTab::Status),
                                             ("Host details", ServiceTab::HostDetails),
+                                            ("Setup", ServiceTab::Setup),
                                             ("Manual steps", ServiceTab::ManualSteps),
                                             ("Recent service changes", ServiceTab::RecentChanges),
                                         ];
@@ -1290,7 +2218,7 @@ impl ServerDetection {
                                                     }),
                                             )
                                             .fill(if active {
-                                                tonal_fill(palette.bg_card, palette.accent, 16.0)
+                                                palette.accent
                                             } else {
                                                 Color32::TRANSPARENT
                                             })
@@ -1304,7 +2232,8 @@ impl ServerDetection {
                                     });
                                 });
                         });
-                    let footer_height = if window_w - 40.0 < 460.0 { 92.0 } else { 58.0 };
+                    let footer_height = if window_w < 460.0 { 92.0 } else { 54.0 }
+                        + if self.desktop_sign_in_error.is_some() { 26.0 } else { 0.0 };
                     let content_height = (ui.available_height() - footer_height).max(80.0);
                     ui.style_mut().spacing.scroll.floating = false;
                     ui.style_mut().spacing.scroll.bar_width = 6.0;
@@ -1330,6 +2259,11 @@ impl ServerDetection {
                         match result {
                             Ok(report) => {
                                 let report = (*report).clone();
+                                if let Some(issue) = &report.scan_issue {
+                                    ui.colored_label(palette.warning, "Scan incomplete · showing recognized data");
+                                    ui.weak("Scan again before changing the service.");
+                                    show_scan_details(ui, issue, &report.raw_output, palette);
+                                }
                                 let history = self
                                     .history_cache
                                     .as_ref()
@@ -1342,11 +2276,32 @@ impl ServerDetection {
                                             &report,
                                             protocol,
                                             host.vnc.as_ref().map_or(0, |profile| profile.port),
-                                            &mut request_manual_scan,
+                                            busy || checking || partial_scan,
                                             auth_result.as_ref(),
                                             palette,
                                         );
-                                        if exposure_action == ExposureAction::ManualSteps {
+                                        match exposure_action {
+                                            ExposureAction::Setup => self.active_tab = ServiceTab::Setup,
+                                            ExposureAction::Fix => requested_setup_action = Some((protocol, Intent::RestrictXrdp)),
+                                            ExposureAction::ManualSteps => {
+                                                self.manual_protocol = Some(protocol);
+                                                self.active_tab = ServiceTab::ManualSteps;
+                                            }
+                                            ExposureAction::None => {}
+                                        }
+                                    }
+                                    ServiceTab::Setup => {
+                                        if show_setup_inventory(
+                                            ui,
+                                            host,
+                                            &report,
+                                            palette,
+                                            protocol,
+                                            busy || checking,
+                                            &mut request_manual_scan,
+                                            &mut requested_setup_action,
+                                            &mut self.manual_protocol,
+                                        ) {
                                             self.active_tab = ServiceTab::ManualSteps;
                                         }
                                     }
@@ -1364,17 +2319,92 @@ HostDetails,
                                         );
                                     }
                                     ServiceTab::ManualSteps => {
+                                        let mut manual_protocol = self.manual_protocol.unwrap_or(protocol);
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.selectable_value(&mut manual_protocol, DesktopProtocol::Rdp, "RDP");
+                                            ui.selectable_value(&mut manual_protocol, DesktopProtocol::Vnc, "VNC");
+                                        });
+                                        self.manual_protocol = Some(manual_protocol);
                                         Self::show_accordion_panel(
                                             ui,
                                             &report,
-                                            protocol,
-                                            host.vnc.as_ref().map_or(0, |profile| profile.port),
-                                                                                        &mut request_manual_scan,
+                                            manual_protocol,
+                                            host.vnc.as_ref().map_or(5901, |profile| profile.port),
+                                            &mut request_manual_scan,
                                             &mut self.manual_copied,
                                             palette,
-                                            ServiceTab::
-ManualSteps,
+                                            ServiceTab::ManualSteps,
                                         );
+                                        ui.add_space(8.0);
+                                        ui.collapsing("OS reference", |ui| {
+                                            let entries = super::setup::registry::references();
+                                            if entries.is_empty() {
+                                                ui.label("Installer reference unavailable.");
+                                                return;
+                                            }
+                                            let current = self.manual_reference.unwrap_or(0).min(entries.len() - 1);
+                                            let mut selected = current;
+                                            egui::ComboBox::from_id_salt("setup_os_reference")
+                                                .selected_text(&entries[current].label)
+                                                .show_ui(ui, |ui| {
+                                                    for (index, entry) in entries.iter().enumerate() {
+                                                        ui.selectable_value(&mut selected, index, &entry.label);
+                                                    }
+                                                });
+                                            self.manual_reference = Some(selected);
+                                            let reference = &entries[selected];
+                                            ui.weak(format!(
+                                                "Priority {} · {} · RDP {} · VNC {}",
+                                                reference.priority,
+                                                reference.release,
+                                                reference.rdp_difficulty,
+                                                reference.vnc_difficulty,
+                                            ));
+                                            ui.weak(format!(
+                                                "Init: {} · RDP service: {} · VNC service: {}",
+                                                reference.init,
+                                                reference.rdp_service,
+                                                reference.vnc_service,
+                                            ));
+                                            ui.weak(format!(
+                                                "Support: RDP {} · VNC {} · RDP audio: {} · VNC audio: none",
+                                                reference.rdp_support,
+                                                reference.vnc_support,
+                                                reference.rdp_audio,
+                                            ));
+                                            ui.label(&reference.note);
+                                            for (title, protocol, port) in [
+                                                ("RDP guide", DesktopProtocol::Rdp, 3389),
+                                                ("VNC guide", DesktopProtocol::Vnc, 5901),
+                                            ] {
+                                                ui.collapsing(title, |ui| {
+                                                    if let Some(instructions) = super::setup::manual::instructions(
+                                                        &reference.report,
+                                                        protocol,
+                                                        port,
+                                                    ) {
+                                                        ui.label(instructions.note);
+                                                        if !instructions.install.is_empty() {
+                                                            show_manual_commands(ui, "Install", &instructions.install, &mut self.manual_copied, palette);
+                                                        }
+                                                        if !instructions.start.is_empty() {
+                                                            show_manual_commands(ui, "Start", &instructions.start, &mut self.manual_copied, palette);
+                                                        }
+                                                        if !instructions.verify.is_empty() {
+                                                            show_manual_commands(ui, "Verify", &instructions.verify, &mut self.manual_copied, palette);
+                                                        }
+                                                    } else {
+                                                        ui.label("No automatic recipe is recorded; follow the distribution's official manual steps.");
+                                                    }
+                                                    let (note, commands) = super::setup::manual::uninstall_instructions(&reference.report, protocol);
+                                                    ui.weak(note);
+                                                    show_manual_commands(ui, "Uninstall", &commands, &mut self.manual_copied, palette);
+                                                    if protocol == DesktopProtocol::Vnc {
+                                                        ui.weak("VNC does not carry audio.");
+                                                    }
+                                                });
+                                            }
+                                        });
                                     }
                                     ServiceTab::RecentChanges => {
                                         requested_undo = show_service_history(
@@ -1383,7 +2413,7 @@ ManualSteps,
                                             protocol,
                                             &report,
                                             history,
-                                            self.action_review.is_none() && self.action_pending.is_none(),
+                                            !partial_scan && self.action_review.is_none() && self.action_pending.is_none(),
                                             palette,
                                         );
                                     }
@@ -1394,47 +2424,63 @@ ManualSteps,
                                     ui.visuals().error_fg_color,
                                     scan_error_hint(error).unwrap_or("Remote service scan failed."),
                                 );
-                                egui::CollapsingHeader::new("Scan error details")
-                                    .id_salt(("service_scan_error", protocol as u8))
-                                    .show(ui, |ui| {
-                                        let detail = error.chars().take(4096).collect::<String>();
-                                        ui.add(egui::Label::new(detail).wrap());
-                                    });
+                                let (detail, output) = error.split_once(super::setup::detect::SCAN_OUTPUT_SEPARATOR)
+                                    .unwrap_or((error.as_str(), "SSH returned no output."));
+                                show_scan_details(ui, detail, output, palette);
                             }
                         }
                     }
                         }); // end ScrollArea
-                    if protocol == DesktopProtocol::Vnc {
-                        show_vnc_footer(
-                            ui,
-                            current_report.as_ref(),
-                            palette,
-                            busy,
-                            checking,
-                            &mut requested_vnc_action,
-                            &mut requested_intent,
-                            &mut requested_manual_install,
-                        );
-                    } else {
-                        show_service_footer(
-                            ui,
-                            current_report.as_ref(),
-                            protocol,
-                            palette,
-                            busy,
-                            checking,
-                            pending_intent,
-                            &mut requested_intent,
-                            &mut requested_manual_install,
-                        );
-                    }
+                    ui.add_space(6.0);
+                    card_frame(palette, 2, 12.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                        if protocol == DesktopProtocol::Vnc
+                            && !current_report.as_ref().is_some_and(|report| report.os_id.as_deref() == Some("windows"))
+                        {
+                            show_vnc_footer(
+                                ui,
+                                current_report.as_ref(),
+                                palette,
+                                busy || partial_scan,
+                                checking,
+                                &mut requested_vnc_action,
+                                &mut requested_intent,
+                                &mut requested_manual_install,
+                                &mut open_desktop,
+                                test_enabled,
+                                &mut test_connection,
+                            );
+                        } else {
+                            show_service_footer(
+                                ui,
+                                current_report.as_ref(),
+                                protocol,
+                                palette,
+                                busy || partial_scan,
+                                checking,
+                                pending_intent,
+                                &mut requested_intent,
+                                &mut requested_manual_install,
+                                &mut open_desktop,
+                                test_enabled,
+                                &mut test_connection,
+                            );
+                        }
+                        if self.action_review.is_none() {
+                            if let Some(error) = &self.desktop_sign_in_error {
+                                ui.colored_label(palette.warning, error);
+                            }
+                        }
+                    });
                 });
             self.scan_window_open = open;
         }
         if requested_manual_install {
             self.active_tab = ServiceTab::ManualSteps;
         }
-        if request_manual_scan && self.pending.is_none() {
+        if test_connection {
+            self.active_tab = ServiceTab::Status;
+            self.start_scan(host.clone(), key.clone(), timeout, ui.ctx().clone(), Some(protocol));
+        } else if request_manual_scan && self.pending.is_none() {
             self.start(host.clone(), key.clone(), timeout, ui.ctx().clone());
         }
 
@@ -1458,14 +2504,13 @@ ManualSteps,
                         resolution_idx: self.vnc_resolution_idx,
                         depth_idx: self.vnc_depth_idx,
                         custom_res: self.vnc_custom_res.clone(),
-                        localhost_disabled: self.vnc_localhost_disabled,
                         prefill_note: restart,
                         owner: current_report
                             .as_ref()
                             .map(Self::report_owner)
                             .unwrap_or_else(|| report_owner_from_host(host)),
-                        status: String::new(),
-                        error: None,
+                        output: String::new(),
+                        result: None,
                         copied: None,
                         pending: None,
                     });
@@ -1480,6 +2525,8 @@ ManualSteps,
                             pid: Self::report_pid(report),
                             owner: Self::report_owner(report),
                             copied: None,
+                            output: String::new(),
+                            result: None,
                         });
                     }
                 }
@@ -1498,21 +2545,28 @@ ManualSteps,
             }
         }
 
-        if let Some(intent) = requested_intent {
+        if let Some((protocol, intent)) =
+            requested_setup_action.or(requested_intent.map(|intent| (protocol, intent)))
+        {
             if let Some((_, Ok(report), _)) =
                 self.last.as_ref().filter(|(tested, _, _)| tested == &key)
             {
-                if let Ok(plan) = super::setup::plan::build_plan(report, protocol, intent) {
+                if let Ok(plan) = setup_action_plan(host, report, protocol, intent) {
                     self.action_password.clear();
+                    self.action_vnc_password.clear();
+                    self.action_vnc_password_confirm.clear();
+                    let plan_needs_sudo = plan.steps.iter().any(|step| step.needs_root);
                     self.action_review = Some(PendingAction {
                         host: host.clone(),
                         key: key.clone(),
                         protocol,
                         plan,
                         intent,
-                        needs_password: report.uid != Some(0)
+                        remove_desktop_confirmed: false,
+                        needs_password: plan_needs_sudo
+                            && report.uid != Some(0)
                             && report.passwordless_sudo != Some(true),
-                        sudo_available: report.uid == Some(0)
+                        sudo_available: !plan_needs_sudo || report.uid == Some(0)
                             || report.sudo_available != Some(false),
                         password_attempts: 0,
                         focus_requested: false,
@@ -1521,6 +2575,8 @@ ManualSteps,
                             .os_pretty_name
                             .clone()
                             .or_else(|| report.os_id.clone()),
+                        os_id: report.os_id.clone(),
+                        os_version: report.os_version.clone(),
                         prior_unit_active: report.service(protocol).unit_active,
                         prior_unit_enabled: report.service(protocol).unit_enabled,
                     });
@@ -1534,12 +2590,16 @@ ManualSteps,
                     self.last.as_ref().filter(|(tested, _, _)| tested == &key)
                 {
                     let service = report.service(protocol);
-                    if service.unit_present == Some(true) {
+                    if report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                        && service.unit_present == Some(true)
+                    {
                         if let Ok(plan) = super::setup::plan::build_restore_plan(
+                            report,
                             record.prior_unit_active,
                             record.prior_unit_enabled,
                             service.unit_active,
                             service.unit_enabled,
+                            service.configured_loopback,
                         ) {
                             self.action_password.clear();
                             self.action_review = Some(PendingAction {
@@ -1548,6 +2608,7 @@ ManualSteps,
                                 protocol,
                                 plan,
                                 intent: super::setup::plan::Intent::RestoreState,
+                                remove_desktop_confirmed: false,
                                 needs_password: report.uid != Some(0)
                                     && report.passwordless_sudo != Some(true),
                                 sudo_available: report.uid == Some(0)
@@ -1559,6 +2620,8 @@ ManualSteps,
                                     .os_pretty_name
                                     .clone()
                                     .or_else(|| report.os_id.clone()),
+                                os_id: report.os_id.clone(),
+                                os_version: report.os_version.clone(),
                                 prior_unit_active: service.unit_active,
                                 prior_unit_enabled: service.unit_enabled,
                             });
@@ -1568,57 +2631,11 @@ ManualSteps,
             }
         }
 
-        if let Some((result_key, result_protocol, result)) = &self.action_result {
-            if result_key == &key && *result_protocol == protocol {
-                match result {
-                    Ok(count) => {
-                        ui.colored_label(
-                            ui.visuals().hyperlink_color,
-                            format!(
-                                "Action completed ({count} step(s)); checking the service again…"
-                            ),
-                        );
-                    }
-                    Err(error) => {
-                        let cancelled = error.starts_with("Cancelled");
-                        if cancelled {
-                            ui.colored_label(
-                                ui.visuals().warn_fg_color,
-                                format!("Remote action cancelled: {error}"),
-                            );
-                        } else {
-                            ui.colored_label(
-                                ui.visuals().error_fg_color,
-                                format!(
-                                    "Remote action failed. {}",
-                                    action_error_hint(error).unwrap_or(
-                                        "Review the remote output for the cause and next step."
-                                    )
-                                ),
-                            );
-                            egui::CollapsingHeader::new("Remote error details")
-                                .id_salt(("service_action_error", protocol as u8))
-                                .show(ui, |ui| {
-                                    let detail = error.chars().take(4096).collect::<String>();
-                                    ui.add(egui::Label::new(detail).wrap());
-                                });
-                        }
-                    }
-                }
-            }
-        }
-        if let Some((warning_key, warning_protocol, warning)) = &self.action_history_warning {
-            if warning_key == &key && *warning_protocol == protocol {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    format!("Action ran, but local change history was not saved: {warning}"),
-                );
-            }
-        }
         self.show_action_review(ui, &key, palette);
         self.show_vnc_session_dialog(ui, palette);
         self.show_vnc_stop_review(ui, palette);
         self.show_vnc_login_dialog(ui, palette);
+        open_desktop
     }
 
     fn show_vnc_session_dialog(&mut self, ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
@@ -1634,49 +2651,21 @@ ManualSteps,
         let mut cancel = false;
         let mut run = false;
         subdialog_backdrop(&ctx, id, palette, &mut cancel, allow_cancel);
-        let events = self
-            .vnc_session_dialog
-            .as_ref()
-            .and_then(|dialog| dialog.pending.as_ref())
-            .map(|receiver| receiver.try_iter().collect::<Vec<_>>())
-            .unwrap_or_default();
-        if !events.is_empty() {
-            let mut finished: Option<Result<String, String>> = None;
+        if let Some(dialog) = &mut self.vnc_session_dialog {
+            if let Some(result) = dialog.pending.as_ref()
+                .and_then(|receiver| poll_vnc_session_output(receiver, &mut dialog.output))
             {
-                let dialog = self.vnc_session_dialog.as_mut().unwrap();
-                for event in events {
-                    match event {
-                        VncSessionEvent::StepStarted { title } => {
-                            dialog.status = format!("{title}…")
-                        }
-                        VncSessionEvent::StepFinished { title } => {
-                            dialog.status = format!("{title} complete");
-                        }
-                        VncSessionEvent::Finished { result } => {
-                            dialog.pending = None;
-                            finished = Some(result);
-                        }
-                    }
-                }
-            }
-            if let Some(Ok(_)) = &finished {
-                let host = self.vnc_session_dialog.as_ref().unwrap().host.clone();
-                let key = self.vnc_session_dialog.as_ref().unwrap().key.clone();
-                let timeout = self.vnc_session_dialog.as_ref().unwrap().timeout;
-                self.vnc_session_dialog = None;
+                dialog.pending = None;
+                dialog.result = Some(result);
+                let (host, key, timeout) = (dialog.host.clone(), dialog.key.clone(), dialog.timeout);
                 self.last = None;
                 self.history_cache = None;
                 self.start(host, key, timeout, ctx.clone());
-                return;
-            }
-            if let Some(Err(error)) = finished {
-                if let Some(dialog) = self.vnc_session_dialog.as_mut() {
-                    dialog.error = Some(error);
-                }
             }
         }
 
         let screen = ctx.screen_rect();
+        let width = (screen.width() - 40.0).clamp(220.0, 440.0);
         dialog_window(
             if self.vnc_session_dialog.as_ref().is_some_and(|dialog| dialog.restart) {
                 "Restart session"
@@ -1687,8 +2676,16 @@ ManualSteps,
             palette,
             screen,
         )
+        // egui 0.29 places ComboBox popups on Foreground.
+        .order(Order::Foreground)
+        .default_width(width)
+        .min_width(width)
+        .max_width(width)
+        .frame(card_frame(palette, 1, 14.0))
         .show(&ctx, |ui| {
             apply_dialog_style(ui, palette);
+            kit::apply_text_styles(ui);
+            ui.set_width(width);
             let Some(dialog) = self.vnc_session_dialog.as_mut() else {
                 return;
             };
@@ -1696,144 +2693,86 @@ ManualSteps,
                 ui.strong(if dialog.restart { "Restart session" } else { "Start a session" });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let close = dialog_button(ui, crate::lucide::X, "Close", palette);
-                    focus_lock(&ctx, &close, id.with("close_focus"), false);
+                    kit::focus_ring(ui, palette, &close, close.rect, 8.0);
                     if allow_cancel && close.clicked() {
                         cancel = true;
                     }
                 });
             });
-            ui.add_space(10.0);
+            if dialog.pending.is_some() || dialog.result.is_some() {
+                cancel |= show_vnc_action_output(ui, id.with("output"), &mut dialog.output, dialog.result.as_ref(), palette);
+                return;
+            }
             if dialog.prefill_note {
-                ui.label(
-                    egui::RichText::new("Resolution, color depth and network setting could not be read from the running process; defaults are prefilled.")
-                        .small()
-                        .color(palette.text_muted),
-                );
-                ui.add_space(6.0);
+                ui.weak("Could not read the running session settings. Defaults are shown.");
             }
-            let total = ui.available_width();
-            let display_w = (total * 0.28).clamp(96.0, 180.0);
-            let field_h = 38.0;
-            egui::Grid::new("vnc_session_form")
-                .num_columns(3)
-                .spacing(egui::vec2(12.0, 8.0))
-                .show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new("Display").small().color(palette.text_muted));
-                        ui.add_space(4.0);
-                        let mut disp_text = format!(":{}", dialog.display);
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut disp_text)
-                                .desired_width(display_w)
-                                .min_size(egui::vec2(display_w, field_h)),
-                        );
-                        if resp.changed() {
-                            if let Some(rest) = disp_text.strip_prefix(':') {
-                                if let Ok(value) = rest.parse::<u8>() {
-                                    dialog.display = value;
-                                }
-                            }
-                        }
-                    });
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new("Resolution").small().color(palette.text_muted));
-                        ui.add_space(4.0);
-                        egui::ComboBox::from_id_salt("vnc_session_resolution")
-                            .selected_text(VNC_RESOLUTIONS.get(dialog.resolution_idx).map_or("1920 × 1080", |(label, _)| *label))
-                            .width((total * 0.34).clamp(140.0, 220.0))
-                            .show_ui(ui, |ui| {
-                                for (index, (label, _)) in VNC_RESOLUTIONS.iter().enumerate() {
-                                    if ui.selectable_value(&mut dialog.resolution_idx, index, *label).changed()
-                                        && *label == "Custom…"
-                                        && dialog.custom_res.is_none()
-                                    {
-                                        dialog.custom_res = Some("1920x1080".to_owned());
-                                    }
-                                }
-                            });
-                    });
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new("Color depth").small().color(palette.text_muted));
-                        ui.add_space(4.0);
-                        egui::ComboBox::from_id_salt("vnc_session_depth")
-                            .selected_text(VNC_DEPTHS.get(dialog.depth_idx).map_or("24-bit", |(label, _)| *label))
-                            .width((total * 0.22).clamp(104.0, 160.0))
-                            .show_ui(ui, |ui| {
-                                for (index, (label, _)) in VNC_DEPTHS.iter().enumerate() {
-                                    ui.selectable_value(&mut dialog.depth_idx, index, *label);
-                                }
-                            });
-                    });
-                    ui.end_row();
+
+            let resolutions: Vec<_> = VNC_RESOLUTIONS
+                .iter()
+                .enumerate()
+                .map(|(index, &(label, _))| (index, label))
+                .collect();
+            let depths: Vec<_> = VNC_DEPTHS
+                .iter()
+                .enumerate()
+                .map(|(index, &(label, _))| (index, label))
+                .collect();
+            let custom_index = VNC_RESOLUTIONS.len() - 1;
+            ui.add_enabled_ui(allow_cancel, |ui| {
+                ui.columns(3, |columns| {
+                    kit::drag_field(
+                        &mut columns[0], palette, "Display", &mut dialog.display,
+                        1..=99, ":", false, None,
+                    );
+                    kit::select_field(
+                        &mut columns[1], palette, "Resolution", &mut dialog.resolution_idx,
+                        &resolutions, None,
+                    );
+                    kit::select_field(
+                        &mut columns[2], palette, "Color depth", &mut dialog.depth_idx,
+                        &depths, None,
+                    );
                 });
-            if VNC_RESOLUTIONS.get(dialog.resolution_idx).map_or(false, |(_, value)| *value == "custom") {
-                let mut custom = dialog.custom_res.clone().unwrap_or_default();
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut custom)
-                        .desired_width(total)
-                        .min_size(egui::vec2(total, field_h))
-                        .hint_text("1920x1080"),
-                );
-                if resp.changed() {
-                    dialog.custom_res = Some(custom);
-                }
-            }
-            ui.add_space(10.0);
-            switch(
-                ui,
-                &mut dialog.localhost_disabled,
-                "Allow connections from other machines",
-                "Off keeps VNC reachable only through the SSH tunnel (recommended)",
-                palette,
-            );
-            if dialog.localhost_disabled {
-                ui.label(
-                    egui::RichText::new("Anyone on the network can reach this port. Use a strong password.")
-                        .small()
-                        .color(palette.warning),
-                );
-            }
-            ui.add_space(10.0);
-            let command = vnc_session_command(dialog);
-            let owner = dialog.owner.clone();
-            modal_code_block(ui, &format!("$ {command}"), id.with("preview"), palette, &mut dialog.copied);
-            ui.label(egui::RichText::new(format!("Runs as {owner}")).small().color(palette.text_muted));
-            if !dialog.status.is_empty() {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if dialog.pending.is_some() {
-                        ui.spinner();
-                    }
-                    ui.label(egui::RichText::new(&dialog.status).small().color(palette.text_secondary));
-                });
-            }
-            if let Some(error) = &dialog.error {
-                ui.add_space(4.0);
-                ui.colored_label(palette.danger, error);
-            }
-            ui.separator();
-            ui.add_space(8.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
-                focus_lock(&ctx, &cancel_btn, id.with("cancel_focus"), false);
-                if allow_cancel && cancel_btn.clicked() {
-                    cancel = true;
-                }
-                ui.add_space(8.0);
-                let run_label = if dialog.restart { "Restart VNC" } else { "Start VNC" };
-                let run_btn = ui.add_enabled(
-                    allow_cancel,
-                    egui::Button::new(egui::RichText::new(run_label).strong().color(palette.accent_text))
-                        .fill(palette.accent)
-                        .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(8.0))
-                        .min_size(egui::vec2(112.0, 34.0)),
-                );
-                focus_lock(&ctx, &run_btn, id.with("run_focus"), !dialog.restart);
-                if run_btn.clicked() {
-                    run = true;
+                if dialog.resolution_idx == custom_index {
+                    kit::field_label(ui, "Custom resolution", false, palette);
+                    kit::text_field(
+                        ui, dialog.custom_res.get_or_insert_with(|| "1920x1080".to_owned()),
+                        "1920x1080", false, palette,
+                    );
                 }
             });
+            ui.weak("VNC listens on localhost through the SSH tunnel.");
+            let command = vnc_session_command(dialog);
+            if let Some(command) = &command {
+                modal_code_block(ui, &format!("$ {command}"), id.with("preview"), palette, &mut dialog.copied);
+            } else {
+                ui.colored_label(palette.danger, "Use a display from :1 to :99 and a resolution from 640×480 to 8192×8192.");
+            }
+            let owner = dialog.owner.clone();
+            ui.label(egui::RichText::new(format!("Runs as {owner}")).small().color(palette.text_muted));
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 28.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let cancel_btn = ui.add_enabled(
+                        allow_cancel,
+                        compact_tonal_button("Cancel", palette.bg_button, palette.text_primary),
+                    );
+                    kit::focus_ring(ui, palette, &cancel_btn, cancel_btn.rect, 8.0);
+                    if allow_cancel && cancel_btn.clicked() {
+                        cancel = true;
+                    }
+                    let run_label = if dialog.restart { "Restart VNC" } else { "▶  Start VNC" };
+                    let run_btn = ui.add_enabled(
+                        allow_cancel && command.is_some(),
+                        compact_tonal_button(run_label, palette.accent, palette.accent_text),
+                    );
+                    kit::focus_ring(ui, palette, &run_btn, run_btn.rect, 8.0);
+                    if run_btn.clicked() {
+                        run = true;
+                    }
+                },
+            );
         });
         if cancel && allow_cancel {
             self.vnc_session_dialog = None;
@@ -1845,10 +2784,12 @@ ManualSteps,
     }
 
     fn spawn_vnc_session(&mut self, ctx: &egui::Context) {
-        let Some(dialog) = self.vnc_session_dialog.as_ref() else {
+        let Some(dialog) = self.vnc_session_dialog.as_mut() else {
             return;
         };
-        let command = vnc_session_command(dialog);
+        let Some(command) = vnc_session_command(dialog) else {
+            return;
+        };
         let display = dialog.display;
         let steps: Vec<(&'static str, String)> = if dialog.restart {
             vec![
@@ -1861,52 +2802,7 @@ ManualSteps,
         } else {
             vec![("Starting session", command)]
         };
-        let host = dialog.host.clone();
-        let timeout = dialog.timeout;
-        let (tx, rx) = std::sync::mpsc::channel();
-        {
-            let dialog = self.vnc_session_dialog.as_mut().unwrap();
-            dialog.pending = Some(rx);
-            dialog.error = None;
-            dialog.status = steps
-                .first()
-                .map_or(String::new(), |(title, _)| format!("{title}…"));
-        }
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            for (title, command) in steps {
-                let _ = tx.send(VncSessionEvent::StepStarted {
-                    title: title.to_owned(),
-                });
-                let command = crate::remote::build_ssh_command(&host, &command);
-                let result = crate::remote::ssh_probe_output(command, timeout)
-                    .and_then(|out| {
-                        if out.status.success() {
-                            Ok(String::new())
-                        } else {
-                            let detail = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-                            Err(std::io::Error::other(if detail.is_empty() {
-                                "Command failed".into()
-                            } else {
-                                detail
-                            }))
-                        }
-                    })
-                    .map_err(|error| error.to_string());
-                if let Err(error) = result {
-                    let _ = tx.send(VncSessionEvent::Finished { result: Err(error) });
-                    ctx.request_repaint();
-                    return;
-                }
-                let _ = tx.send(VncSessionEvent::StepFinished {
-                    title: title.to_owned(),
-                });
-            }
-            let _ = tx.send(VncSessionEvent::Finished {
-                result: Ok(String::new()),
-            });
-            ctx.request_repaint();
-        });
+        dialog.pending = Some(run_vnc_session_steps(dialog.host.clone(), dialog.timeout, steps, ctx.clone()));
     }
 
     fn show_vnc_login_dialog(&mut self, ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
@@ -2096,29 +2992,15 @@ ManualSteps,
     }
 
     fn show_vnc_stop_review(&mut self, ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
-        let mut rescan: Option<(crate::config::SshRemoteHost, String, Duration)> = None;
-        if let Some(rx) = &self.vnc_stop_pending {
-            let mut result = None;
-            for event in rx.try_iter() {
-                result = Some(event);
-            }
-            if let Some(result) = result {
+        if let (Some(receiver), Some(confirm)) = (&self.vnc_stop_pending, &mut self.vnc_stop_confirm) {
+            if let Some(result) = poll_vnc_session_output(receiver, &mut confirm.output) {
                 self.vnc_stop_pending = None;
-                match result {
-                    Ok(_) => {
-                        if let Some(confirm) = self.vnc_stop_confirm.take() {
-                            rescan = Some((confirm.host, confirm.key, confirm.timeout));
-                            self.last = None;
-                            self.history_cache = None;
-                        }
-                    }
-                    Err(error) => self.vnc_stop_error = Some(error),
-                }
+                confirm.result = Some(result);
+                let (host, key, timeout) = (confirm.host.clone(), confirm.key.clone(), confirm.timeout);
+                self.last = None;
+                self.history_cache = None;
+                self.start(host, key, timeout, ui.ctx().clone());
             }
-        }
-        if let Some((host, key, timeout)) = rescan {
-            self.start(host, key, timeout, ui.ctx().clone());
-            return;
         }
 
         if self.vnc_stop_confirm.is_none() {
@@ -2134,14 +3016,22 @@ ManualSteps,
         }
         subdialog_backdrop(&ctx, id, palette, &mut cancel, !running);
 
+        let screen = ctx.screen_rect();
+        let width = (screen.width() - 40.0).clamp(220.0, 440.0);
         dialog_window(
             "Stop VNC session",
             id.with("window"),
             palette,
-            ctx.screen_rect(),
+            screen,
         )
+        .default_width(width)
+        .min_width(width)
+        .max_width(width)
+        .frame(card_frame(palette, 1, 14.0))
         .show(&ctx, |ui| {
             apply_dialog_style(ui, palette);
+            kit::apply_text_styles(ui);
+            ui.set_width(width);
             let Some(confirm) = self.vnc_stop_confirm.as_mut() else {
                 return;
             };
@@ -2155,7 +3045,10 @@ ManualSteps,
                     }
                 });
             });
-            ui.add_space(10.0);
+            if running || confirm.result.is_some() {
+                cancel |= show_vnc_action_output(ui, id.with("output"), &mut confirm.output, confirm.result.as_ref(), palette);
+                return;
+            }
             ui.add(
                 egui::Label::new(egui::RichText::new(format!(
                     "Stopping display :{} will disconnect everyone currently using it.",
@@ -2182,39 +3075,17 @@ ManualSteps,
                 palette,
                 &mut confirm.copied,
             );
-            if let Some(error) = &self.vnc_stop_error {
-                ui.add_space(6.0);
-                ui.colored_label(palette.danger, error);
-            }
-            ui.separator();
-            ui.add_space(8.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
-                if !running && cancel_btn.clicked() {
-                    cancel = true;
-                }
-                ui.add_space(8.0);
-                let stop_btn = ui.add_enabled(
-                    !running,
-                    egui::Button::new(
-                        egui::RichText::new("Stop session")
-                            .strong()
-                            .color(Color32::WHITE),
-                    )
-                    .fill(palette.danger)
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(8.0))
-                    .min_size(egui::vec2(110.0, 34.0)),
-                );
-                focus_lock(&ctx, &stop_btn, id.with("stop_focus"), true);
-                if stop_btn.clicked() {
-                    stop = true;
-                }
-            });
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 28.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    cancel |= ui.add(compact_tonal_button("Cancel", palette.bg_button, palette.text_primary)).clicked();
+                    stop |= ui.add(compact_tonal_button("■  Stop session", palette.danger, Color32::WHITE)).clicked();
+                },
+            );
         });
         if cancel && !running {
             self.vnc_stop_confirm = None;
-            self.vnc_stop_error = None;
             return;
         }
         if stop && !running {
@@ -2226,33 +3097,10 @@ ManualSteps,
         let Some(confirm) = self.vnc_stop_confirm.as_ref() else {
             return;
         };
-        let host = confirm.host.clone();
-        let timeout = confirm.timeout;
-        let display = confirm.display;
-        let command = format!("vncserver -kill :{display}");
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.vnc_stop_pending = Some(rx);
-        self.vnc_stop_error = None;
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let command = crate::remote::build_ssh_command(&host, &command);
-            let result = crate::remote::ssh_probe_output(command, timeout)
-                .and_then(|out| {
-                    if out.status.success() {
-                        Ok("Session stopped.".to_owned())
-                    } else {
-                        let detail = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-                        Err(std::io::Error::other(if detail.is_empty() {
-                            "Command failed".to_owned()
-                        } else {
-                            detail
-                        }))
-                    }
-                })
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
-            ctx.request_repaint();
-        });
+        let steps = vec![("Stopping VNC session", format!("vncserver -kill :{}", confirm.display))];
+        self.vnc_stop_pending = Some(run_vnc_session_steps(
+            confirm.host.clone(), confirm.timeout, steps, ctx.clone(),
+        ));
     }
 
     #[cfg(test)]
@@ -2300,127 +3148,142 @@ ManualSteps,
         use super::setup::model::InitSystem;
         match tab {
             ServiceTab::HostDetails => {
-                egui::Frame::none()
-                    .fill(tier_fill(palette, 2))
-                    .rounding(Rounding::same(12.0))
-                    .stroke(Stroke::NONE)
-                    .inner_margin(egui::Margin::same(16.0))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(
-                            egui::RichText::new("Host details")
-                                .size(14.0)
-                                .strong()
-                                .color(palette.text_primary),
-                        );
-                        ui.add_space(8.0);
-                        let os_name = report
-                            .os_pretty_name
-                            .as_deref()
-                            .or(report.os_id.as_deref())
-                            .unwrap_or("Operating system unknown");
-                        let os_value = match report.os_version.as_deref() {
-                            Some(version) if !version.trim().is_empty() => {
-                                format!("{os_name} {version}")
-                            }
-                            _ => os_name.to_owned(),
+                let windows = report.os_id.as_deref() == Some("windows");
+                status_card(ui, palette, crate::lucide::LAYERS, "Overview", |ui| {
+                    ui.columns(2, |columns| {
+                        columns[0].horizontal(|ui| {
+                            card_frame(palette, 3, 9.0)
+                                .inner_margin(egui::Margin::same(8.0))
+                                .show(ui, |ui| {
+                                    if let Some(logo) = report.os_id.as_deref()
+                                        .and_then(|id| super::os_logo::texture(ui.ctx(), id))
+                                    {
+                                        ui.image((logo.id(), egui::Vec2::splat(26.0)));
+                                    } else {
+                                        ui.label(crate::lucide::MONITOR);
+                                    }
+                                });
+                            ui.vertical(|ui| {
+                                let name = report.os_pretty_name.as_deref()
+                                    .or(report.os_id.as_deref())
+                                    .unwrap_or("Operating system unknown");
+                                ui.add(egui::Label::new(egui::RichText::new(name).strong()).wrap());
+                                if let Some(version) = report.os_version.as_deref() {
+                                    ui.weak(format!("Release {version}"));
+                                }
+                            });
+                        });
+                        let init = match report.init_system {
+                            Some(InitSystem::Systemd) => "systemd",
+                            Some(InitSystem::OpenRc) => "OpenRC",
+                            Some(InitSystem::Other) => "Other",
+                            Some(InitSystem::Unknown) | None => "Unknown",
                         };
-                        host_detail_row(ui, "OS", &os_value, palette, None);
-                        host_detail_row(
-                            ui,
-                            "Init system",
-                            match report.init_system {
-                                Some(InitSystem::Systemd) => "systemd",
-                                Some(InitSystem::OpenRc) => "OpenRC",
-                                Some(InitSystem::Other) => "non-systemd init",
-                                Some(InitSystem::Unknown) | None => "init system unknown",
-                            },
-                            palette,
-                            None,
-                        );
-                        if let Some(package_manager) = &report.package_manager {
-                            host_detail_row(ui, "Packages", package_manager, palette, None);
-                        }
-                        if let Some(stack) = &report.audio_stack {
-                            host_detail_row(ui, "Host sound server", stack, palette, None);
-                        }
-                        let audio_status = match (protocol, report.xrdp_audio_installed) {
-                            (DesktopProtocol::Vnc, _) => {
-                                "This VNC viewer uses RFB without an audio channel."
-                            }
-                            (DesktopProtocol::Rdp, _)
-                                if report.os_id.as_deref() == Some("windows") =>
-                            {
-                                "Windows Remote Desktop manages audio through Windows settings and policy."
-                            }
-                            (_, Some(true)) => {
-                                "Module installed. Sign out and start a new xrdp login to load it."
-                            }
-                            (_, Some(false)) if report.xrdp_audio_candidate.is_some() => {
-                                "Matching module available. Review Install audio."
-                            }
-                            (_, Some(false)) => {
-                                "No matching module is available from the configured APT repositories."
-                            }
-                            _ => "xrdp audio module availability is unknown.",
-                        };
-                        host_detail_row(ui, "Session audio", audio_status, palette, None);
-                        match report.sudo_available {
-                            Some(false) => {
-                                host_detail_row(ui, "sudo", "unavailable", palette, None);
-                            }
-                            Some(true) => {
-                                let value = if report.passwordless_sudo == Some(true) {
-                                    "available without a password"
-                                } else {
-                                    "available; may require a password"
-                                };
-                                host_detail_row(ui, "sudo", value, palette, None);
-                            }
-                            None => host_detail_row(ui, "sudo", "unknown", palette, None),
-                        }
-                        if !report.desktop_sessions.is_empty() {
-                            host_detail_row(
-                                ui,
-                                "Desktop",
-                                &report.desktop_sessions.join(", "),
-                                palette,
-                                None,
-                            );
-                        }
-                        for hint in &report.firewall_hints {
-                            let (label, tooltip) = friendly_firewall_hint(hint);
-                            host_detail_row(ui, "Firewall", label, palette, tooltip);
-                        }
-                        if let Some(memory) = report.available_memory_mb {
-                            host_detail_row(
-                                ui,
-                                "Memory",
-                                &format!("{memory} MiB available"),
-                                palette,
-                                None,
-                            );
-                        }
-                        if let Some(disk) = report.free_disk_mb {
-                            host_detail_row(
-                                ui,
-                                "Disk",
-                                &format!("{disk} MiB free in home"),
-                                palette,
-                                None,
-                            );
-                        }
-                        if let Some(Ok(info)) = report.handshake(protocol) {
-                            ui.add_space(8.0);
-                            host_detail_row(
-                                ui,
-                                "Last check",
-                                &with_auth_notice_once(info),
-                                palette,
-                                None,
-                            );
+                        host_detail_row(&mut columns[1], "Init system", init, palette, None);
+                        if let Some(manager) = &report.package_manager {
+                            host_detail_row(&mut columns[1], "Packages", manager, palette, None);
                         }
                     });
+                });
+            let audio_status = match (protocol, report.xrdp_audio_installed) {
+                (DesktopProtocol::Vnc, _) => "This VNC viewer uses RFB without an audio channel.",
+                (DesktopProtocol::Rdp, _) if report.os_id.as_deref() == Some("windows") => "Windows Remote Desktop manages audio through Windows settings and policy.",
+                (_, Some(true)) if report.xrdp_audio_files_present == Some(true) => "Module and startup entry found. Sign out and start a new xrdp login to test playback.",
+                (_, Some(true)) => "Package installed. Module or startup files could not be confirmed.",
+                (_, Some(false)) if report.audio_stack.is_none() => "Module missing. Sound server unknown. Check the intended XRDP session in Manual steps.",
+                (_, Some(false)) if report.xrdp_audio_candidate.is_some() => "The SSH user's sound server has a matching package candidate. See Setup for prerequisites.",
+                (_, Some(false)) => "No matching module was found in the configured repositories.",
+                _ => "The scan could not identify an active sound server and matching module. Use Manual Steps.",
+            };
+                status_card(ui, palette, crate::lucide::MONITOR, "Display & session", |ui| {
+                    ui.columns(2, |columns| {
+                        let desktops = &mut columns[0];
+                        if !windows {
+                            desktops.weak("Available X11 desktops");
+                            if report.desktop_sessions.is_empty() {
+                                desktops.label("None detected");
+                            } else {
+                                desktops.horizontal_wrapped(|ui| {
+                                    for session in &report.desktop_sessions {
+                                        egui::Frame::none()
+                                            .fill(tier_fill(palette, 3))
+                                            .rounding(Rounding::same(8.0))
+                                            .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                                            .show(ui, |ui| { ui.label(session); });
+                                    }
+                                });
+                            }
+                        }
+                        let audio = &mut columns[1];
+                        audio.label(format!("{}  Session audio", crate::lucide::VOLUME_2));
+                        audio.add(egui::Label::new(audio_status).wrap());
+                        if let Some(stack) = &report.audio_stack {
+                            audio.weak(format!("SSH user sound server · {stack}"));
+                        }
+                    });
+                });
+                if report.os_id.is_some() && !windows {
+                    status_card(ui, palette, crate::lucide::FILE_TEXT, "Startup files", |ui| {
+                        for (label, present) in [
+                            ("RDP startup file", report.rdp_session_file),
+                            ("VNC startup file", report.vnc_session_file),
+                        ] {
+                            let (status, confirmed) = match (report.uid, present) {
+                                (Some(0), _) => ("Use a regular desktop user to check session files.", None),
+                                (_, Some(true)) => ("Found for the SSH user. Session startup unverified.", Some(true)),
+                                (_, Some(false)) => ("No startup file found at the usual paths.", None),
+                                _ => ("Startup file status unknown.", None),
+                            };
+                            check_item(ui, label, confirmed, status, palette);
+                        }
+                    });
+                }
+                status_card(ui, palette, crate::lucide::CPU, "Resources", |ui| {
+                    for (icon, label, available, total, description) in [
+                        (crate::lucide::CPU, "Memory", report.available_memory_mb, report.total_memory_mb, "available"),
+                        (crate::lucide::HARD_DRIVE, "Disk", report.free_disk_mb, report.total_disk_mb, "free in home"),
+                    ] {
+                        ui.columns(2, |columns| {
+                            let value = available.map_or_else(
+                                || "Unavailable".to_owned(),
+                                |value| format!("{value} MiB {description}"),
+                            );
+                            columns[0].label(format!("{icon}  {label}"));
+                            columns[0].weak(value);
+                            if let (Some(available), Some(total)) = (available, total) {
+                                if total > 0 && available <= total {
+                                    let fraction = available as f32 / total as f32;
+                                    columns[1].add(
+                                        egui::ProgressBar::new(fraction)
+                                            .desired_height(7.0)
+                                            .fill(palette.accent),
+                                    );
+                                    columns[1].weak(format!("{:.0}% of {:.2} GiB", fraction * 100.0, total as f64 / 1024.0));
+                                }
+                            }
+                        });
+                    }
+                });
+                status_card(ui, palette, crate::lucide::LOCK, "Access", |ui| {
+                    if windows {
+                        host_detail_row(ui, "OpenSSH Server", report.windows_sshd_state.as_deref().unwrap_or("Unknown"), palette, None);
+                    } else {
+                        let sudo = match (report.sudo_available, report.passwordless_sudo) {
+                            (Some(true), Some(true)) => "Available without a password",
+                            (Some(true), _) => "Available · may require a password",
+                            (Some(false), _) => "Unavailable",
+                            (None, _) => "Unknown",
+                        };
+                        host_detail_row(ui, "sudo", sudo, palette, None);
+                    }
+                    for hint in &report.firewall_hints {
+                        let (label, tooltip) = friendly_firewall_hint(hint);
+                        host_detail_row(ui, "Firewall", label, palette, tooltip);
+                    }
+                    if let Some(Ok(info)) = report.handshake(protocol) {
+                        host_detail_row(ui, "Last check", &with_auth_notice_once(info), palette, None);
+                    }
+                });
             }
             ServiceTab::ManualSteps => {
                 egui::Frame::none()
@@ -2435,21 +3298,63 @@ ManualSteps,
                     let Some(instructions) = super::setup::manual::instructions(
                         report,
                         protocol,
-                        configured_port,
+                        if protocol == DesktopProtocol::Rdp {
+                            report.rdp.configured_port.unwrap_or(3389)
+                        } else {
+                            configured_port
+                        },
                     ) else {
                         ui.label("No automatic guidance is available for this distribution. Use its official xrdp/TigerVNC documentation. The app will not guess package or service commands.");
                         return;
                     };
                     ui.label(instructions.note);
-                    show_manual_commands(ui, "Install manually", &instructions.install, manual_copied, palette);
-                    show_manual_commands(ui, "Start manually", &instructions.start, manual_copied, palette);
-                    show_manual_commands(ui, "Verify", &instructions.verify, manual_copied, palette);
+                    if report.service(protocol).exposure() == super::setup::model::Exposure::AllInterfaces {
+                        let guidance = match protocol {
+                            DesktopProtocol::Rdp => "Use the xrdp documentation for your installed version to bind the listener to loopback. Verify the SSH tunnel before depending on it.",
+                            DesktopProtocol::Vnc => "Use the TigerVNC documentation for your installed version to bind the session to loopback. Restarting the session disconnects its viewers.",
+                        };
+                        ui.label(guidance);
+                    }
+                    if !instructions.install.is_empty() {
+                        show_manual_commands(ui, "Install manually", &instructions.install, manual_copied, palette);
+                    }
+                    let (uninstall_note, uninstall_commands) =
+                        super::setup::manual::uninstall_instructions(report, protocol);
+                    ui.label(uninstall_note);
+                    if !instructions.uninstall.is_empty() {
+                        show_manual_commands(ui, "Uninstall detected packages", &instructions.uninstall, manual_copied, palette);
+                    }
+                    show_manual_commands(ui, "Uninstall manually", &uninstall_commands, manual_copied, palette);
+                    if !instructions.start.is_empty() {
+                        show_manual_commands(ui, "Start manually", &instructions.start, manual_copied, palette);
+                    }
+                    if !instructions.verify.is_empty() {
+                        show_manual_commands(ui, "Verify", &instructions.verify, manual_copied, palette);
+                    }
+                    if let Ok(plan) = super::setup::plan::build_plan(
+                        report, protocol, super::setup::plan::Intent::Uninstall,
+                    ) {
+                        for warning in &plan.warnings {
+                            ui.colored_label(palette.warning, warning.as_str());
+                        }
+                        let commands: Vec<_> = plan.steps.iter()
+                            .map(|step| step.command.to_string())
+                            .collect();
+                        show_manual_commands(ui, "Current automatic uninstall plan", &commands, manual_copied, palette);
+                    }
+                    if report.os_id.as_deref() != Some("windows") {
+                        let commands = super::setup::manual::xfce_uninstall_commands(report);
+                        if !commands.is_empty() {
+                            ui.weak("Log out of all XFCE sessions. Preview and review package changes before removing a manually installed desktop.");
+                            show_manual_commands(ui, "Uninstall XFCE manually", &commands, manual_copied, palette);
+                        }
+                    }
                     if ui.button("I did it manually, check again").clicked() {
                         *request_manual_scan = true;
                     }
                 });
             }
-            ServiceTab::Status | ServiceTab::RecentChanges => {}
+            ServiceTab::Status | ServiceTab::Setup | ServiceTab::RecentChanges => {}
         }
     }
 
@@ -2467,45 +3372,199 @@ ManualSteps,
             return;
         };
         let running = self.action_pending.is_some();
+        let xfce_settings_only = action.intent == Intent::RemoveDesktopData
+            && !action.plan.steps.iter().any(|step| step.id == "uninstall");
         let focus_once = !action.focus_requested;
         let destructive = is_destructive_intent(action.intent);
         let mut review_copied = action.review_copied;
+        let mut remove_desktop_confirmed = action.remove_desktop_confirmed;
+        let offer_rdp_stop_choices = action.intent == Intent::Stop
+            && action.plan.steps.iter().any(|step| step.id == "end-xrdp-sessions");
+        let reset_intent = if action.intent == Intent::RemoveDesktop {
+            Intent::RemoveDesktopData
+        } else {
+            Intent::UninstallReset
+        };
+        let reset_plan = if matches!(action.intent, Intent::Uninstall | Intent::RemoveDesktop)
+            && !action.plan.steps.iter().any(|step| step.id == "sign-out-xfce")
+        {
+            self.last.as_ref().and_then(|(tested, result, _)| {
+                if tested != key {
+                    return None;
+                }
+                let report = result.as_ref().ok()?;
+                setup_action_plan(&action.host, report, action.protocol, reset_intent).ok()
+            })
+        } else {
+            None
+        };
+        let offer_xfce_sign_out = matches!(action.intent, Intent::RemoveDesktop | Intent::RemoveDesktopData)
+            && self.action_result.as_ref().is_some_and(|result| {
+                result.as_ref().is_err_and(|error| error.contains("XFCE is still running"))
+            })
+            && self.last.as_ref().is_some_and(|(tested, result, _)| {
+                tested == key && result.as_ref().is_ok_and(|report| {
+                    report.scan_issue.is_none() && report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                })
+            });
+        let mut review_xfce_sign_out = false;
+        let mut review_reset = false;
+        let mut review_dependencies = None;
         let mut approve = false;
+        let mut stop_rdp_only = false;
         let mut cancel = false;
         let mut cancel_after_step = false;
         let id = egui::Id::new(("service_action_review", key));
         let ctx = ui.ctx().clone();
-        if !running && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+        let confirmation_id = id.with("cancel-confirmation");
+        let mut confirmation = ctx.data(|data| data.get_temp::<bool>(confirmation_id));
+        if confirmation.is_none() && !running && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             cancel = true;
         }
-        subdialog_backdrop(&ctx, id, palette, &mut cancel, !running);
-        dialog_window("Review remote service action", id.with("window"), palette, ctx.screen_rect())
+        subdialog_backdrop(&ctx, id, palette, &mut cancel, !running && confirmation.is_none());
+        let screen = ctx.screen_rect();
+        let width = (screen.width() - 56.0).clamp(220.0, 510.0);
+        dialog_window("Review remote service action", id.with("window"), palette, screen)
+            .interactable(confirmation.is_none())
+            .min_width(width)
+            .max_width(width)
+            .frame(card_frame(palette, 1, 14.0))
             .show(&ctx, |ui| {
                 apply_dialog_style(ui, palette);
+                kit::apply_text_styles(ui);
+                ui.spacing_mut().interact_size.y = 24.0;
+                ui.set_width(width);
                 let Some(action) = self.action_review.as_ref().filter(|action| action.key == key) else {
                     return;
                 };
                 ui.horizontal(|ui| {
-                    ui.strong("Service action review");
+                    egui::Frame::none()
+                        .fill(palette.accent_subtle)
+                        .rounding(Rounding::same(9.0))
+                        .inner_margin(egui::Margin::same(8.0))
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(crate::lucide::MONITOR).size(18.0).color(palette.accent));
+                        });
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(action.plan.summary).size(15.0).strong());
+                        if let (Some(os), Some(version)) = (&action.os_id, &action.os_version) {
+                            ui.weak(format!("{os} {version}"));
+                        }
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let close = dialog_button(ui, crate::lucide::X, "Close", palette);
-                        focus_lock(&ctx, &close, id.with("close_focus"), false);
-                        if !running && close.clicked() {
+                        if !running && dialog_button(ui, crate::lucide::X, "Close", palette).clicked() {
                             cancel = true;
                         }
                     });
                 });
-                ui.add_space(10.0);
-
-                ui.label(egui::RichText::new(action.plan.summary).size(15.0).strong());
-                ui.label(
-                    egui::RichText::new("Review the commands below. Nothing runs until you click Run.")
-                        .small()
-                        .weak(),
-                );
                 ui.add_space(8.0);
 
-                let commands: Vec<String> = action
+                if running || self.action_result.is_some() {
+                    ui.add_space(8.0);
+                    if let Some(result) = &self.action_result {
+                        match result {
+                            Ok(_) => {
+                                ui.colored_label(palette.success, "Action completed");
+                            }
+                            Err(error) => {
+                                let (status, color) = if error.starts_with("Cancelled") {
+                                    ("Action cancelled", palette.warning)
+                                } else {
+                                    ("Action failed", palette.danger)
+                                };
+                                ui.colored_label(color, status);
+                                if let Some(hint) = action_error_hint(error) {
+                                    ui.label(egui::RichText::new(hint).small());
+                                }
+                            }
+                        }
+                    } else {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.vertical(|ui| {
+                                if let Some((completed, total)) = self.action_progress {
+                                    if completed < total {
+                                        ui.strong(format!("Step {} of {total}", completed + 1));
+                                    } else {
+                                        ui.strong("Verifying action");
+                                    }
+                                } else {
+                                    ui.strong("Checking service state");
+                                }
+                                if !self.action_status.is_empty() {
+                                    ui.weak(self.action_status.as_str());
+                                }
+                            });
+                        });
+                        if let Some((completed, total)) = self.action_progress.filter(|(_, total)| *total > 0) {
+                            ui.add(egui::ProgressBar::new(completed as f32 / total as f32)
+                                .desired_height(5.0)
+                                .fill(palette.accent));
+                        }
+                    }
+                    if let Some(error) = &self.desktop_sign_in_error {
+                        ui.colored_label(palette.warning, error);
+                    }
+                    if let Some(warning) = &self.action_history_warning {
+                        ui.colored_label(palette.warning, warning);
+                    }
+                    let offer_dependencies = self.action_result.as_ref().is_some_and(Result::is_ok)
+                        && !self.unused_apt_packages.is_empty();
+                    let output_height = if offer_dependencies {
+                        (screen.height() - 305.0).clamp(65.0, 180.0)
+                    } else {
+                        (screen.height() - 170.0).clamp(90.0, 280.0)
+                    };
+                    show_setup_terminal(ui, id.with("logs"), &mut self.action_logs, output_height, palette);
+                    if offer_dependencies {
+                        status_card(ui, palette, crate::lucide::PACKAGE, "Remove unused dependencies?", |ui| {
+                            ui.add(egui::Label::new("APT lists unused packages for the whole host. Select only packages you want to remove.").wrap());
+                            egui::ScrollArea::vertical().id_salt(id.with("unused-packages"))
+                                .max_height(90.0).auto_shrink([false, true]).show(ui, |ui| {
+                                    for (package, selected) in &mut self.unused_apt_packages {
+                                        ui.checkbox(selected, package.as_str());
+                                    }
+                                });
+                            ui.horizontal_wrapped(|ui| {
+                                let selected = self.unused_apt_packages.iter()
+                                    .filter_map(|(package, selected)| selected.then(|| package.clone()))
+                                    .collect::<Vec<_>>();
+                                if ui.add_enabled(!selected.is_empty(), compact_tonal_button(
+                                    "Review selected removal", palette.danger_subtle, palette.danger,
+                                )).clicked() {
+                                    review_dependencies = super::setup::plan::apt_dependency_removal(&selected);
+                                }
+                                if kit::secondary_button(ui, "Keep packages", palette).clicked() {
+                                    self.unused_apt_packages.clear();
+                                }
+                            });
+                        });
+                    }
+                    if offer_xfce_sign_out {
+                        review_xfce_sign_out = ui.add(compact_tonal_button(
+                            "Review XFCE sign-out", palette.danger_subtle, palette.danger,
+                        )).clicked();
+                    }
+                    ui.add_space(6.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 30.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                        if running {
+                            if kit::secondary_button(ui, "■  Cancel after step", palette).clicked() {
+                                cancel_after_step = true;
+                            }
+                        } else if kit::secondary_button(ui, "Close", palette).clicked() {
+                            cancel = true;
+                        }
+                    });
+                    return;
+                }
+
+                if action.intent == Intent::RemoveUnusedAptDependencies {
+                    show_setup_terminal(ui, id.with("logs"), &mut self.action_logs, 95.0, palette);
+                }
+                let commands: Vec<Result<String, String>> = action
                     .plan
                     .steps
                     .iter()
@@ -2515,190 +3574,353 @@ ManualSteps,
                             action.host.user == "root",
                             action.needs_password,
                         )
-                        .unwrap_or_else(|_| "Unsupported plan command".into())
                     })
                     .collect();
-                egui::ScrollArea::vertical()
-                    .id_salt(id.with("steps"))
-                    .max_height(300.0)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for (idx, step) in action.plan.steps.iter().enumerate() {
-                            card_frame(palette, 2, 10.0).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal_top(|ui| {
-                                    let badge_color = if destructive { palette.danger } else { palette.accent };
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(format!("{:02}", idx + 1))
-                                                .monospace()
-                                                .small()
+                let credentials_height = if action.needs_password { 54.0 } else { 26.0 }
+                    + if action.intent == Intent::SetVncPassword { 100.0 } else { 0.0 };
+                let footer_height = credentials_height
+                    + if matches!(action.intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) { 58.0 } else { 0.0 }
+                    + if offer_rdp_stop_choices { 76.0 } else { 42.0 }
+                    + if self.action_status.starts_with("Sudo password was rejected") { 22.0 } else { 0.0 };
+                let prior_output_height = if action.intent == Intent::RemoveUnusedAptDependencies { 135.0 } else { 0.0 };
+                let steps_height = (screen.height() - 132.0 - footer_height - prior_output_height).clamp(60.0, 310.0);
+                card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .id_salt(id.with("steps"))
+                        .max_height(steps_height)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            if offer_rdp_stop_choices {
+                                ui.colored_label(
+                                    palette.warning,
+                                    "Stopping RDP + desktop sessions signs out active and disconnected XRDP desktops registered with systemd. Unsaved work may be lost.",
+                                );
+                                ui.weak("Stop RDP only stops the listener. The host’s service dependencies can also stop the session manager.");
+                            }
+                            if let Some((_, Ok(report), _)) =
+                                self.last.as_ref().filter(|(tested, _, _)| tested == key)
+                            {
+                                let port = report.service(action.protocol).configured_port.unwrap_or(
+                                    if action.protocol == DesktopProtocol::Rdp { 3389 } else { 5901 },
+                                );
+                                if let Some(instructions) = super::setup::manual::instructions(report, action.protocol, port) {
+                                    ui.collapsing("Manual guidance", |ui| {
+                                        ui.label(&instructions.note);
+                                        if action.intent == Intent::InstallAndStart {
+                                            show_manual_commands(ui, "Install manually", &instructions.install, &mut review_copied, palette);
+                                        }
+                                        show_manual_commands(ui, "Verify", &instructions.verify, &mut review_copied, palette);
+                                    });
+                                }
+                            }
+                            for (idx, step) in action.plan.steps.iter().enumerate() {
+                                card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal_top(|ui| {
+                                        let badge_color = if destructive { palette.danger } else { palette.accent };
+                                        egui::Frame::none()
+                                            .fill(tonal_fill(palette.bg_card, badge_color, 22.0))
+                                            .rounding(Rounding::same(6.0))
+                                            .inner_margin(egui::Margin::symmetric(7.0, 4.0))
+                                            .show(ui, |ui| {
+                                                ui.label(egui::RichText::new(format!("{:02}", idx + 1))
+                                                    .small().strong().color(badge_color));
+                                            });
+                                        ui.label(
+                                            egui::RichText::new(step.title)
                                                 .strong()
-                                                .color(badge_color),
-                                        )
-                                        .selectable(false),
+                                                .color(palette.text_primary),
+                                        );
+                                    });
+                                    if offer_rdp_stop_choices && step.id != "stop" {
+                                        ui.weak("Stop RDP + desktop sessions only");
+                                    }
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(step.effect)
+                                            .small()
+                                            .color(palette.text_secondary),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!("↩ {}", step.undo_note))
+                                            .small()
+                                            .color(palette.text_muted),
                                     );
                                     ui.add_space(6.0);
-                                    ui.label(
-                                        egui::RichText::new(step.title)
-                                            .strong()
-                                            .color(palette.text_primary),
-                                    );
+                                    if let Some(script) = super::setup::exec::reviewed_powershell(step) {
+                                        ui.collapsing("PowerShell script", |ui| {
+                                            modal_code_block(ui, script, id.with(("powershell", idx)), palette, &mut review_copied);
+                                        });
+                                    }
+                                    match &commands[idx] {
+                                        Ok(command) if command.contains('\n') => {
+                                            ui.collapsing("View command", |ui| {
+                                                modal_code_block(ui, command, id.with(("command", idx)), palette, &mut review_copied);
+                                            });
+                                        }
+                                        Ok(command) => modal_code_block(
+                                            ui,
+                                            command,
+                                            id.with(("command", idx)),
+                                            palette,
+                                            &mut review_copied,
+                                        ),
+                                        Err(error) => {
+                                            ui.colored_label(palette.danger, error.as_str());
+                                        }
+                                    }
                                 });
-                                ui.add_space(4.0);
-                                ui.label(
-                                    egui::RichText::new(step.effect)
-                                        .small()
-                                        .color(palette.text_secondary),
-                                );
-                                ui.label(
-                                    egui::RichText::new(format!("↩ {}", step.undo_note))
-                                        .small()
-                                        .color(palette.text_muted),
-                                );
+                                if idx + 1 < action.plan.steps.len() {
+                                    ui.add_space(8.0);
+                                }
+                            }
+                            if !action.plan.warnings.is_empty() {
                                 ui.add_space(6.0);
-                                modal_code_block(
-                                    ui,
-                                    &commands[idx],
-                                    id.with(("command", idx)),
-                                    palette,
-                                    &mut review_copied,
-                                );
-                            });
-                            if idx + 1 < action.plan.steps.len() {
-                                ui.add_space(8.0);
+                                egui::Frame::none()
+                                    .fill(tonal_fill(palette.bg_card, palette.warning, 14.0))
+                                    .rounding(Rounding::same(8.0))
+                                    .inner_margin(egui::Margin::same(8.0))
+                                    .show(ui, |ui| {
+                                        for warning in &action.plan.warnings {
+                                            ui.add(egui::Label::new(
+                                                egui::RichText::new(format!("⚠  {warning}")).small().color(palette.warning),
+                                            ).wrap());
+                                        }
+                                    });
                             }
-                        }
-                    });
-
-                if !action.plan.warnings.is_empty() {
-                    ui.add_space(6.0);
-                    for warning in &action.plan.warnings {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("⚠").color(palette.warning));
-                            ui.label(egui::RichText::new(warning.as_str()).small().color(palette.warning));
                         });
-                    }
-                }
+                });
 
                 ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                // — sudo / password section —
-                if !action.sudo_available {
-                    ui.colored_label(
-                        palette.danger,
-                        "sudo is not available for this SSH user. Use the manual instructions.",
-                    );
-                } else if action.needs_password {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "🔒 Administrator password — attempt {}/3 (used only for this action, never saved)",
-                            action.password_attempts + 1
-                        ))
-                        .size(12.0),
-                    );
-                    ui.add_space(3.0);
-                    let password_resp = ui.add(
-                        egui::TextEdit::singleline(&mut *self.action_password)
-                            .password(true)
-                            .hint_text("Enter sudo password…")
-                            .desired_width(f32::INFINITY),
-                    );
-                    focus_lock(
-                        &ctx,
-                        &password_resp,
-                        id.with("password_focus"),
-                        focus_once && self.action_password.is_empty(),
-                    );
-                } else {
-                    ui.label(
-                        egui::RichText::new("✓ No administrator password required for this action.")
-                            .small()
-                            .weak(),
-                    );
-                }
-
-                if self.action_status.starts_with("Sudo password was rejected") {
-                    ui.add_space(2.0);
-                    ui.colored_label(palette.danger, &self.action_status);
-                }
-
-                if running && !self.action_logs.is_empty() {
-                    ui.add_space(6.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt(id.with("logs"))
-                        .max_height(100.0)
-                        .show(ui, |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(&self.action_logs)
-                                        .monospace()
-                                        .small()
-                                        .color(palette.text_muted),
-                                )
-                                .wrap(),
-                            );
-                        });
-                }
-                ui.separator();
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if running {
-                        ui.spinner();
-                        ui.label(
-                            egui::RichText::new(if self.action_status.is_empty() {
-                                "Running approved steps…"
+                card_frame(palette, 2, 10.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if matches!(action.intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) {
+                        ui.add_space(6.0);
+                        ui.checkbox(
+                            &mut remove_desktop_confirmed,
+                            if xfce_settings_only {
+                                "I want to delete this SSH user’s XFCE settings."
                             } else {
-                                self.action_status.as_str()
-                            })
-                            .small()
-                            .color(palette.text_secondary),
+                                "I reviewed the XFCE packages and understand this can remove the host’s desktop."
+                            },
                         );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let cancel_btn = dialog_button(ui, "Cancel after step", "Cancel after step", palette);
-                            if cancel_btn.clicked() {
-                                cancel_after_step = true;
+                    }
+
+                    // — sudo / password section —
+                    if !action.sudo_available {
+                        ui.colored_label(
+                            palette.danger,
+                            "sudo is not available for this SSH user. Use the manual instructions.",
+                        );
+                    } else if action.needs_password {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}  Administrator password · attempt {}/3",
+                                crate::lucide::LOCK,
+                                action.password_attempts + 1
+                            ))
+                            .size(12.0),
+                        );
+                        let password_palette = crate::theme::ThemePalette {
+                            accent: palette.text_muted,
+                            ..palette.clone()
+                        };
+                        let password_resp = kit::text_field(
+                            ui,
+                            &mut self.action_password,
+                            "Enter sudo password…",
+                            true,
+                            &password_palette,
+                        );
+                        focus_lock(
+                            &ctx,
+                            &password_resp,
+                            id.with("password_focus"),
+                            focus_once && self.action_password.is_empty(),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new("✓ No administrator password required for this action.")
+                                .small()
+                                .weak(),
+                        );
+                    }
+
+                    if action.intent == Intent::SetVncPassword {
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new("TigerVNC uses the first eight password characters; enter 6–8 printable ASCII characters.").small());
+                        ui.add(egui::TextEdit::singleline(&mut *self.action_vnc_password)
+                            .password(true).hint_text("New VNC password…").desired_width(f32::INFINITY));
+                        ui.add(egui::TextEdit::singleline(&mut *self.action_vnc_password_confirm)
+                            .password(true).hint_text("Confirm VNC password…").desired_width(f32::INFINITY));
+                        if !self.action_vnc_password.is_empty()
+                            && !super::setup::plan::valid_vnc_password(&self.action_vnc_password)
+                        {
+                            ui.colored_label(palette.danger, "Use 6–8 printable ASCII characters.");
+                        } else if !self.action_vnc_password_confirm.is_empty()
+                            && self.action_vnc_password != self.action_vnc_password_confirm
+                        {
+                            ui.colored_label(palette.danger, "The passwords do not match.");
+                        }
+                    }
+
+                    if self.action_status.starts_with("Sudo password was rejected") {
+                        ui.add_space(2.0);
+                        ui.colored_label(palette.danger, &self.action_status);
+                    }
+
+                    if offer_rdp_stop_choices {
+                        let can_stop = action.sudo_available
+                            && (!action.needs_password || !self.action_password.is_empty());
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            let listener_only = ui.add_enabled(
+                                can_stop && commands.first().is_some_and(Result::is_ok),
+                                compact_tonal_button("Stop RDP only", tier_fill(palette, 3), palette.text_primary),
+                            );
+                            if listener_only.clicked() {
+                                stop_rdp_only = true;
+                                approve = true;
+                            }
+                            let all = ui.add_enabled(
+                                can_stop && commands.iter().all(Result::is_ok),
+                                compact_tonal_button("Stop RDP + desktop sessions", palette.danger_subtle, palette.danger),
+                            );
+                            if all.clicked() {
+                                approve = true;
+                            }
+                            if kit::secondary_button(ui, "Cancel", palette).clicked() {
+                                cancel = true;
                             }
                         });
-                    } else {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
+                        return;
+                    }
+
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 28.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let cancel_btn = ui.add(compact_tonal_button("Cancel", palette.bg_button, palette.text_primary));
                             if cancel_btn.clicked() {
                                 cancel = true;
                             }
-                            ui.add_space(8.0);
                             let can_run = action.sudo_available
-                                && (!action.needs_password || !self.action_password.is_empty());
+                                && commands.iter().all(Result::is_ok)
+                                && (!matches!(action.intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) || remove_desktop_confirmed)
+                                && (!action.needs_password || !self.action_password.is_empty())
+                                && (action.intent != Intent::SetVncPassword
+                                    || (super::setup::plan::valid_vnc_password(&self.action_vnc_password)
+                                        && self.action_vnc_password == self.action_vnc_password_confirm));
+                            if reset_plan.is_some() {
+                                review_reset = ui.add(compact_tonal_button(
+                                    "Uninstall & Delete Data",
+                                    palette.danger_subtle,
+                                    palette.danger,
+                                )).on_hover_text("Review the package removal and cleanup commands before confirming.").clicked();
+                            }
                             let run_fill = if destructive { palette.danger } else { palette.accent };
                             let run_text = if destructive { Color32::WHITE } else { palette.accent_text };
                             let run_btn = ui.add_enabled(
                                 can_run,
-                                egui::Button::new(
-                                    egui::RichText::new(if destructive { "Run destructive action" } else { "Run" })
-                                        .strong()
-                                        .color(run_text),
-                                )
-                                .fill(run_fill)
-                                .stroke(Stroke::NONE)
-                                .rounding(Rounding::same(8.0))
-                                .min_size(egui::vec2(130.0, 34.0)),
+                                compact_tonal_button(
+                                    match action.intent {
+                                        Intent::RemoveDesktop | Intent::RemoveDesktopData
+                                            if action.plan.steps.iter().any(|step| step.id == "sign-out-xfce") =>
+                                        {
+                                            "Sign out and uninstall"
+                                        }
+                                        Intent::Uninstall | Intent::RemoveDesktop if reset_plan.is_some() => "Uninstall",
+                                        Intent::Uninstall | Intent::RemoveDesktop => "Confirm uninstall",
+                                        Intent::RemoveDesktopData if xfce_settings_only => "Confirm settings deletion",
+                                        Intent::UninstallReset | Intent::RemoveDesktopData => "Confirm uninstall & delete data",
+                                        Intent::RemoveUnusedAptDependencies => "Remove selected packages",
+                                        _ if destructive => "Run destructive action",
+                                        _ => "▶  Run",
+                                    },
+                                    run_fill,
+                                    run_text,
+                                ),
                             );
-                            focus_lock(&ctx, &run_btn, id.with("run_focus"), focus_once);
+                            focus_lock(&ctx, &run_btn, id.with("run_focus"), focus_once && can_run && !destructive && !action.needs_password);
                             if run_btn.clicked() {
                                 approve = true;
                             }
-                        });
-                    }
+                        },
+                    );
                 });
             });
+        if cancel_after_step || cancel {
+            confirmation = Some(cancel_after_step);
+            cancel = false;
+            cancel_after_step = false;
+        }
+        if let Some(after_step) = confirmation {
+            let title = if after_step { "Cancel after this step?" } else { "Close the action window?" };
+            dialog_window(title, confirmation_id, palette, screen)
+                .default_width(310.0)
+                .min_width(240.0)
+                .max_width(330.0)
+                .frame(card_frame(palette, 1, 12.0))
+                .show(&ctx, |ui| {
+                    apply_dialog_style(ui, palette);
+                    ui.strong(title);
+                    ui.label(if after_step {
+                        "The current command will finish. Any remaining steps will be skipped."
+                    } else {
+                        "This closes the review and discards the output shown in this window."
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if kit::secondary_button(ui, "Keep open", palette).clicked() {
+                            confirmation = None;
+                        }
+                        let label = if after_step { "Confirm cancellation" } else { "Close window" };
+                        if kit::destructive_button(ui, label, palette).clicked() {
+                            confirmation = None;
+                            cancel_after_step = after_step && running;
+                            cancel = !running;
+                        }
+                    });
+                });
+        }
+        ctx.data_mut(|data| match confirmation {
+            Some(after_step) => data.insert_temp(confirmation_id, after_step),
+            None => data.remove::<bool>(confirmation_id),
+        });
+
         if let Some(current) = self
             .action_review
             .as_mut()
             .filter(|current| current.key == key)
         {
             current.review_copied = review_copied;
+            current.remove_desktop_confirmed = remove_desktop_confirmed;
+            if let Some(plan) = review_dependencies {
+                current.intent = Intent::RemoveUnusedAptDependencies;
+                current.plan = plan;
+                current.review_copied = None;
+                current.focus_requested = false;
+                self.action_result = None;
+                self.action_progress = None;
+                self.unused_apt_packages.clear();
+                ctx.request_repaint();
+            }
+            if review_xfce_sign_out {
+                current.plan = super::setup::plan::with_xfce_sign_out(current.plan.clone());
+                current.remove_desktop_confirmed = false;
+                self.action_result = None;
+                self.action_progress = None;
+                ctx.request_repaint();
+            }
+            if review_reset {
+                if let Some(plan) = reset_plan {
+                    current.intent = reset_intent;
+                    current.remove_desktop_confirmed = false;
+                    current.plan = plan;
+                    current.focus_requested = false;
+                    ctx.request_repaint();
+                }
+            }
             if focus_once {
                 current.focus_requested = true;
             }
@@ -2712,14 +3934,27 @@ ManualSteps,
         }
         if cancel {
             self.action_password.clear();
+            self.action_vnc_password.clear();
+            self.action_vnc_password_confirm.clear();
             self.action_review = None;
+            self.action_result = None;
+            self.desktop_sign_in_error = None;
+            self.action_history_warning = None;
+            self.action_status.clear();
+            self.action_progress = None;
+            self.unused_apt_packages.clear();
+            self.action_logs.clear();
         }
         if approve {
             if let Some(action) = self.action_review.as_ref() {
-                let host = action.host.clone();
-                let plan = action.plan.clone();
+                let mut host = action.host.clone();
+                host.strict_host_key = true;
+                let plan = reviewed_stop_scope(action.plan.clone(), stop_rdp_only);
                 let protocol = action.protocol;
+                let intent = action.intent;
                 let distro = action.distro.clone();
+                let os_id = action.os_id.clone();
+                let os_version = action.os_version.clone();
                 let prior_unit_active = action.prior_unit_active;
                 let prior_unit_enabled = action.prior_unit_enabled;
                 let password = if action.needs_password {
@@ -2727,10 +3962,23 @@ ManualSteps,
                 } else {
                     None
                 };
+                let vnc_password = (intent == Intent::SetVncPassword)
+                    .then(|| std::mem::take(&mut self.action_vnc_password));
+                self.action_vnc_password_confirm.clear();
                 let (sender, receiver) = std::sync::mpsc::channel();
                 self.action_pending = Some(receiver);
                 self.action_status.clear();
-                self.action_logs.clear();
+                self.action_progress = None;
+                self.unused_apt_packages.clear();
+                if intent == Intent::RemoveUnusedAptDependencies {
+                    append_setup_output(&mut self.action_logs, "\nRemoving selected unused APT packages\n");
+                } else if plan.steps.iter().any(|step| step.id == "sign-out-xfce") {
+                    append_setup_output(&mut self.action_logs, "\nRetrying with reviewed XFCE sign-out\n");
+                } else {
+                    self.action_logs.clear();
+                }
+                self.action_result = None;
+                self.desktop_sign_in_error = None;
                 self.action_history_warning = None;
                 let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 self.action_cancel = Some(cancel.clone());
@@ -2738,27 +3986,370 @@ ManualSteps,
                 std::thread::spawn(move || {
                     let mut completed_steps = Vec::new();
                     let mut completed_step_titles = Vec::new();
-                    let result = super::setup::exec::run_approved_plan(
-                        &host,
-                        &plan,
-                        password,
-                        &cancel,
-                        |event| {
-                            if let super::setup::exec::ActionEvent::StepFinished { index, .. } =
-                                &event
+                    let verify_xrdp_start = protocol == DesktopProtocol::Rdp
+                        && os_id.as_deref() != Some("windows")
+                        && (matches!(intent, Intent::Start | Intent::Restart | Intent::RestrictXrdp)
+                            || plan.steps.iter().any(|step| step.id == "restore-start"));
+                    let verify_vnc_start = protocol == DesktopProtocol::Vnc
+                        && matches!(intent, Intent::Start | Intent::Restart);
+                    let verify_service_stop = intent == Intent::Stop;
+                    let restore_exposure = intent == Intent::RestoreState
+                        && plan.steps.iter().any(|step| matches!(step.id, "restore-start" | "restore-enable"));
+                    let mut ownership_before = None;
+                    let preflight = if verify_xrdp_start || verify_vnc_start || verify_service_stop || restore_exposure || intent.changes_packages() || matches!(intent, Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::GrantXrdpKeyAccess) {
+                        super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                            .map_err(|error| format!("Could not refresh service state before running the approved plan: {error}"))
+                            .and_then(|report| {
+                                if report.os_id != os_id || report.os_version != os_version {
+                                    return Err("The host OS release changed. Scan again and review a new plan.".into());
+                                }
+                                if matches!(intent, Intent::InstallAndStart | Intent::InstallDesktop | Intent::InstallAudio) {
+                                    ownership_before = Some(report.clone());
+                                }
+                                if restore_exposure {
+                                    if report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                                        && report.rdp.unit_present == Some(true)
+                                        && report.rdp.configured_loopback == Some(true)
+                                        && report.rdp.unit_active == prior_unit_active
+                                        && report.rdp.unit_enabled == prior_unit_enabled
+                                    {
+                                        return Ok(());
+                                    }
+                                    return Err("XRDP service state or loopback configuration changed. Scan again and review the restore.".into());
+                                }
+                                if intent == Intent::RemoveUnusedAptDependencies {
+                                    if report.package_manager.as_deref() == Some("apt")
+                                        && report.package_scan_complete == Some(true)
+                                    {
+                                        return Ok(());
+                                    }
+                                    return Err("A complete APT package inventory is required before removing dependencies.".into());
+                                }
+                                let current_plan = setup_action_plan(&host, &report, protocol, intent)
+                                    .map(|current| reviewed_stop_scope(current, stop_rdp_only))
+                                    .and_then(|current| {
+                                        if plan.steps.iter().any(|step| step.id == "sign-out-xfce") {
+                                            if report.init_system != Some(super::setup::model::InitSystem::Systemd) {
+                                                return Err("Automatic XFCE sign-out requires systemd-logind.".into());
+                                            }
+                                            Ok(super::setup::plan::with_xfce_sign_out(current))
+                                        } else {
+                                            Ok(current)
+                                        }
+                                    });
+                                match current_plan {
+                                    Ok(current) if current == plan => Ok(()),
+                                    Ok(_) => Err("The service plan changed. Review it again after the scan.".into()),
+                                    Err(reason) => Err(format!("Service action conditions changed: {reason}")),
+                                }
+                            })
+                    } else {
+                        Ok(())
+                    };
+                    let result = preflight.and_then(|()| {
+                        super::setup::exec::run_approved_plan(
+                            &host,
+                            &plan,
+                            password,
+                            vnc_password,
+                            &cancel,
+                            |event| {
+                                if let super::setup::exec::ActionEvent::StepFinished { index, .. } =
+                                    &event
+                                {
+                                    if let Some(step) = plan.steps.get(index.saturating_sub(1)) {
+                                        completed_steps.push(step.id.to_owned());
+                                        completed_step_titles.push(step.title.to_owned());
+                                    }
+                                }
+                                let _ = sender.send(event);
+                                ctx.request_repaint();
+                            },
+                        )
+                    });
+                    let mut verified_loopback_port = None;
+                    let result = result.and_then(|completed| {
+                        if verify_service_stop {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify service stop: {error}"))?;
+                            if let Some(reason) = service_stop_verification_failure(report.service(protocol)) {
+                                return Err(format!("Stop could not be verified: {reason}."));
+                            }
+                            if plan.steps.iter().any(|step| step.id == "stop-sesman")
+                                && report.xrdp_sesman_unit_active != Some(false)
                             {
-                                if let Some(step) = plan.steps.get(index.saturating_sub(1)) {
-                                    completed_steps.push(step.id.to_owned());
-                                    completed_step_titles.push(step.title.to_owned());
+                                return Err("Stop could not be verified: the XRDP session manager is not confirmed stopped.".into());
+                            }
+                        } else if matches!(intent, Intent::Uninstall | Intent::UninstallReset) {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify package removal: {error}"))?;
+                            if let Some(reason) = removal_verification_failure(&report, protocol) {
+                                return Err(format!("Removal could not be verified: {reason}"));
+                            }
+                            if plan.steps.iter().any(|step| step.id == "remove-session") {
+                                if let Some(reason) = session_removal_verification_failure(&report, protocol) {
+                                    return Err(format!("Server removal was verified, but session cleanup could not be confirmed: {reason}."));
                                 }
                             }
-                            let _ = sender.send(event);
-                            ctx.request_repaint();
-                        },
-                    );
+                            let ownership_scope = if protocol == DesktopProtocol::Rdp { "rdp" } else { "vnc" };
+                            let ownership_update = super::setup::ownership::forget_absent(&host, &report)
+                                .and_then(|_| super::setup::ownership::forget_component(&host, &report, ownership_scope));
+                            if let Err(error) = ownership_update {
+                                let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
+                                    format!("Package removal was verified, but local ownership records could not be updated: {error}."),
+                                ));
+                                ctx.request_repaint();
+                            }
+                        } else if intent == Intent::GrantXrdpKeyAccess {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify XRDP key access: {error}"))?;
+                            if report.xrdp_ssl_cert_member != Some(true) {
+                                return Err("The scan did not confirm XRDP membership in ssl-cert for the packaged key.".into());
+                            }
+                        } else if intent == Intent::InstallEpelRelease {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify EPEL installation: {error}"))?;
+                            let requires_next = plan.steps.iter().any(|step| step.command.ends_with(" epel-next-release"));
+                            let enabled = |repo| report.enabled_extra_repositories.as_deref()
+                                .is_some_and(|repos| repos.split(", ").any(|id| id == repo));
+                            let expected_repo = plan.steps.iter().find(|step| step.id == "enable-epel")
+                                .and_then(|step| step.command.split_whitespace().last())
+                                .unwrap_or("epel");
+                            if report.epel_release_installed != Some(true) || !enabled(expected_repo)
+                                || (requires_next && (report.epel_next_release_installed != Some(true) || !enabled("epel-next")))
+                            {
+                                return Err("The scan did not confirm the requested release packages and enabled repositories.".into());
+                            }
+                        } else if intent == Intent::EnableBuilderRepository {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify repository enablement: {error}"))?;
+                            let expected = plan.steps.first().and_then(|step| step.command.split_whitespace().last());
+                            if !expected.is_some_and(|repo| report.enabled_extra_repositories.as_deref()
+                                .is_some_and(|repos| repos.split(", ").any(|id| id == repo)))
+                            {
+                                return Err("The scan did not confirm that the selected repository is enabled.".into());
+                            }
+                        } else if intent == Intent::DisableWindowsRdp {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify Windows RDP disable: {error}"))?;
+                            if let Some(reason) = windows_rdp_disable_verification_failure(&report) {
+                                return Err(reason.into());
+                            }
+                        } else if intent == Intent::RemoveAudio {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify xrdp audio removal: {error}"))?;
+                            let expected = plan.steps.iter().find(|step| step.id == "uninstall")
+                                .and_then(|step| step.command.split_whitespace().last());
+                            if !expected.is_some_and(|package| report.xrdp_audio_removed.iter().any(|removed| removed == package)) {
+                                return Err("The scan could not confirm removal of the selected audio package.".into());
+                            }
+                            let ownership_update = super::setup::ownership::forget_absent(&host, &report)
+                                .and_then(|_| super::setup::ownership::forget_component(&host, &report, "audio"));
+                            if let Err(error) = ownership_update {
+                                let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
+                                    format!("Audio package removal was verified, but local ownership records could not be updated: {error}."),
+                                ));
+                                ctx.request_repaint();
+                            }
+                        } else if matches!(intent, Intent::RemoveDesktop | Intent::RemoveDesktopData) {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify XFCE package removal: {error}"))?;
+                            let expected = plan.steps.iter().find(|step| step.id == "uninstall")
+                                .map(|step| step.command.split_ascii_whitespace().filter(|token| {
+                                    super::setup::model::XFCE_REMOVAL_PACKAGES.contains(token)
+                                }).collect::<Vec<_>>()).unwrap_or_default();
+                            if report.package_scan_complete != Some(true)
+                                || report.installed_packages.iter().any(|installed| expected.contains(&installed.name.as_str()))
+                            {
+                                return Err("The scan could not confirm removal of all selected XFCE packages.".into());
+                            }
+                            if report.has_xfce_session() {
+                                return Err("The selected packages were removed, but an XFCE session entry remains. Review the remaining desktop components manually.".into());
+                            }
+                            match report.xfce_core_executables.as_deref() {
+                                Some("") => {}
+                                Some(remaining) => return Err(format!("The selected XFCE packages were removed, but core executables remain: {remaining}.")),
+                                None => return Err("The scan could not verify whether core XFCE executables remain.".into()),
+                            }
+                            let _ = sender.send(super::setup::exec::ActionEvent::Output(
+                                "\nVerified: the selected XFCE packages, X11 session entry and core executables are absent.\n".into(),
+                            ));
+                            if intent == Intent::RemoveDesktopData && report.xfce_settings_present != Some(false) {
+                                if expected.is_empty() {
+                                    return Err("The scan could not confirm deletion of the SSH user’s XFCE settings.".into());
+                                }
+                                let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
+                                    "XFCE was uninstalled. Optional settings cleanup could not be confirmed. Review the output or retry Delete XFCE settings.".into(),
+                                ));
+                            }
+                            let ownership_update = super::setup::ownership::forget_absent(&host, &report)
+                                .and_then(|_| super::setup::ownership::forget_component(&host, &report, "desktop"));
+                            if let Err(error) = ownership_update {
+                                let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
+                                    format!("XFCE package removal was verified, but local ownership records could not be updated: {error}."),
+                                ));
+                                ctx.request_repaint();
+                            }
+                        } else if intent == Intent::InstallAudio {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify xrdp audio installation: {error}"))?;
+                            let expected = plan.steps.iter().find(|step| step.id == "install")
+                                .and_then(|step| step.command.split_whitespace().last());
+                            if expected.is_none() || report.xrdp_audio_package.as_deref() != expected
+                                || report.xrdp_audio_files_present != Some(true)
+                            {
+                                return Err("The scan could not confirm the selected audio package, playback module, and startup entry.".into());
+                            }
+                        } else if intent == Intent::InstallDesktop {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify XFCE installation: {error}"))?;
+                            if !report.has_xfce_session() {
+                                return Err("The package command finished, but the scan did not find an XFCE X11 session entry.".into());
+                            }
+                        } else if intent == Intent::RemoveSession {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify session-file removal: {error}"))?;
+                            if let Some(reason) =
+                                session_removal_verification_failure(&report, protocol)
+                            {
+                                return Err(format!(
+                                    "Session-file removal could not be verified: {reason}"
+                                ));
+                            }
+                        } else if intent == Intent::ConfigureSession {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify the desktop startup file: {error}"))?;
+                            let present = match protocol {
+                                DesktopProtocol::Rdp => report.rdp_session_file,
+                                DesktopProtocol::Vnc => Some(plan.steps.iter().any(|step| match step.command.as_ref() {
+                                    "setup-vnc-xstartup xdg" => report.vnc_xstartup_xdg,
+                                    "setup-vnc-xstartup legacy" => report.vnc_xstartup_legacy,
+                                    "setup-vnc-xstartup fedora"
+                                    | "setup-vnc-xstartup rpm-legacy"
+                                    | "setup-vnc-xstartup rpm-xdg" => report.vnc_managed_session_config,
+                                    _ => false,
+                                })),
+                            };
+                            if present != Some(true) {
+                                return Err("The scan could not confirm the desktop startup file.".into());
+                            }
+                            if plan.steps.iter().any(|step| step.id == "vnc-display-one-mapping")
+                                && report.vnc_display_one_mapping != Some(super::setup::model::VncDisplayMapping::SshUser)
+                            {
+                                return Err("The scan could not confirm TigerVNC display :1 is mapped to the SSH user.".into());
+                            }
+                        } else if intent == Intent::SetVncPassword {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify the TigerVNC password file: {error}"))?;
+                            if report.vnc_password_file_status != Some(super::setup::model::VncPasswordFileStatus::Ready) {
+                                return Err("The scan could not confirm a safe TigerVNC password file for this user.".into());
+                            }
+                        } else if intent == Intent::InstallAndStart || verify_xrdp_start || verify_vnc_start {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify the server after the action: {error}"))?;
+                            if report.service(protocol).installed != Some(true) {
+                                return Err("The action completed, but the scan could not confirm the server is installed.".into());
+                            }
+                            if verify_vnc_start
+                                && report.vnc_display_one_unit_active != Some(true)
+                            {
+                                return Err("TigerVNC start or restart finished, but the display :1 unit is not confirmed active.".into());
+                            }
+                            if verify_vnc_start
+                                && (report.vnc_display_one_mapping != Some(super::setup::model::VncDisplayMapping::SshUser)
+                                    || report.vnc_localhost_config != Some(super::setup::model::VncLocalhostConfig::Confirmed))
+                            {
+                                return Err("The fresh scan no longer confirms the :1 mapping and localhost configuration.".into());
+                            }
+                            if intent == Intent::InstallAndStart && protocol == DesktopProtocol::Rdp
+                                && super::setup::manual::rpm_rdp_packages(&report).is_some()
+                                && !report.rpm_rdp_companions
+                            {
+                                return Err("The scan could not confirm the Xorg backend and XRDP SELinux policy packages.".into());
+                            }
+                            if plan.steps.iter().any(|step| step.id == "sesman")
+                                && report.xrdp_sesman_unit_active != Some(true)
+                            {
+                                return Err("The scan could not confirm that xrdp-sesman is running.".into());
+                            }
+                            let existing_network_listener = matches!(intent, Intent::Start | Intent::Restart)
+                                && plan.warnings.iter().any(|warning| warning == super::setup::plan::XRDP_NETWORK_START_WARNING)
+                                && report.rdp.listener_scan_complete
+                                && report.rdp.unit_active == Some(true)
+                                && report.rdp.listeners.iter().any(|listener| listener.port == 3389);
+                            if protocol == DesktopProtocol::Rdp
+                                && (!report.rdp.listener_scan_complete
+                                    || ((verify_xrdp_start || plan.steps.iter().any(|step| step.id == "start")
+                                        || report.rdp.unit_active == Some(true)
+                                        || !report.rdp.listeners.is_empty())
+                                        && !report.rdp.has_configured_loopback_listener()
+                                        && !existing_network_listener))
+                            {
+                                return Err("The XRDP action ran, but the scan could not verify its listener state. Review the service and its bind address before connecting.".into());
+                            }
+                            if verify_vnc_start && setup_vnc_display_one_loopback_port(&report.vnc).is_none() {
+                                return Err("TigerVNC is not confirmed listening on a localhost-only VNC port. Review its service and binding before connecting.".into());
+                            }
+                            let loopback_port = match protocol {
+                                DesktopProtocol::Rdp if report.rdp.has_configured_loopback_listener() => report.rdp.configured_port,
+                                DesktopProtocol::Vnc if verify_vnc_start => setup_vnc_display_one_loopback_port(&report.vnc),
+                                _ => None,
+                            };
+                            if let Some(port) = loopback_port {
+                                let request = setup_tunnel_probe(&host, protocol, port);
+                                let message = run_with_target(&request, None, Duration::from_secs(5))
+                                    .map_err(|error| format!("{} is listening locally, but its SSH tunnel handshake failed: {error}", protocol.label()))?;
+                                verified_loopback_port = Some(request.port);
+                                let _ = sender.send(super::setup::exec::ActionEvent::Output(message));
+                                ctx.request_repaint();
+                            }
+                        }
+                        Ok(completed)
+                    });
+                    if matches!(intent, Intent::InstallAndStart | Intent::InstallDesktop | Intent::InstallAudio)
+                        && completed_steps.iter().any(|step| step == "install")
+                    {
+                        let mut requested = plan.steps.iter()
+                            .filter(|step| step.id == "install")
+                            .flat_map(|step| super::setup::ownership::requested_packages(&step.command))
+                            .collect::<Vec<_>>();
+                        if intent == Intent::InstallDesktop {
+                            requested.extend(super::setup::model::XFCE_REMOVAL_PACKAGES.iter().copied().map(str::to_owned));
+                        }
+                        let component = match intent {
+                            Intent::InstallAndStart if protocol == DesktopProtocol::Rdp => "rdp",
+                            Intent::InstallAndStart => "vnc",
+                            Intent::InstallDesktop => "desktop",
+                            Intent::InstallAudio => "audio",
+                            _ => "unknown",
+                        };
+                        let ownership_result = ownership_before.as_ref()
+                            .ok_or_else(|| "The pre-install package scan was unavailable.".to_string())
+                            .and_then(|before| super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify package ownership after install: {error}"))
+                                .and_then(|after| super::setup::ownership::record_install(&host, before, &after, &requested, component)));
+                        match ownership_result {
+                            Ok(0) => {
+                                let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
+                                    "Install completed, but no newly installed component packages were found in the inventory. Server Launcher did not record package ownership, so automatic uninstall may be unavailable; review the distro's package transaction before removing anything.".into(),
+                                ));
+                            },
+                            Ok(count) => {
+                                let _ = sender.send(super::setup::exec::ActionEvent::Output(
+                                    format!("Recorded ownership for {count} newly installed remote desktop package(s).")));
+                            },
+                            Err(error) => {
+                                let _ = sender.send(super::setup::exec::ActionEvent::HistoryWarning(
+                                    format!("Install completed, but package ownership was not recorded: {error}. Review packages manually before uninstalling.")));
+                            }
+                        }
+                        ctx.request_repaint();
+                    }
                     if !completed_steps.is_empty() {
                         let action_completed =
-                            result.is_ok() || completed_steps.len() == plan.steps.len();
+                            result.is_ok()
+                                || (!verify_xrdp_start && !verify_vnc_start && !verify_service_stop && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::UninstallReset | Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::RemoveDesktop | Intent::RemoveDesktopData | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
+                                    && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,
                             protocol.label(),
@@ -2768,15 +4359,36 @@ ManualSteps,
                             prior_unit_enabled,
                             completed_steps,
                             action_completed,
+                            match (result.is_ok(), intent) {
+                                (true, Intent::InstallAndStart) => Some(true),
+                                (true, Intent::Uninstall | Intent::UninstallReset) => Some(false),
+                                _ => None,
+                            },
                         ) {
                             let _ = sender
                                 .send(super::setup::exec::ActionEvent::HistoryWarning(warning));
                         }
                     }
+                    if result.is_ok() && matches!(intent, Intent::Uninstall | Intent::UninstallReset)
+                        && plan.steps.iter().any(|step| {
+                            step.id == "uninstall" && step.command.split_ascii_whitespace().any(|word| word == "apt-get")
+                        })
+                    {
+                        let _ = sender.send(super::setup::exec::ActionEvent::Output(
+                            "\nChecking for unused APT packages…\n".into(),
+                        ));
+                        ctx.request_repaint();
+                        let event = match super::setup::exec::unused_apt_packages(&host) {
+                            Ok(packages) => super::setup::exec::ActionEvent::UnusedAptPackages(packages),
+                            Err(error) => super::setup::exec::ActionEvent::Output(format!("{error}\n")),
+                        };
+                        let _ = sender.send(event);
+                    }
                     let _ = sender.send(super::setup::exec::ActionEvent::Finished {
                         result,
                         completed_step_titles,
                         total_steps: plan.steps.len(),
+                        verified_loopback_port,
                     });
                     ctx.request_repaint();
                 });
@@ -2793,7 +4405,10 @@ ManualSteps,
         let (_, result, _) = self.last.as_ref().filter(|(tested, _, scanned)| {
             tested == &key && scanned.elapsed() < Duration::from_secs(60)
         })?;
-        let report = result.as_ref().ok()?;
+        let Ok(report) = result.as_ref() else { return Some("!") };
+        if report.scan_issue.is_some() {
+            return Some("◐");
+        }
         if let Some(handshake) = report.handshake(protocol) {
             return Some(match (handshake, report.service(protocol).state()) {
                 (
@@ -2824,19 +4439,58 @@ ManualSteps,
         let (_, result, _) = self.last.as_ref().filter(|(tested, _, scanned)| {
             tested == &key && scanned.elapsed() < Duration::from_secs(60)
         })?;
+        let report = result.as_ref().ok().filter(|report| report.scan_issue.is_none())?;
         find_port_suggestion(
-            result.as_ref().ok()?.service(protocol),
+            report.service(protocol),
             protocol,
             configured_port,
         )
+    }
+
+    pub(crate) fn retain_scan_after_port_edit(
+        &mut self,
+        old: &crate::config::SshRemoteHost,
+        updated: &crate::config::SshRemoteHost,
+        protocol: DesktopProtocol,
+    ) {
+        if let Some((key, Ok(report), _)) = &mut self.last {
+            if *key == detection_key(old) {
+                *key = detection_key(updated);
+                match protocol {
+                    DesktopProtocol::Rdp => report.rdp_handshake = None,
+                    DesktopProtocol::Vnc => report.vnc_handshake = None,
+                }
+            }
+        }
+    }
+
+    pub(crate) fn take_started_xrdp(
+        &mut self,
+        host: &crate::config::SshRemoteHost,
+    ) -> Option<(u16, bool)> {
+        self.started_xrdp.take().and_then(|(key, port, loopback)| {
+            (key == detection_key(host)).then_some((port, loopback))
+        })
+    }
+
+    pub(crate) fn report_desktop_sign_in_error(&mut self, message: Option<String>) {
+        self.desktop_sign_in_error = message;
+    }
+
+    pub(crate) fn desktop_sign_in_error(&self) -> Option<&str> {
+        if self.scan_window_open || self.action_review.is_some() {
+            None
+        } else {
+            self.desktop_sign_in_error.as_deref()
+        }
     }
 
     pub(crate) fn take_action_port_update(
         &mut self,
         host: &crate::config::SshRemoteHost,
         protocol: DesktopProtocol,
-    ) -> Option<u16> {
-        let (action_host_id, key, action_protocol, started) = self.action_port_update.as_ref()?;
+    ) -> Option<(u16, bool)> {
+        let (action_host_id, key, action_protocol, started, verified_loopback_port) = self.action_port_update.as_ref()?;
         if action_host_id != &host.id || *action_protocol != protocol {
             return None;
         }
@@ -2844,12 +4498,13 @@ ManualSteps,
             self.action_port_update = None;
             return None;
         }
-        if self.pending.is_some() {
+        if self.pending.is_some() && verified_loopback_port.is_none() {
             return None;
         }
         let auto_assign_allowed = match protocol {
             DesktopProtocol::Rdp => host.rdp.as_ref().map_or(true, |profile| {
-                profile.port_auto || profile.port_manual == Some(false)
+                (profile.port_auto || profile.port_manual == Some(false))
+                    && (verified_loopback_port.is_none() || profile.gateway.trim().is_empty())
             }),
             DesktopProtocol::Vnc => host.vnc.as_ref().map_or(true, |profile| {
                 profile.port_auto || profile.port_manual == Some(false)
@@ -2859,14 +4514,16 @@ ManualSteps,
             .last
             .as_ref()
             .filter(|(tested, _, scanned)| tested == key && scanned >= started)
-            .and_then(|(_, result, _)| result.as_ref().ok());
-        let port = report.and_then(|report| {
+            .and_then(|(_, result, _)| result.as_ref().ok())
+            .filter(|report| report.scan_issue.is_none());
+        let verified = *verified_loopback_port;
+        let port = verified.map(|port| (port, true)).or_else(|| report.and_then(|report| {
             let configured = match protocol {
                 DesktopProtocol::Rdp => host.rdp.as_ref().map_or(3389, |profile| profile.port),
                 DesktopProtocol::Vnc => host.vnc.as_ref().map_or(5900, |profile| profile.port),
             };
-            find_port_suggestion(report.service(protocol), protocol, configured)
-        });
+            find_port_suggestion(report.service(protocol), protocol, configured).map(|port| (port, false))
+        }));
         self.action_port_update = None;
         if auto_assign_allowed {
             port
@@ -2886,6 +4543,7 @@ ManualSteps,
                 tested == &key && scanned.elapsed() < Duration::from_secs(60)
             })
             .and_then(|(_, result, _)| result.as_ref().ok())
+            .filter(|report| report.scan_issue.is_none())
             .map_or_else(Vec::new, |report| report.vnc.displays.clone())
     }
 
@@ -2896,11 +4554,22 @@ ManualSteps,
         timeout: Duration,
         ctx: egui::Context,
     ) {
+        self.start_scan(host, key, timeout, ctx, None);
+    }
+
+    fn start_scan(
+        &mut self,
+        host: crate::config::SshRemoteHost,
+        key: String,
+        timeout: Duration,
+        ctx: egui::Context,
+        test_protocol: Option<DesktopProtocol>,
+    ) {
         let (sender, receiver) = std::sync::mpsc::channel();
         self.vnc_auth_result = None;
         self.pending = Some((key, receiver));
         std::thread::spawn(move || {
-            let _ = sender.send(detect_servers(&host, timeout));
+            let _ = sender.send(detect_servers(&host, timeout, test_protocol));
             ctx.request_repaint();
         });
     }
@@ -2954,6 +4623,27 @@ fn action_error_hint(error: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+fn show_scan_details(ui: &mut egui::Ui, detail: &str, output: &str, palette: &crate::theme::ThemePalette) {
+    ui.collapsing("Scan details", |ui| {
+        ui.add(egui::Label::new(detail).wrap());
+        let tail = output.char_indices().rev().nth(8191).map_or(0, |(offset, _)| offset);
+        let output: String = output[tail..].chars()
+            .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+            .collect();
+        if ui.button("Copy SSH output").clicked() {
+            ui.ctx().copy_text(output.clone());
+        }
+        egui::Frame::none()
+            .fill(palette.bg_input)
+            .inner_margin(egui::Margin::same(8.0))
+            .show(ui, |ui| {
+                egui::ScrollArea::both().max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(output).monospace()).extend());
+                });
+            });
+    });
 }
 
 fn scan_error_hint(error: &str) -> Option<&'static str> {
@@ -3038,10 +4728,22 @@ fn detection_key(host: &crate::config::SshRemoteHost) -> String {
     )
 }
 
-fn detect_servers(host: &crate::config::SshRemoteHost, timeout: Duration) -> DetectionResult {
-    let mut report = super::setup::detect::scan(host, timeout)?;
+fn detect_servers(
+    host: &crate::config::SshRemoteHost,
+    timeout: Duration,
+    test_protocol: Option<DesktopProtocol>,
+) -> DetectionResult {
+    let scan_timeout = timeout.max(super::setup::detect::SERVICE_SCAN_TIMEOUT);
+    let mut report = super::setup::detect::scan_for_display(host, scan_timeout)?;
+    if report.scan_issue.is_some() {
+        return Ok(report);
+    }
     if let Some(profile) = host.rdp.as_ref().filter(|profile| profile.enabled) {
-        if let Some(port) = detected_port(&report.rdp, DesktopProtocol::Rdp, profile.port) {
+        if let Some(port) = if test_protocol == Some(DesktopProtocol::Rdp) {
+            Some(profile.port)
+        } else {
+            detected_port(&report.rdp, DesktopProtocol::Rdp, profile.port)
+        } {
             let mut ssh_host = host.clone();
             ssh_host.password.clear();
             let request = ProbeRequest {
@@ -3062,7 +4764,11 @@ fn detect_servers(host: &crate::config::SshRemoteHost, timeout: Duration) -> Det
         }
     }
     if let Some(profile) = host.vnc.as_ref().filter(|profile| profile.enabled) {
-        if let Some(port) = detected_port(&report.vnc, DesktopProtocol::Vnc, profile.port) {
+        if let Some(port) = if test_protocol == Some(DesktopProtocol::Vnc) {
+            Some(profile.port)
+        } else {
+            detected_port(&report.vnc, DesktopProtocol::Vnc, profile.port)
+        } {
             let mut ssh_host = host.clone();
             ssh_host.password.clear();
             let request = ProbeRequest {
@@ -3101,16 +4807,14 @@ fn detected_port(
         })
         .flatten();
     detected_display.or_else(|| {
-        service
-            .listeners
-            .iter()
-            .find(|listener| listener.port == configured_port)
-            .or_else(|| {
-                service
-                    .listeners
-                    .iter()
-                    .min_by_key(|listener| listener.port)
+        let candidates = || service.listeners.iter().filter(|listener| {
+            protocol != DesktopProtocol::Vnc || listener.process.as_deref().is_none_or(|name| {
+                matches!(name, "Xtigervnc" | "Xvnc" | "tigervncserver" | "vncserver")
             })
+        });
+        candidates()
+            .find(|listener| listener.port == configured_port)
+            .or_else(|| candidates().min_by_key(|listener| listener.port))
             .map(|listener| listener.port)
     })
 }
@@ -3162,6 +4866,8 @@ fn find_port_suggestion(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExposureAction {
     None,
+    Fix,
+    Setup,
     ManualSteps,
 }
 
@@ -3170,25 +4876,23 @@ fn show_service_inventory(
     report: &super::setup::model::ServiceInventoryReport,
     protocol: DesktopProtocol,
     configured_port: u16,
-    request_manual_scan: &mut bool,
+    busy: bool,
     auth_result: Option<&Result<String, String>>,
     p: &crate::theme::ThemePalette,
 ) -> ExposureAction {
     let _ = configured_port;
-    let _ = request_manual_scan;
     let service = report.service(protocol);
     let handshake = report.handshake(protocol);
 
-    // Status card: hero + check strip only. No borders; separation via tier fill.
-    card_frame(p, 1, 16.0).show(ui, |ui| {
+    card_frame(p, 2, 12.0).inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         show_status_hero(ui, report, protocol, p);
-        ui.add_space(12.0);
+        ui.add_space(5.0);
         egui::Frame::none()
-            .fill(tier_fill(p, 2))
+            .fill(tier_fill(p, 3))
             .rounding(Rounding::same(10.0))
             .stroke(Stroke::NONE)
-            .inner_margin(egui::Margin::same(12.0))
+            .inner_margin(egui::Margin::same(8.0))
             .show(ui, |ui| {
                 show_check_strip(ui, report, protocol, handshake.or(auth_result), p);
             });
@@ -3196,9 +4900,147 @@ fn show_service_inventory(
 
     let mut action = ExposureAction::None;
     if service.exposure() == super::setup::model::Exposure::AllInterfaces {
-        action = show_exposure_warning(ui, report, protocol, p);
+        action = show_exposure_warning(ui, report, protocol, busy, p);
+    }
+    if report.os_id.as_deref() != Some("windows") {
+        let packages = super::setup::registry::status_packages(report, protocol);
+        if !packages.is_empty() {
+            status_card(ui, p, crate::lucide::LAYERS, "Setup prerequisites", |ui| {
+                ui.add_space(3.0);
+                let mut prerequisite = |label: &str, status: &str, present: Option<bool>, divider: bool| {
+                    if divider {
+                        let row = ui.available_rect_before_wrap();
+                        let y = row.top() - ui.spacing().item_spacing.y / 2.0;
+                        ui.painter().hline(
+                            row.x_range(),
+                            y,
+                            Stroke::new(1.0_f32, p.text_muted.gamma_multiply(0.15)),
+                        );
+                    }
+                    ui.horizontal_top(|ui| {
+                        let (mark, color) = match present {
+                            Some(true) => (crate::lucide::CHECK, p.success),
+                            Some(false) => (crate::lucide::CIRCLE_DOT, p.warning),
+                            None => (crate::lucide::INFO, p.text_muted),
+                        };
+                        ui.label(egui::RichText::new(mark).color(color));
+                        let label_width = (ui.available_width() * 0.48).min(200.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(label_width, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(label_width);
+                                ui.add(egui::Label::new(label).wrap());
+                            },
+                        );
+                        ui.add(egui::Label::new(status).wrap());
+                    });
+                };
+                let xfce = report.has_xfce_session().then_some(true);
+                prerequisite("XFCE desktop", if xfce.is_some() { "Detected" } else { "Session entry not detected" }, xfce, false);
+                for package in packages {
+                    let installed = report.installed_packages.iter().find(|entry| entry.name == package);
+                    let (status, present) = match installed {
+                        Some(entry) => (format!("Installed · {}", entry.version), Some(true)),
+                        None if report.package_scan_complete == Some(true) => ("Not installed".into(), Some(false)),
+                        None => ("Unknown".into(), None),
+                    };
+                    prerequisite(package, &status, present, true);
+                }
+            });
+        }
+    }
+
+    let mut setup_method = |ui: &mut egui::Ui| {
+        status_card(ui, p, crate::lucide::SETTINGS, "Setup method", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let automatic = format!("{}  Automatic setup", crate::lucide::ZAP);
+                if ui.add(compact_tonal_button(&automatic, p.accent, p.accent_text)).clicked() {
+                    action = ExposureAction::Setup;
+                }
+                let manual = format!("{}  Manual steps", crate::lucide::CLIPBOARD);
+                if ui.add(compact_tonal_button(&manual, p.bg_button, p.text_primary)).clicked() {
+                    action = ExposureAction::ManualSteps;
+                }
+            });
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new("Review the available setup actions and their commands.")
+                        .color(p.text_muted),
+                )
+                .wrap()
+                .halign(egui::Align::Min),
+            );
+        });
+    };
+    let next_steps = |ui: &mut egui::Ui| {
+        status_card(ui, p, crate::lucide::MONITOR, "Next steps", |ui| {
+            let mut number = 0;
+            let mut step = |text: &str| {
+                number += 1;
+                ui.horizontal_top(|ui| {
+                    egui::Frame::none()
+                        .fill(tier_fill(p, 3))
+                        .rounding(Rounding::same(999.0))
+                        .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                        .show(ui, |ui| { ui.small(number.to_string()); });
+                    ui.add(egui::Label::new(text).wrap());
+                });
+            };
+            if service.installed != Some(true) {
+                step("Review and install missing packages in Setup.");
+            }
+            if protocol == DesktopProtocol::Vnc && report.os_id.as_deref() != Some("windows") {
+                if report.vnc_session_file != Some(true) {
+                    step("Configure the VNC desktop session in Setup.");
+                }
+                if report.vnc_password_file_status == Some(super::setup::model::VncPasswordFileStatus::Missing) {
+                    step("Set a VNC password in Setup.");
+                }
+            }
+            if !matches!(service.state(), super::setup::model::ServiceState::RunningSystemd | super::setup::model::ServiceState::RunningManual) {
+                step("Start the service when setup is complete.");
+            }
+            step("Use Test connection to check the desktop handshake.");
+        });
+    };
+    if handshake.is_some_and(Result::is_ok) {
+        setup_method(ui);
+    } else if ui.available_width() >= 440.0 {
+        ui.columns(2, |columns| {
+            setup_method(&mut columns[0]);
+            next_steps(&mut columns[1]);
+        });
+    } else {
+        setup_method(ui);
+        next_steps(ui);
     }
     action
+}
+
+fn status_card(
+    ui: &mut egui::Ui,
+    palette: &crate::theme::ThemePalette,
+    icon: &str,
+    title: &str,
+    content: impl FnOnce(&mut egui::Ui),
+) {
+    ui.add_space(6.0);
+    card_frame(palette, 2, 12.0)
+        .inner_margin(egui::Margin::same(12.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(icon).size(15.0).color(palette.text_secondary));
+                ui.label(egui::RichText::new(title).size(13.0).strong());
+            });
+            ui.add_space(4.0);
+            content(ui);
+        });
+}
+
+fn status_divider(palette: &crate::theme::ThemePalette) -> Stroke {
+    Stroke::new(1.0_f32, tonal_fill(tier_fill(palette, 2), palette.text_muted, 38.0))
 }
 
 fn status_line(
@@ -3232,11 +5074,144 @@ fn readiness_status_colors_follow_every_theme() {
     }
 }
 
+fn reviewed_stop_scope(
+    mut plan: super::setup::plan::ActionPlan,
+    rdp_only: bool,
+) -> super::setup::plan::ActionPlan {
+    if rdp_only {
+        plan.steps.retain(|step| step.id == "stop");
+    }
+    plan
+}
+
 fn is_destructive_intent(intent: Intent) -> bool {
     matches!(
         intent,
-        Intent::Stop | Intent::Uninstall
+        Intent::Stop | Intent::RestrictXrdp | Intent::Uninstall | Intent::UninstallReset | Intent::RemoveUnusedAptDependencies | Intent::RemoveAudio | Intent::RemoveDesktop | Intent::RemoveDesktopData | Intent::DisableWindowsRdp
     )
+}
+
+fn service_stop_verification_failure(
+    service: &super::setup::model::ServiceInventory,
+) -> Option<&'static str> {
+    match service.unit_active {
+        Some(false) => None,
+        Some(true) => Some("the service is still active"),
+        None => Some("the service state is unknown"),
+    }
+}
+
+fn windows_rdp_disable_verification_failure(
+    report: &super::setup::model::ServiceInventoryReport,
+) -> Option<&'static str> {
+    if report.os_id.as_deref() != Some("windows")
+        || report.rdp.connection_enabled != Some(false)
+        || report.rdp.unit_active != Some(false)
+        || report.rdp.unit_enabled != Some(false)
+    {
+        return Some("The scan did not confirm disabled RDP connections, a stopped service, and disabled TermService startup.");
+    }
+    None
+}
+
+fn removal_verification_failure(
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
+) -> Option<String> {
+    use super::setup::model::InitSystem;
+
+    let service = report.service(protocol);
+    let mut reasons = Vec::new();
+    match service.installed {
+        Some(false) => {}
+        Some(true) => reasons.push("the package is still reported installed".to_owned()),
+        None => reasons.push("package installation state is unknown".to_owned()),
+    }
+    if !service.listener_scan_complete {
+        reasons.push("the listener scan did not complete".into());
+    }
+    for listener in &service.listeners {
+        reasons.push(format!(
+            "{} still listens on {}:{} (PID: {}, owner: {})",
+            listener.process.as_deref().unwrap_or("Unknown process"),
+            listener.address,
+            listener.port,
+            listener.pid.map_or_else(|| "unknown".into(), |pid| pid.to_string()),
+            listener.owner.as_deref().unwrap_or("unknown")
+        ));
+    }
+    for display in &service.displays {
+        reasons.push(format!(
+            "display {} remains on port {} (owner: {})",
+            display.display,
+            display.port,
+            display.user.as_deref().unwrap_or("unknown")
+        ));
+    }
+    if service.manual_process == Some(true) {
+        reasons.push("a matching manually started server process remains".into());
+    }
+    if service.unit_active == Some(true) {
+        reasons.push("the service is still active".into());
+    }
+    if protocol == DesktopProtocol::Rdp && report.init_system == Some(InitSystem::Systemd) {
+        if service.unit_active.is_none() {
+            reasons.push("the xrdp service state is unknown".into());
+        }
+        match service.unit_enabled {
+            Some(false) => {}
+            Some(true) => reasons.push("the xrdp service is still enabled".into()),
+            None => reasons.push("the xrdp enablement state is unknown".into()),
+        }
+        match report.xrdp_sesman_unit_active {
+            Some(false) => {}
+            Some(true) => reasons.push("the xrdp session manager is still active".into()),
+            None => reasons.push("the xrdp session-manager state is unknown".into()),
+        }
+        match report.xrdp_sesman_unit_enabled {
+            Some(false) => {}
+            Some(true) => reasons.push("the xrdp session manager is still enabled".into()),
+            None => reasons.push("the xrdp session-manager enablement state is unknown".into()),
+        }
+    }
+    if protocol == DesktopProtocol::Vnc {
+        if service.manual_process.is_none() {
+            reasons.push("the VNC process scan is unknown".into());
+        }
+        match (service.unit_present, service.unit_active, service.unit_enabled) {
+            (Some(false), _, Some(true)) => {
+                reasons.push("a VNC service is reported enabled although no unit is present".into())
+            }
+            (Some(false), _, _) => {}
+            (Some(true), Some(false), Some(false)) => {}
+            (Some(true), Some(false), Some(true)) => {
+                reasons.push("a VNC service is still enabled".into())
+            }
+            (Some(true), Some(true), _) => {}
+            (Some(true), _, _) => reasons.push("the VNC service state is unknown".into()),
+            (None, _, _) => reasons.push("the VNC service inventory is unknown".into()),
+        }
+    }
+    (!reasons.is_empty()).then(|| reasons.join("; "))
+}
+
+fn session_removal_verification_failure(
+    report: &super::setup::model::ServiceInventoryReport,
+    protocol: DesktopProtocol,
+) -> Option<&'static str> {
+    let (owned, present) = match protocol {
+        DesktopProtocol::Rdp => (report.rdp_session_owned.is_some(), report.rdp_session_file),
+        DesktopProtocol::Vnc => (report.vnc_session_owned.is_some(), report.vnc_session_file),
+    };
+    if owned {
+        Some("the Server Launcher ownership marker remains")
+    } else {
+        match present {
+            Some(false) => None,
+            Some(true) => Some("a session file remains"),
+            None => Some("session-file state is unknown"),
+        }
+    }
 }
 
 fn show_status_hero(
@@ -3252,52 +5227,61 @@ fn show_status_hero(
 
     let subtitle = match readiness {
         Readiness::Ready => format!("{} handshake succeeded on {host}", protocol_label(protocol)),
-        _ => headline.to_owned(),
+        _ => report.os_pretty_name.as_deref().unwrap_or_default().to_owned(),
     };
 
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-        let pill_text = match protocol {
-            DesktopProtocol::Vnc => service_display_pill(report),
-            DesktopProtocol::Rdp => service_listener_pill(report),
-        };
-        if let Some(pill) = pill_text {
+    let badge = match readiness {
+        Readiness::Ready | Readiness::RunningSystemd | Readiness::RunningManual => "Running",
+        Readiness::InstalledStopped => "Not running",
+        Readiness::Failed => "Failed",
+        Readiness::NotInstalled => "Not installed",
+        Readiness::RunningNotReachable | Readiness::NotReachable => "Unreachable",
+        Readiness::HandshakeSucceededUnconfirmed => "Handshake OK",
+        Readiness::LimitedDetection | Readiness::Unknown => "Unconfirmed",
+    };
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), 36.0),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
             egui::Frame::none()
-                .fill(tier_fill(p, 3))
+                .fill(tonal_fill(p.bg_card, dot_color, 14.0))
                 .rounding(Rounding::same(999.0))
-                .stroke(Stroke::NONE)
-                .inner_margin(egui::Margin::symmetric(10.0, 4.0))
+                .inner_margin(egui::Margin::symmetric(8.0, 4.0))
                 .show(ui, |ui| {
-                    ui.label(egui::RichText::new(pill).small().color(p.text_secondary));
+                    ui.label(egui::RichText::new(format!("●  {badge}")).small().color(dot_color));
                 });
-            ui.add_space(8.0);
-        }
-
-        ui.horizontal_top(|ui| {
-            ui.set_min_width(0.0);
-            let (dot_rect, _dot_resp) =
-                ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
-            let center = dot_rect.center();
-            ui.painter().circle_filled(center, 7.0, tier_fill(p, 2));
-            ui.painter().circle_filled(center, 3.0, dot_color);
-            ui.add_space(8.0);
-            ui.vertical(|ui| {
-                ui.set_min_width(0.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(headline)
-                            .size(18.0)
-                            .strong()
-                            .color(p.text_primary),
-                    )
-                    .wrap(),
-                );
-                ui.add(
-                    egui::Label::new(egui::RichText::new(subtitle).small().color(p.text_muted))
-                        .wrap(),
-                );
-            });
-        });
-    });
+            let port = match protocol {
+                DesktopProtocol::Vnc => service_display_pill(report),
+                DesktopProtocol::Rdp => service_listener_pill(report),
+            };
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 36.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    card_frame(p, 3, 9.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                        if let Some(logo) = report.os_id.as_deref()
+                            .and_then(|id| super::os_logo::texture(ui.ctx(), id))
+                        {
+                            ui.image((logo.id(), egui::Vec2::splat(22.0)));
+                        } else {
+                            ui.label(egui::RichText::new(crate::lucide::MONITOR).size(18.0).color(p.text_secondary));
+                        }
+                    });
+                    ui.vertical(|ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(headline).size(18.0).strong()).wrap());
+                        let detail = match (subtitle.is_empty(), port) {
+                            (true, Some(port)) => port,
+                            (false, Some(port)) => format!("{subtitle} · {port}"),
+                            (_, None) => subtitle,
+                        };
+                        if !detail.is_empty() {
+                            ui.add(egui::Label::new(egui::RichText::new(detail).small().color(p.text_muted)).wrap());
+                        }
+                    });
+                },
+            );
+        },
+    );
 }
 
 fn service_display_pill(report: &super::setup::model::ServiceInventoryReport) -> Option<String> {
@@ -3331,16 +5315,17 @@ fn show_check_strip(
         (None, _) => "Unknown".into(),
     };
     let svc_active = service.unit_active == Some(true) || service.manual_process == Some(true);
-    let svc_val = if service.manual_process == Some(true) {
+    let svc_val = if service.connection_enabled == Some(false) {
+        "Remote access disabled"
+    } else if service.manual_process == Some(true) {
         "Manual process"
     } else if service.unit_active == Some(true) {
-        "Systemd active"
+        "Active"
     } else if service.unit_active == Some(false) {
         "Inactive"
     } else {
         "Unavailable"
     };
-    let hs_ok = matches!(handshake, Some(Ok(_)));
     let hs_val = match handshake {
         Some(Ok(_)) => {
             if protocol == DesktopProtocol::Vnc {
@@ -3354,17 +5339,31 @@ fn show_check_strip(
     };
     let ssh_user = report.user.as_deref().unwrap_or("unknown");
 
-    let items: &[(&str, bool, &str)] = &[
-        ("SSH", true, ssh_user),
-        ("Installed", service.installed == Some(true), &installed_val),
-        ("Service", svc_active, svc_val),
-        ("Handshake", hs_ok, hs_val),
+    let service_status = if service.unit_failed == Some(true) {
+        Some(false)
+    } else if svc_active && service.connection_enabled != Some(false) {
+        Some(true)
+    } else {
+        None
+    };
+    let (package_label, service_label) = match (protocol, report.os_id.as_deref()) {
+        (DesktopProtocol::Rdp, Some("windows")) => ("RDP package", "RDP service"),
+        (DesktopProtocol::Rdp, _) => ("xrdp package", "xrdp service"),
+        (DesktopProtocol::Vnc, _) => ("VNC package", "VNC service"),
+    };
+    let items: &[(&str, Option<bool>, &str)] = &[
+        ("SSH", Some(true), ssh_user),
+        (package_label, service.installed.filter(|installed| *installed), &installed_val),
+        (service_label, service_status, if service.unit_failed == Some(true) { "Failed" } else { svc_val }),
+        ("Handshake", handshake.map(Result::is_ok), hs_val),
     ];
 
     let gap = 10.0;
-    let column_width = (ui.available_width() - gap) / 2.0;
-    for chunk in items.chunks(2) {
-        ui.horizontal_top(|ui| {
+    let columns = if ui.available_width() >= 480.0 { 4 } else { 2 };
+    let column_width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
+    for (index, chunk) in items.chunks(columns).enumerate() {
+        if index > 0 { ui.add_space(3.0); }
+        let row = ui.horizontal_top(|ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.x = gap;
             for &(title, ok, val) in chunk {
@@ -3377,46 +5376,40 @@ fn show_check_strip(
                     },
                 );
             }
-        });
-        ui.add_space(8.0);
+        }).response.rect;
+        for column in 1..chunk.len() {
+            let x = row.left() + (column_width + gap) * column as f32 - gap / 2.0;
+            ui.painter().vline(x, (row.top() + 2.0)..=(row.bottom() - 2.0), status_divider(p));
+        }
     }
 
-    if service.unit_failed == Some(true) {
-        ui.add_space(8.0);
-        ui.colored_label(p.danger, "Service unit reports a failed state");
-    }
 }
 
-fn check_item(ui: &mut egui::Ui, title: &str, ok: bool, val: &str, p: &crate::theme::ThemePalette) {
-    let glyph = if ok { "✓" } else { "✗" };
-    let badge_fill = if ok { p.success } else { p.danger };
-    let (badge_rect, _badge_resp) =
-        ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::hover());
-    let center = badge_rect.center();
-    ui.painter().circle_filled(center, 9.0, badge_fill);
-    ui.painter().text(
-        center,
-        egui::Align2::CENTER_CENTER,
-        glyph,
-        egui::FontId::proportional(12.0),
-        Color32::WHITE,
-    );
-    ui.add_space(8.0);
-    ui.vertical(|ui| {
-        ui.set_min_width(0.0);
-        ui.add(egui::Label::new(egui::RichText::new(title).small().color(p.text_muted)).wrap());
-        let val_resp = ui.add(
-            egui::Label::new(
-                egui::RichText::new(val)
-                    .small()
-                    .strong()
-                    .color(p.text_primary),
-            )
-            .wrap(),
-        );
-        if val.len() > 22 {
-            val_resp.on_hover_text(val);
-        }
+fn check_item(ui: &mut egui::Ui, title: &str, ok: Option<bool>, val: &str, p: &crate::theme::ThemePalette) {
+    let (glyph, color) = match ok {
+        Some(true) => ("✓", p.success),
+        Some(false) => ("✗", p.danger),
+        None => ("–", p.text_muted),
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.label(egui::RichText::new(glyph).strong().color(color));
+        ui.vertical(|ui| {
+            ui.set_min_width(0.0);
+            ui.add(egui::Label::new(egui::RichText::new(title).small().color(p.text_muted)).wrap());
+            let val_resp = ui.add(
+                egui::Label::new(
+                    egui::RichText::new(val)
+                        .small()
+                        .strong()
+                        .color(p.text_primary),
+                )
+                .wrap(),
+            );
+            if val.len() > 22 {
+                val_resp.on_hover_text(val);
+            }
+        });
     });
 }
 
@@ -3424,6 +5417,7 @@ fn show_exposure_warning(
     ui: &mut egui::Ui,
     report: &super::setup::model::ServiceInventoryReport,
     protocol: DesktopProtocol,
+    busy: bool,
     p: &crate::theme::ThemePalette,
 ) -> ExposureAction {
     let port = match protocol {
@@ -3443,20 +5437,22 @@ fn show_exposure_warning(
             .unwrap_or(5900),
     };
 
+    let fix = (protocol == DesktopProtocol::Rdp)
+        .then(|| super::setup::plan::build_plan(report, protocol, Intent::RestrictXrdp));
     let mut action = ExposureAction::None;
     let frame = egui::Frame::none()
         .fill(tonal_fill(p.bg_card, p.warning, 18.0))
         .rounding(Rounding::same(10.0))
         .stroke(Stroke::NONE)
-        .inner_margin(egui::Margin::symmetric(14.0, 10.0));
-    let frame_response = frame.show(ui, |ui| {
+        .inner_margin(egui::Margin::symmetric(10.0, 6.0));
+    frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         let body = format!(
-            "Port {port} accepts connections from other machines. Review the manual steps before changing exposure."
+            "Port {port} accepts connections from other machines. Restrict the listener to localhost to use SSH tunnel access."
         );
         let button = |width: f32| {
             egui::Button::new(
-                egui::RichText::new("View manual steps")
+                egui::RichText::new("Fix")
                     .size(11.0)
                     .strong()
                     .color(p.warning),
@@ -3468,7 +5464,7 @@ fn show_exposure_warning(
         };
 
         if ui.available_width() >= 460.0 {
-            let button_width = 174.0;
+            let button_width = 96.0;
             let text_width = (ui.available_width() - button_width - 46.0).max(160.0);
             ui.horizontal(|ui| {
                 ui.set_width(ui.available_width());
@@ -3496,8 +5492,16 @@ fn show_exposure_warning(
                         );
                     },
                 );
-                if ui.add(button(button_width)).clicked() {
-                    action = ExposureAction::ManualSteps;
+                if let Some(fix) = &fix {
+                    let response = ui.add_enabled(!busy && fix.is_ok(), button(button_width));
+                    let response = if let Err(reason) = fix {
+                        response.on_disabled_hover_text(*reason)
+                    } else {
+                        response
+                    };
+                    if response.clicked() {
+                        action = ExposureAction::Fix;
+                    }
                 }
             });
         } else {
@@ -3523,23 +5527,20 @@ fn show_exposure_warning(
                 );
                 ui.add_space(8.0);
                 let full_width = ui.available_width();
-                if ui.add(button(full_width)).clicked() {
-                    action = ExposureAction::ManualSteps;
+                if let Some(fix) = &fix {
+                    let response = ui.add_enabled(!busy && fix.is_ok(), button(full_width));
+                    let response = if let Err(reason) = fix {
+                        response.on_disabled_hover_text(*reason)
+                    } else {
+                        response
+                    };
+                    if response.clicked() {
+                        action = ExposureAction::Fix;
+                    }
                 }
             });
         }
     });
-    let card_response = ui.interact(
-        frame_response.response.rect,
-        egui::Id::new(("service_exposure_warning", protocol as u8)),
-        egui::Sense::click(),
-    );
-    if card_response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    if card_response.clicked() {
-        action = ExposureAction::ManualSteps;
-    }
     action
 }
 
@@ -3641,19 +5642,30 @@ fn show_service_history(
                                 ui.weak(distro);
                             }
                             ui.weak(if record.completed { "Complete" } else { "Partial" });
+                            if let Some(installed) = record.verified_server_installed {
+                                ui.weak(if installed {
+                                    "Scan confirmed server installed"
+                                } else {
+                                    "Scan confirmed server removed"
+                                });
+                            }
                             ui.weak(format!("{} step(s)", record.completed_steps.len()));
                             if index == 0 && protocol == DesktopProtocol::Rdp {
                                 let service = report.service(protocol);
                                 let reason = if !allow_undo {
                                     Some("Wait for the current action to finish.")
-                                } else if service.unit_present != Some(true) {
+                                } else if report.init_system != Some(super::setup::model::InitSystem::Systemd)
+                                    || service.unit_present != Some(true)
+                                {
                                     Some("Undo needs a known prior state and current systemd status.")
                                 } else {
                                     super::setup::plan::build_restore_plan(
+                                        report,
                                         record.prior_unit_active,
                                         record.prior_unit_enabled,
                                         service.unit_active,
                                         service.unit_enabled,
+                                        service.configured_loopback,
                                     )
                                     .err()
                                 };
@@ -3794,6 +5806,44 @@ pub(crate) struct ProbeRequest {
     pub tunnel_via_ssh: bool,
     pub gateway: Option<String>,
     pub config_path: Option<std::path::PathBuf>,
+}
+
+fn setup_vnc_display_one_loopback_port(service: &super::setup::model::ServiceInventory) -> Option<u16> {
+    if !service.listener_scan_complete {
+        return None;
+    }
+    let display = service.displays.iter().find(|display| display.display == ":1")?;
+    let listeners: Vec<_> = service.listeners.iter()
+        .filter(|listener| listener.port == display.port)
+        .collect();
+    (!listeners.is_empty() && listeners.iter().all(|listener| {
+        matches!(listener.process.as_deref(), Some("Xtigervnc" | "Xvnc"))
+            && listener.address.trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .map_or(false, |address| address.is_loopback())
+    }))
+    .then_some(display.port)
+}
+
+fn setup_tunnel_probe(
+    host: &crate::config::SshRemoteHost,
+    protocol: DesktopProtocol,
+    port: u16,
+) -> ProbeRequest {
+    let mut ssh_host = host.clone();
+    ssh_host.password.clear();
+    ssh_host.credential_ref = None;
+    ssh_host.strict_host_key = true;
+    ProbeRequest {
+        host: host.host.trim().trim_matches(['[', ']']).to_owned(),
+        port,
+        protocol,
+        rdp_security: host.rdp.as_ref().map_or_else(RdpSecurity::default, |profile| profile.security),
+        ssh_host: Some(ssh_host),
+        tunnel_via_ssh: true,
+        gateway: None,
+        config_path: None,
+    }
 }
 
 pub(crate) fn run(request: &ProbeRequest, timeout: Duration) -> Result<String, String> {
@@ -4062,12 +6112,11 @@ fn vnc<S: Read + Write + ?Sized>(stream: &mut S) -> io::Result<String> {
     Ok(format!("VNC {version} endpoint confirmed, {kind}"))
 }
 
-pub(crate) fn menu_status(
-    ctx: &egui::Context,
+fn menu_request(
     host: &crate::config::SshRemoteHost,
     protocol: DesktopProtocol,
     config_path: &std::path::Path,
-) -> (&'static str, Option<String>) {
+) -> Option<ProbeRequest> {
     let (port, rdp_security, tunnel_via_ssh, gateway) = match protocol {
         DesktopProtocol::Rdp => match host.rdp.as_ref().filter(|profile| profile.enabled) {
             Some(profile) => (
@@ -4076,7 +6125,7 @@ pub(crate) fn menu_status(
                 profile.tunnel_via_ssh,
                 (!profile.gateway.trim().is_empty()).then(|| profile.gateway.clone()),
             ),
-            None => return ("○ Not configured", None),
+            None => return None,
         },
         DesktopProtocol::Vnc => match host.vnc.as_ref().filter(|profile| profile.enabled) {
             Some(profile) => (
@@ -4085,12 +6134,12 @@ pub(crate) fn menu_status(
                 profile.tunnel_via_ssh,
                 None,
             ),
-            None => return ("○ Not configured", None),
+            None => return None,
         },
     };
     let mut ssh_host = host.clone();
     ssh_host.password.clear();
-    let request = ProbeRequest {
+    Some(ProbeRequest {
         host: host.host.trim().trim_matches(['[', ']']).into(),
         port,
         protocol,
@@ -4099,7 +6148,52 @@ pub(crate) fn menu_status(
         tunnel_via_ssh,
         gateway,
         config_path: Some(config_path.to_owned()),
-    };
+    })
+}
+
+pub(crate) fn test_from_menu(
+    ctx: &egui::Context,
+    host: &crate::config::SshRemoteHost,
+    protocol: DesktopProtocol,
+    config_path: &std::path::Path,
+    timeout: Duration,
+) {
+    let Some(request) = menu_request(host, protocol, config_path) else { return };
+    let result_id = probe_result_id(&host.id, protocol);
+    let pending_id = result_id.with("pending");
+    let start = ctx.data_mut(|data| {
+        if data.get_temp::<ProbeRequest>(pending_id).as_ref() == Some(&request) {
+            return false;
+        }
+        data.insert_temp(pending_id, request.clone());
+        true
+    });
+    if start {
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let result = run(&request, timeout);
+            ctx.data_mut(|data| {
+                if data.get_temp::<ProbeRequest>(pending_id).as_ref() == Some(&request) {
+                    data.remove::<ProbeRequest>(pending_id);
+                    data.insert_temp(result_id, (request, result));
+                }
+            });
+            ctx.request_repaint();
+        });
+    }
+}
+
+pub(crate) fn menu_status(
+    ctx: &egui::Context,
+    host: &crate::config::SshRemoteHost,
+    protocol: DesktopProtocol,
+    config_path: &std::path::Path,
+) -> (&'static str, Option<String>) {
+    let Some(request) = menu_request(host, protocol, config_path) else { return ("○ Not configured", None) };
+    let result_id = probe_result_id(&host.id, protocol);
+    if ctx.data(|data| data.get_temp::<ProbeRequest>(result_id.with("pending"))).as_ref() == Some(&request) {
+        return ("Checking…", None);
+    }
     let last = ctx.data_mut(|data| {
         data.get_temp::<(ProbeRequest, ProbeResult)>(probe_result_id(&host.id, protocol))
     });
@@ -4212,45 +6306,172 @@ impl ProbeControl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remote_desktop::setup::model::{InitSystem, ServiceInventory, ServiceInventoryReport};
 
     #[test]
-    fn confirmed_missing_services_route_to_manual_install_when_no_plan_exists() {
-        let report = ServiceInventoryReport {
-            os_id: Some("windows".into()),
-            rdp: ServiceInventory {
-                installed: Some(false),
-                ..Default::default()
-            },
-            vnc: ServiceInventory {
-                installed: Some(false),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        assert!(needs_manual_install(Some(&report), DesktopProtocol::Rdp));
-        assert!(needs_manual_install(Some(&report), DesktopProtocol::Vnc));
+    fn installed_tigervnc_suggests_setting_a_missing_password() {
+        use super::super::setup::model::{InitSystem, ServiceInventoryReport, VncPasswordFileStatus};
 
-        let automatic = ServiceInventoryReport {
+        let mut report = ServiceInventoryReport {
             os_id: Some("ubuntu".into()),
-            init_system: Some(InitSystem::Systemd),
+            os_version: Some("24.04".into()),
             package_manager: Some("apt".into()),
-            rdp: ServiceInventory {
-                installed: Some(false),
-                ..Default::default()
-            },
-            vnc: ServiceInventory {
-                installed: Some(false),
-                ..Default::default()
-            },
+            init_system: Some(InitSystem::Systemd),
+            uid: Some(1000),
+            vnc_session_file: Some(true),
+            vnc_password_file_status: Some(VncPasswordFileStatus::Missing),
             ..Default::default()
         };
-        assert!(!needs_manual_install(Some(&automatic), DesktopProtocol::Rdp));
-        assert!(!needs_manual_install(Some(&automatic), DesktopProtocol::Vnc));
+        assert_eq!(tiger_vnc_setup_step(&report), None);
+        report.vnc.installed = Some(true);
+        assert_eq!(
+            tiger_vnc_setup_step(&report).map(|(_, intent)| intent),
+            Some(Intent::SetVncPassword)
+        );
+        report.vnc_display_one_unit_active = Some(true);
+        assert_eq!(tiger_vnc_setup_step(&report), None);
+    }
 
-        let unknown = ServiceInventoryReport::default();
-        assert!(!needs_manual_install(Some(&unknown), DesktopProtocol::Rdp));
-        assert!(!needs_manual_install(None, DesktopProtocol::Vnc));
+    #[test]
+    fn missing_components_keep_a_manual_install_route_but_unknown_states_do_not() {
+        let mut report = crate::remote_desktop::setup::model::ServiceInventoryReport::default();
+        report.rdp.installed = Some(false);
+        assert!(setup_install_missing(
+            &report,
+            DesktopProtocol::Rdp,
+            Intent::InstallAndStart
+        ));
+        report.rdp.installed = None;
+        assert!(!setup_install_missing(
+            &report,
+            DesktopProtocol::Rdp,
+            Intent::InstallAndStart
+        ));
+
+        report.rdp_session_file = Some(false);
+        assert!(setup_install_missing(
+            &report,
+            DesktopProtocol::Rdp,
+            Intent::ConfigureSession
+        ));
+        report.rdp_session_file = None;
+        assert!(!setup_install_missing(
+            &report,
+            DesktopProtocol::Rdp,
+            Intent::ConfigureSession
+        ));
+    }
+
+    #[test]
+    fn manual_uninstall_review_is_available_for_installed_or_unknown_packages() {
+        let mut report = crate::remote_desktop::setup::model::ServiceInventoryReport::default();
+        report.os_id = Some("alpine".into());
+        report.package_scan_complete = Some(true);
+        report.rdp.installed = Some(true);
+        assert!(setup_manual_uninstall_available(
+            &report,
+            DesktopProtocol::Rdp,
+            Intent::Uninstall
+        ));
+        report.package_scan_complete = Some(true);
+        report.rdp.installed = Some(false);
+        assert!(!setup_manual_uninstall_available(
+            &report,
+            DesktopProtocol::Rdp,
+            Intent::Uninstall
+        ));
+    }
+
+    #[test]
+    fn service_stop_verification_requires_known_inactive_state() {
+        use crate::remote_desktop::setup::model::ServiceInventory;
+
+        assert_eq!(service_stop_verification_failure(&ServiceInventory {
+            unit_active: Some(false),
+            ..Default::default()
+        }), None);
+        assert_eq!(service_stop_verification_failure(&ServiceInventory {
+            unit_active: Some(true),
+            ..Default::default()
+        }), Some("the service is still active"));
+        assert_eq!(service_stop_verification_failure(&ServiceInventory::default()), Some("the service state is unknown"));
+    }
+
+    #[test]
+    fn windows_rdp_verification_requires_service_start_mode() {
+        let mut report = crate::remote_desktop::setup::model::ServiceInventoryReport {
+            os_id: Some("windows".into()),
+            windows_rdp_nla: Some(true),
+            ..Default::default()
+        };
+        report.rdp.connection_enabled = Some(false);
+        report.rdp.unit_active = Some(false);
+        report.rdp.unit_enabled = Some(true);
+        assert!(windows_rdp_disable_verification_failure(&report).is_some());
+        report.rdp.unit_enabled = Some(false);
+        assert_eq!(windows_rdp_disable_verification_failure(&report), None);
+        report.windows_rdp_nla = Some(false);
+        assert_eq!(windows_rdp_disable_verification_failure(&report), None);
+    }
+
+    #[test]
+    fn vnc_session_command_keeps_loopback_and_rejects_hostile_geometry() {
+        let mut dialog = VncSessionDialog {
+            host: detection_host(),
+            key: "host-key".into(),
+            timeout: Duration::from_secs(10),
+            restart: false,
+            display: 1,
+            resolution_idx: VNC_RESOLUTIONS.len() - 1,
+            depth_idx: 0,
+            custom_res: Some("1920x1080; touch /tmp/pwned".into()),
+            prefill_note: false,
+            owner: "user".into(),
+            output: String::new(),
+            result: None,
+            copied: None,
+            pending: None,
+        };
+        assert!(vnc_session_command(&dialog).is_none());
+        assert!(!valid_vnc_geometry("1920x1080; id"));
+        assert!(!valid_vnc_geometry("1920x1080$(id)"));
+        assert!(!valid_vnc_geometry("0x1080"));
+        assert!(!valid_vnc_geometry("1920x99999"));
+        assert!(valid_vnc_geometry("1920x1080"));
+
+        dialog.custom_res = Some("1280x720".into());
+        assert_eq!(
+            vnc_session_command(&dialog).as_deref(),
+            Some("vncserver :1 -localhost yes -geometry 1280x720 -depth 24")
+        );
+        dialog.resolution_idx = VNC_RESOLUTIONS
+            .iter()
+            .position(|&(_, resolution)| resolution == "1366x768")
+            .expect("1366×768 must be available as a preset");
+        assert_eq!(
+            vnc_session_command(&dialog).as_deref(),
+            Some("vncserver :1 -localhost yes -geometry 1366x768 -depth 24")
+        );
+        dialog.display = 0;
+        assert!(vnc_session_command(&dialog).is_none());
+    }
+
+    #[test]
+    fn setup_terminal_overwrites_carriage_return_progress_and_strips_ansi() {
+        let mut output = String::new();
+        append_setup_output(&mut output, "previous\n");
+        append_setup_output(&mut output, "10%\r");
+        append_setup_output(&mut output, "20%\r");
+        assert_eq!(output, "previous\n20%\r");
+
+        append_setup_output(&mut output, "\u{1b}[31mDone\u{1b}[0m\n");
+        assert_eq!(output, "previous\nDone\n");
+    }
+
+    #[test]
+    fn setup_terminal_caps_line_length_and_preserves_completed_lines() {
+        let mut output = String::new();
+        append_setup_output(&mut output, &"x".repeat(600));
+        assert_eq!(output, format!("{}\n", "x".repeat(512)));
     }
 
     #[test]
@@ -4353,6 +6574,7 @@ mod tests {
                 key.clone(),
                 DesktopProtocol::Rdp,
                 started + Duration::from_secs(1),
+                None,
             )),
             ..Default::default()
         };
@@ -4364,12 +6586,29 @@ mod tests {
         detection.last = Some((key, Ok(report), started + Duration::from_secs(2)));
         assert_eq!(
             detection.take_action_port_update(&host, DesktopProtocol::Rdp),
-            Some(3390)
+            Some((3390, false))
         );
         assert_eq!(
             detection.take_action_port_update(&host, DesktopProtocol::Rdp),
             None
         );
+    }
+
+    #[test]
+    fn installer_port_update_uses_the_verified_endpoint_and_respects_gateway() {
+        let mut host = detection_host();
+        host.rdp.as_mut().unwrap().port_auto = true;
+        let mut detection = ServerDetection::default();
+        for gateway in ["rdg.example.invalid", ""] {
+            host.rdp.as_mut().unwrap().gateway = gateway.into();
+            detection.action_port_update = Some((
+                host.id.clone(), detection_key(&host), DesktopProtocol::Rdp, Instant::now(), Some(3390),
+            ));
+            assert_eq!(
+                detection.take_action_port_update(&host, DesktopProtocol::Rdp),
+                gateway.is_empty().then_some((3390, true)),
+            );
+        }
     }
 
     #[test]
@@ -4396,7 +6635,7 @@ mod tests {
             };
             let mut detection = ServerDetection {
                 last: Some((key.clone(), Ok(report), started + Duration::from_secs(2))),
-                action_port_update: Some((host.id.clone(), key, DesktopProtocol::Rdp, started)),
+                action_port_update: Some((host.id.clone(), key, DesktopProtocol::Rdp, started, None)),
                 ..Default::default()
             };
             assert_eq!(
@@ -4475,6 +6714,16 @@ mod tests {
             find_port_suggestion(&Default::default(), DesktopProtocol::Vnc, 5900),
             None
         );
+
+        let mut mixed = service.clone();
+        mixed.listeners.push(Listener {
+            address: "127.0.0.1".into(),
+            port: 5999,
+            process: Some("python3".into()),
+            pid: Some(21),
+            owner: None,
+        });
+        assert_eq!(detected_port(&mixed, DesktopProtocol::Vnc, 5999), Some(5901));
 
         let process_only = ServiceInventory {
             displays: vec![VncDisplay {
@@ -4817,7 +7066,7 @@ mod tests {
         );
         assert_eq!(
             labels(ServiceState::InstalledStopped),
-            vec![("Start", true)]
+            vec![("Start", true), ("Restart", true)]
         );
         assert_eq!(
             labels(ServiceState::Failed),
@@ -4839,6 +7088,39 @@ mod tests {
             .collect::<Vec<_>>(),
             vec![("Restart", false), ("Start", false)]
         );
+    }
+
+    #[test]
+    fn missing_services_keep_an_install_path_for_automatic_and_manual_profiles() {
+        use super::super::setup::model::{InitSystem, ServiceInventory, ServiceInventoryReport};
+
+        let ubuntu = ServiceInventoryReport {
+            os_id: Some("ubuntu".into()),
+            init_system: Some(InitSystem::Systemd),
+            package_manager: Some("apt".into()),
+            rdp: ServiceInventory {
+                installed: Some(false),
+                ..Default::default()
+            },
+            vnc: ServiceInventory {
+                installed: Some(false),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(!needs_manual_install(Some(&ubuntu), DesktopProtocol::Rdp));
+        assert!(!needs_manual_install(Some(&ubuntu), DesktopProtocol::Vnc));
+
+        let windows = ServiceInventoryReport {
+            os_id: Some("windows".into()),
+            rdp: ServiceInventory {
+                installed: Some(false),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(needs_manual_install(Some(&windows), DesktopProtocol::Rdp));
+        assert!(super::super::setup::manual::instructions(&windows, DesktopProtocol::Rdp, 3389).is_some());
     }
 
     #[test]
@@ -4864,5 +7146,228 @@ mod tests {
         let formatted = format_history_timestamp("2026-11-27T16:25:00+00:00");
         assert!(!formatted.contains('T'));
         assert!(formatted.contains("2026"));
+    }
+
+    #[test]
+    fn installer_vnc_probe_targets_display_one_with_other_displays_present() {
+        use super::super::setup::model::{Listener, ServiceInventory, VncDisplay};
+        let mut service = ServiceInventory {
+            listener_scan_complete: true,
+            displays: vec![VncDisplay { display: ":1".into(), port: 5901, user: None }],
+            listeners: vec![Listener {
+                address: "127.0.0.1".into(), port: 5901, process: Some("Xvnc".into()), pid: None, owner: None,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(setup_vnc_display_one_loopback_port(&service), Some(5901));
+        let mut second = service.listeners[0].clone();
+        second.port = 5902;
+        second.address = "0.0.0.0".into();
+        service.listeners.push(second);
+        service.displays.push(VncDisplay { display: ":2".into(), port: 5902, user: None });
+        assert_eq!(setup_vnc_display_one_loopback_port(&service), Some(5901));
+        service.listeners.pop();
+        service.displays.pop();
+        let mut wildcard = service.listeners[0].clone();
+        wildcard.address = "0.0.0.0".into();
+        service.listeners.push(wildcard);
+        assert_eq!(setup_vnc_display_one_loopback_port(&service), None);
+        service.listeners.pop();
+        service.listeners[0].process = None;
+        assert_eq!(setup_vnc_display_one_loopback_port(&service), None);
+        service.listeners[0].process = Some("Xvnc".into());
+        service.listeners[0].address = "0.0.0.0".into();
+        assert_eq!(setup_vnc_display_one_loopback_port(&service), None);
+        service.listeners[0].address = "127.0.0.1".into();
+        service.displays.clear();
+        assert_eq!(setup_vnc_display_one_loopback_port(&service), None);
+    }
+
+    #[test]
+    fn installer_probe_requires_ssh_and_strict_host_verification() {
+        let mut host: crate::config::SshRemoteHost = serde_json::from_str(
+            r#"{"id":"fixture","name":"Fixture","host":"example.invalid"}"#,
+        ).unwrap();
+        host.credential_ref = Some("fixture-reference".into());
+        host.strict_host_key = false;
+        let request = setup_tunnel_probe(&host, DesktopProtocol::Rdp, 3390);
+        assert!(request.tunnel_via_ssh);
+        assert_eq!(request.port, 3390);
+        assert!(request.gateway.is_none());
+        let ssh_host = request.ssh_host.unwrap();
+        assert!(ssh_host.strict_host_key);
+        assert!(ssh_host.credential_ref.is_none());
+    }
+
+    #[test]
+    fn removal_verification_names_remaining_package_and_listener() {
+        use crate::remote_desktop::setup::model::{
+            InitSystem, ServiceInventory, ServiceInventoryReport,
+        };
+
+        let removed = ServiceInventoryReport {
+            init_system: Some(InitSystem::Systemd),
+            xrdp_sesman_unit_active: Some(false),
+            xrdp_sesman_unit_enabled: Some(false),
+            rdp: ServiceInventory {
+                installed: Some(false),
+                listener_scan_complete: true,
+                unit_active: Some(false),
+                unit_enabled: Some(false),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(removal_verification_failure(&removed, DesktopProtocol::Rdp), None);
+        assert!(removal_verification_failure(
+            &ServiceInventoryReport {
+                rdp: ServiceInventory {
+                    listener_scan_complete: false,
+                    ..removed.rdp.clone()
+                },
+                ..removed.clone()
+            },
+            DesktopProtocol::Rdp
+        )
+        .unwrap()
+        .contains("listener scan did not complete"));
+        let leftover_sesman = ServiceInventoryReport {
+            xrdp_sesman_unit_active: Some(true),
+            ..removed.clone()
+        };
+        assert!(removal_verification_failure(&leftover_sesman, DesktopProtocol::Rdp)
+            .unwrap()
+            .contains("session manager is still active"));
+        let unknown_sesman = ServiceInventoryReport {
+            xrdp_sesman_unit_active: None,
+            ..removed.clone()
+        };
+        assert!(removal_verification_failure(&unknown_sesman, DesktopProtocol::Rdp)
+            .unwrap()
+            .contains("session-manager state is unknown"));
+        let enabled_xrdp = ServiceInventoryReport {
+            rdp: ServiceInventory {
+                unit_enabled: Some(true),
+                ..removed.rdp.clone()
+            },
+            ..removed.clone()
+        };
+        assert!(removal_verification_failure(&enabled_xrdp, DesktopProtocol::Rdp)
+            .unwrap()
+            .contains("xrdp service is still enabled"));
+
+        let remaining = ServiceInventoryReport {
+            init_system: Some(InitSystem::Systemd),
+            xrdp_sesman_unit_active: Some(false),
+            rdp: ServiceInventory {
+                installed: None,
+                listeners: vec![crate::remote_desktop::setup::model::Listener {
+                    address: "0.0.0.0".into(),
+                    port: 3389,
+                    process: Some("xrdp".into()),
+                    pid: Some(456),
+                    owner: Some("alice".into()),
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let failure = removal_verification_failure(&remaining, DesktopProtocol::Rdp).unwrap();
+        assert!(failure.contains("installation state is unknown"));
+        assert!(failure.contains("xrdp still listens on 0.0.0.0:3389 (PID: 456, owner: alice)"));
+
+        let vnc_removed = ServiceInventoryReport {
+            vnc: ServiceInventory {
+                installed: Some(false),
+                listener_scan_complete: true,
+                manual_process: Some(false),
+                unit_present: Some(false),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(removal_verification_failure(&vnc_removed, DesktopProtocol::Vnc), None);
+        let vnc_unknown = ServiceInventoryReport {
+            vnc: ServiceInventory {
+                unit_present: None,
+                ..vnc_removed.vnc.clone()
+            },
+            ..vnc_removed.clone()
+        };
+        assert!(removal_verification_failure(&vnc_unknown, DesktopProtocol::Vnc)
+            .unwrap()
+            .contains("VNC service inventory is unknown"));
+        let vnc_process_unknown = ServiceInventoryReport {
+            vnc: ServiceInventory {
+                manual_process: None,
+                ..vnc_removed.vnc.clone()
+            },
+            ..vnc_removed.clone()
+        };
+        assert!(removal_verification_failure(&vnc_process_unknown, DesktopProtocol::Vnc)
+            .unwrap()
+            .contains("VNC process scan is unknown"));
+        let enabled_vnc = ServiceInventoryReport {
+            vnc: ServiceInventory {
+                unit_present: Some(true),
+                unit_active: Some(false),
+                unit_enabled: Some(true),
+                ..vnc_removed.vnc.clone()
+            },
+            ..vnc_removed
+        };
+        assert!(removal_verification_failure(&enabled_vnc, DesktopProtocol::Vnc)
+            .unwrap()
+            .contains("VNC service is still enabled"));
+    }
+
+    #[test]
+    fn session_removal_requires_confirmed_file_and_marker_absence() {
+        use crate::remote_desktop::setup::model::ServiceInventoryReport;
+
+        for protocol in [DesktopProtocol::Rdp, DesktopProtocol::Vnc] {
+            assert_eq!(
+                session_removal_verification_failure(
+                    &ServiceInventoryReport {
+                        rdp_session_file: (protocol == DesktopProtocol::Rdp).then_some(false),
+                        vnc_session_file: (protocol == DesktopProtocol::Vnc).then_some(false),
+                        ..Default::default()
+                    },
+                    protocol
+                ),
+                None
+            );
+            assert_eq!(
+                session_removal_verification_failure(
+                    &ServiceInventoryReport {
+                        rdp_session_file: (protocol == DesktopProtocol::Rdp).then_some(true),
+                        vnc_session_file: (protocol == DesktopProtocol::Vnc).then_some(true),
+                        ..Default::default()
+                    },
+                    protocol
+                ),
+                Some("a session file remains")
+            );
+            assert_eq!(
+                session_removal_verification_failure(&ServiceInventoryReport::default(), protocol),
+                Some("session-file state is unknown")
+            );
+            let owned = match protocol {
+                DesktopProtocol::Rdp => ServiceInventoryReport {
+                    rdp_session_owned: Some("debian".into()),
+                    rdp_session_file: Some(false),
+                    ..Default::default()
+                },
+                DesktopProtocol::Vnc => ServiceInventoryReport {
+                    vnc_session_owned: Some("legacy".into()),
+                    vnc_session_file: Some(false),
+                    ..Default::default()
+                },
+            };
+            assert_eq!(
+                session_removal_verification_failure(&owned, protocol),
+                Some("the Server Launcher ownership marker remains")
+            );
+        }
     }
 }

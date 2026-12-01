@@ -222,8 +222,8 @@ pub(crate) fn run(
                     )
                 }),
                 session_host: viewer_host,
-                upload: None,
-                upload_result: None,
+                transfer: None,
+                transfer_result: None,
                 config_path,
                 screenshot_folder,
                 recording_folder,
@@ -272,6 +272,10 @@ pub(crate) fn run(
                 confirm_unencrypted_vnc,
                 clipboard_notice: None,
                 clipboard_upload_offer: Vec::new(),
+                clipboard_prompt_dismissed: false,
+                clipboard_remote_prompt_revision: 0,
+                remote_upload_picker: None,
+                pending_upload_paths: None,
                 connection_error_notice: None,
                 last_connection_error: None,
                 copy_screenshot: copy_screenshots_to_clipboard,
@@ -354,8 +358,8 @@ struct Viewer {
     connection: Option<Arc<Mutex<Connection>>>,
     clipboard_sync: Option<super::clipboard_sync::ClipboardSync>,
     session_host: Option<crate::config::SshRemoteHost>,
-    upload: Option<crate::app::DesktopUpload>,
-    upload_result: Option<Result<String, String>>,
+    transfer: Option<crate::app::DesktopTransfer>,
+    transfer_result: Option<Result<String, String>>,
     config_path: PathBuf,
     screenshot_folder: Option<PathBuf>,
     recording_folder: Option<PathBuf>,
@@ -403,6 +407,10 @@ struct Viewer {
     confirm_unencrypted_vnc: bool,
     clipboard_notice: Option<(Instant, String)>,
     clipboard_upload_offer: Vec<std::path::PathBuf>,
+    clipboard_prompt_dismissed: bool,
+    clipboard_remote_prompt_revision: u64,
+    remote_upload_picker: Option<crate::app::DesktopDirectoryPicker>,
+    pending_upload_paths: Option<Vec<std::path::PathBuf>>,
     connection_error_notice: Option<(Instant, String)>,
     last_connection_error: Option<String>,
     copy_screenshot: bool,
@@ -922,6 +930,7 @@ impl eframe::App for Viewer {
             display_updates,
             remote_cursor,
             (remote_clipboard_revision, remote_clipboard_file_count),
+            clipboard_file_download_progress,
             clipboard_file_download,
             rdp_playback_status,
         ) = if let Some(connection) = &self.connection {
@@ -980,6 +989,7 @@ impl eframe::App for Viewer {
                     )
                 }),
                 connection.remote_clipboard_offer,
+                connection.clipboard_file_download_progress.clone(),
                 connection.clipboard_file_download.take(),
                 rdp_playback_status,
             )
@@ -998,6 +1008,7 @@ impl eframe::App for Viewer {
                 None,
                 (0, 0),
                 None,
+                None,
                 super::rdp::PlaybackStatus::Off,
             )
         };
@@ -1012,8 +1023,12 @@ impl eframe::App for Viewer {
         }
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         self.sync_native_keyboard_capture(ctx, ctx.input(|input| input.focused), connected);
+        if self.clipboard_remote_prompt_revision != remote_clipboard_revision {
+            self.clipboard_remote_prompt_revision = remote_clipboard_revision;
+            self.clipboard_prompt_dismissed = false;
+        }
         if let Some(result) = clipboard_file_download {
-            self.clipboard_notice = Some((Instant::now(), result));
+            self.transfer_result = Some(Ok(result));
         }
         if should_close_after_failure(self.close_on_failure, finished, connected) && !password_retry
         {
@@ -1051,7 +1066,10 @@ impl eframe::App for Viewer {
         if let Some(clipboard) = &self.clipboard_sync {
             if let Some(paths) = clipboard.take_pending_files() {
                 if connected && self.send_clipboard && !self.view_only {
-                    self.clipboard_upload_offer = paths;
+                    if self.clipboard_upload_offer != paths {
+                        self.clipboard_upload_offer = paths;
+                        self.clipboard_prompt_dismissed = false;
+                    }
                 }
             }
             clipboard.set_focused(connected && ctx.input(|input| input.focused));
@@ -1173,6 +1191,8 @@ impl eframe::App for Viewer {
                 self.recording_result = Some(result);
             }
         }
+        let mut begin_clipboard_download = false;
+        let mut begin_clipboard_upload = false;
         let toolbar = |ui: &mut egui::Ui| {
             ui.set_min_height(36.0);
             let show_rates = self.show_update_rate && connected;
@@ -1531,6 +1551,36 @@ impl eframe::App for Viewer {
                         }
                     }
                 }
+                let download_label = if remote_clipboard_file_count == 0 {
+                    format!("{} Download", crate::lucide::DOWNLOAD)
+                } else {
+                    format!("{} Download ({remote_clipboard_file_count})", crate::lucide::DOWNLOAD)
+                };
+                if ui.add_enabled(
+                    connected
+                        && !self.view_only
+                        && self.receive_clipboard
+                        && remote_clipboard_file_count > 0
+                        && self.transfer.is_none()
+                        && clipboard_file_download_progress.is_none(),
+                    egui::Button::new(egui::RichText::new(download_label).size(11.5))
+                        .min_size(egui::vec2(92.0, 28.0))
+                        .rounding(egui::Rounding::same(8.0)),
+                ).on_hover_text("Download copied remote files").clicked() {
+                    begin_clipboard_download = true;
+                }
+                if ui.add_enabled(
+                    connected
+                        && !self.view_only
+                        && self.send_clipboard
+                        && self.transfer.is_none()
+                        && clipboard_file_download_progress.is_none(),
+                    egui::Button::new(egui::RichText::new(format!("{} Upload", crate::lucide::UPLOAD)).size(11.5))
+                        .min_size(egui::vec2(82.0, 28.0))
+                        .rounding(egui::Rounding::same(8.0)),
+                ).on_hover_text("Upload files to an SSH destination folder").clicked() {
+                    begin_clipboard_upload = true;
+                }
                 if !connected && self.texture.is_some() && !self.test_pattern {
                     ui.label(&status);
                 }
@@ -1776,43 +1826,6 @@ impl eframe::App for Viewer {
                 self.clipboard_notice = None;
             }
         }
-        if connected
-            && !self.view_only
-            && self.receive_clipboard
-            && self.session_host.is_some()
-            && remote_clipboard_file_count > 0
-        {
-            let label = if remote_clipboard_file_count == 1 {
-                "Download copied file".to_owned()
-            } else {
-                format!("Download {remote_clipboard_file_count} copied files")
-            };
-            let mut download = false;
-            egui::Area::new(egui::Id::new("remote_clipboard_download"))
-                .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 56.0))
-                .order(egui::Order::Foreground)
-                .show(ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        download = ui.button(label).clicked();
-                    });
-                });
-            if download {
-                if let Some(directory) = rfd::FileDialog::new()
-                    .set_title("Choose a folder for remote clipboard files")
-                    .pick_folder()
-                {
-                    if let Some(connection) = &self.connection {
-                        let connection = connection.lock().unwrap();
-                        if connection.connected && connection.connected_since == connected_since {
-                            connection.send_input(Input::DownloadClipboardFiles {
-                                directory,
-                                revision: remote_clipboard_revision,
-                            });
-                        }
-                    }
-                }
-            }
-        }
         let mut dropped = ctx.input(|input| {
             input
                 .raw
@@ -1821,109 +1834,217 @@ impl eframe::App for Viewer {
                 .filter_map(|file| file.path.clone())
                 .collect::<Vec<_>>()
         });
-        if let Some(result) = self
-            .upload
-            .as_mut()
-            .and_then(crate::app::DesktopUpload::poll)
-        {
-            self.upload = None;
-            self.upload_result = Some(result);
+        if let Some(result) = self.transfer.as_mut().and_then(crate::app::DesktopTransfer::poll) {
+            self.transfer = None;
+            self.transfer_result = Some(result);
         }
-        if connected && !self.view_only && self.send_clipboard && ctx.input(|input| input.focused) {
-            if let Some(host) = self.session_host.as_ref().filter(|_| !self.clipboard_upload_offer.is_empty()) {
-                let count = self.clipboard_upload_offer.len();
-                let label = if count == 1 {
-                    "Upload copied file".to_owned()
-                } else {
-                    format!("Upload {count} copied files")
-                };
-                let mut upload = false;
-                let mut dismiss = false;
-                let offset = if self.receive_clipboard && remote_clipboard_file_count > 0 { 100.0 } else { 56.0 };
-                egui::Area::new(egui::Id::new("local_clipboard_upload"))
-                    .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, offset))
-                    .order(egui::Order::Foreground)
-                    .show(ctx, |ui| {
-                        egui::Frame::popup(ui.style()).show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                upload = ui.add_enabled(self.upload.is_none() && dropped.is_empty(), egui::Button::new(label))
-                                    .on_hover_text(format!("Upload over SSH to {}", host.name))
-                                    .clicked();
-                                dismiss = ui.button("Dismiss").clicked();
-                            });
-                        });
-                    });
-                if upload {
-                    dropped.append(&mut self.clipboard_upload_offer);
-                } else if dismiss {
-                    self.clipboard_upload_offer.clear();
-                }
-            }
-        }
-        if connected && !self.view_only && !dropped.is_empty() {
-            if self.upload.is_some() {
-                self.upload_result = Some(Err("An upload is already running.".into()));
-            } else if let Some(host) = &self.session_host {
-                self.upload = Some(crate::app::DesktopUpload::start(host, dropped, ctx.clone()));
-                self.upload_result = None;
-            }
-        }
-        if self.upload.is_some() || self.upload_result.is_some() {
-            egui::Area::new(egui::Id::new("viewer_upload"))
-                .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(12.0, -12.0))
+        let show_remote_offer = connected
+            && !self.view_only
+            && self.receive_clipboard
+            && remote_clipboard_file_count > 0;
+        let show_local_offer = connected
+            && !self.view_only
+            && self.send_clipboard
+            && ctx.input(|input| input.focused)
+            && !self.clipboard_upload_offer.is_empty();
+        let transfer_active = self.transfer.is_some() || clipboard_file_download_progress.is_some();
+        let mut start_download = begin_clipboard_download;
+        let mut start_upload = begin_clipboard_upload;
+        let mut dismiss_prompt = false;
+        let show_clipboard_prompt = !self.clipboard_prompt_dismissed
+            && (show_remote_offer || show_local_offer);
+        if transfer_active || self.transfer_result.is_some() || show_clipboard_prompt {
+            egui::Area::new(egui::Id::new("clipboard_file_transfer"))
+                .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 56.0))
                 .order(egui::Order::Foreground)
                 .movable(false)
                 .show(ctx, |ui| {
-                    ui.set_max_width((screen.width() - 24.0).min(460.0));
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            if let Some(upload) = &self.upload {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spinner();
-                                    ui.label(&upload.progress);
-                                    if ui.button("Cancel upload").clicked() {
-                                        upload.cancel();
+                    ui.set_min_width((screen.width() - 32.0).clamp(180.0, 380.0));
+                    egui::Frame::popup(ui.style())
+                        .inner_margin(egui::Margin::same(12.0))
+                        .show(ui, |ui| {
+                            ui.vertical(|ui| {
+                                if transfer_active {
+                                    ui.label(egui::RichText::new("File transfer").strong());
+                                    if let Some(transfer) = &self.transfer {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spinner();
+                                            ui.label(&transfer.progress);
+                                            if ui.button("Cancel").clicked() {
+                                                transfer.cancel();
+                                            }
+                                        });
+                                        if let Some(fraction) = transfer.fraction {
+                                            ui.add(egui::ProgressBar::new(fraction)
+                                                .desired_width(ui.available_width())
+                                                .show_percentage());
+                                        }
+                                        ui.horizontal_wrapped(|ui| {
+                                            if let Some(speed) = transfer.speed {
+                                                ui.label(format!("{} /s", crate::sensors::format_bytes(speed)));
+                                            } else {
+                                                ui.label("Measuring speed…");
+                                            }
+                                            if let Some(next) = &transfer.next {
+                                                ui.separator();
+                                                ui.label(format!("Next: {next}"));
+                                            }
+                                        });
+                                    } else if let Some(progress) = &clipboard_file_download_progress {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spinner();
+                                            ui.label(format!(
+                                                "Downloading {} · item {} of {} · {} / {}",
+                                                progress.name.escape_debug(),
+                                                progress.completed + 1,
+                                                progress.total,
+                                                crate::sensors::format_bytes(progress.bytes),
+                                                progress.size.map_or_else(|| "size unknown".into(), crate::sensors::format_bytes),
+                                            ));
+                                        });
+                                        if let Some(size) = progress.size.filter(|size| *size > 0) {
+                                            ui.add(egui::ProgressBar::new((progress.bytes as f32 / size as f32).clamp(0.0, 1.0))
+                                                .desired_width(ui.available_width())
+                                                .show_percentage());
+                                        }
                                     }
-                                });
-                                if let Some(fraction) = upload.fraction {
-                                    ui.add(
-                                        egui::ProgressBar::new(fraction)
-                                            .desired_width(ui.available_width())
-                                            .show_percentage(),
-                                    );
+                                } else if let Some(result) = self.transfer_result.clone() {
+                                    let (message, failed) = match result {
+                                        Ok(message) => (message, false),
+                                        Err(message) => (message, true),
+                                    };
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(if failed {
+                                            egui::RichText::new(&message).color(ui.visuals().error_fg_color)
+                                        } else {
+                                            egui::RichText::new(&message)
+                                        });
+                                        if ui.button("Cancel").clicked() {
+                                            self.transfer_result = None;
+                                            self.clipboard_prompt_dismissed = true;
+                                        }
+                                    });
+                                } else {
+                                    ui.label(egui::RichText::new("Clipboard file transfer").strong());
+                                    if show_remote_offer && !self.clipboard_prompt_dismissed {
+                                        let label = if remote_clipboard_file_count == 1 {
+                                            "Download 1 copied file".to_owned()
+                                        } else {
+                                            format!("Download {remote_clipboard_file_count} copied files")
+                                        };
+                                        start_download = ui.add_enabled(
+                                            self.transfer.is_none() && clipboard_file_download_progress.is_none(),
+                                            egui::Button::new(label).min_size(egui::vec2(ui.available_width(), 38.0)),
+                                        ).clicked();
+                                    }
+                                    if show_local_offer && !self.clipboard_prompt_dismissed {
+                                        let count = self.clipboard_upload_offer.len();
+                                        let label = if count == 1 {
+                                            "Upload 1 copied file".to_owned()
+                                        } else {
+                                            format!("Upload {count} copied files")
+                                        };
+                                        start_upload |= ui.add_enabled(
+                                            self.transfer.is_none() && clipboard_file_download_progress.is_none() && dropped.is_empty(),
+                                            egui::Button::new(label).min_size(egui::vec2(ui.available_width(), 38.0)),
+                                        ).on_hover_text(format!("Upload over SSH to {}", self.session_host.as_ref().map_or("remote host", |host| host.name.as_str()))).clicked();
+                                    }
+                                    if show_clipboard_prompt {
+                                        dismiss_prompt = ui.button("Cancel").clicked();
+                                    }
                                 }
-                                ui.horizontal_wrapped(|ui| {
-                                    if let Some(speed) = upload.speed {
-                                        ui.label(format!(
-                                            "{} /s",
-                                            crate::sensors::format_bytes(speed)
-                                        ));
-                                    } else {
-                                        ui.label("Measuring speed…");
-                                    }
-                                    if let Some(next) = &upload.next {
-                                        ui.separator();
-                                        ui.label(format!("Next: {next}"));
-                                    }
-                                });
-                            }
-                            if let Some(result) = &self.upload_result {
-                                let message = match result {
-                                    Ok(message) | Err(message) => message.clone(),
-                                };
-                                if ui
-                                    .horizontal_wrapped(|ui| {
-                                        ui.label(message);
-                                        ui.button("Dismiss").clicked()
-                                    })
-                                    .inner
-                                {
-                                    self.upload_result = None;
-                                }
-                            }
+                            });
                         });
-                    });
                 });
+        }
+        if start_download {
+            if let Some(directory) = rfd::FileDialog::new()
+                .set_title("Choose a folder for remote clipboard files")
+                .pick_folder()
+            {
+                if let Some(connection) = &self.connection {
+                    let connection = connection.lock().unwrap();
+                    if connection.connected && connection.connected_since == connected_since {
+                        if self.protocol == DesktopProtocol::Rdp {
+                            connection.send_input(Input::DownloadClipboardFiles {
+                                directory,
+                                revision: remote_clipboard_revision,
+                            });
+                            self.transfer_result = None;
+                        } else if connection.remote_clipboard_offer.0 == remote_clipboard_revision {
+                            if let Some(host) = &self.session_host {
+                                self.transfer = Some(crate::app::DesktopTransfer::clipboard_download(
+                                    host,
+                                    connection.remote_clipboard_paths.clone(),
+                                    directory,
+                                    ctx.clone(),
+                                ));
+                                self.transfer_result = None;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if start_upload {
+            let paths = self.clipboard_upload_offer.clone();
+            if paths.is_empty() {
+                self.transfer_result = Some(Err(
+                    "No local files were detected on the clipboard. Copy files in your local file manager and try Upload again.".into(),
+                ));
+            } else {
+                self.pending_upload_paths = Some(paths);
+                self.remote_upload_picker = Some(crate::app::DesktopDirectoryPicker::default());
+                self.transfer_result = None;
+                self.clipboard_prompt_dismissed = true;
+            }
+        }
+        let picker_result = self.remote_upload_picker.as_mut().and_then(|picker| {
+            self.session_host.as_ref().and_then(|host| {
+                picker.show(
+                    ctx,
+                    host,
+                    egui::Id::new(("desktop_upload_folder", &self.host_name)),
+                )
+            })
+        });
+        if let Some(destination) = picker_result {
+            self.remote_upload_picker = None;
+            if let Some(directory) = destination {
+                if let (Some(host), Some(paths)) =
+                    (&self.session_host, self.pending_upload_paths.take())
+                {
+                    self.transfer = Some(crate::app::DesktopTransfer::upload_to(
+                        host,
+                        paths,
+                        directory,
+                        ctx.clone(),
+                    ));
+                }
+            } else {
+                self.pending_upload_paths = None;
+            }
+        }
+        if dismiss_prompt {
+            self.clipboard_prompt_dismissed = true;
+        }
+        if connected && !self.view_only && !dropped.is_empty() {
+            if self.transfer.is_none() && clipboard_file_download_progress.is_none() {
+                if dropped.iter().any(|path| !path.exists()) {
+                    dropped = rfd::FileDialog::new()
+                        .set_title("Choose local files to upload to the SSH PC")
+                        .pick_files()
+                        .unwrap_or_default();
+                }
+            }
+            if self.transfer.is_none()
+                && clipboard_file_download_progress.is_none()
+                && !dropped.is_empty()
+            {
+                self.pending_upload_paths = Some(dropped);
+                self.remote_upload_picker = Some(crate::app::DesktopDirectoryPicker::default());
+                self.transfer_result = None;
+            }
         }
         if self.recording.is_some() || self.recording_result.is_some() {
             egui::Area::new(egui::Id::new("recording_indicator"))

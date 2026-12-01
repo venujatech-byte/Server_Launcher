@@ -18,7 +18,8 @@ pub(super) enum Job {
     Compress(Vec<String>, String),
     Extract(String, String, bool),
     Transfer(transfers::Transfer),
-    DesktopUpload(Vec<std::path::PathBuf>),
+    DesktopUploadTo(Vec<std::path::PathBuf>, String),
+    DesktopClipboardDownload(Vec<String>, std::path::PathBuf),
 }
 
 #[derive(Debug)]
@@ -52,7 +53,7 @@ pub(super) fn start(host: &SshRemoteHost, job: Job, ctx: egui::Context) -> Worke
                     message,
                     moved: false,
                 }),
-            Job::DesktopUpload(paths) => (|| {
+            Job::DesktopUploadTo(paths, directory) => (|| {
                 let mut host = host;
                 if let Some(reference) = &host.credential_ref {
                     host.password = crate::ssh_credentials::load(
@@ -60,22 +61,29 @@ pub(super) fn start(host: &SshRemoteHost, job: Job, ctx: egui::Context) -> Worke
                         &crate::ssh_credentials::binding(&host),
                     )?;
                 }
-                let configured = std::mem::take(&mut host.remote_cwd);
-                let command = if configured.is_empty() {
-                    "pwd -P".into()
-                } else {
-                    format!("cd -- {} && pwd -P", shell_quote(&configured))
-                };
-                let output = execute_cancellable(&host, &command, 15, Some(&worker_cancel))?;
-                let directory =
-                    String::from_utf8(output).map_err(|_| "Invalid remote upload directory.")?;
-                let directory = directory.strip_suffix('\n').unwrap_or(&directory);
-                if !directory.starts_with('/') || directory.contains(['\r', '\n', '\0']) {
-                    return Err("Invalid remote upload directory.".into());
+                transfers::run(
+                    &host,
+                    transfers::Transfer::Dropped(directory, paths),
+                    &tx,
+                    &ctx,
+                    &worker_cancel,
+                )
+                .map(|message| Outcome::Changed {
+                    message,
+                    moved: false,
+                })
+            })(),
+            Job::DesktopClipboardDownload(paths, directory) => (|| {
+                let mut host = host;
+                if let Some(reference) = &host.credential_ref {
+                    host.password = crate::ssh_credentials::load(
+                        reference,
+                        &crate::ssh_credentials::binding(&host),
+                    )?;
                 }
                 transfers::run(
                     &host,
-                    transfers::Transfer::Dropped(directory.to_owned(), paths),
+                    transfers::Transfer::ClipboardDownload(paths, directory),
                     &tx,
                     &ctx,
                     &worker_cancel,
@@ -356,6 +364,7 @@ done"#,
         | Job::RunPython(_)
         | Job::RunShell(_, _)
         | Job::Transfer(_)
-        | Job::DesktopUpload(_) => unreachable!(),
+        | Job::DesktopUploadTo(_, _)
+        | Job::DesktopClipboardDownload(_, _) => unreachable!(),
     })
 }

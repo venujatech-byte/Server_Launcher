@@ -21,6 +21,15 @@ struct RemoteDownload {
     completed: bool,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct RemoteDownloadProgress {
+    pub completed: usize,
+    pub total: usize,
+    pub name: String,
+    pub bytes: u64,
+    pub size: Option<u64>,
+}
+
 impl Drop for RemoteDownload {
     fn drop(&mut self) {
         if !self.completed {
@@ -55,6 +64,7 @@ pub(super) struct ClipboardBackend {
     next_remote_stream_id: u32,
     completed_remote_files: usize,
     failed_remote_files: usize,
+    remote_download_total: usize,
     remote_download_result: Option<String>,
 }
 
@@ -82,6 +92,22 @@ impl ClipboardBackend {
 
     pub(super) fn remote_file_offer(&self) -> (u64, usize) {
         (self.remote_offer_revision, self.remote_file_count())
+    }
+
+    pub(super) fn remote_download_progress(&self) -> Option<RemoteDownloadProgress> {
+        let active = self.active_remote_download.as_ref()?;
+        let descriptor = usize::try_from(active.index)
+            .ok()
+            .and_then(|index| self.remote_files.get(index));
+        Some(RemoteDownloadProgress {
+            completed: self.completed_remote_files,
+            total: self.remote_download_total,
+            name: descriptor
+                .and_then(|file| safe_remote_filename(&file.name))
+                .unwrap_or_else(|| "remote file".into()),
+            bytes: active.position,
+            size: active.size.or_else(|| descriptor.and_then(|file| file.file_size)),
+        })
     }
 
     fn remote_file_count(&self) -> usize {
@@ -140,6 +166,7 @@ impl ClipboardBackend {
         self.remote_file_requests.clear();
         self.completed_remote_files = 0;
         self.failed_remote_files = 0;
+        self.remote_download_total = 0;
         self.remote_download_result = None;
         if !directory.is_dir() {
             self.remote_download_result = Some("Choose an existing local folder.".into());
@@ -171,6 +198,7 @@ impl ClipboardBackend {
                 self.remote_file_data_id,
             ));
         }
+        self.remote_download_total = self.remote_download_queue.len();
         self.advance_remote_download();
     }
 
@@ -329,10 +357,9 @@ impl CliprdrBackend for ClipboardBackend {
         self.remote_file_data_id = None;
         self.offered.clear();
         if self.receive_enabled {
-            if let Some(file_list) = formats
-                .iter()
-                .find(|format| format.name() == Some(&ClipboardFormatName::FILE_LIST))
-            {
+            if let Some(file_list) = formats.iter().find(|format| {
+                format.name() == Some(&ClipboardFormatName::FILE_LIST)
+            }) {
                 self.offered.push_back(file_list.id());
             }
             self.offered.extend(
@@ -405,8 +432,7 @@ impl CliprdrBackend for ClipboardBackend {
                         &[]
                     }
                 });
-            self.file_responses
-                .push_back(file_contents_response(files, request));
+            self.file_responses.push_back(file_contents_response(files, request));
         }
     }
     fn on_file_contents_response(&mut self, response: FileContentsResponse<'_>) {
@@ -414,8 +440,7 @@ impl CliprdrBackend for ClipboardBackend {
     }
     fn on_lock(&mut self, data_id: LockDataId) {
         if self.locked_files.len() < 16 || self.locked_files.contains_key(&data_id.0) {
-            self.locked_files
-                .insert(data_id.0, self.local_files.clone());
+            self.locked_files.insert(data_id.0, self.local_files.clone());
         }
     }
     fn on_unlock(&mut self, data_id: LockDataId) {
@@ -483,7 +508,8 @@ pub(super) fn file_contents_response(
             })
             .unwrap_or_else(|_| error());
     }
-    if request.flags != FileContentsFlags::RANGE || request.requested_size as usize > MAX_FILE_CHUNK
+    if request.flags != FileContentsFlags::RANGE
+        || request.requested_size as usize > MAX_FILE_CHUNK
     {
         return error();
     }
@@ -510,37 +536,22 @@ fn safe_remote_filename(name: &str) -> Option<String> {
         || name == "."
         || name == ".."
         || name.len() > 240
-        || name.chars().any(|ch| {
-            ch.is_control() || matches!(ch, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*')
-        })
+        || name
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*'))
     {
         return None;
     }
-    let device = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    let device = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .to_ascii_uppercase();
     if matches!(
         device.as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
+        "CON" | "PRN" | "AUX" | "NUL" | "COM1" | "COM2" | "COM3" | "COM4" | "COM5"
+            | "COM6" | "COM7" | "COM8" | "COM9" | "LPT1" | "LPT2" | "LPT3" | "LPT4"
+            | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
     ) {
         return None;
     }
@@ -747,11 +758,41 @@ mod tests {
     }
 
     #[test]
+    fn remote_download_exposes_current_file_progress() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("partial.bin");
+        let mut file = File::create(&path).unwrap();
+        file.write_all(b"partial").unwrap();
+        let backend = ClipboardBackend {
+            remote_files: vec![FileDescriptor::new("remote.bin").with_file_size(100)],
+            active_remote_download: Some(RemoteDownload {
+                stream_id: 1,
+                index: 0,
+                data_id: None,
+                path,
+                file: Some(file),
+                size: Some(100),
+                position: 7,
+                completed: false,
+            }),
+            remote_download_total: 1,
+            ..Default::default()
+        };
+        let progress = backend.remote_download_progress().unwrap();
+        assert_eq!(progress.name, "remote.bin");
+        assert_eq!((progress.completed, progress.total), (0, 1));
+        assert_eq!((progress.bytes, progress.size), (7, Some(100)));
+    }
+
+    #[test]
     fn shared_file_list_skips_directories_and_oversized_chunks_fail() {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("source.txt");
         std::fs::write(&file, b"data").unwrap();
-        let (paths, descriptors) = shared_file_descriptors(&[directory.path().to_path_buf(), file]);
+        let (paths, descriptors) = shared_file_descriptors(&[
+            directory.path().to_path_buf(),
+            file,
+        ]);
         assert_eq!(paths.len(), 1);
         assert_eq!(descriptors.len(), 1);
 

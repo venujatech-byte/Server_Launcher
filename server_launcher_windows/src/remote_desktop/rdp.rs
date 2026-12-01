@@ -262,8 +262,9 @@ fn run(
     let _ = rustls::crypto::ring::default_provider().install_default();
     let use_egfx = bitmap_quality(profile).0 != 8;
     let desktop_settings = crate::config::ConfigFile::load_from_file(config_path).remote_desktop;
-    let max_clipboard_image_bytes =
-        usize::from(desktop_settings.clipboard_image_limit_mb.clamp(1, 64)) * 1024 * 1024;
+    let max_clipboard_image_bytes = usize::from(desktop_settings.clipboard_image_limit_mb.clamp(1, 64))
+        * 1024
+        * 1024;
     let h264_decoder = if use_egfx {
         desktop_settings
             .h264_library_path
@@ -313,8 +314,11 @@ fn run(
                 &password,
             )?
         } else if profile.tunnel_via_ssh {
-            let target =
-                super::probe::tunnel_target_for_session(host, DesktopProtocol::Rdp, profile.port);
+            let target = super::probe::tunnel_target_for_session(
+                host,
+                DesktopProtocol::Rdp,
+                profile.port,
+            );
             (
                 tunnel::open(
                     host,
@@ -333,10 +337,11 @@ fn run(
     let sent_bytes = state.lock().unwrap().sent_bytes.clone();
     let socket = tunnel::count_writes(socket, sent_bytes);
     let mut framed = Framed::new(socket);
-    let mut connector = connector::ClientConnector::new(
-        config(host, profile, &password, monitor_size, fit_window_size),
-        local_addr,
-    );
+    let mut connector =
+        connector::ClientConnector::new(
+            config(host, profile, &password, monitor_size, fit_window_size),
+            local_addr,
+        );
     if let Some(cluster_data) = administrative_cluster_data(profile.admin_session) {
         connector = connector.with_cluster_data(cluster_data);
     }
@@ -344,14 +349,8 @@ fn run(
     if profile.clipboard != Clipboard::Off {
         connector.attach_static_channel(CliprdrClient::new(Box::new(
             super::rdp_clipboard::ClipboardBackend::new(
-                matches!(
-                    profile.clipboard,
-                    Clipboard::Both | Clipboard::RemoteToLocal
-                ),
-                matches!(
-                    profile.clipboard,
-                    Clipboard::Both | Clipboard::LocalToRemote
-                ),
+                matches!(profile.clipboard, Clipboard::Both | Clipboard::RemoteToLocal),
+                matches!(profile.clipboard, Clipboard::Both | Clipboard::LocalToRemote),
                 max_clipboard_image_bytes,
             ),
         )));
@@ -580,14 +579,13 @@ fn run(
         events.clear();
         for event in input.try_iter().take(32) {
             if let Input::DownloadClipboardFiles { directory, revision } = &event {
-                if matches!(
-                    profile.clipboard,
-                    Clipboard::Both | Clipboard::RemoteToLocal
-                ) {
+                if matches!(profile.clipboard, Clipboard::Both | Clipboard::RemoteToLocal) {
                     if let Some(clipboard) = stage
                         .get_svc_processor_mut::<CliprdrClient>()
                         .and_then(|channel| {
-                            channel.downcast_backend_mut::<super::rdp_clipboard::ClipboardBackend>()
+                            channel.downcast_backend_mut::<
+                                super::rdp_clipboard::ClipboardBackend,
+                            >()
                         })
                     {
                         let (current_revision, count) = clipboard.remote_file_offer();
@@ -709,6 +707,7 @@ fn run(
                     remote_file_request,
                     request_format,
                     clipboard.remote_file_offer(),
+                    clipboard.remote_download_progress(),
                     clipboard.take_remote_download_result(),
                 )
             });
@@ -720,6 +719,7 @@ fn run(
             remote_file_request,
             request_format,
             remote_file_offer,
+            download_progress,
             download_result,
         )) = clipboard_messages
         {
@@ -738,8 +738,8 @@ fn run(
                     .submit_format_data(reply)
                     .ok()
             });
-            if let Some(packet) =
-                response.and_then(|message| stage.process_svc_processor_messages(message).ok())
+            if let Some(packet) = response
+                .and_then(|message| stage.process_svc_processor_messages(message).ok())
             {
                 framed.write_all(&packet)?;
                 if sent_clipboard {
@@ -757,8 +757,8 @@ fn run(
                     .submit_file_contents(response)
                     .ok()
             });
-            if let Some(packet) =
-                file_response.and_then(|message| stage.process_svc_processor_messages(message).ok())
+            if let Some(packet) = file_response
+                .and_then(|message| stage.process_svc_processor_messages(message).ok())
             {
                 framed.write_all(&packet)?;
             }
@@ -777,8 +777,8 @@ fn run(
                 let request = stage
                     .get_svc_processor_mut::<CliprdrClient>()
                     .and_then(|channel| channel.initiate_paste(format).ok());
-                if let Some(packet) =
-                    request.and_then(|message| stage.process_svc_processor_messages(message).ok())
+                if let Some(packet) = request
+                    .and_then(|message| stage.process_svc_processor_messages(message).ok())
                 {
                     framed.write_all(&packet)?;
                 } else if let Some(clipboard) = stage
@@ -795,6 +795,7 @@ fn run(
                 state.remote_clipboard_offer = remote_file_offer;
                 ctx.request_repaint();
             }
+            state.clipboard_file_download_progress = download_progress;
             if download_result.is_some() {
                 state.clipboard_file_download = download_result;
                 ctx.request_repaint();
@@ -1376,7 +1377,7 @@ impl GraphicsPipelineHandler for EgfxHandler {
                 _ => {}
             }
             use ironrdp_egfx::pdu::{
-                CapabilitiesV103Flags, CapabilitiesV104Flags, CapabilitiesV10Flags,
+                CapabilitiesV10Flags, CapabilitiesV103Flags, CapabilitiesV104Flags,
                 CapabilitiesV81Flags,
             };
             let no_avc = CapabilitiesV104Flags::AVC_DISABLED | CapabilitiesV104Flags::SMALL_CACHE;
@@ -1391,10 +1392,12 @@ impl GraphicsPipelineHandler for EgfxHandler {
                     flags: CapabilitiesV103Flags::AVC_DISABLED,
                 },
                 Cap::V10_2 {
-                    flags: CapabilitiesV10Flags::AVC_DISABLED | CapabilitiesV10Flags::SMALL_CACHE,
+                    flags: CapabilitiesV10Flags::AVC_DISABLED
+                        | CapabilitiesV10Flags::SMALL_CACHE,
                 },
                 Cap::V10 {
-                    flags: CapabilitiesV10Flags::AVC_DISABLED | CapabilitiesV10Flags::SMALL_CACHE,
+                    flags: CapabilitiesV10Flags::AVC_DISABLED
+                        | CapabilitiesV10Flags::SMALL_CACHE,
                 },
                 Cap::V8_1 {
                     flags: CapabilitiesV81Flags::SMALL_CACHE,
@@ -1736,8 +1739,8 @@ mod tests {
     #[test]
     fn graphics_capabilities_never_advertise_avc_without_a_decoder() {
         use ironrdp_egfx::pdu::{
-            CapabilitiesV103Flags, CapabilitiesV104Flags, CapabilitiesV107Flags,
-            CapabilitiesV10Flags, CapabilitiesV81Flags, CapabilitySet,
+            CapabilitiesV107Flags, CapabilitiesV10Flags, CapabilitiesV103Flags,
+            CapabilitiesV104Flags, CapabilitiesV81Flags, CapabilitySet,
         };
 
         let capabilities = EgfxHandler {
@@ -1855,18 +1858,20 @@ mod tests {
         let mut pixels = Vec::new();
         let mut merged = Vec::new();
 
-        let prepared =
-            prepare_damage(&regions, &data, 65 * 4, 65, 1, &mut pixels, &mut merged).unwrap();
+        let prepared = prepare_damage(
+            &regions,
+            &data,
+            65 * 4,
+            65,
+            1,
+            &mut pixels,
+            &mut merged,
+        )
+        .unwrap();
 
         assert_eq!(
             prepared,
-            [(
-                Region {
-                    origin: [0, 0],
-                    size: [65, 1]
-                },
-                0..65
-            )]
+            [(Region { origin: [0, 0], size: [65, 1] }, 0..65)]
         );
     }
 
@@ -1885,7 +1890,8 @@ mod tests {
         ];
         let mut pixels = Vec::new();
         let mut merged = Vec::new();
-        let prepared = prepare_damage(&regions, &data, 16, 4, 1, &mut pixels, &mut merged).unwrap();
+        let prepared =
+            prepare_damage(&regions, &data, 16, 4, 1, &mut pixels, &mut merged).unwrap();
         assert_eq!(
             prepared,
             [(

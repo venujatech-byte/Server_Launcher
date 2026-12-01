@@ -10,7 +10,7 @@ mod ssh;
 mod systemd;
 mod workspace;
 
-pub(crate) use ssh::DesktopUpload;
+pub(crate) use ssh::{DesktopDirectoryPicker, DesktopTransfer};
 
 use crate::commands::{CommandModalState, TerminalCommandStatus, TerminalSession};
 use crate::config::{ConfigFile, CustomScript, SavedCommand, ServerConfig, SshRemoteHost};
@@ -3635,15 +3635,28 @@ impl eframe::App for LauncherApp {
                                                                 .min_size(egui::vec2(88.0, 29.0));
                                                                 let connect = ui.add(action).hover_tip(action_hint).clicked();
 
-                                                                let badge = Frame::none()
-                                                                    .fill(fill)
-                                                                    .rounding(Rounding::same(999.0))
-                                                                    .inner_margin(egui::Margin::symmetric(7.0, 5.0))
-                                                                    .show(ui, |ui| {
-                                                                        ui.label(RichText::new(status).size(9.5).color(color));
-                                                                    });
-                                                                if let Some(detail) = detail {
-                                                                    badge.response.hover_tip(detail);
+                                                                let (test_label, tooltip) = match status {
+                                                                    "○ Not configured" => ("Not configured", format!("Enable {label} in Edit to test the connection.")),
+                                                                    "Checking…" => ("Checking…", format!("Checking the {label} handshake.")),
+                                                                    "○ Not tested" => ("Test", format!("Check the {label} handshake.")),
+                                                                    _ => (status, detail.map_or_else(
+                                                                        || format!("Test {label} again"),
+                                                                        |detail| format!("{detail}\nClick to test again."),
+                                                                    )),
+                                                                };
+                                                                let test = ui.add_enabled(
+                                                                    !matches!(status, "○ Not configured" | "Checking…"),
+                                                                    egui::Button::new(RichText::new(test_label).size(10.5).color(color))
+                                                                        .fill(fill)
+                                                                        .stroke(Stroke::NONE)
+                                                                        .rounding(Rounding::same(7.0))
+                                                                        .min_size(egui::vec2(91.0, 27.0)),
+                                                                ).on_disabled_hover_text(tooltip.as_str()).on_hover_text(tooltip.clone());
+                                                                if test.clicked() {
+                                                                    probe::test_from_menu(
+                                                                        ui.ctx(), host, protocol, &self.config_path,
+                                                                        Duration::from_secs(u64::from(self.ssh_probe_timeouts.connection_test_seconds.clamp(5, 120))),
+                                                                    );
                                                                 }
 
                                                                 let settings = egui::Button::new(
@@ -4081,6 +4094,37 @@ impl eframe::App for LauncherApp {
                     self.ssh_hosts = previous_hosts;
                     self.ssh_host_modal.open = true;
                 }
+            }
+            ModalAction::OpenSavedDesktop { target, protocol, verified_listener } => {
+                use crate::remote_desktop::credentials::DesktopProtocol;
+                let saved_host = self.ssh_hosts.iter().find(|host| {
+                    host.id == target.id
+                        && host.host.trim() == target.host.trim()
+                        && host.port == target.port
+                        && host.user.trim() == target.user.trim()
+                });
+                let result = match saved_host {
+                    Some(host) if match protocol {
+                        DesktopProtocol::Rdp => host.rdp.as_ref().is_some_and(|profile| {
+                            profile.enabled && verified_listener.is_none_or(|(port, loopback)| {
+                                profile.port == port && profile.gateway.trim().is_empty()
+                                    && (!loopback || profile.tunnel_via_ssh)
+                            })
+                        }),
+                        DesktopProtocol::Vnc => host.vnc.as_ref().is_some_and(|profile| profile.enabled),
+                    } => {
+                        self.desktop_sessions.open(&host.id, protocol, &self.config_path, self.theme.id_str(), ctx)
+                            .map_err(|error| format!("Could not open the {} viewer: {error}", protocol.label()))
+                    }
+                    _ => Err(if let Some((port, loopback)) = verified_listener {
+                        format!("Save an enabled RDP profile with port {port}{}, then open RDP.",
+                            if loopback { " and Tunnel via SSH enabled" } else { "" })
+                    } else {
+                        format!("Save this host with an enabled {} profile before opening the viewer.", protocol.label())
+                    }),
+                };
+                self.ssh_host_modal.report_desktop_sign_in_error(result.err());
+                ctx.request_repaint();
             }
             ModalAction::DeleteSshHost(id) => {
                 self.ssh_host_modal.open = false;

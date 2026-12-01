@@ -262,9 +262,26 @@ pub(crate) fn ssh_probe_output_with_stdin(
 }
 
 pub(crate) fn ssh_probe_output_cancellable(
+    command: Command,
+    timeout: std::time::Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> std::io::Result<std::process::Output> {
+    ssh_probe_output_inner(command, timeout, cancel, None)
+}
+
+pub(crate) fn ssh_probe_output_with_diagnostics(
+    command: Command,
+    timeout: std::time::Duration,
+    partial: &mut (Vec<u8>, Vec<u8>),
+) -> std::io::Result<std::process::Output> {
+    ssh_probe_output_inner(command, timeout, None, Some(partial))
+}
+
+fn ssh_probe_output_inner(
     mut command: Command,
     timeout: std::time::Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
+    partial: Option<&mut (Vec<u8>, Vec<u8>)>,
 ) -> std::io::Result<std::process::Output> {
     use std::io::{Read, Seek, SeekFrom};
     use std::process::Stdio;
@@ -273,8 +290,7 @@ pub(crate) fn ssh_probe_output_cancellable(
     // Files avoid pipe backpressure and can be read even if a descendant inherited a handle.
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
-    command
-        .stdin(Stdio::null())
+    command.stdin(Stdio::null())
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
     #[cfg(unix)]
@@ -285,19 +301,14 @@ pub(crate) fn ssh_probe_output_cancellable(
 
     let cancelled = || cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
     if cancelled() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::Interrupted,
-            "Transfer cancelled",
-        ));
+        return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled"));
     }
     let mut child = command.spawn()?;
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline && !cancelled() => {
-                std::thread::sleep(Duration::from_millis(25))
-            }
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if Instant::now() < deadline && !cancelled() => std::thread::sleep(Duration::from_millis(25)),
             result => {
                 #[cfg(unix)]
                 unsafe {
@@ -306,14 +317,11 @@ pub(crate) fn ssh_probe_output_cancellable(
                 }
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(result.err().unwrap_or_else(|| {
+                break Err(result.err().unwrap_or_else(|| {
                     if cancelled() {
                         std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled")
                     } else {
-                        std::io::Error::new(
-                            std::io::ErrorKind::TimedOut,
-                            "SSH probe exceeded its deadline",
-                        )
+                        std::io::Error::new(std::io::ErrorKind::TimedOut, "SSH probe exceeded its deadline")
                     }
                 }));
             }
@@ -326,18 +334,25 @@ pub(crate) fn ssh_probe_output_cancellable(
         let mut bytes = Vec::new();
         file.take(MAX_OUTPUT + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_OUTPUT {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "SSH probe output exceeded 4 MiB",
-            ));
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "SSH probe output exceeded 4 MiB"));
         }
         Ok(bytes)
     };
-    Ok(std::process::Output {
-        status,
-        stdout: read_output(&mut stdout)?,
-        stderr: read_output(&mut stderr)?,
-    })
+    let output = status.and_then(|status| {
+        Ok(std::process::Output { status, stdout: read_output(&mut stdout)?, stderr: read_output(&mut stderr)? })
+    });
+    if let (true, Some(partial)) = (output.is_err(), partial) {
+        let tail = |file: &mut std::fs::File| -> std::io::Result<Vec<u8>> {
+            const LIMIT: u64 = 8193;
+            let length = file.metadata()?.len();
+            file.seek(SeekFrom::Start(length.saturating_sub(LIMIT)))?;
+            let mut bytes = Vec::new();
+            file.take(LIMIT).read_to_end(&mut bytes)?;
+            Ok(bytes)
+        };
+        *partial = (tail(&mut stdout).unwrap_or_default(), tail(&mut stderr).unwrap_or_default());
+    }
+    output
 }
 
 /// Test connection to remote SSH host with timeout
@@ -437,6 +452,14 @@ pub(crate) fn build_scp_command(host: &SshRemoteHost) -> Command {
 }
 
 pub fn build_ssh_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {
+    build_ssh_command_with_connect_timeout(host, remote_cmd, 5)
+}
+
+pub(crate) fn build_ssh_command_with_connect_timeout(
+    host: &SshRemoteHost,
+    remote_cmd: &str,
+    connect_timeout_seconds: u64,
+) -> Command {
     let has_password = !host.password.trim().is_empty();
     let mut cmd;
 
@@ -453,7 +476,7 @@ pub fn build_ssh_command(host: &SshRemoteHost, remote_cmd: &str) -> Command {
 
     cmd.args(ssh_policy_args(host))
         .arg("-o")
-        .arg("ConnectTimeout=5")
+        .arg(format!("ConnectTimeout={connect_timeout_seconds}"))
         .arg("-o")
         .arg("ServerAliveInterval=15")
         .arg("-o")

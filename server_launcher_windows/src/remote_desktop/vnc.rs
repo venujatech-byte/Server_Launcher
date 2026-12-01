@@ -201,8 +201,8 @@ pub(crate) struct Connection {
     pub(crate) clipboard_image: Option<super::clipboard_image::ClipboardImage>,
     pub(crate) remote_clipboard_paths: Vec<String>,
     pub(crate) remote_clipboard_offer: (u64, usize),
-    clipboard_download_active: bool,
     pub(crate) clipboard_file_download: Option<String>,
+    pub(crate) clipboard_file_download_progress: Option<super::rdp_clipboard::RemoteDownloadProgress>,
     pub(crate) vnc_screen: Option<[u8; 16]>,
     pub(crate) vnc_cursor: Option<Arc<egui::ColorImage>>,
     pub(crate) vnc_cursor_hotspot: [usize; 2],
@@ -260,8 +260,8 @@ impl Connection {
             clipboard_image: None,
             remote_clipboard_paths: Vec::new(),
             remote_clipboard_offer: (0, 0),
-            clipboard_download_active: false,
             clipboard_file_download: None,
+            clipboard_file_download_progress: None,
             vnc_screen: None,
             vnc_cursor: None,
             vnc_cursor_hotspot: [0; 2],
@@ -305,8 +305,8 @@ impl Connection {
                 state.clipboard_image = None;
                 state.remote_clipboard_paths.clear();
                 state.remote_clipboard_offer = (state.remote_clipboard_offer.0.wrapping_add(1), 0);
-                state.clipboard_download_active = false;
                 state.clipboard_file_download = None;
+                state.clipboard_file_download_progress = None;
                 state.clipboard_too_large = false;
                 state.vnc_screen = None;
                 state.vnc_cursor = None;
@@ -500,8 +500,11 @@ fn run(
         ));
     }
     let stream: Box<dyn DesktopStream> = if profile.tunnel_via_ssh {
-        let target =
-            super::probe::tunnel_target_for_session(host, DesktopProtocol::Vnc, profile.port);
+        let target = super::probe::tunnel_target_for_session(
+            host,
+            DesktopProtocol::Vnc,
+            profile.port,
+        );
         tunnel::open(
             host,
             target,
@@ -604,46 +607,8 @@ fn run(
         let clipboard_sent = state.lock().unwrap().clipboard_sent.clone();
         let clipboard_unsupported = state.lock().unwrap().clipboard_unsupported.clone();
         let ctx = ctx.clone();
-        let download_host = host.clone();
-        let download_state = Arc::clone(state);
         std::thread::spawn(move || {
             while let Ok(event) = pending.recv() {
-                if let Input::DownloadClipboardFiles { directory, revision } = event {
-                    let paths = {
-                        let mut state = download_state.lock().unwrap();
-                        if state.remote_clipboard_offer.0 != revision || state.remote_clipboard_offer.1 == 0 {
-                            state.clipboard_file_download = Some("The remote clipboard offer changed. Copy the files again and retry.".into());
-                            ctx.request_repaint();
-                            continue;
-                        }
-                        if state.clipboard_download_active {
-                            state.clipboard_file_download =
-                                Some("A clipboard file download is already running.".into());
-                            ctx.request_repaint();
-                            continue;
-                        }
-                        state.clipboard_download_active = true;
-                        state.clipboard_file_download =
-                            Some("Downloading clipboard files over SSH…".into());
-                        state.remote_clipboard_paths.clone()
-                    };
-                    ctx.request_repaint();
-                    let host = download_host.clone();
-                    let state = download_state.clone();
-                    let ctx = ctx.clone();
-                    std::thread::spawn(move || {
-                        let result = download_clipboard_files(&host, &paths, &directory);
-                        let mut state = state.lock().unwrap();
-                        state.clipboard_download_active = false;
-                        state.clipboard_file_download = Some(match result {
-                            Ok(message) => message,
-                            Err(error) => format!("Clipboard download failed: {error}"),
-                        });
-                        drop(state);
-                        ctx.request_repaint();
-                    });
-                    continue;
-                }
                 let mut writer = writer.lock().unwrap();
                 if overflow.load(Ordering::Acquire) {
                     writer.disconnect();
@@ -835,84 +800,6 @@ fn hex_digit(byte: u8) -> Option<u8> {
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
     }
-}
-
-fn download_clipboard_files(
-    host: &crate::config::SshRemoteHost,
-    sources: &[String],
-    directory: &std::path::Path,
-) -> Result<String, String> {
-    if !directory.is_dir() {
-        return Err("Choose an existing local folder.".into());
-    }
-    if sources.is_empty() {
-        return Err("The remote clipboard did not contain downloadable file paths.".into());
-    }
-    let mut host = host.clone();
-    if let Some(reference) = &host.credential_ref {
-        host.password =
-            crate::ssh_credentials::load(reference, &crate::ssh_credentials::binding(&host))?;
-    }
-    let sources = sources.iter().take(128).collect::<Vec<_>>();
-    let mut destinations = Vec::with_capacity(sources.len());
-    let mut names = std::collections::HashSet::new();
-    for source in &sources {
-        let remote_path = std::path::Path::new(source);
-        let name = remote_path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .filter(|name| !name.is_empty() && *name != "." && *name != "..")
-            .ok_or("The remote clipboard contains an invalid file name.")?;
-        if name.chars().any(char::is_control) || name.contains(['/', '\\']) {
-            return Err("The remote clipboard contains an unsafe file name.".into());
-        }
-        if !names.insert(name.to_lowercase()) {
-            return Err(format!("More than one clipboard item is named {name:?}."));
-        }
-        let destination = directory.join(name);
-        if std::fs::symlink_metadata(&destination).is_ok() {
-            return Err(format!("A local item named {name:?} already exists."));
-        }
-        destinations.push((source, destination));
-    }
-    for (source, destination) in destinations {
-        let mut literal = String::with_capacity(source.len());
-        for ch in source.chars() {
-            if matches!(ch, '\\' | '*' | '?' | '[' | ']') {
-                literal.push('\\');
-            }
-            literal.push(ch);
-        }
-        let hostname = host
-            .host
-            .trim()
-            .trim_start_matches('[')
-            .trim_end_matches(']');
-        let target = if hostname.contains(':') {
-            format!("{}@[{hostname}]:{literal}", host.user.trim())
-        } else {
-            format!("{}@{hostname}:{literal}", host.user.trim())
-        };
-        let output = crate::remote::build_scp_command(&host)
-            .arg("-r")
-            .arg("--")
-            .arg(target)
-            .arg(&destination)
-            .output()
-            .map_err(|error| format!("Could not start SCP: {error}"))?;
-        if !output.status.success() {
-            let message = String::from_utf8_lossy(&output.stderr);
-            return Err(if message.trim().is_empty() {
-                format!("SCP exited with status {:?}.", output.status.code())
-            } else {
-                message.trim().chars().take(400).collect()
-            });
-        }
-    }
-    Ok(format!(
-        "Downloaded {} clipboard item(s) over SSH.",
-        sources.len()
-    ))
 }
 
 fn discard_clipboard(stream: &mut impl Read, mut remaining: u32) -> io::Result<()> {
@@ -1199,9 +1086,10 @@ pub(crate) fn authenticate_session(
     if password.is_empty() {
         return Err("Enter the VNC password.".into());
     }
-    let username = host.vnc.as_ref().and_then(|profile| {
-        (!profile.username.trim().is_empty()).then_some(profile.username.as_str())
-    });
+    let username = host
+        .vnc
+        .as_ref()
+        .and_then(|profile| (!profile.username.trim().is_empty()).then_some(profile.username.as_str()));
     if username.is_none() && password.len() > 8 {
         return Err("Classic VNC passwords use at most 8 characters.".into());
     }

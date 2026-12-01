@@ -1025,6 +1025,11 @@ pub enum ModalAction {
         crate::remote_desktop::credentials::StagedCredentials,
     ),
     DeleteSshHost(String),
+    OpenSavedDesktop {
+        target: crate::config::SshRemoteHost,
+        protocol: crate::remote_desktop::credentials::DesktopProtocol,
+        verified_listener: Option<(u16, bool)>,
+    },
     NotifyError(String),
     ExecutePaletteAction(PaletteAction),
     None,
@@ -1690,6 +1695,26 @@ impl SshHostModalState {
         }
     }
 
+    fn open_saved_desktop(
+        &self,
+        protocol: crate::remote_desktop::credentials::DesktopProtocol,
+        verified_listener: Option<(u16, bool)>,
+    ) -> ModalAction {
+        let mut target = self.remote_detection_host();
+        target.password.clear();
+        ModalAction::OpenSavedDesktop { target, protocol, verified_listener }
+    }
+
+    pub(crate) fn report_desktop_sign_in_error(&mut self, message: Option<String>) {
+        self.server_detection.report_desktop_sign_in_error(message);
+    }
+
+    pub(crate) fn refresh_saved_profiles(&mut self, host: &crate::config::SshRemoteHost) {
+        self.rdp.clone_from(&host.rdp);
+        self.vnc.clone_from(&host.vnc);
+        self.ssh_credential_ref.clone_from(&host.credential_ref);
+    }
+
     pub(crate) fn clear_desktop_passwords(&mut self) {
         self.pending_save = None;
         self.rdp_password = Default::default();
@@ -1844,7 +1869,7 @@ pub fn render_ssh_host_modal(
         use std::sync::mpsc::TryRecvError;
         match receiver.try_recv() {
             Ok(Ok((host, staged))) => {
-                state.open = false;
+                state.open = state.is_edit;
                 state.pending_save = None;
                 return ModalAction::SaveSshHost(host, state.editing_id.clone(), staged);
             }
@@ -1881,13 +1906,13 @@ pub fn render_ssh_host_modal(
     };
 
     let screen = ctx.screen_rect();
-    // Window's frame adds the 20px side margins around the content area.
-    let modal_w = 560.0_f32.min((screen.width() - 72.0).max(160.0));
-    let max_h = 500.0_f32.min((screen.height() - 60.0).max(200.0));
+    let side_margin = 16.0;
+    let modal_w = 470.0_f32.min((screen.width() - 2.0 * side_margin - 24.0).max(160.0));
+    let max_h = 440.0_f32.min((screen.height() - 60.0).max(200.0));
     let mut window_open = state.open;
     let mut is_open = state.open;
 
-    Window::new(RichText::new(title).size(17.0).strong())
+    Window::new(RichText::new(title).size(14.0).strong())
         .id(egui::Id::new("add_edit_ssh_host_modal_window"))
         .open(&mut window_open)
         .collapsible(false)
@@ -1911,7 +1936,7 @@ pub fn render_ssh_host_modal(
                     spread: 0.0,
                     color: Color32::from_black_alpha(120),
                 })
-                .inner_margin(egui::Margin::same(20.0)),
+                .inner_margin(egui::Margin::same(side_margin)),
         )
         .show(ctx, |ui| {
             *ui.visuals_mut() = palette.egui_visuals();
@@ -1958,9 +1983,9 @@ pub fn render_ssh_host_modal(
                             ] {
                                 let active = state.tab == tab;
                                 let label = if active {
-                                    RichText::new(label).size(12.0).strong().color(palette.accent_text)
+                                    RichText::new(label).size(11.0).strong().color(palette.accent_text)
                                 } else {
-                                    RichText::new(label).size(12.0).color(palette.text_secondary)
+                                    RichText::new(label).size(11.0).color(palette.text_secondary)
                                 };
                                 let response = ui.add(
                                     egui::Button::new(label)
@@ -2012,11 +2037,11 @@ pub fn render_ssh_host_modal(
 
                 // Pinned content viewport: the only scrolling region.
                 let viewport_rect = egui::Rect::from_min_size(
-                    egui::pos2(ui.cursor().left() - 20.0, ui.cursor().top()),
-                    egui::vec2(column_width + 40.0, content_height),
+                    egui::pos2(ui.cursor().left() - side_margin, ui.cursor().top()),
+                    egui::vec2(column_width + 2.0 * side_margin, content_height),
                 );
                 let content_clip = ui.clip_rect();
-                ui.set_clip_rect(content_clip.expand2(egui::vec2(20.0, 0.0)));
+                ui.set_clip_rect(content_clip.expand2(egui::vec2(side_margin, 0.0)));
                 let mut scroll_ui = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(viewport_rect)
@@ -2039,11 +2064,11 @@ pub fn render_ssh_host_modal(
                     scroll = scroll.vertical_scroll_offset(0.0);
                 }
                 let output = scroll.show(&mut scroll_ui, |ui| {
-                            ui.set_width(column_width + 40.0);
-                            ui.set_min_width(column_width + 40.0);
-                            ui.set_max_width(column_width + 40.0);
+                            ui.set_width(column_width + 2.0 * side_margin);
+                            ui.set_min_width(column_width + 2.0 * side_margin);
+                            ui.set_max_width(column_width + 2.0 * side_margin);
                             ui.horizontal(|ui| {
-                                ui.add_space(20.0);
+                                ui.add_space(side_margin);
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(content_width, 0.0),
                                     egui::Layout::top_down(egui::Align::Min),
@@ -2409,7 +2434,7 @@ pub fn render_ssh_host_modal(
                                     let timeout = std::time::Duration::from_secs(u64::from(
                                         timeout_seconds.clamp(5, 120),
                                     ));
-                                    state.server_detection.show(
+                                    let open_desktop = state.server_detection.show(
                                         ui,
                                         &detection_host,
                                         protocol,
@@ -2417,18 +2442,30 @@ pub fn render_ssh_host_modal(
                                         config_path,
                                         palette,
                                     );
+                                    if let Some((port, loopback)) =
+                                        state.server_detection.take_started_xrdp(&detection_host)
+                                    {
+                                        action = state.open_saved_desktop(protocol, Some((port, loopback)));
+                                    } else if open_desktop {
+                                        action = state.open_saved_desktop(protocol, None);
+                                    }
                                     let mut notices = Vec::new();
-                                    if let Some(port) = state
+                                    if let Some((port, verified_tunnel)) = state
                                         .server_detection
                                         .take_action_port_update(&detection_host, protocol)
                                     {
                                         let profile = state.rdp.get_or_insert_with(Default::default);
+                                        if verified_tunnel {
+                                            profile.tunnel_via_ssh = true;
+                                        }
                                         profile.port = port;
                                         profile.port_auto = true;
                                         profile.port_manual = Some(false);
-                                        notices.push(format!(
-                                            "Port {port} applied from the post-action scan."
-                                        ));
+                                        notices.push(if verified_tunnel {
+                                            format!("SSH tunnel enabled on verified RDP port {port}.")
+                                        } else {
+                                            format!("Port {port} applied from the post-action scan.")
+                                        });
                                     }
                                     let configured_port =
                                         state.rdp.as_ref().map_or(3389, |profile| profile.port);
@@ -2439,20 +2476,20 @@ pub fn render_ssh_host_modal(
                                     ) {
                                         notices
                                             .push(format!("Detected RDP listener on port {port}."));
-                                        let use_response = ui.button(format!("Use {port}"));
-                                        kit::focus_ring(
-                                            ui,
-                                            palette,
-                                            &use_response,
-                                            use_response.rect,
-                                            10.0,
-                                        );
-                                        if use_response.clicked() {
+                                        let automatic = state.rdp.as_ref().is_none_or(|profile| {
+                                            profile.port_manual != Some(true) && profile.gateway.trim().is_empty()
+                                        });
+                                        let use_response = !automatic && ui.button(format!("Use {port}")).clicked();
+                                        if automatic || use_response {
                                             let profile =
                                                 state.rdp.get_or_insert_with(Default::default);
                                             profile.port = port;
                                             profile.port_auto = true;
                                             profile.port_manual = Some(false);
+                                            let updated_host = state.remote_detection_host();
+                                            state.server_detection.retain_scan_after_port_edit(
+                                                &detection_host, &updated_host, protocol,
+                                            );
                                         }
                                     }
 
@@ -2609,7 +2646,7 @@ pub fn render_ssh_host_modal(
                                     let timeout = std::time::Duration::from_secs(u64::from(
                                         timeout_seconds.clamp(5, 120),
                                     ));
-                                    state.server_detection.show(
+                                    let open_desktop = state.server_detection.show(
                                         ui,
                                         &detection_host,
                                         protocol,
@@ -2617,20 +2654,28 @@ pub fn render_ssh_host_modal(
                                         config_path,
                                         palette,
                                     );
+                                    if open_desktop {
+                                        action = state.open_saved_desktop(protocol, None);
+                                    }
                                     let mut notices = Vec::new();
-                                    if let Some(port) = state
+                                    if let Some((port, verified_tunnel)) = state
                                         .server_detection
                                         .take_action_port_update(&detection_host, protocol)
                                     {
                                         state.vnc_port_text = port.to_string();
                                         let profile =
                                             state.vnc.get_or_insert_with(Default::default);
+                                        if verified_tunnel {
+                                            profile.tunnel_via_ssh = true;
+                                        }
                                         profile.port = port;
                                         profile.port_auto = true;
                                         profile.port_manual = Some(false);
-                                        notices.push(format!(
-                                            "Port {port} applied from the post-action scan."
-                                        ));
+                                        notices.push(if verified_tunnel {
+                                            format!("SSH tunnel enabled on verified VNC port {port}.")
+                                        } else {
+                                            format!("Port {port} applied from the post-action scan.")
+                                        });
                                     }
                                     let configured_port =
                                         state.vnc.as_ref().map_or(5900, |profile| profile.port);
@@ -2675,21 +2720,21 @@ pub fn render_ssh_host_modal(
                                     ) {
                                         notices
                                             .push(format!("Detected VNC listener on port {port}."));
-                                        let use_response = ui.button(format!("Use {port}"));
-                                        kit::focus_ring(
-                                            ui,
-                                            palette,
-                                            &use_response,
-                                            use_response.rect,
-                                            10.0,
-                                        );
-                                        if use_response.clicked() {
+                                        let automatic = state.vnc.as_ref().is_none_or(|profile| {
+                                            profile.port_manual != Some(true)
+                                        });
+                                        let use_response = !automatic && ui.button(format!("Use {port}")).clicked();
+                                        if automatic || use_response {
                                             state.vnc_port_text = port.to_string();
                                             let profile =
                                                 state.vnc.get_or_insert_with(Default::default);
                                             profile.port = port;
                                             profile.port_auto = true;
                                             profile.port_manual = Some(false);
+                                            let updated_host = state.remote_detection_host();
+                                            state.server_detection.retain_scan_after_port_edit(
+                                                &detection_host, &updated_host, protocol,
+                                            );
                                         }
                                     }
 
@@ -2912,6 +2957,8 @@ pub fn render_ssh_host_modal(
                 ui.vertical(|ui| {
                     if let Some(error) = validation_error {
                         ui.label(RichText::new(error).size(12.0).color(palette.danger));
+                    } else if let Some(error) = state.server_detection.desktop_sign_in_error() {
+                        ui.label(RichText::new(error).small().color(palette.warning));
                     } else {
                         ui.allocate_space(egui::vec2(ui.available_width(), 14.0));
                     }
@@ -2928,6 +2975,21 @@ pub fn render_ssh_host_modal(
                             if delete_response.clicked() {
                                 action = ModalAction::DeleteSshHost(id_to_del);
                                 state.open = false;
+                            }
+                            let desktop = match state.tab {
+                                RemotePcTab::Rdp => Some((crate::remote_desktop::credentials::DesktopProtocol::Rdp, "Open RDP")),
+                                RemotePcTab::Vnc => Some((crate::remote_desktop::credentials::DesktopProtocol::Vnc, "Open VNC")),
+                                _ => None,
+                            };
+                            if let Some((protocol, label)) = desktop {
+                                ui.add_enabled_ui(!saving && !parent_locked, |ui| {
+                                    if kit::secondary_button(ui, label, palette)
+                                        .on_hover_text("Open the saved connection profile")
+                                        .clicked()
+                                    {
+                                        action = state.open_saved_desktop(protocol, None);
+                                    }
+                                });
                             }
                         }
                     }
@@ -2996,8 +3058,8 @@ pub fn render_ssh_host_modal(
                                     state.editing_id.clone(),
                                     Default::default(),
                                 );
-                                state.open = false;
-                                is_open = false;
+                                state.open = state.is_edit;
+                                is_open = state.is_edit;
                             } else {
                                 state.save_desktop_passwords(host_obj, ctx);
                             }

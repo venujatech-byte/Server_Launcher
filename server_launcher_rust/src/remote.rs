@@ -282,18 +282,16 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
     }
 
     let target = format!("{}@{}", host.user.trim(), host.host.trim());
-    cmd.arg("--").arg(&target).arg("echo __LAUNCHER_SSH_OK__ && uname -s -r -m");
+    cmd.arg("--").arg(&target).arg("echo __LAUNCHER_SSH_OK__");
 
     match ssh_probe_output(cmd, std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120)))) {
         Ok(out) => {
             if out.status.success() {
                 let stdout = String::from_utf8_lossy(&out.stdout);
-                if stdout.contains("__LAUNCHER_SSH_OK__") {
-                    let info = stdout.replace("__LAUNCHER_SSH_OK__", "").trim().to_string();
-                    let sys_info = if info.is_empty() { "Linux/Unix".to_string() } else { info };
-                    Ok(format!("Connected successfully! ({})", sys_info))
-                } else {
+                if stdout.lines().any(|line| line.trim() == "__LAUNCHER_SSH_OK__") {
                     Ok("Connected successfully!".to_string())
+                } else {
+                    Err("SSH connected, but the remote shell did not return the test response.".into())
                 }
             } else {
                 let stderr = String::from_utf8_lossy(&out.stderr);

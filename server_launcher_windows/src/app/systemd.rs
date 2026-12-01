@@ -436,12 +436,20 @@ impl LauncherApp {
                                             } else {
                                                 p.text_muted
                                             };
+                                            let status_width = 68.0;
                                             let (dot, _) = ui.allocate_exact_size(
-                                                egui::vec2(8.0, 8.0),
+                                                egui::vec2(status_width, 8.0),
                                                 egui::Sense::hover(),
                                             );
-                                            ui.painter().circle_filled(dot.center(), 3.0, colour);
-                                            let name_width = (ui.available_width() - 74.0).max(0.0);
+                                            ui.painter().circle_filled(
+                                                egui::pos2(dot.left() + 4.0, dot.center().y),
+                                                3.0,
+                                                colour,
+                                            );
+                                            let name_width = (ui.available_width()
+                                                - status_width
+                                                - ui.spacing().item_spacing.x)
+                                                .max(0.0);
                                             ui.add_sized(
                                                 [name_width, 20.0],
                                                 egui::Label::new(RichText::new(&s.name).size(11.5).strong()
@@ -449,7 +457,7 @@ impl LauncherApp {
                                                     .truncate().halign(egui::Align::Center),
                                             ).hover_tip(&s.name);
                                             ui.add_sized(
-                                                [68.0, 20.0],
+                                                [status_width, 20.0],
                                                 egui::Label::new(RichText::new(&s.sub_state).size(10.5).color(colour))
                                                     .truncate().halign(egui::Align::Max),
                                             ).hover_tip(&s.sub_state);

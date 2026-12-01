@@ -1,5 +1,5 @@
 !macro StopServerLauncherSensors
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$s=Get-Service -Name ServerLauncherSensors -ErrorAction SilentlyContinue; if ($$s -and $$s.Status -ne 1) { sc.exe stop ServerLauncherSensors | Out-Null; $$s.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped,[TimeSpan]::FromSeconds(20)) }"'
+  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "try { $$s=Get-Service -Name ServerLauncherSensors -ErrorAction SilentlyContinue; if ($$s -and $$s.Status -ne 1) { if ($$s.Status -ne 3) { $$s.Stop() }; $$s.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped,[TimeSpan]::FromSeconds(20)) } } catch { exit 1 }"'
   Pop $0
   Pop $1
 !macroend

@@ -239,6 +239,17 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     let key = &*(data as *const KBDLLHOOKSTRUCT);
     let extended = key.flags & LLKHF_EXTENDED != 0;
     let identity = (key.scanCode & 0xff) | if extended { 0x100 } else { 0 };
+    // Keep ordinary typing and clipboard shortcuts on the viewer's window event path.
+    if !captures_key(
+        key.vkCode,
+        state.host_key_enabled,
+        state.host_key.is_some() || state.held.values().any(is_windows_key),
+    ) && !state.suppressed.contains(&identity)
+        && !state.held.contains_key(&identity)
+    {
+        drop(state);
+        return CallNextHookEx(ptr::null_mut(), code, message, data);
+    }
     if pressed {
         const RIGHT_CONTROL: u32 = 0x11d;
         if state.suppressed.contains(&identity) {
@@ -319,6 +330,18 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         }
     }
     1
+}
+
+fn captures_key(vk: u32, host_key_enabled: bool, chord_active: bool) -> bool {
+    chord_active || matches!(vk, 0x5b | 0x5c) || (host_key_enabled && vk == 0xa3)
+}
+
+fn is_windows_key(event: &Input) -> bool {
+    matches!(
+        event,
+        Input::RdpKey { scan_code: 0x5b | 0x5c, extended: true, .. }
+            | Input::Key { keysym: 0xffeb | 0xffec, .. }
+    )
 }
 
 fn remote_key(
@@ -456,6 +479,16 @@ fn virtual_key_keysym(vk: u32, scan_code: u32, extended: bool) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_typing_only_uses_the_hook_during_a_native_chord() {
+        assert!(!captures_key(0x41, true, false));
+        assert!(!captures_key(0x11, true, false));
+        assert!(!captures_key(0xa3, false, false));
+        assert!(captures_key(0xa3, true, false));
+        assert!(captures_key(0x5b, false, false));
+        assert!(captures_key(0x41, true, true));
+    }
 
     #[test]
     fn maps_common_windows_keys_to_vnc_keysyms() {

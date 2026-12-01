@@ -1071,6 +1071,19 @@ pub(crate) fn build_desktop_removal_plan(
     })
 }
 
+pub(crate) fn with_xfce_sign_out(mut plan: ActionPlan) -> ActionPlan {
+    plan.steps.insert(0, ActionStep {
+        id: "sign-out-xfce",
+        title: "Sign out confirmed graphical XFCE sessions",
+        command: Cow::Borrowed("sudo setup-sign-out-xfce"),
+        effect: "Ends confirmed XFCE graphical sessions registered with systemd-logind. SSH sessions stay connected. Unsaved desktop work may be lost.",
+        needs_root: true,
+        undo_note: "Users can sign in again if a desktop remains installed.",
+    });
+    plan.warnings.push("Save work in every XFCE desktop before confirming. Uninstall stops if any XFCE session cannot be signed out safely.".into());
+    plan
+}
+
 fn vnc_uninstall_stop_steps(report: &ServiceInventoryReport) -> Option<Vec<ActionStep>> {
     use super::model::VncDisplayMapping;
 

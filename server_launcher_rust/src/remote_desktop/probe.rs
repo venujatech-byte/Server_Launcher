@@ -3378,7 +3378,9 @@ HostDetails,
         } else {
             Intent::UninstallReset
         };
-        let reset_plan = if matches!(action.intent, Intent::Uninstall | Intent::RemoveDesktop) {
+        let reset_plan = if matches!(action.intent, Intent::Uninstall | Intent::RemoveDesktop)
+            && !action.plan.steps.iter().any(|step| step.id == "sign-out-xfce")
+        {
             self.last.as_ref().and_then(|(tested, result, _)| {
                 if tested != key {
                     return None;
@@ -3389,6 +3391,16 @@ HostDetails,
         } else {
             None
         };
+        let offer_xfce_sign_out = matches!(action.intent, Intent::RemoveDesktop | Intent::RemoveDesktopData)
+            && self.action_result.as_ref().is_some_and(|result| {
+                result.as_ref().is_err_and(|error| error.contains("XFCE is still running"))
+            })
+            && self.last.as_ref().is_some_and(|(tested, result, _)| {
+                tested == key && result.as_ref().is_ok_and(|report| {
+                    report.scan_issue.is_none() && report.init_system == Some(super::setup::model::InitSystem::Systemd)
+                })
+            });
+        let mut review_xfce_sign_out = false;
         let mut review_reset = false;
         let mut review_dependencies = None;
         let mut approve = false;
@@ -3397,13 +3409,16 @@ HostDetails,
         let mut cancel_after_step = false;
         let id = egui::Id::new(("service_action_review", key));
         let ctx = ui.ctx().clone();
-        if !running && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+        let confirmation_id = id.with("cancel-confirmation");
+        let mut confirmation = ctx.data(|data| data.get_temp::<bool>(confirmation_id));
+        if confirmation.is_none() && !running && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             cancel = true;
         }
-        subdialog_backdrop(&ctx, id, palette, &mut cancel, !running);
+        subdialog_backdrop(&ctx, id, palette, &mut cancel, !running && confirmation.is_none());
         let screen = ctx.screen_rect();
         let width = (screen.width() - 56.0).clamp(220.0, 510.0);
         dialog_window("Review remote service action", id.with("window"), palette, screen)
+            .interactable(confirmation.is_none())
             .min_width(width)
             .max_width(width)
             .frame(card_frame(palette, 1, 14.0))
@@ -3517,6 +3532,11 @@ HostDetails,
                                 }
                             });
                         });
+                    }
+                    if offer_xfce_sign_out {
+                        review_xfce_sign_out = ui.add(compact_tonal_button(
+                            "Review XFCE sign-out", palette.danger_subtle, palette.danger,
+                        )).clicked();
                     }
                     ui.add_space(6.0);
                     ui.allocate_ui_with_layout(
@@ -3794,6 +3814,11 @@ HostDetails,
                                 can_run,
                                 compact_tonal_button(
                                     match action.intent {
+                                        Intent::RemoveDesktop | Intent::RemoveDesktopData
+                                            if action.plan.steps.iter().any(|step| step.id == "sign-out-xfce") =>
+                                        {
+                                            "Sign out and uninstall"
+                                        }
                                         Intent::Uninstall | Intent::RemoveDesktop if reset_plan.is_some() => "Uninstall",
                                         Intent::Uninstall | Intent::RemoveDesktop => "Confirm uninstall",
                                         Intent::UninstallReset | Intent::RemoveDesktopData => "Confirm uninstall & delete data",
@@ -3813,6 +3838,44 @@ HostDetails,
                     );
                 });
             });
+        if cancel_after_step || cancel {
+            confirmation = Some(cancel_after_step);
+            cancel = false;
+            cancel_after_step = false;
+        }
+        if let Some(after_step) = confirmation {
+            let title = if after_step { "Cancel after this step?" } else { "Close the action window?" };
+            dialog_window(title, confirmation_id, palette, screen)
+                .default_width(310.0)
+                .min_width(240.0)
+                .max_width(330.0)
+                .frame(card_frame(palette, 1, 12.0))
+                .show(&ctx, |ui| {
+                    apply_dialog_style(ui, palette);
+                    ui.strong(title);
+                    ui.label(if after_step {
+                        "The current command will finish. Any remaining steps will be skipped."
+                    } else {
+                        "This closes the review and discards the output shown in this window."
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if kit::secondary_button(ui, "Keep open", palette).clicked() {
+                            confirmation = None;
+                        }
+                        let label = if after_step { "Confirm cancellation" } else { "Close window" };
+                        if kit::destructive_button(ui, label, palette).clicked() {
+                            confirmation = None;
+                            cancel_after_step = after_step && running;
+                            cancel = !running;
+                        }
+                    });
+                });
+        }
+        ctx.data_mut(|data| match confirmation {
+            Some(after_step) => data.insert_temp(confirmation_id, after_step),
+            None => data.remove::<bool>(confirmation_id),
+        });
+
         if let Some(current) = self
             .action_review
             .as_mut()
@@ -3828,6 +3891,13 @@ HostDetails,
                 self.action_result = None;
                 self.action_progress = None;
                 self.unused_apt_packages.clear();
+                ctx.request_repaint();
+            }
+            if review_xfce_sign_out {
+                current.plan = super::setup::plan::with_xfce_sign_out(current.plan.clone());
+                current.remove_desktop_confirmed = false;
+                self.action_result = None;
+                self.action_progress = None;
                 ctx.request_repaint();
             }
             if review_reset {
@@ -3890,6 +3960,8 @@ HostDetails,
                 self.unused_apt_packages.clear();
                 if intent == Intent::RemoveUnusedAptDependencies {
                     append_setup_output(&mut self.action_logs, "\nRemoving selected unused APT packages\n");
+                } else if plan.steps.iter().any(|step| step.id == "sign-out-xfce") {
+                    append_setup_output(&mut self.action_logs, "\nRetrying with reviewed XFCE sign-out\n");
                 } else {
                     self.action_logs.clear();
                 }
@@ -3942,7 +4014,17 @@ HostDetails,
                                     return Err("A complete APT package inventory is required before removing dependencies.".into());
                                 }
                                 let current_plan = setup_action_plan(&host, &report, protocol, intent)
-                                    .map(|plan| reviewed_stop_scope(plan, stop_rdp_only));
+                                    .map(|current| reviewed_stop_scope(current, stop_rdp_only))
+                                    .and_then(|current| {
+                                        if plan.steps.iter().any(|step| step.id == "sign-out-xfce") {
+                                            if report.init_system != Some(super::setup::model::InitSystem::Systemd) {
+                                                return Err("Automatic XFCE sign-out requires systemd-logind.".into());
+                                            }
+                                            Ok(super::setup::plan::with_xfce_sign_out(current))
+                                        } else {
+                                            Ok(current)
+                                        }
+                                    });
                                 match current_plan {
                                     Ok(current) if current == plan => Ok(()),
                                     Ok(_) => Err("The service plan changed. Review it again after the scan.".into()),

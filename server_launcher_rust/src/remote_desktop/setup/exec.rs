@@ -663,7 +663,10 @@ pub(crate) fn command_for_step(
         .map(crate::remote::shell_quote)
         .collect::<Vec<_>>()
         .join(" ");
-    let quoted = if step.command == "sudo setup-check-xfce-sessions" && step.needs_root {
+    let quoted = if step.command == "sudo setup-sign-out-xfce" && step.needs_root {
+        let script = crate::remote::shell_quote(include_str!("scripts/sign-out-xfce.sh"));
+        format!("sh -c {script} setup-sign-out-xfce")
+    } else if step.command == "sudo setup-check-xfce-sessions" && step.needs_root {
         let script = crate::remote::shell_quote(include_str!("scripts/remove-xfce.sh"));
         format!("sh -c {script} setup-check-xfce-sessions")
     } else if reset_xrdp {

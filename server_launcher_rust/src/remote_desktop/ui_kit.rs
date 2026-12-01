@@ -26,7 +26,7 @@ pub(crate) fn focus_ring(
             Rounding::same(radius + 2.0),
             Stroke::new(2.0_f32, palette.accent),
         );
-        response.scroll_to_me(None);
+        if response.gained_focus() { response.scroll_to_me(None); }
     }
 }
 
@@ -256,12 +256,7 @@ pub(crate) fn text_field_with_disabled_style(
         }
         ui.add(edit)
     });
-    let (focus_rect, focus_radius) = if password {
-        (field.response.rect.shrink(2.0), CONTROL_RADIUS - 2.0)
-    } else {
-        (field.inner.rect, CONTROL_RADIUS)
-    };
-    focus_ring(ui, palette, &field.inner, focus_rect, focus_radius);
+
     field.inner
 }
 

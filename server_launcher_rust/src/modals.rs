@@ -1250,6 +1250,7 @@ pub fn render_add_edit_modal(
             .shadow(egui::epaint::Shadow { offset: egui::vec2(0.0, 4.0), blur: 16.0, spread: 0.0, color: Color32::from_black_alpha(120) })
             .inner_margin(egui::Margin::same(18.0)))
         .show(ctx, |ui| {
+            ui.visuals_mut().selection.stroke = Stroke::NONE;
             *ui.visuals_mut() = palette.egui_visuals();
             ui.spacing_mut().interact_size.y = 24.0;
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);

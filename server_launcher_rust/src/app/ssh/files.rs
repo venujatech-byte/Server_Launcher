@@ -358,8 +358,8 @@ impl DesktopDirectoryPicker {
                                             .wrap_mode(egui::TextWrapMode::Truncate);
                                         let response = ui.allocate_ui_with_layout(
                                             egui::vec2(ui.available_width(), 28.0),
-                                            egui::Layout::left_to_right(egui::Align::Center).with_main_justify(true),
-                                            |ui| ui.add(row),
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| ui.add(row.min_size(egui::vec2(0.0, 28.0))),
                                         ).inner;
                                         if response.on_hover_text(*name).clicked() {
                                             navigate = Some(model::join(path, name));

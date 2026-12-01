@@ -297,36 +297,27 @@ fn ssh_probe_output_inner(
 
 /// Test connection to remote SSH host with timeout
 pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result<String, String> {
-    let has_password = !host.password.trim().is_empty();
-    let mut cmd;
-
-    if has_password && is_sshpass_available() {
-        cmd = Command::new("sshpass");
-        cmd.arg("-e").arg("ssh");
-        cmd.env("SSHPASS", host.password.trim());
-    } else {
+    let mut probe_host = host.clone();
+    probe_host.remote_cwd.clear();
+    let mut cmd = build_ssh_command(&probe_host, "echo __LAUNCHER_SSH_OK__");
+    if !host.password.is_empty()
+        && host.credential_ref.is_none()
+        && !is_sshpass_available()
+    {
+        let executable = std::env::current_exe()
+            .map_err(|error| format!("Could not locate the SSH password helper: {error}"))?;
+        // OpenSSH options must precede the destination and remote command.
+        let mut args: Vec<_> = cmd.get_args().map(std::ffi::OsStr::to_os_string).collect();
+        args.splice(0..0, ["-o".into(), "NumberOfPasswordPrompts=1".into()]);
         cmd = Command::new("ssh");
-        if !has_password {
-            cmd.arg("-o").arg("BatchMode=yes");
-        }
+        cmd.args(args)
+            .env("SSH_ASKPASS", executable)
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .env("DISPLAY", "server-launcher-askpass")
+            .env("SERVER_LAUNCHER_ASKPASS_ENTERED_PASSWORD", &host.password);
+        crate::commands::hide_console(&mut cmd);
     }
 
-    cmd.args(ssh_policy_args(host))
-        .arg("-o")
-        .arg("ConnectTimeout=5")
-        .arg("-p")
-        .arg(host.port.to_string());
-
-    if !host.key_path.trim().is_empty() {
-        cmd.arg("-i").arg(host.key_path.trim());
-    }
-
-    let target = format!("{}@{}", host.user.trim(), host.host.trim());
-    cmd.arg("--")
-        .arg(&target)
-        .arg("echo __LAUNCHER_SSH_OK__");
-
-    crate::commands::hide_console(&mut cmd);
     match ssh_probe_output(
         cmd,
         std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120))),

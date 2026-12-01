@@ -34,31 +34,39 @@ fn write_ssh_askpass_secret() -> Result<(), String> {
     use std::{io::Write, path::PathBuf};
     use zeroize::Zeroizing;
 
-    let path = std::env::var_os("SERVER_LAUNCHER_ASKPASS_CONFIG")
-        .map(PathBuf::from)
-        .ok_or_else(|| "Credential helper configuration is missing.".to_owned())?;
-    let id = std::env::var("SERVER_LAUNCHER_ASKPASS_HOST")
-        .map_err(|_| "Credential helper host is missing.")?;
-    let mut config = ConfigFile::load_from_file(&path);
-    let host = config
-        .ssh_hosts
-        .iter_mut()
-        .find(|host| host.id == id)
-        .ok_or_else(|| "Saved SSH host was not found.".to_owned())?;
-    let binding = ssh_credentials::binding(host);
-    if let Ok(expected) = std::env::var("SERVER_LAUNCHER_ASKPASS_BINDING") {
-        if expected != binding {
-            return Err("The saved SSH host has changed.".into());
-        }
+    let password = if let Ok(password) = std::env::var("SERVER_LAUNCHER_ASKPASS_ENTERED_PASSWORD") {
         let prompt = std::env::args().nth(1).unwrap_or_default();
         if !prompt.trim().to_ascii_lowercase().ends_with("password:") {
-            return Err("OpenSSH requested a credential other than the saved password.".into());
+            return Err("OpenSSH requested a credential other than the entered password.".into());
         }
-    }
-    let password = if let Some(reference) = host.credential_ref.as_deref() {
-        Zeroizing::new(ssh_credentials::load(reference, &binding)?)
+        Zeroizing::new(password)
     } else {
-        Zeroizing::new(std::mem::take(&mut host.password))
+        let path = std::env::var_os("SERVER_LAUNCHER_ASKPASS_CONFIG")
+            .map(PathBuf::from)
+            .ok_or_else(|| "Credential helper configuration is missing.".to_owned())?;
+        let id = std::env::var("SERVER_LAUNCHER_ASKPASS_HOST")
+            .map_err(|_| "Credential helper host is missing.")?;
+        let mut config = ConfigFile::load_from_file(&path);
+        let host = config
+            .ssh_hosts
+            .iter_mut()
+            .find(|host| host.id == id)
+            .ok_or_else(|| "Saved SSH host was not found.".to_owned())?;
+        let binding = ssh_credentials::binding(host);
+        if let Ok(expected) = std::env::var("SERVER_LAUNCHER_ASKPASS_BINDING") {
+            if expected != binding {
+                return Err("The saved SSH host has changed.".into());
+            }
+            let prompt = std::env::args().nth(1).unwrap_or_default();
+            if !prompt.trim().to_ascii_lowercase().ends_with("password:") {
+                return Err("OpenSSH requested a credential other than the saved password.".into());
+            }
+        }
+        if let Some(reference) = host.credential_ref.as_deref() {
+            Zeroizing::new(ssh_credentials::load(reference, &binding)?)
+        } else {
+            Zeroizing::new(std::mem::take(&mut host.password))
+        }
     };
     if password.is_empty() || password.contains(['\n', '\r', '\0']) {
         return Err("Saved SSH password is unavailable or invalid for askpass.".into());
@@ -233,7 +241,9 @@ X-GNOME-UsesNotifications=true\n",
 pub fn ensure_linux_desktop_integration() {}
 
 fn main() -> eframe::Result<()> {
-    if std::env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some() {
+    if std::env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some()
+        || std::env::var_os("SERVER_LAUNCHER_ASKPASS_ENTERED_PASSWORD").is_some()
+    {
         if let Err(error) = write_ssh_askpass_secret() {
             eprintln!("Server Launcher SSH askpass failed: {error}");
             std::process::exit(1);

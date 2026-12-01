@@ -4026,8 +4026,11 @@ pub fn render_remote_start_server_modal(
     let max_h = 500.0_f32.min((screen.height() - 60.0).max(200.0));
     let mut window_open = state.open;
     let mut is_open = state.open;
+    let dialog_id = egui::Id::new("remote_start_server_modal_dialog");
+    modal_backdrop(ctx, dialog_id);
     Window::new(RichText::new(title).size(17.0).strong())
-        .id(egui::Id::new("remote_start_server_modal_dialog"))
+        .id(dialog_id)
+        .order(egui::Order::Foreground)
         .open(&mut window_open)
         .collapsible(false)
         .resizable(false)

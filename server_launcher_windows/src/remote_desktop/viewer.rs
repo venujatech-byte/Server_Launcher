@@ -2087,48 +2087,54 @@ impl eframe::App for Viewer {
         }
         if self.recording.is_some() || self.recording_result.is_some() {
             let width = (screen.width() - 44.0).clamp(160.0, 280.0);
-            egui::Area::new(egui::Id::new("recording_indicator"))
-                .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 70.0))
+            let recording = self.recording.is_some();
+            let id = egui::Id::new(if recording { "recording_indicator" } else { "recording_result" });
+            let hover_id = id.with("hover_rect");
+            let expanded = recording
+                && ctx.data(|data| data.get_temp::<egui::Rect>(hover_id))
+                    .zip(ctx.pointer_hover_pos())
+                    .is_some_and(|(rect, pointer)| rect.contains(pointer));
+            let area = egui::Area::new(id)
+                .pivot(egui::Align2::RIGHT_TOP)
+                .default_pos(screen.right_top() + egui::vec2(-12.0, 70.0))
+                .movable(recording)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     toolbar_frame().show(ui, |ui| {
-                        ui.set_width(width);
+                        ui.set_width(if recording { if expanded { 156.0 } else { 58.0 } } else { width });
                         let mut visuals = egui::Visuals::dark();
                         visuals.widgets.inactive.weak_bg_fill = egui::Color32::from_gray(37);
                         visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
                         *ui.visuals_mut() = visuals;
                         if let Some(recorder) = &self.recording {
                             let paused = recorder.paused();
-                            let status = if paused { "Recording paused" } else { "Recording" };
                             let color = if paused { egui::Color32::from_rgb(245, 189, 82) } else { egui::Color32::LIGHT_RED };
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(format!("● {status}")).size(12.0).strong().color(color));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    let stop = egui::Button::new(toolbar_icon_text(crate::lucide::STOP)
-                                        .color(egui::Color32::LIGHT_RED))
-                                        .rounding(egui::Rounding::same(7.0)).min_size(egui::vec2(28.0, 26.0));
-                                    if toolbar_tip(ui.add(stop), "Stop and save recording").clicked() {
-                                        recorder.stop();
-                                    }
+                            let seconds = recorder.duration().as_secs();
+                            ui.label(egui::RichText::new(format!("● {:02}:{:02}", seconds / 60, seconds % 60))
+                                .size(11.0).monospace().strong().color(color));
+                            if expanded {
+                                ui.horizontal(|ui| {
                                     let (icon, tip) = if paused {
                                         (crate::lucide::PLAY, "Resume recording")
                                     } else {
                                         (crate::lucide::PAUSE, "Pause recording")
                                     };
                                     let pause = egui::Button::new(toolbar_icon_text(icon))
-                                        .rounding(egui::Rounding::same(7.0)).min_size(egui::vec2(28.0, 26.0));
+                                        .rounding(egui::Rounding::same(7.0)).min_size(egui::vec2(26.0, 24.0));
                                     if toolbar_tip(ui.add(pause), tip).clicked() {
                                         recorder.toggle_pause();
                                         ctx.request_repaint();
                                     }
+                                    let stop = egui::Button::new(toolbar_icon_text(crate::lucide::STOP)
+                                        .color(egui::Color32::LIGHT_RED))
+                                        .rounding(egui::Rounding::same(7.0)).min_size(egui::vec2(26.0, 24.0));
+                                    if toolbar_tip(ui.add(stop), "Stop and save recording").clicked() {
+                                        recorder.stop();
+                                    }
+                                    ui.label(egui::RichText::new(crate::sensors::format_bytes(recorder.output_bytes()))
+                                        .size(11.0).monospace());
                                 });
-                            });
-                            let seconds = recorder.duration().as_secs();
-                            ui.label(egui::RichText::new(format!(
-                                "{:02}:{:02}  ·  {}",
-                                seconds / 60, seconds % 60,
-                                crate::sensors::format_bytes(recorder.output_bytes()),
-                            )).size(11.0).monospace().color(egui::Color32::LIGHT_GRAY));
+                            }
                             if !paused {
                                 ctx.request_repaint_after(Duration::from_secs(1));
                             }
@@ -2169,6 +2175,12 @@ impl eframe::App for Viewer {
                         }
                     });
                 });
+            if recording {
+                ctx.data_mut(|data| data.insert_temp(hover_id, area.response.rect));
+                if !expanded && area.response.contains_pointer() {
+                    ctx.request_repaint();
+                }
+            }
         }
         self.screenshot_notification(ctx);
         egui::CentralPanel::default().show(ctx, |ui| {

@@ -1270,6 +1270,7 @@ fn footer_actions(
     actions
 }
 
+#[cfg(test)]
 fn needs_manual_install(
     report: Option<&super::setup::model::ServiceInventoryReport>,
     protocol: DesktopProtocol,
@@ -1312,27 +1313,6 @@ fn footer_button(
     }
 }
 
-fn manual_install_button(
-    ui: &mut egui::Ui,
-    palette: &crate::theme::ThemePalette,
-    enabled: bool,
-    reason: &str,
-    requested_manual_install: &mut bool,
-) {
-    let response = ui.add_enabled(
-        enabled,
-        compact_tonal_button(
-            "Install manually",
-            tonal_fill(palette.bg_card, palette.accent, 16.0),
-            palette.accent,
-        ),
-    );
-    let response = response.on_hover_text(reason);
-    if response.clicked() {
-        *requested_manual_install = true;
-    }
-}
-
 fn desktop_connection_buttons(
     ui: &mut egui::Ui,
     protocol: DesktopProtocol,
@@ -1368,7 +1348,6 @@ fn show_service_footer(
     checking: bool,
     pending_intent: Option<Intent>,
     requested_intent: &mut Option<Intent>,
-    requested_manual_install: &mut bool,
     open_desktop: &mut bool,
     test_enabled: bool,
     test_connection: &mut bool,
@@ -1388,7 +1367,7 @@ fn show_service_footer(
         for (label, intent, allowed) in actions {
             let plan_error = report
                 .and_then(|report| super::setup::plan::build_plan(report, protocol, intent).err());
-            if intent == Intent::InstallAndStart && plan_error.is_some() {
+            if intent == Intent::InstallAndStart {
                 continue;
             }
             if protocol == DesktopProtocol::Vnc && plan_error.is_some() && allowed && !checking {
@@ -1422,15 +1401,6 @@ fn show_service_footer(
         (*open_desktop, *test_connection) =
             desktop_connection_buttons(ui, protocol, !busy && !checking, test_enabled, palette);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if needs_manual_install(report, protocol) {
-                manual_install_button(
-                    ui,
-                    palette,
-                    !busy && !checking,
-                    "No reviewed automatic install plan is available for this OS. Open the OS-specific manual install steps.",
-                    requested_manual_install,
-                );
-            }
             for (label, intent, color, percent) in maintenance.into_iter().rev() {
                 let plan_error = report.and_then(|report| {
                     super::setup::plan::build_plan(report, protocol, intent).err()
@@ -1467,8 +1437,6 @@ fn show_vnc_footer(
     busy: bool,
     checking: bool,
     requested_vnc_action: &mut Option<VncFooterAction>,
-    requested_intent: &mut Option<Intent>,
-    requested_manual_install: &mut bool,
     open_desktop: &mut bool,
     test_enabled: bool,
     test_connection: &mut bool,
@@ -1482,19 +1450,7 @@ fn show_vnc_footer(
     });
     let can_manage = report.is_some() && !busy && !checking;
     let installed = report.is_some_and(|report| report.vnc.installed == Some(true));
-    let not_installed = report.is_some_and(|report| {
-        report.vnc.state() == super::setup::model::ServiceState::NotInstalled
-    });
     let enabled = can_manage && installed;
-    let disabled_reason = if busy {
-        "Wait for the current action to finish."
-    } else if checking {
-        ""
-    } else if not_installed {
-        "Install TigerVNC before starting a VNC session."
-    } else {
-        "Scan the service first."
-    };
 
     ui.horizontal_wrapped(|ui| {
         ui.set_width(ui.available_width());
@@ -1542,53 +1498,8 @@ fn show_vnc_footer(
         if test.clicked() {
             *requested_vnc_action = Some(VncFooterAction::TestLogin);
         }
-        if !enabled && !disabled_reason.is_empty() {
-            ui.label(
-                egui::RichText::new(disabled_reason)
-                    .small()
-                    .color(palette.text_muted),
-            );
-        }
         (*open_desktop, *test_connection) =
             desktop_connection_buttons(ui, DesktopProtocol::Vnc, !busy && !checking, test_enabled, palette);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let mut maintenance = Vec::new();
-            if not_installed {
-                if needs_manual_install(report, DesktopProtocol::Vnc) {
-                    if can_manage {
-                    manual_install_button(
-                        ui,
-                        palette,
-                        true,
-                        "No reviewed automatic install plan is available for this OS. Open the OS-specific manual install steps.",
-                        requested_manual_install,
-                    );
-                    }
-                } else {
-                    maintenance.push(("Install", Intent::InstallAndStart, palette.accent, 16.0));
-                }
-            }
-            for (label, intent, color, percent) in maintenance.into_iter().rev() {
-                let plan_error = report.and_then(|report| {
-                    super::setup::plan::build_plan(report, DesktopProtocol::Vnc, intent).err()
-                });
-                footer_button(
-                    ui,
-                    label,
-                    intent,
-                    tonal_fill(palette.bg_card, color, percent),
-                    color,
-                    (if intent == Intent::InstallAndStart {
-                        can_manage
-                    } else {
-                        enabled
-                    }) && plan_error.is_none(),
-                    if enabled { plan_error.unwrap_or(disabled_reason) } else { disabled_reason },
-                    false,
-                    requested_intent,
-                );
-            }
-        });
     });
 }
 
@@ -2108,7 +2019,6 @@ impl ServerDetection {
         let mut requested_setup_action = None;
         let mut requested_undo = None;
         let mut requested_vnc_action = None;
-        let mut requested_manual_install = false;
         let mut request_manual_scan = false;
         let mut test_connection = false;
         let mut open = self.scan_window_open;
@@ -2443,8 +2353,6 @@ HostDetails,
                                 busy || partial_scan,
                                 checking,
                                 &mut requested_vnc_action,
-                                &mut requested_intent,
-                                &mut requested_manual_install,
                                 &mut open_desktop,
                                 test_enabled,
                                 &mut test_connection,
@@ -2459,7 +2367,6 @@ HostDetails,
                                 checking,
                                 pending_intent,
                                 &mut requested_intent,
-                                &mut requested_manual_install,
                                 &mut open_desktop,
                                 test_enabled,
                                 &mut test_connection,
@@ -2473,9 +2380,6 @@ HostDetails,
                     });
                 });
             self.scan_window_open = open;
-        }
-        if requested_manual_install {
-            self.active_tab = ServiceTab::ManualSteps;
         }
         if test_connection {
             self.active_tab = ServiceTab::Status;

@@ -264,7 +264,7 @@ impl LauncherApp {
                 } else if choose_adb {
                     self.add_device_selector_modal_open = false;
                     self.adb_add_modal_open = true;
-                    self.adb_detected_devices = crate::adb::list_devices();
+                    self.start_adb_setup(ctx);
                 }
             });
     }
@@ -272,7 +272,35 @@ impl LauncherApp {
     // ═════════════════════════════════════════════════════════════════════════
     // ADD / CONNECT ADB DEVICE MODAL
     // ═════════════════════════════════════════════════════════════════════════
+    fn start_adb_setup(&mut self, ctx: &egui::Context) {
+        if self.adb_setup_result.is_some() {
+            return;
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.adb_setup_result = Some(receiver);
+        self.adb_status_msg = None;
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(crate::adb::setup_platform_tools());
+            ctx.request_repaint();
+        });
+    }
+
     pub fn render_adb_add_modal(&mut self, ctx: &egui::Context) {
+        if let Some(result) = self.adb_setup_result.as_ref().and_then(|receiver| match receiver.try_recv() {
+            Ok(result) => Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err("Android setup ended unexpectedly.".into())),
+        }) {
+            self.adb_setup_result = None;
+            match result {
+                Ok(devices) => self.adb_detected_devices = devices,
+                Err(error) => {
+                    self.adb_detected_devices.clear();
+                    self.adb_status_msg = Some((error, true, Instant::now()));
+                }
+            }
+        }
         if !self.adb_add_modal_open {
             return;
         }
@@ -353,7 +381,7 @@ impl LauncherApp {
                             .fill(p.bg_button)
                             .rounding(Rounding::same(6.0));
                         if ui.add(btn_rescan).clicked() {
-                            self.adb_detected_devices = crate::adb::list_devices();
+                            self.start_adb_setup(ctx);
                         }
                     });
                 });
@@ -367,7 +395,14 @@ impl LauncherApp {
                     .inner_margin(egui::Margin::symmetric(12.0, 10.0))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        if self.adb_detected_devices.is_empty() {
+                        if self.adb_setup_result.is_some() {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("Preparing Android Platform-Tools…");
+                            });
+                        } else if let Some((error, true, _)) = &self.adb_status_msg {
+                            ui.colored_label(p.danger, error);
+                        } else if self.adb_detected_devices.is_empty() {
                             ui.vertical_centered(|ui| {
                                 ui.add_space(6.0);
                                 ui.label(RichText::new(crate::lucide::INFO).size(16.0).color(p.text_muted));

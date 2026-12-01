@@ -375,13 +375,33 @@ fn parse_sim_slots(
         .collect()
 }
 
-/// Parses output from `adb devices -l` and returns all attached devices.
+pub fn setup_platform_tools() -> Result<Vec<AdbDeviceInfo>, String> {
+    let mut check = adb_command();
+    if !check.arg("version").output().is_ok_and(|output| output.status.success()) {
+        let mut installer = Command::new("winget.exe");
+        crate::commands::hide_console(&mut installer);
+        let output = installer
+            .args(["install", "--id", "Google.PlatformTools", "--exact", "--source", "winget",
+                "--scope", "user", "--disable-interactivity", "--accept-source-agreements"])
+            .output()
+            .map_err(|error| format!("Could not start Windows Package Manager: {error}"))?;
+        if !output.status.success() {
+            let detail = String::from_utf8_lossy(&output.stdout);
+            return Err(format!("Could not install Android SDK Platform-Tools. {}", detail.trim()));
+        }
+    }
+    scan_devices()
+}
+
+/// Returns attached devices for callers that treat detection as optional.
 pub fn list_devices() -> Vec<AdbDeviceInfo> {
+    scan_devices().unwrap_or_default()
+}
+
+/// Parses output from `adb devices -l` and returns all attached devices.
+pub fn scan_devices() -> Result<Vec<AdbDeviceInfo>, String> {
     let mut devices = Vec::new();
-    let output = match adb_cmd(None, &["devices", "-l"]) {
-        Ok(s) => s,
-        Err(_) => return devices,
-    };
+    let output = adb_cmd(None, &["devices", "-l"])?;
 
     for line in output.lines() {
         let line = line.trim();
@@ -432,7 +452,7 @@ pub fn list_devices() -> Vec<AdbDeviceInfo> {
         });
     }
 
-    devices
+    Ok(devices)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

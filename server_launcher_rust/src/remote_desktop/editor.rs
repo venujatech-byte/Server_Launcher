@@ -940,10 +940,10 @@ impl PasswordDraft {
         reference: &mut Option<String>,
         palette: &ThemePalette,
     ) {
-        let compact = ui.available_width() < 440.0;
-        let has_reference = reference.is_some();
-        let mut show_buttons = |ui: &mut Ui| {
-            if has_reference {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Password").size(12.0).color(palette.text_secondary));
+            if reference.is_some() {
+                ui.label(RichText::new(crate::lucide::CHECK).color(palette.success));
                 if kit::destructive_button(ui, "Forget saved password", palette).clicked() {
                     *reference = None;
                     self.value = Default::default();
@@ -953,47 +953,8 @@ impl PasswordDraft {
             if kit::compact_button(ui, toggle, palette).clicked() {
                 self.reveal = !self.reveal;
             }
-        };
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Password").size(12.0).color(palette.text_secondary));
-                if has_reference {
-                    ui.label(
-                        egui::RichText::new(crate::lucide::CHECK)
-                            .size(12.0)
-                            .color(palette.success),
-                    );
-                    let status_width = (ui.available_width() - 240.0).max(40.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(status_width, 29.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_width(status_width);
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new("Saved in system credential store")
-                                        .size(11.0)
-                                        .color(palette.text_primary),
-                                )
-                                .wrap(),
-                            );
-                        },
-                    );
-                }
-                if !compact {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        show_buttons(ui);
-                    });
-                }
-            });
-            if compact {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    show_buttons(ui);
-                });
-            }
         });
 
-        ui.add_space(4.0);
         let hint = if reference.is_some() {
             "Enter a replacement password"
         } else {

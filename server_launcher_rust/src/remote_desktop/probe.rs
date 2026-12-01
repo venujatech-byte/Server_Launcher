@@ -1130,7 +1130,7 @@ fn footer_button(
     };
     let caption = format!("{glyph}  {label}");
     let response = ui.add_enabled(enabled, compact_tonal_button(&caption, fill, text_color));
-    let response = if !enabled {
+    let response = if !enabled && !disabled_reason.is_empty() {
         response.on_disabled_hover_text(disabled_reason)
     } else {
         response
@@ -1229,7 +1229,7 @@ fn show_service_footer(
             let reason = if busy {
                 "Wait for the current action to finish."
             } else if !allowed {
-                "Unavailable while checking the service."
+                ""
             } else {
                 plan_error.unwrap_or("Unavailable for this service state.")
             };
@@ -1320,7 +1320,7 @@ fn show_vnc_footer(
     let disabled_reason = if busy {
         "Wait for the current action to finish."
     } else if checking {
-        "Unavailable while checking the service."
+        ""
     } else if not_installed {
         "Install TigerVNC before starting a VNC session."
     } else {
@@ -1373,7 +1373,7 @@ fn show_vnc_footer(
         if test.clicked() {
             *requested_vnc_action = Some(VncFooterAction::TestLogin);
         }
-        if !enabled {
+        if !enabled && !disabled_reason.is_empty() {
             ui.label(
                 egui::RichText::new(disabled_reason)
                     .small()
@@ -1456,9 +1456,74 @@ enum VncFooterAction {
 }
 
 enum VncSessionEvent {
-    StepStarted { title: String },
-    StepFinished { title: String },
-    Finished { result: Result<String, String> },
+    Output(String),
+    Finished(Result<(), String>),
+}
+
+fn run_vnc_session_steps(
+    host: crate::config::SshRemoteHost,
+    timeout: Duration,
+    steps: Vec<(&'static str, String)>,
+    ctx: egui::Context,
+) -> std::sync::mpsc::Receiver<VncSessionEvent> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let emit = |event| {
+            let _ = sender.send(event);
+            ctx.request_repaint();
+        };
+        let result = steps.into_iter().try_for_each(|(title, command)| {
+            emit(VncSessionEvent::Output(title.to_owned()));
+            let command = crate::remote::build_ssh_command(&host, &command);
+            let secret = (!host.password.trim().is_empty()).then(|| host.password.trim());
+            let output = super::setup::exec::output::run(command, timeout, &[], secret, |line| {
+                emit(VncSessionEvent::Output(line));
+            }).map_err(|error| format!("{title}: {error}"))?;
+            if output.status.success() {
+                Ok(())
+            } else {
+                Err(format!("{title} failed ({})", output.status))
+            }
+        });
+        emit(VncSessionEvent::Finished(result));
+    });
+    receiver
+}
+
+fn poll_vnc_session_output(
+    receiver: &std::sync::mpsc::Receiver<VncSessionEvent>,
+    output: &mut String,
+) -> Option<Result<(), String>> {
+    loop {
+        match receiver.try_recv() {
+            Ok(VncSessionEvent::Output(line)) => {
+                append_setup_output(output, &line);
+                append_setup_output(output, "\n");
+            }
+            Ok(VncSessionEvent::Finished(result)) => return Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                return Some(Err("The VNC action ended unexpectedly.".into()));
+            }
+        }
+    }
+}
+
+fn show_vnc_action_output(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    output: &mut String,
+    result: Option<&Result<(), String>>,
+    palette: &crate::theme::ThemePalette,
+) -> bool {
+    match result {
+        Some(Ok(())) => { ui.colored_label(palette.success, "Action completed"); }
+        Some(Err(error)) => { ui.colored_label(palette.danger, error); }
+        None => { ui.spinner(); }
+    }
+    let height = (ui.ctx().screen_rect().height() - 190.0).clamp(70.0, 190.0);
+    show_setup_terminal(ui, id, output, height, palette);
+    result.is_some() && kit::secondary_button(ui, "Close", palette).clicked()
 }
 
 struct VncSessionDialog {
@@ -1472,8 +1537,8 @@ struct VncSessionDialog {
     custom_res: Option<String>,
     prefill_note: bool,
     owner: String,
-    status: String,
-    error: Option<String>,
+    output: String,
+    result: Option<Result<(), String>>,
     copied: Option<Instant>,
     pending: Option<std::sync::mpsc::Receiver<VncSessionEvent>>,
 }
@@ -1497,6 +1562,8 @@ struct VncStopConfirm {
     pid: Option<u32>,
     owner: String,
     copied: Option<Instant>,
+    output: String,
+    result: Option<Result<(), String>>,
 }
 
 struct PendingAction {
@@ -1541,8 +1608,7 @@ pub(crate) struct ServerDetection {
     vnc_session_dialog: Option<VncSessionDialog>,
     vnc_login_dialog: Option<VncLoginDialog>,
     vnc_stop_confirm: Option<VncStopConfirm>,
-    vnc_stop_pending: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
-    vnc_stop_error: Option<String>,
+    vnc_stop_pending: Option<std::sync::mpsc::Receiver<VncSessionEvent>>,
     vnc_auth_result: Option<(String, Result<String, String>)>,
     manual_copied: Option<Instant>,
     manual_protocol: Option<DesktopProtocol>,
@@ -2276,8 +2342,8 @@ HostDetails,
                             .as_ref()
                             .map(Self::report_owner)
                             .unwrap_or_else(|| report_owner_from_host(host)),
-                        status: String::new(),
-                        error: None,
+                        output: String::new(),
+                        result: None,
                         copied: None,
                         pending: None,
                     });
@@ -2292,6 +2358,8 @@ HostDetails,
                             pid: Self::report_pid(report),
                             owner: Self::report_owner(report),
                             copied: None,
+                            output: String::new(),
+                            result: None,
                         });
                     }
                 }
@@ -2423,45 +2491,16 @@ HostDetails,
         let mut cancel = false;
         let mut run = false;
         subdialog_backdrop(&ctx, id, palette, &mut cancel, allow_cancel);
-        let events = self
-            .vnc_session_dialog
-            .as_ref()
-            .and_then(|dialog| dialog.pending.as_ref())
-            .map(|receiver| receiver.try_iter().collect::<Vec<_>>())
-            .unwrap_or_default();
-        if !events.is_empty() {
-            let mut finished: Option<Result<String, String>> = None;
+        if let Some(dialog) = &mut self.vnc_session_dialog {
+            if let Some(result) = dialog.pending.as_ref()
+                .and_then(|receiver| poll_vnc_session_output(receiver, &mut dialog.output))
             {
-                let dialog = self.vnc_session_dialog.as_mut().unwrap();
-                for event in events {
-                    match event {
-                        VncSessionEvent::StepStarted { title } => {
-                            dialog.status = format!("{title}…")
-                        }
-                        VncSessionEvent::StepFinished { title } => {
-                            dialog.status = format!("{title} complete");
-                        }
-                        VncSessionEvent::Finished { result } => {
-                            dialog.pending = None;
-                            finished = Some(result);
-                        }
-                    }
-                }
-            }
-            if let Some(Ok(_)) = &finished {
-                let host = self.vnc_session_dialog.as_ref().unwrap().host.clone();
-                let key = self.vnc_session_dialog.as_ref().unwrap().key.clone();
-                let timeout = self.vnc_session_dialog.as_ref().unwrap().timeout;
-                self.vnc_session_dialog = None;
+                dialog.pending = None;
+                dialog.result = Some(result);
+                let (host, key, timeout) = (dialog.host.clone(), dialog.key.clone(), dialog.timeout);
                 self.last = None;
                 self.history_cache = None;
                 self.start(host, key, timeout, ctx.clone());
-                return;
-            }
-            if let Some(Err(error)) = finished {
-                if let Some(dialog) = self.vnc_session_dialog.as_mut() {
-                    dialog.error = Some(error);
-                }
             }
         }
 
@@ -2500,6 +2539,10 @@ HostDetails,
                     }
                 });
             });
+            if dialog.pending.is_some() || dialog.result.is_some() {
+                cancel |= show_vnc_action_output(ui, id.with("output"), &mut dialog.output, dialog.result.as_ref(), palette);
+                return;
+            }
             if dialog.prefill_note {
                 ui.weak("Could not read the running session settings. Defaults are shown.");
             }
@@ -2547,19 +2590,6 @@ HostDetails,
             }
             let owner = dialog.owner.clone();
             ui.label(egui::RichText::new(format!("Runs as {owner}")).small().color(palette.text_muted));
-            if !dialog.status.is_empty() {
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if dialog.pending.is_some() {
-                        ui.spinner();
-                    }
-                    ui.label(egui::RichText::new(&dialog.status).small().color(palette.text_secondary));
-                });
-            }
-            if let Some(error) = &dialog.error {
-                ui.add_space(4.0);
-                ui.colored_label(palette.danger, error);
-            }
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), 28.0),
                 egui::Layout::right_to_left(egui::Align::Center),
@@ -2594,7 +2624,7 @@ HostDetails,
     }
 
     fn spawn_vnc_session(&mut self, ctx: &egui::Context) {
-        let Some(dialog) = self.vnc_session_dialog.as_ref() else {
+        let Some(dialog) = self.vnc_session_dialog.as_mut() else {
             return;
         };
         let Some(command) = vnc_session_command(dialog) else {
@@ -2612,52 +2642,7 @@ HostDetails,
         } else {
             vec![("Starting session", command)]
         };
-        let host = dialog.host.clone();
-        let timeout = dialog.timeout;
-        let (tx, rx) = std::sync::mpsc::channel();
-        {
-            let dialog = self.vnc_session_dialog.as_mut().unwrap();
-            dialog.pending = Some(rx);
-            dialog.error = None;
-            dialog.status = steps
-                .first()
-                .map_or(String::new(), |(title, _)| format!("{title}…"));
-        }
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            for (title, command) in steps {
-                let _ = tx.send(VncSessionEvent::StepStarted {
-                    title: title.to_owned(),
-                });
-                let command = crate::remote::build_ssh_command(&host, &command);
-                let result = crate::remote::ssh_probe_output(command, timeout)
-                    .and_then(|out| {
-                        if out.status.success() {
-                            Ok(String::new())
-                        } else {
-                            let detail = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-                            Err(std::io::Error::other(if detail.is_empty() {
-                                "Command failed".into()
-                            } else {
-                                detail
-                            }))
-                        }
-                    })
-                    .map_err(|error| error.to_string());
-                if let Err(error) = result {
-                    let _ = tx.send(VncSessionEvent::Finished { result: Err(error) });
-                    ctx.request_repaint();
-                    return;
-                }
-                let _ = tx.send(VncSessionEvent::StepFinished {
-                    title: title.to_owned(),
-                });
-            }
-            let _ = tx.send(VncSessionEvent::Finished {
-                result: Ok(String::new()),
-            });
-            ctx.request_repaint();
-        });
+        dialog.pending = Some(run_vnc_session_steps(dialog.host.clone(), dialog.timeout, steps, ctx.clone()));
     }
 
     fn show_vnc_login_dialog(&mut self, ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
@@ -2847,29 +2832,15 @@ HostDetails,
     }
 
     fn show_vnc_stop_review(&mut self, ui: &mut egui::Ui, palette: &crate::theme::ThemePalette) {
-        let mut rescan: Option<(crate::config::SshRemoteHost, String, Duration)> = None;
-        if let Some(rx) = &self.vnc_stop_pending {
-            let mut result = None;
-            for event in rx.try_iter() {
-                result = Some(event);
-            }
-            if let Some(result) = result {
+        if let (Some(receiver), Some(confirm)) = (&self.vnc_stop_pending, &mut self.vnc_stop_confirm) {
+            if let Some(result) = poll_vnc_session_output(receiver, &mut confirm.output) {
                 self.vnc_stop_pending = None;
-                match result {
-                    Ok(_) => {
-                        if let Some(confirm) = self.vnc_stop_confirm.take() {
-                            rescan = Some((confirm.host, confirm.key, confirm.timeout));
-                            self.last = None;
-                            self.history_cache = None;
-                        }
-                    }
-                    Err(error) => self.vnc_stop_error = Some(error),
-                }
+                confirm.result = Some(result);
+                let (host, key, timeout) = (confirm.host.clone(), confirm.key.clone(), confirm.timeout);
+                self.last = None;
+                self.history_cache = None;
+                self.start(host, key, timeout, ui.ctx().clone());
             }
-        }
-        if let Some((host, key, timeout)) = rescan {
-            self.start(host, key, timeout, ui.ctx().clone());
-            return;
         }
 
         if self.vnc_stop_confirm.is_none() {
@@ -2885,14 +2856,22 @@ HostDetails,
         }
         subdialog_backdrop(&ctx, id, palette, &mut cancel, !running);
 
+        let screen = ctx.screen_rect();
+        let width = (screen.width() - 40.0).clamp(220.0, 440.0);
         dialog_window(
             "Stop VNC session",
             id.with("window"),
             palette,
-            ctx.screen_rect(),
+            screen,
         )
+        .default_width(width)
+        .min_width(width)
+        .max_width(width)
+        .frame(card_frame(palette, 1, 14.0))
         .show(&ctx, |ui| {
             apply_dialog_style(ui, palette);
+            kit::apply_text_styles(ui);
+            ui.set_width(width);
             let Some(confirm) = self.vnc_stop_confirm.as_mut() else {
                 return;
             };
@@ -2906,7 +2885,10 @@ HostDetails,
                     }
                 });
             });
-            ui.add_space(10.0);
+            if running || confirm.result.is_some() {
+                cancel |= show_vnc_action_output(ui, id.with("output"), &mut confirm.output, confirm.result.as_ref(), palette);
+                return;
+            }
             ui.add(
                 egui::Label::new(egui::RichText::new(format!(
                     "Stopping display :{} will disconnect everyone currently using it.",
@@ -2933,39 +2915,17 @@ HostDetails,
                 palette,
                 &mut confirm.copied,
             );
-            if let Some(error) = &self.vnc_stop_error {
-                ui.add_space(6.0);
-                ui.colored_label(palette.danger, error);
-            }
-            ui.separator();
-            ui.add_space(8.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let cancel_btn = dialog_button(ui, "Cancel", "Cancel", palette);
-                if !running && cancel_btn.clicked() {
-                    cancel = true;
-                }
-                ui.add_space(8.0);
-                let stop_btn = ui.add_enabled(
-                    !running,
-                    egui::Button::new(
-                        egui::RichText::new("Stop session")
-                            .strong()
-                            .color(Color32::WHITE),
-                    )
-                    .fill(palette.danger)
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(8.0))
-                    .min_size(egui::vec2(110.0, 34.0)),
-                );
-                focus_lock(&ctx, &stop_btn, id.with("stop_focus"), true);
-                if stop_btn.clicked() {
-                    stop = true;
-                }
-            });
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 28.0),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    cancel |= ui.add(compact_tonal_button("Cancel", palette.bg_button, palette.text_primary)).clicked();
+                    stop |= ui.add(compact_tonal_button("■  Stop session", palette.danger, Color32::WHITE)).clicked();
+                },
+            );
         });
         if cancel && !running {
             self.vnc_stop_confirm = None;
-            self.vnc_stop_error = None;
             return;
         }
         if stop && !running {
@@ -2977,33 +2937,10 @@ HostDetails,
         let Some(confirm) = self.vnc_stop_confirm.as_ref() else {
             return;
         };
-        let host = confirm.host.clone();
-        let timeout = confirm.timeout;
-        let display = confirm.display;
-        let command = format!("vncserver -kill :{display}");
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.vnc_stop_pending = Some(rx);
-        self.vnc_stop_error = None;
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let command = crate::remote::build_ssh_command(&host, &command);
-            let result = crate::remote::ssh_probe_output(command, timeout)
-                .and_then(|out| {
-                    if out.status.success() {
-                        Ok("Session stopped.".to_owned())
-                    } else {
-                        let detail = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-                        Err(std::io::Error::other(if detail.is_empty() {
-                            "Command failed".to_owned()
-                        } else {
-                            detail
-                        }))
-                    }
-                })
-                .map_err(|error| error.to_string());
-            let _ = tx.send(result);
-            ctx.request_repaint();
-        });
+        let steps = vec![("Stopping VNC session", format!("vncserver -kill :{}", confirm.display))];
+        self.vnc_stop_pending = Some(run_vnc_session_steps(
+            confirm.host.clone(), confirm.timeout, steps, ctx.clone(),
+        ));
     }
 
     #[cfg(test)]
@@ -3051,140 +2988,142 @@ HostDetails,
         use super::setup::model::InitSystem;
         match tab {
             ServiceTab::HostDetails => {
-                egui::Frame::none()
-                    .fill(tier_fill(palette, 2))
-                    .rounding(Rounding::same(12.0))
-                    .stroke(Stroke::NONE)
-                    .inner_margin(egui::Margin::same(16.0))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(
-                            egui::RichText::new("Host details")
-                                .size(14.0)
-                                .strong()
-                                .color(palette.text_primary),
-                        );
-                        ui.add_space(8.0);
-                        let os_name = report
-                            .os_pretty_name
-                            .as_deref()
-                            .or(report.os_id.as_deref())
-                            .unwrap_or("Operating system unknown");
-                        let os_value = match report.os_version.as_deref() {
-                            Some(version) if !version.trim().is_empty() => {
-                                format!("{os_name} {version}")
-                            }
-                            _ => os_name.to_owned(),
+                let windows = report.os_id.as_deref() == Some("windows");
+                status_card(ui, palette, crate::lucide::LAYERS, "Overview", |ui| {
+                    ui.columns(2, |columns| {
+                        columns[0].horizontal(|ui| {
+                            card_frame(palette, 3, 9.0)
+                                .inner_margin(egui::Margin::same(8.0))
+                                .show(ui, |ui| {
+                                    if let Some(logo) = report.os_id.as_deref()
+                                        .and_then(|id| super::os_logo::texture(ui.ctx(), id))
+                                    {
+                                        ui.image((logo.id(), egui::Vec2::splat(26.0)));
+                                    } else {
+                                        ui.label(crate::lucide::MONITOR);
+                                    }
+                                });
+                            ui.vertical(|ui| {
+                                let name = report.os_pretty_name.as_deref()
+                                    .or(report.os_id.as_deref())
+                                    .unwrap_or("Operating system unknown");
+                                ui.add(egui::Label::new(egui::RichText::new(name).strong()).wrap());
+                                if let Some(version) = report.os_version.as_deref() {
+                                    ui.weak(format!("Release {version}"));
+                                }
+                            });
+                        });
+                        let init = match report.init_system {
+                            Some(InitSystem::Systemd) => "systemd",
+                            Some(InitSystem::OpenRc) => "OpenRC",
+                            Some(InitSystem::Other) => "Other",
+                            Some(InitSystem::Unknown) | None => "Unknown",
                         };
-                        host_detail_row(ui, "OS", &os_value, palette, None);
-                        if report.os_id.as_deref() == Some("windows") {
-                            host_detail_row(
-                                ui,
-                                "OpenSSH Server (sshd)",
-                                report.windows_sshd_state.as_deref().unwrap_or("Unknown"),
-                                palette,
-                                Some("Status only. Setup scanning requires OpenSSH Server (sshd) to be installed, running and reachable. See Manual for administrator PowerShell setup steps and the firewall caveat."),
-                            );
-                        }
-                        host_detail_row(
-                            ui,
-                            "Init system",
-                            match report.init_system {
-                                Some(InitSystem::Systemd) => "systemd",
-                                Some(InitSystem::OpenRc) => "OpenRC",
-                                Some(InitSystem::Other) => "non-systemd init",
-                                Some(InitSystem::Unknown) | None => "init system unknown",
-                            },
-                            palette,
-                            None,
-                        );
-                        if let Some(package_manager) = &report.package_manager {
-                            host_detail_row(ui, "Packages", package_manager, palette, None);
-                        }
-                        if let Some(stack) = &report.audio_stack {
-                            host_detail_row(ui, "SSH user sound server", stack, palette, None);
-                        }
-                        let audio_status = match (protocol, report.xrdp_audio_installed) {
-                            (DesktopProtocol::Vnc, _) => "This VNC viewer uses RFB without an audio channel.",
-                            (DesktopProtocol::Rdp, _) if report.os_id.as_deref() == Some("windows") => "Windows Remote Desktop manages audio through Windows settings and policy.",
-                            (_, Some(true)) if report.xrdp_audio_files_present == Some(true) => "Module and startup entry found. Sign out and start a new xrdp login to test playback.",
-                            (_, Some(true)) => "Package installed. Module or startup files could not be confirmed.",
-                            (_, Some(false)) if report.audio_stack.is_none() => "Module missing. Sound server unknown. Check the intended XRDP session in Manual steps.",
-                            (_, Some(false)) if report.xrdp_audio_candidate.is_some() => "The SSH user's sound server has a matching package candidate. See Setup for prerequisites.",
-                            (_, Some(false)) => "No matching module was found in the configured repositories.",
-                            _ => "The scan could not identify an active sound server and matching module. Use Manual Steps.",
-                        };
-                        host_detail_row(ui, "Session audio", audio_status, palette, None);
-                        match report.sudo_available {
-                            Some(false) => {
-                                host_detail_row(ui, "sudo", "unavailable", palette, None);
-                            }
-                            Some(true) => {
-                                let value = if report.passwordless_sudo == Some(true) {
-                                    "available without a password"
-                                } else {
-                                    "available; may require a password"
-                                };
-                                host_detail_row(ui, "sudo", value, palette, None);
-                            }
-                            None => host_detail_row(ui, "sudo", "unknown", palette, None),
-                        }
-                        if !report.desktop_sessions.is_empty() {
-                            host_detail_row(
-                                ui,
-                                "Available X11 desktops",
-                                &report.desktop_sessions.join(", "),
-                                palette,
-                                None,
-                            );
-                        }
-                        if report.os_id.as_deref().is_some_and(|id| id != "windows") {
-                            for (label, present) in [
-                                ("RDP startup file", report.rdp_session_file),
-                                ("VNC startup file", report.vnc_session_file),
-                            ] {
-                                let status = match (report.uid, present) {
-                                    (Some(0), _) => "Use a regular desktop user to check session files",
-                                    (_, Some(true)) => "Found for the SSH user. Session startup unverified.",
-                                    (_, Some(false)) => "No startup file found at the usual paths for the SSH user",
-                                    _ => "Startup file status unknown",
-                                };
-                                host_detail_row(ui, label, status, palette, None);
-                            }
-                        }
-                        for hint in &report.firewall_hints {
-                            let (label, tooltip) = friendly_firewall_hint(hint);
-                            host_detail_row(ui, "Firewall", label, palette, tooltip);
-                        }
-                        if let Some(memory) = report.available_memory_mb {
-                            host_detail_row(
-                                ui,
-                                "Memory",
-                                &format!("{memory} MiB available"),
-                                palette,
-                                None,
-                            );
-                        }
-                        if let Some(disk) = report.free_disk_mb {
-                            host_detail_row(
-                                ui,
-                                "Disk",
-                                &format!("{disk} MiB free in home"),
-                                palette,
-                                None,
-                            );
-                        }
-                        if let Some(Ok(info)) = report.handshake(protocol) {
-                            ui.add_space(8.0);
-                            host_detail_row(
-                                ui,
-                                "Last check",
-                                &with_auth_notice_once(info),
-                                palette,
-                                None,
-                            );
+                        host_detail_row(&mut columns[1], "Init system", init, palette, None);
+                        if let Some(manager) = &report.package_manager {
+                            host_detail_row(&mut columns[1], "Packages", manager, palette, None);
                         }
                     });
+                });
+            let audio_status = match (protocol, report.xrdp_audio_installed) {
+                (DesktopProtocol::Vnc, _) => "This VNC viewer uses RFB without an audio channel.",
+                (DesktopProtocol::Rdp, _) if report.os_id.as_deref() == Some("windows") => "Windows Remote Desktop manages audio through Windows settings and policy.",
+                (_, Some(true)) if report.xrdp_audio_files_present == Some(true) => "Module and startup entry found. Sign out and start a new xrdp login to test playback.",
+                (_, Some(true)) => "Package installed. Module or startup files could not be confirmed.",
+                (_, Some(false)) if report.audio_stack.is_none() => "Module missing. Sound server unknown. Check the intended XRDP session in Manual steps.",
+                (_, Some(false)) if report.xrdp_audio_candidate.is_some() => "The SSH user's sound server has a matching package candidate. See Setup for prerequisites.",
+                (_, Some(false)) => "No matching module was found in the configured repositories.",
+                _ => "The scan could not identify an active sound server and matching module. Use Manual Steps.",
+            };
+                status_card(ui, palette, crate::lucide::MONITOR, "Display & session", |ui| {
+                    ui.columns(2, |columns| {
+                        let desktops = &mut columns[0];
+                        if !windows {
+                            desktops.weak("Available X11 desktops");
+                            if report.desktop_sessions.is_empty() {
+                                desktops.label("None detected");
+                            } else {
+                                desktops.horizontal_wrapped(|ui| {
+                                    for session in &report.desktop_sessions {
+                                        egui::Frame::none()
+                                            .fill(tier_fill(palette, 3))
+                                            .rounding(Rounding::same(8.0))
+                                            .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                                            .show(ui, |ui| { ui.label(session); });
+                                    }
+                                });
+                            }
+                        }
+                        let audio = &mut columns[1];
+                        audio.label(format!("{}  Session audio", crate::lucide::VOLUME_2));
+                        audio.add(egui::Label::new(audio_status).wrap());
+                        if let Some(stack) = &report.audio_stack {
+                            audio.weak(format!("SSH user sound server · {stack}"));
+                        }
+                    });
+                });
+                if report.os_id.is_some() && !windows {
+                    status_card(ui, palette, crate::lucide::FILE_TEXT, "Startup files", |ui| {
+                        for (label, present) in [
+                            ("RDP startup file", report.rdp_session_file),
+                            ("VNC startup file", report.vnc_session_file),
+                        ] {
+                            let (status, confirmed) = match (report.uid, present) {
+                                (Some(0), _) => ("Use a regular desktop user to check session files.", None),
+                                (_, Some(true)) => ("Found for the SSH user. Session startup unverified.", Some(true)),
+                                (_, Some(false)) => ("No startup file found at the usual paths.", None),
+                                _ => ("Startup file status unknown.", None),
+                            };
+                            check_item(ui, label, confirmed, status, palette);
+                        }
+                    });
+                }
+                status_card(ui, palette, crate::lucide::CPU, "Resources", |ui| {
+                    for (icon, label, available, total, description) in [
+                        (crate::lucide::CPU, "Memory", report.available_memory_mb, report.total_memory_mb, "available"),
+                        (crate::lucide::HARD_DRIVE, "Disk", report.free_disk_mb, report.total_disk_mb, "free in home"),
+                    ] {
+                        ui.columns(2, |columns| {
+                            let value = available.map_or_else(
+                                || "Unavailable".to_owned(),
+                                |value| format!("{value} MiB {description}"),
+                            );
+                            columns[0].label(format!("{icon}  {label}"));
+                            columns[0].weak(value);
+                            if let (Some(available), Some(total)) = (available, total) {
+                                if total > 0 && available <= total {
+                                    let fraction = available as f32 / total as f32;
+                                    columns[1].add(
+                                        egui::ProgressBar::new(fraction)
+                                            .desired_height(7.0)
+                                            .fill(palette.accent),
+                                    );
+                                    columns[1].weak(format!("{:.0}% of {:.2} GiB", fraction * 100.0, total as f64 / 1024.0));
+                                }
+                            }
+                        });
+                    }
+                });
+                status_card(ui, palette, crate::lucide::LOCK, "Access", |ui| {
+                    if windows {
+                        host_detail_row(ui, "OpenSSH Server", report.windows_sshd_state.as_deref().unwrap_or("Unknown"), palette, None);
+                    } else {
+                        let sudo = match (report.sudo_available, report.passwordless_sudo) {
+                            (Some(true), Some(true)) => "Available without a password",
+                            (Some(true), _) => "Available · may require a password",
+                            (Some(false), _) => "Unavailable",
+                            (None, _) => "Unknown",
+                        };
+                        host_detail_row(ui, "sudo", sudo, palette, None);
+                    }
+                    for hint in &report.firewall_hints {
+                        let (label, tooltip) = friendly_firewall_hint(hint);
+                        host_detail_row(ui, "Firewall", label, palette, tooltip);
+                    }
+                    if let Some(Ok(info)) = report.handshake(protocol) {
+                        host_detail_row(ui, "Last check", &with_auth_notice_once(info), palette, None);
+                    }
+                });
             }
             ServiceTab::ManualSteps => {
                 egui::Frame::none()
@@ -4101,6 +4040,23 @@ HostDetails,
         )
     }
 
+    pub(crate) fn retain_scan_after_port_edit(
+        &mut self,
+        old: &crate::config::SshRemoteHost,
+        updated: &crate::config::SshRemoteHost,
+        protocol: DesktopProtocol,
+    ) {
+        if let Some((key, Ok(report), _)) = &mut self.last {
+            if *key == detection_key(old) {
+                *key = detection_key(updated);
+                match protocol {
+                    DesktopProtocol::Rdp => report.rdp_handshake = None,
+                    DesktopProtocol::Vnc => report.vnc_handshake = None,
+                }
+            }
+        }
+    }
+
     pub(crate) fn take_started_xrdp(
         &mut self,
         host: &crate::config::SshRemoteHost,
@@ -4526,9 +4482,13 @@ fn show_service_inventory(
                         };
                         ui.label(egui::RichText::new(mark).color(color));
                         let label_width = (ui.available_width() * 0.48).min(200.0);
-                        ui.add_sized(
-                            [label_width, 0.0],
-                            egui::Label::new(label).wrap().halign(egui::Align::Min),
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(label_width, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(label_width);
+                                ui.add(egui::Label::new(label).wrap());
+                            },
                         );
                         ui.add(egui::Label::new(status).wrap());
                     });
@@ -4548,37 +4508,43 @@ fn show_service_inventory(
         }
     }
 
-    status_card(ui, p, crate::lucide::SETTINGS, "Setup method", |ui| {
-        ui.horizontal_wrapped(|ui| {
-            let automatic = format!("{}  Automatic setup", crate::lucide::ZAP);
-            if ui.add(compact_tonal_button(&automatic, p.accent, p.accent_text)).clicked() {
-                action = ExposureAction::Setup;
-            }
-            let manual = format!("{}  Manual steps", crate::lucide::CLIPBOARD);
-            if ui.add(compact_tonal_button(&manual, p.bg_button, p.text_primary)).clicked() {
-                action = ExposureAction::ManualSteps;
-            }
+    let mut setup_method = |ui: &mut egui::Ui| {
+        status_card(ui, p, crate::lucide::SETTINGS, "Setup method", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let automatic = format!("{}  Automatic setup", crate::lucide::ZAP);
+                if ui.add(compact_tonal_button(&automatic, p.accent, p.accent_text)).clicked() {
+                    action = ExposureAction::Setup;
+                }
+                let manual = format!("{}  Manual steps", crate::lucide::CLIPBOARD);
+                if ui.add(compact_tonal_button(&manual, p.bg_button, p.text_primary)).clicked() {
+                    action = ExposureAction::ManualSteps;
+                }
+            });
+            ui.weak("Review the available setup actions and their commands.");
         });
-        ui.weak("Review the available setup actions and their commands.");
-    });
-
-    if !handshake.is_some_and(Result::is_ok) {
-        status_card(ui, p, crate::lucide::MONITOR, "Next steps", |ui| {
-            if service.installed != Some(true) {
-                ui.label("Review and install missing packages in Setup.");
-            }
-            if protocol == DesktopProtocol::Vnc && report.os_id.as_deref() != Some("windows") {
-                if report.vnc_session_file != Some(true) {
-                    ui.label("Configure the VNC desktop session in Setup.");
+    };
+    if handshake.is_some_and(Result::is_ok) {
+        setup_method(ui);
+    } else {
+        ui.columns(2, |columns| {
+            setup_method(&mut columns[0]);
+            status_card(&mut columns[1], p, crate::lucide::MONITOR, "Next steps", |ui| {
+                if service.installed != Some(true) {
+                    ui.label("Review and install missing packages in Setup.");
                 }
-                if report.vnc_password_file_status == Some(super::setup::model::VncPasswordFileStatus::Missing) {
-                    ui.label("Set a VNC password in Setup.");
+                if protocol == DesktopProtocol::Vnc && report.os_id.as_deref() != Some("windows") {
+                    if report.vnc_session_file != Some(true) {
+                        ui.label("Configure the VNC desktop session in Setup.");
+                    }
+                    if report.vnc_password_file_status == Some(super::setup::model::VncPasswordFileStatus::Missing) {
+                        ui.label("Set a VNC password in Setup.");
+                    }
                 }
-            }
-            if !matches!(service.state(), super::setup::model::ServiceState::RunningSystemd | super::setup::model::ServiceState::RunningManual) {
-                ui.label("Start the service when setup is complete.");
-            }
-            ui.label("Use Test connection to check the desktop handshake.");
+                if !matches!(service.state(), super::setup::model::ServiceState::RunningSystemd | super::setup::model::ServiceState::RunningManual) {
+                    ui.label("Start the service when setup is complete.");
+                }
+                ui.label("Use Test connection to check the desktop handshake.");
+            });
         });
     }
     action
@@ -4800,37 +4766,49 @@ fn show_status_hero(
         Readiness::HandshakeSucceededUnconfirmed => "Handshake OK",
         Readiness::LimitedDetection | Readiness::Unknown => "Unconfirmed",
     };
-    ui.horizontal_wrapped(|ui| {
-        card_frame(p, 3, 9.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
-            ui.label(egui::RichText::new(crate::lucide::MONITOR).size(18.0).color(p.text_secondary));
-        });
-        ui.vertical(|ui| {
-            ui.add(egui::Label::new(egui::RichText::new(headline).size(18.0).strong()).wrap());
-            if !subtitle.is_empty() {
-                ui.add(egui::Label::new(egui::RichText::new(subtitle).small().color(p.text_muted)).wrap());
-            }
-        });
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), 24.0),
-            egui::Layout::right_to_left(egui::Align::Center),
-            |ui| {
-                egui::Frame::none()
-                    .fill(tonal_fill(p.bg_card, dot_color, 14.0))
-                    .rounding(Rounding::same(999.0))
-                    .inner_margin(egui::Margin::symmetric(8.0, 4.0))
-                    .show(ui, |ui| {
-                        ui.label(egui::RichText::new(format!("●  {badge}")).small().color(dot_color));
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), 36.0),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            egui::Frame::none()
+                .fill(tonal_fill(p.bg_card, dot_color, 14.0))
+                .rounding(Rounding::same(999.0))
+                .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(format!("●  {badge}")).small().color(dot_color));
+                });
+            let port = match protocol {
+                DesktopProtocol::Vnc => service_display_pill(report),
+                DesktopProtocol::Rdp => service_listener_pill(report),
+            };
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 36.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    card_frame(p, 3, 9.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                        if let Some(logo) = report.os_id.as_deref()
+                            .and_then(|id| super::os_logo::texture(ui.ctx(), id))
+                        {
+                            ui.image((logo.id(), egui::Vec2::splat(22.0)));
+                        } else {
+                            ui.label(egui::RichText::new(crate::lucide::MONITOR).size(18.0).color(p.text_secondary));
+                        }
                     });
-                let port = match protocol {
-                    DesktopProtocol::Vnc => service_display_pill(report),
-                    DesktopProtocol::Rdp => service_listener_pill(report),
-                };
-                if let Some(port) = port {
-                    ui.label(egui::RichText::new(port).small().color(p.text_muted));
-                }
-            },
-        );
-    });
+                    ui.vertical(|ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(headline).size(18.0).strong()).wrap());
+                        let detail = match (subtitle.is_empty(), port) {
+                            (true, Some(port)) => port,
+                            (false, Some(port)) => format!("{subtitle} · {port}"),
+                            (_, None) => subtitle,
+                        };
+                        if !detail.is_empty() {
+                            ui.add(egui::Label::new(egui::RichText::new(detail).small().color(p.text_muted)).wrap());
+                        }
+                    });
+                },
+            );
+        },
+    );
 }
 
 fn service_display_pill(report: &super::setup::model::ServiceInventoryReport) -> Option<String> {
@@ -5926,8 +5904,8 @@ mod tests {
             custom_res: Some("1920x1080; touch /tmp/pwned".into()),
             prefill_note: false,
             owner: "user".into(),
-            status: String::new(),
-            error: None,
+            output: String::new(),
+            result: None,
             copied: None,
             pending: None,
         };

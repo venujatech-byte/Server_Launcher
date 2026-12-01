@@ -1120,11 +1120,15 @@ if command -v firewall-cmd >/dev/null 2>&1; then
 fi
 
 if [ -r /proc/meminfo ]; then
-    memory=$(awk '/^MemAvailable:/ { print int($2 / 1024); exit }' /proc/meminfo)
-    case "$memory" in ''|*[!0-9]*) ;; *) field host available_memory_mb "$memory" ;; esac
+    awk '
+        /^MemAvailable:/ && $2 ~ /^[0-9]+$/ { print "SLD/1\tfield\thost\tavailable_memory_mb\t" int($2 / 1024) }
+        /^MemTotal:/ && $2 ~ /^[0-9]+$/ { print "SLD/1\tfield\thost\ttotal_memory_mb\t" int($2 / 1024) }
+    ' /proc/meminfo
 fi
-disk=$(df -Pm "${HOME:-/}" 2>/dev/null | awk 'NR == 2 { print $4; exit }')
-case "$disk" in ''|*[!0-9]*) ;; *) field host free_disk_mb "$disk" ;; esac
+df -Pm "${HOME:-/}" 2>/dev/null | awk 'NR == 2 {
+    if ($4 ~ /^[0-9]+$/) print "SLD/1\tfield\thost\tfree_disk_mb\t" $4
+    if ($2 ~ /^[0-9]+$/) print "SLD/1\tfield\thost\ttotal_disk_mb\t" $2
+}'
 
 listener_source=
 if command -v ss >/dev/null 2>&1 && listener_rows=$(ss -H -ltnp 2>/dev/null); then

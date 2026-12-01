@@ -2,7 +2,7 @@ use super::plan::ActionPlan;
 use crate::config::SshRemoteHost;
 use std::time::Duration;
 
-mod output;
+pub(in crate::remote_desktop) mod output;
 use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::{Zeroize, Zeroizing};
 

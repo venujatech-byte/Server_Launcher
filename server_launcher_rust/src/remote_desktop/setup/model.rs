@@ -231,6 +231,8 @@ pub(crate) struct ServiceInventoryReport {
     pub firewall_hints: Vec<String>,
     pub available_memory_mb: Option<u64>,
     pub free_disk_mb: Option<u64>,
+    pub total_memory_mb: Option<u64>,
+    pub total_disk_mb: Option<u64>,
     pub rdp: ServiceInventory,
     pub vnc: ServiceInventory,
     pub rdp_handshake: Option<Result<String, String>>,
@@ -573,6 +575,8 @@ fn set_field(
                 report.available_memory_mb = Some(parse_number(value, "available memory")?)
             }
             "free_disk_mb" => report.free_disk_mb = Some(parse_number(value, "free disk")?),
+            "total_memory_mb" => report.total_memory_mb = Some(parse_number(value, "total memory")?),
+            "total_disk_mb" => report.total_disk_mb = Some(parse_number(value, "total disk")?),
             _ => {}
         }
         return Ok(());
@@ -677,6 +681,22 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = "banner from ssh\nSLD/1\tbegin\nSLD/1\tfield\thost\tos_id\tubuntu\nSLD/1\tfield\thost\tinit\tsystemd\nSLD/1\tfield\thost\tuser\troot\nSLD/1\tfield\thost\txrdp_sesman_unit_present\t0\nSLD/1\tfield\thost\txrdp_sesman_unit_active\t0\nSLD/1\tfield\thost\txrdp_sesman_unit_enabled\t0\nSLD/1\tfield\trdp\tinstalled\t1\nSLD/1\tfield\trdp\tunit_active\t1\nSLD/1\tfield\trdp\tunit_enabled\t1\nSLD/1\tlistener\trdp\t0.0.0.0\t3389\t-\t-\t-\nSLD/1\tfield\tvnc\tinstalled\t1\nSLD/1\tfield\tvnc\tmanual_process\t1\nSLD/1\tlistener\tvnc\t0.0.0.0\t5901\tXtigervnc\t26146\tubuntu\nSLD/1\tdisplay\tvnc\t:1\t5901\tubuntu\nSLD/1\tend\n";
+
+    #[test]
+    fn parses_resource_capacity_when_reported() {
+        let report = parse_inventory(concat!(
+            "SLD/1\tbegin\n",
+            "SLD/1\tfield\thost\tavailable_memory_mb\t329\n",
+            "SLD/1\tfield\thost\ttotal_memory_mb\t2560\n",
+            "SLD/1\tfield\thost\tfree_disk_mb\t12280\n",
+            "SLD/1\tfield\thost\ttotal_disk_mb\t21924\n",
+            "SLD/1\tend\n",
+        )).unwrap();
+        assert_eq!(report.available_memory_mb, Some(329));
+        assert_eq!(report.total_memory_mb, Some(2560));
+        assert_eq!(report.free_disk_mb, Some(12280));
+        assert_eq!(report.total_disk_mb, Some(21924));
+    }
 
     #[test]
     fn parses_rdp_without_process_and_manual_vnc_on_display_one_port() {

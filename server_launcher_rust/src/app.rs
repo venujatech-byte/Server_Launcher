@@ -2167,11 +2167,7 @@ impl LauncherApp {
             DesktopProtocol::Rdp => host.rdp.as_ref().is_some_and(|profile| profile.enabled),
             DesktopProtocol::Vnc => host.vnc.as_ref().is_some_and(|profile| profile.enabled),
         };
-        let has_password = crate::remote_desktop::credentials::load(host, protocol)
-            .ok()
-            .flatten()
-            .is_some();
-        if !configured || !has_password {
+        if !configured {
             self.ssh_host_modal.open_desktop(host, protocol);
         } else if let Err(error) = self.desktop_sessions.open(&host.id, protocol, &self.config_path, self.theme.id_str(), ctx) {
             self.import_status_msg = Some((format!("Could not open {} viewer: {error}", protocol.label()), true, Instant::now()));
@@ -3691,6 +3687,9 @@ impl eframe::App for LauncherApp {
                 }
                 if self.try_persist_config() {
                     staged.keep();
+                    if let Some(saved) = self.ssh_hosts.iter().find(|host| host.id == host_id) {
+                        self.ssh_host_modal.refresh_saved_profiles(saved);
+                    }
                     self.ssh_host_modal.clear_desktop_passwords();
                     if let Some(old) = &old_id {
                         if changed {
@@ -3710,7 +3709,7 @@ impl eframe::App for LauncherApp {
                 }
             }
             ModalAction::OpenSavedDesktop { target, protocol, verified_listener } => {
-                use crate::remote_desktop::credentials::{self, DesktopProtocol};
+                use crate::remote_desktop::credentials::DesktopProtocol;
                 let saved_host = self.ssh_hosts.iter().find(|host| {
                     host.id == target.id
                         && host.host.trim() == target.host.trim()
@@ -3726,15 +3725,15 @@ impl eframe::App for LauncherApp {
                             })
                         }),
                         DesktopProtocol::Vnc => host.vnc.as_ref().is_some_and(|profile| profile.enabled),
-                    } && credentials::load(host, protocol).ok().flatten().is_some() => {
+                    } => {
                         self.desktop_sessions.open(&host.id, protocol, &self.config_path, self.theme.id_str(), ctx)
                             .map_err(|error| format!("Could not open the {} viewer: {error}", protocol.label()))
                     }
                     _ => Err(if let Some((port, loopback)) = verified_listener {
-                        format!("Save an enabled RDP profile with a password and port {port}{}, then open RDP.",
+                        format!("Save an enabled RDP profile with port {port}{}, then open RDP.",
                             if loopback { " and Tunnel via SSH enabled" } else { "" })
                     } else {
-                        format!("Save this host with an enabled {} profile and password before opening the viewer.", protocol.label())
+                        format!("Save this host with an enabled {} profile before opening the viewer.", protocol.label())
                     }),
                 };
                 self.ssh_host_modal.report_desktop_sign_in_error(result.err());

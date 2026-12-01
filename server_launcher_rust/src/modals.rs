@@ -1709,6 +1709,12 @@ impl SshHostModalState {
         self.server_detection.report_desktop_sign_in_error(message);
     }
 
+    pub(crate) fn refresh_saved_profiles(&mut self, host: &crate::config::SshRemoteHost) {
+        self.rdp.clone_from(&host.rdp);
+        self.vnc.clone_from(&host.vnc);
+        self.ssh_credential_ref.clone_from(&host.credential_ref);
+    }
+
     pub(crate) fn clear_desktop_passwords(&mut self) {
         self.pending_save = None;
         self.rdp_password = Default::default();
@@ -1863,7 +1869,7 @@ pub fn render_ssh_host_modal(
         use std::sync::mpsc::TryRecvError;
         match receiver.try_recv() {
             Ok(Ok((host, staged))) => {
-                state.open = false;
+                state.open = state.is_edit;
                 state.pending_save = None;
                 return ModalAction::SaveSshHost(host, state.editing_id.clone(), staged);
             }
@@ -2470,20 +2476,20 @@ pub fn render_ssh_host_modal(
                                     ) {
                                         notices
                                             .push(format!("Detected RDP listener on port {port}."));
-                                        let use_response = ui.button(format!("Use {port}"));
-                                        kit::focus_ring(
-                                            ui,
-                                            palette,
-                                            &use_response,
-                                            use_response.rect,
-                                            10.0,
-                                        );
-                                        if use_response.clicked() {
+                                        let automatic = state.rdp.as_ref().is_none_or(|profile| {
+                                            profile.port_manual != Some(true) && profile.gateway.trim().is_empty()
+                                        });
+                                        let use_response = !automatic && ui.button(format!("Use {port}")).clicked();
+                                        if automatic || use_response {
                                             let profile =
                                                 state.rdp.get_or_insert_with(Default::default);
                                             profile.port = port;
                                             profile.port_auto = true;
                                             profile.port_manual = Some(false);
+                                            let updated_host = state.remote_detection_host();
+                                            state.server_detection.retain_scan_after_port_edit(
+                                                &detection_host, &updated_host, protocol,
+                                            );
                                         }
                                     }
 
@@ -2714,21 +2720,21 @@ pub fn render_ssh_host_modal(
                                     ) {
                                         notices
                                             .push(format!("Detected VNC listener on port {port}."));
-                                        let use_response = ui.button(format!("Use {port}"));
-                                        kit::focus_ring(
-                                            ui,
-                                            palette,
-                                            &use_response,
-                                            use_response.rect,
-                                            10.0,
-                                        );
-                                        if use_response.clicked() {
+                                        let automatic = state.vnc.as_ref().is_none_or(|profile| {
+                                            profile.port_manual != Some(true)
+                                        });
+                                        let use_response = !automatic && ui.button(format!("Use {port}")).clicked();
+                                        if automatic || use_response {
                                             state.vnc_port_text = port.to_string();
                                             let profile =
                                                 state.vnc.get_or_insert_with(Default::default);
                                             profile.port = port;
                                             profile.port_auto = true;
                                             profile.port_manual = Some(false);
+                                            let updated_host = state.remote_detection_host();
+                                            state.server_detection.retain_scan_after_port_edit(
+                                                &detection_host, &updated_host, protocol,
+                                            );
                                         }
                                     }
 
@@ -3052,8 +3058,8 @@ pub fn render_ssh_host_modal(
                                     state.editing_id.clone(),
                                     Default::default(),
                                 );
-                                state.open = false;
-                                is_open = false;
+                                state.open = state.is_edit;
+                                is_open = state.is_edit;
                             } else {
                                 state.save_desktop_passwords(host_obj, ctx);
                             }

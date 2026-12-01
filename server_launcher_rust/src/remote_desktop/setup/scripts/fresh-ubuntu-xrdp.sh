@@ -40,13 +40,18 @@ case "$mode" in
             /lib/systemd/system/xrdp.service|/usr/lib/systemd/system/xrdp.service) ;;
             *) printf '%s\n' 'XRDP uses a custom unit. Review its listener settings manually.' >&2; exit 1 ;;
         esac
-        if [ -n "$dropins" ] ||
-           { [ -e /etc/default/xrdp ] && ! awk '
-                /^[[:space:]]*(#|$)/ { next }
-                /^[[:space:]]*(XRDP|SESMAN|XRDP_SESMAN)_OPTIONS=(""|\047\047)?[[:space:]]*$/ { next }
-                { exit 1 }
-           ' /etc/default/xrdp; }; then
-            printf '%s\n' 'XRDP has startup overrides. Review its listener settings manually.' >&2
+        if [ -n "$dropins" ]; then
+            printf '%s\n' 'XRDP has systemd drop-ins. Review them with systemctl cat xrdp.service before changing the listener.' >&2
+            exit 1
+        fi
+        if [ -e /etc/default/xrdp ] && ! awk '
+            /^[[:space:]]*(#|$)/ { next }
+            # Ubuntu ships this SysV setting; the systemd unit ignores it.
+            /^[[:space:]]*SESMAN_START=yes[[:space:]]*$/ { next }
+            /^[[:space:]]*(XRDP|SESMAN|XRDP_SESMAN)_OPTIONS=(""|\047\047)?[[:space:]]*$/ { next }
+            { exit 1 }
+        ' /etc/default/xrdp; then
+            printf '%s\n' 'XRDP has non-default startup settings in /etc/default/xrdp. Review them before changing the listener.' >&2
             exit 1
         fi
         backup=$config.server-launcher-before-loopback

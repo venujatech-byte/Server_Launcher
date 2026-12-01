@@ -304,7 +304,29 @@ pub struct ConfigFile {
 
 impl ConfigFile {
     pub fn default_path() -> PathBuf {
-        // Look in current working directory or next to binary
+        #[cfg(windows)]
+        if let Some(path) = Self::windows_user_path() {
+            return path;
+        }
+        Self::legacy_path()
+    }
+
+    #[cfg(windows)]
+    fn windows_user_path() -> Option<PathBuf> {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+                    .map(|path| path.join("AppData").join("Local"))
+            })
+            .map(|path| path.join("Server Launcher").join("servers.json"))
+    }
+
+    fn legacy_path() -> PathBuf {
+        // Preserve the previous working-directory lookup order.
         let local_path = PathBuf::from("servers.json");
         if local_path.exists() {
             return local_path;
@@ -320,7 +342,25 @@ impl ConfigFile {
     }
 
     pub fn load_from_file(path: &Path) -> Self {
-        if let Ok(content) = fs::read_to_string(path) {
+        let content = fs::read_to_string(path);
+        #[cfg(windows)]
+        let content = match content {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                && Self::windows_user_path().as_deref() == Some(path) =>
+            {
+                // Read legacy settings until the first save to the per-user location.
+                let legacy = Self::legacy_path();
+                if legacy.exists() {
+                    fs::read_to_string(legacy)
+                } else {
+                    std::env::current_exe().and_then(|exe| {
+                        fs::read_to_string(exe.with_file_name("servers.json"))
+                    })
+                }
+            }
+            result => result,
+        };
+        if let Ok(content) = content {
             if let Ok(cfg) = serde_json::from_str::<ConfigFile>(&content) {
                 return cfg;
             }
@@ -346,6 +386,8 @@ impl ConfigFile {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(directory)
+            .map_err(|e| format!("Could not create configuration directory: {e}"))?;
         let mut temp = tempfile::NamedTempFile::new_in(directory)
             .map_err(|e| format!("Could not stage configuration: {e}"))?;
         temp.write_all(content.as_bytes())

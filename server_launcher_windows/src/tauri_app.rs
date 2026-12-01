@@ -312,7 +312,12 @@ async fn adb_action(
             "download_photo" => crate::adb::pull_photo_to_downloads(Some(&serial), &value),
             "delete_photo" => crate::adb::delete_device_photo(Some(&serial), &value),
             "scrcpy" => crate::adb::launch_scrcpy(&serial, true, false, false, Some(12), Some(8))
-                .map(|_| "scrcpy started".into()),
+                                .map(|mut child| {
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                    "scrcpy started".into()
+                }),
             "wireless_on" => crate::adb::enable_tcpip(&serial, 5555),
             "wireless_off" => crate::adb::reset_to_usb(&serial),
             "dnd_on" => crate::adb::toggle_dnd(Some(&serial), true),

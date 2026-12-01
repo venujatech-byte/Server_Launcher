@@ -496,7 +496,7 @@ pub struct LauncherApp {
     pub adb_scrcpy_stay_awake: bool,
     pub adb_scrcpy_screen_off: bool,
     pub adb_scrcpy_no_audio: bool,
-    pub adb_scrcpy_pids: HashMap<String, u32>,
+    pub adb_scrcpy_children: HashMap<String, std::process::Child>,
     pub adb_mirror_mode: AdbScreenMirrorMode,
 
     // Built-in Screen Mirroring State (Native in-app screen share)
@@ -1220,7 +1220,7 @@ impl LauncherApp {
             adb_scrcpy_stay_awake: true,
             adb_scrcpy_screen_off: false,
             adb_scrcpy_no_audio: false,
-            adb_scrcpy_pids: HashMap::new(),
+            adb_scrcpy_children: HashMap::new(),
             adb_mirror_mode: AdbScreenMirrorMode::BuiltIn,
             adb_mirror_active: false,
             adb_mirror_texture: None,

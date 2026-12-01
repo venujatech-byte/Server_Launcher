@@ -576,23 +576,28 @@ impl LauncherApp {
     }
 
     pub fn is_scrcpy_active(&mut self, serial: &str) -> bool {
-        if let Some(&pid) = self.adb_scrcpy_pids.get(serial) {
-            if crate::adb::is_scrcpy_running(pid) {
-                return true;
-            } else {
-                self.adb_scrcpy_pids.remove(serial);
+        match self.adb_scrcpy_children.get_mut(serial).map(std::process::Child::try_wait) {
+            Some(Ok(None) | Err(_)) => true,
+            Some(Ok(Some(_))) => {
+                self.adb_scrcpy_children.remove(serial);
+                false
             }
+            None => false,
         }
-        false
     }
 
     pub fn launch_scrcpy_for_device(&mut self, serial: &str) {
-        let is_running = self.is_scrcpy_active(serial);
-        if is_running {
-            if let Some(pid) = self.adb_scrcpy_pids.remove(serial) {
-                crate::adb::stop_scrcpy(pid);
-                self.adb_status_msg =
-                    Some(("Stopped scrcpy mirror".to_string(), false, Instant::now()));
+        if self.is_scrcpy_active(serial) {
+            if let Some(child) = self.adb_scrcpy_children.get_mut(serial) {
+                match child.kill().and_then(|()| child.wait()) {
+                    Ok(_) => {
+                        self.adb_scrcpy_children.remove(serial);
+                        self.adb_status_msg = Some(("Stopped scrcpy mirror".into(), false, Instant::now()));
+                    }
+                    Err(error) => {
+                        self.adb_status_msg = Some((format!("Could not stop scrcpy: {error}"), true, Instant::now()));
+                    }
+                }
             }
         } else {
             match crate::adb::launch_scrcpy(
@@ -603,8 +608,9 @@ impl LauncherApp {
                 Some(self.adb_scrcpy_max_fps),
                 Some(self.adb_scrcpy_bitrate_mbps),
             ) {
-                Ok(pid) => {
-                    self.adb_scrcpy_pids.insert(serial.to_string(), pid);
+                Ok(child) => {
+                    let pid = child.id();
+                    self.adb_scrcpy_children.insert(serial.to_string(), child);
                     self.adb_status_msg = Some((
                         format!("scrcpy window launched (PID {})", pid),
                         false,
@@ -3006,7 +3012,7 @@ impl LauncherApp {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new("Real-time Screen Mirroring & Control (scrcpy)").size(15.0).strong().color(p.text_primary));
                                     if is_running {
-                                        let pid = self.adb_scrcpy_pids.get(serial).copied().unwrap_or(0);
+                                        let pid = self.adb_scrcpy_children.get(serial).map_or(0, std::process::Child::id);
                                         Frame::none()
                                             .fill(Color32::from_rgb(22, 101, 52))
                                             .rounding(Rounding::same(999.0))

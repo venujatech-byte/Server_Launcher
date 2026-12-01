@@ -1477,7 +1477,7 @@ pub fn launch_scrcpy(
     no_audio: bool,
     max_fps: Option<u32>,
     bitrate_mbps: Option<u32>,
-) -> Result<u32, String> {
+) -> Result<std::process::Child, String> {
     let mut cmd = Command::new("scrcpy");
     if !serial.is_empty() {
         cmd.arg("-s").arg(serial);
@@ -1502,32 +1502,9 @@ pub fn launch_scrcpy(
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::null());
 
-    match cmd.spawn() {
-        Ok(child) => Ok(child.id()),
-        Err(e) => Err(format!("Failed to launch scrcpy: {}. Ensure scrcpy is installed.", e)),
-    }
-}
-
-/// Terminates a running scrcpy process by PID.
-pub fn stop_scrcpy(pid: u32) {
-    #[cfg(unix)]
-    {
-        unsafe {
-            libc::kill(pid as i32, libc::SIGTERM);
-        }
-    }
-}
-
-/// Checks if a scrcpy process is still actively running.
-pub fn is_scrcpy_running(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        unsafe { libc::kill(pid as i32, 0) == 0 }
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    cmd.spawn().map_err(|error| {
+        format!("Failed to launch scrcpy: {error}. Ensure scrcpy is installed.")
+    })
 }
 
 /// Lists installed packages on device (third-party or system).

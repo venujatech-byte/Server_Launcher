@@ -673,33 +673,45 @@ impl LauncherApp {
                                     ui.label(RichText::new("Executing action…").size(11.0).color(p.accent));
                                 } else {
                                     if local_windows {
-                                        let state = s.sub_state.as_str();
-                                        let disabled = s.load_state == "Disabled";
-                                        for (icon, label, action, available) in [
-                                            (crate::lucide::PLAY_FILLED, "Start", "start", state == "Stopped" && !disabled),
-                                            (crate::lucide::STOP_FILLED, "Stop", "stop", matches!(state, "Running" | "Paused")),
-                                            (crate::lucide::REFRESH_CW, "Restart", "restart", state == "Running" && !disabled),
-                                            (crate::lucide::PLAY, "Resume", "resume", state == "Paused"),
-                                        ] {
-                                            let (fill, color) = match action {
-                                                "start" if available => (p.accent, p.accent_text),
-                                                "stop" if available => (p.danger_subtle, p.danger),
-                                                _ => (p.bg_button, p.text_secondary),
-                                            };
-                                            if ui.add_enabled(available, service_toolbar_button(icon, label, fill, color)).clicked() {
-                                                action_to_run = Some(action);
-                                            }
-                                        }
-                                        egui::ComboBox::from_id_salt(("windows_startup", &s.name))
-                                            .selected_text(RichText::new(format!("{} {}", crate::lucide::SETTINGS, windows_startup_label(&s.load_state))).size(11.0))
-                                            .width(92.0)
-                                            .show_ui(ui, |ui| {
-                                                for (mode, action) in [("Automatic", "enable"), ("Manual", "manual"), ("Disabled", "disable")] {
-                                                    if ui.selectable_label(s.load_state == mode, windows_startup_label(mode)).clicked() && s.load_state != mode {
+                                        egui::ScrollArea::horizontal()
+                                            .id_salt("windows_service_controls")
+                                            .auto_shrink([true, true])
+                                            .show(ui, |ui| ui.horizontal(|ui| {
+                                                ui.spacing_mut().interact_size.y = 26.0;
+                                                ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0);
+                                                ui.spacing_mut().item_spacing.x = 6.0;
+                                                ui.visuals_mut().widgets.inactive.weak_bg_fill = p.bg_button;
+                                                ui.visuals_mut().widgets.inactive.rounding = Rounding::same(7.0);
+                                                ui.visuals_mut().widgets.hovered.rounding = Rounding::same(7.0);
+                                                ui.visuals_mut().widgets.active.rounding = Rounding::same(7.0);
+                                                let state = s.sub_state.as_str();
+                                                let disabled = s.load_state == "Disabled";
+                                                for (icon, label, action, available) in [
+                                                    (crate::lucide::PLAY, "Start", "start", state == "Stopped" && !disabled),
+                                                    (crate::lucide::SQUARE, "Stop", "stop", matches!(state, "Running" | "Paused")),
+                                                    (crate::lucide::REFRESH_CW, "Restart", "restart", state == "Running" && !disabled),
+                                                    (crate::lucide::PLAY, "Resume", "resume", state == "Paused"),
+                                                ] {
+                                                    let (fill, color) = match action {
+                                                        "start" if available => (p.accent, p.accent_text),
+                                                        "stop" if available => (p.danger_subtle, p.danger),
+                                                        _ => (p.bg_button, p.text_secondary),
+                                                    };
+                                                    if ui.add_enabled(available, service_toolbar_button(icon, label, fill, color)).clicked() {
                                                         action_to_run = Some(action);
                                                     }
                                                 }
-                                            });
+                                                egui::ComboBox::from_id_salt(("windows_startup", &s.name))
+                                                    .selected_text(RichText::new(format!("{} {}", crate::lucide::SETTINGS, windows_startup_label(&s.load_state))).size(11.0))
+                                                    .width(92.0)
+                                                    .show_ui(ui, |ui| {
+                                                        for (mode, action) in [("Automatic", "enable"), ("Manual", "manual"), ("Disabled", "disable")] {
+                                                            if ui.selectable_label(s.load_state == mode, windows_startup_label(mode)).clicked() && s.load_state != mode {
+                                                                action_to_run = Some(action);
+                                                            }
+                                                        }
+                                                    });
+                                            }));
                                     } else {
                                         if is_active {
                                             let btn_stop = egui::Button::new(RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED)).size(11.0).color(Color32::WHITE))

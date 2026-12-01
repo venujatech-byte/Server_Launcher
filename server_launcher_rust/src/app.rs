@@ -2540,6 +2540,7 @@ impl LauncherApp {
         self.selected_service = Some(unit.to_string());
         self.queue_systemd_action(PendingSudoAction::InspectUnit { unit: unit.to_string(), user_mode }, host_opt, None);
         self.service_action_msg = None;
+        *self.remote_service_action_msg.lock().unwrap() = None;
         self.systemd_selected_file = None;
         self.systemd_file_content.clear();
         self.systemd_file_original.clear();
@@ -6300,6 +6301,7 @@ impl LauncherApp {
             let current_host = self.selected_machine == host_key;
             let matching_popup = self.sudo_popup.pending.as_ref().is_some_and(|pending| pending.key(self.sudo_popup.host_id.as_deref()) == result.key);
             let Some(action) = result.action else {
+                if !current_host { continue; }
                 if let Err(error) = result.result {
                     if result.host_id.is_some() { *self.remote_service_action_msg.lock().unwrap() = Some(error); }
                     else { self.service_action_msg = Some(error); }
@@ -6314,6 +6316,15 @@ impl LauncherApp {
                 | PendingSudoAction::ReadUnitFile { user_mode, .. } | PendingSudoAction::ReadJournal { user_mode, .. }
                 | PendingSudoAction::QueryEnabled { user_mode, .. } | PendingSudoAction::InspectUnit { user_mode, .. } => *user_mode,
             };
+            let current_service = current_host && match &action {
+                PendingSudoAction::ServiceAction { unit, .. }
+                | PendingSudoAction::ReadJournal { unit, .. }
+                | PendingSudoAction::QueryEnabled { unit, .. }
+                | PendingSudoAction::InspectUnit { unit, .. } => {
+                    self.systemd_selection_host == host_key && self.selected_service.as_ref() == Some(unit)
+                }
+                _ => true,
+            };
             let current_editor = current_host && self.systemd_editor_context.as_ref() == Some(&(host_key.to_string(), action_scope));
             match result.result {
                 Err(error) => {
@@ -6327,9 +6338,11 @@ impl LauncherApp {
                         else { self.local_journal_logs.lock().unwrap().insert(format!("{}:{}", unit, scope), format!("Error: {}", error)); }
                     }
                     if current_host && matches!(action, PendingSudoAction::SetChargeLimit { .. }) { self.power_status_msg = Some((error.clone(), true, Instant::now())); }
-                    if current_host { self.systemd_file_status_msg = Some((error.clone(), true)); }
-                    if result.host_id.is_some() { *self.remote_service_action_msg.lock().unwrap() = Some(format!("Error: {}", error)); }
-                    else { self.service_action_msg = Some(format!("Error: {}", error)); }
+                    if current_service { self.systemd_file_status_msg = Some((error.clone(), true)); }
+                    if current_service {
+                        if result.host_id.is_some() { *self.remote_service_action_msg.lock().unwrap() = Some(format!("Error: {}", error)); }
+                        else { self.service_action_msg = Some(format!("Error: {}", error)); }
+                    }
                     if !matches!(action, PendingSudoAction::UnlockSensorAccess) && crate::systemd::needs_sudo_password(&error) {
                         if let Some(id) = &result.host_id { self.remote_sudo_passwords.remove(id); } else { self.local_sudo_password.clear(); }
                         if (!result.from_popup || matching_popup) && (!self.sudo_popup.open || matching_popup) {
@@ -6383,8 +6396,10 @@ impl LauncherApp {
                             self.service_details_cache.insert(format!("{}:{}:{}", host_key, service.name, service.is_user), (service, Instant::now()));
                         }
                         SystemdActionValue::Message(message) => {
-                            if result.host_id.is_some() { *self.remote_service_action_msg.lock().unwrap() = Some(message.clone()); }
-                            else { self.service_action_msg = Some(message.clone()); }
+                            if current_service {
+                                if result.host_id.is_some() { *self.remote_service_action_msg.lock().unwrap() = Some(message.clone()); }
+                                else { self.service_action_msg = Some(message.clone()); }
+                            }
                             let mut refresh = None;
                             match &action {
                                 PendingSudoAction::UnlockSensorAccess => self.trigger_local_sensors_query(false, None),

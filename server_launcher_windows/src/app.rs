@@ -2912,6 +2912,7 @@ impl LauncherApp {
             None,
         );
         self.service_action_msg = None;
+        *self.remote_service_action_msg.lock().unwrap() = None;
         self.systemd_selected_file = None;
         self.systemd_file_content.clear();
         self.systemd_file_original.clear();
@@ -8107,6 +8108,7 @@ impl LauncherApp {
                 pending.key(self.sudo_popup.host_id.as_deref()) == result.key
             });
             let Some(action) = result.action else {
+                if !current_host { continue; }
                 if let Err(error) = result.result {
                     if result.host_id.is_some() {
                         *self.remote_service_action_msg.lock().unwrap() = Some(error);
@@ -8128,6 +8130,15 @@ impl LauncherApp {
                 | PendingSudoAction::ReadJournal { user_mode, .. }
                 | PendingSudoAction::QueryEnabled { user_mode, .. }
                 | PendingSudoAction::InspectUnit { user_mode, .. } => *user_mode,
+            };
+            let current_service = current_host && match &action {
+                PendingSudoAction::ServiceAction { unit, .. }
+                | PendingSudoAction::ReadJournal { unit, .. }
+                | PendingSudoAction::QueryEnabled { unit, .. }
+                | PendingSudoAction::InspectUnit { unit, .. } => {
+                    self.systemd_selection_host == host_key && self.selected_service.as_ref() == Some(unit)
+                }
+                _ => true,
             };
             let current_editor = current_host
                 && self.systemd_editor_context.as_ref()
@@ -8165,14 +8176,16 @@ impl LauncherApp {
                     if current_host && matches!(action, PendingSudoAction::SetChargeLimit { .. }) {
                         self.power_status_msg = Some((error.clone(), true, Instant::now()));
                     }
-                    if current_host {
+                    if current_service {
                         self.systemd_file_status_msg = Some((error.clone(), true));
                     }
-                    if result.host_id.is_some() {
-                        *self.remote_service_action_msg.lock().unwrap() =
-                            Some(format!("Error: {}", error));
-                    } else {
-                        self.service_action_msg = Some(format!("Error: {}", error));
+                    if current_service {
+                        if result.host_id.is_some() {
+                            *self.remote_service_action_msg.lock().unwrap() =
+                                Some(format!("Error: {}", error));
+                        } else {
+                            self.service_action_msg = Some(format!("Error: {}", error));
+                        }
                     }
                     if (!cfg!(windows) || result.host_id.is_some())
                         && !matches!(action, PendingSudoAction::UnlockSensorAccess)
@@ -8265,11 +8278,13 @@ impl LauncherApp {
                             );
                         }
                         SystemdActionValue::Message(message) => {
-                            if result.host_id.is_some() {
-                                *self.remote_service_action_msg.lock().unwrap() =
-                                    Some(message.clone());
-                            } else {
-                                self.service_action_msg = Some(message.clone());
+                            if current_service {
+                                if result.host_id.is_some() {
+                                    *self.remote_service_action_msg.lock().unwrap() =
+                                        Some(message.clone());
+                                } else {
+                                    self.service_action_msg = Some(message.clone());
+                                }
                             }
                             let mut refresh = None;
                             match &action {

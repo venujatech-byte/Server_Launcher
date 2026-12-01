@@ -5,7 +5,7 @@ use super::{
     profile::{Clipboard, RdpFramePainting, RdpPainting, Resolution, Scaling},
     vnc::{Connection, Input},
 };
-use crate::{config::ConfigFile, theme::ThemeMode};
+use crate::{config::ConfigFile, theme::{CompactTooltip, ThemeMode}};
 use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Write},
@@ -18,19 +18,37 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+const TOOLBAR_BLUE: egui::Color32 = egui::Color32::from_rgb(25, 99, 177);
+
+fn toolbar_frame() -> egui::Frame {
+    egui::Frame::none()
+        .fill(egui::Color32::from_rgb(17, 19, 23))
+        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_gray(68)))
+        .rounding(egui::Rounding::same(10.0))
+        .inner_margin(egui::Margin::symmetric(8.0, 5.0))
+}
+
+fn toolbar_tip(response: egui::Response, text: &str) -> egui::Response {
+    let draw = |ui: &mut egui::Ui| {
+        ui.set_max_width(235.0);
+        ui.label(egui::RichText::new(text).size(11.5));
+    };
+    response.on_hover_ui(draw).on_disabled_hover_ui(draw)
+}
+
 fn toolbar_icon_button(
     ui: &mut egui::Ui,
     icon: &str,
     tooltip: &str,
     enabled: bool,
 ) -> egui::Response {
-    ui.add_enabled(
+    toolbar_tip(ui.add_enabled(
         enabled,
         egui::Button::new(toolbar_icon_text(icon))
+            .frame(false)
             .min_size(egui::vec2(30.0, 28.0))
             .rounding(egui::Rounding::same(8.0)),
-    )
-    .on_hover_text(tooltip)
+    ), tooltip)
 }
 
 fn toolbar_toggle_button(
@@ -40,20 +58,21 @@ fn toolbar_toggle_button(
     selected: bool,
     enabled: bool,
 ) -> egui::Response {
-    ui.add_enabled(
+    toolbar_tip(ui.add_enabled(
         enabled,
         egui::Button::new(toolbar_icon_text(icon))
             .selected(selected)
+            .frame(selected)
+            .fill(if selected { TOOLBAR_BLUE } else { egui::Color32::TRANSPARENT })
             .min_size(egui::vec2(30.0, 28.0))
             .rounding(egui::Rounding::same(8.0)),
-    )
-    .on_hover_text(tooltip)
+    ), tooltip)
 }
 
 fn toolbar_icon_text(icon: &str) -> egui::RichText {
     egui::RichText::new(icon)
         .family(egui::FontFamily::Proportional)
-        .size(13.0)
+        .size(16.0)
 }
 
 pub(crate) fn run(
@@ -1194,7 +1213,17 @@ impl eframe::App for Viewer {
         let mut begin_clipboard_download = false;
         let mut begin_clipboard_upload = false;
         let toolbar = |ui: &mut egui::Ui| {
-            ui.set_min_height(36.0);
+            let compact = ui.available_width() < if self.show_update_rate && connected { 1100.0 } else { 860.0 };
+            let mut visuals = egui::Visuals::dark();
+            visuals.widgets.inactive.weak_bg_fill = egui::Color32::from_gray(27);
+            visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_gray(46));
+            visuals.widgets.hovered.weak_bg_fill = egui::Color32::from_gray(43);
+            visuals.widgets.active.weak_bg_fill = TOOLBAR_BLUE;
+            visuals.selection.bg_fill = TOOLBAR_BLUE;
+            *ui.visuals_mut() = visuals;
+            ui.spacing_mut().item_spacing.x = if compact { 4.0 } else { 7.0 };
+            ui.spacing_mut().interact_size.y = 28.0;
+            ui.set_min_height(30.0);
             let show_rates = self.show_update_rate && connected;
             let rates_width = if show_rates { 270.0 } else { 0.0 };
             let controls_width = (ui.available_width() - rates_width - 8.0).max(0.0);
@@ -1210,6 +1239,8 @@ impl eframe::App for Viewer {
                                 ui.horizontal(|ui| {
                 let status_text = if self.test_pattern {
                     "Test pattern"
+                } else if connected && compact {
+                    "Connected"
                 } else if connected {
                     &status
                 } else {
@@ -1218,7 +1249,7 @@ impl eframe::App for Viewer {
                 let status_icon = if self.test_pattern {
                     crate::lucide::IMAGE
                 } else if connected {
-                    crate::lucide::CIRCLE_DOT
+                    "●"
                 } else {
                     crate::lucide::ALERT_TRIANGLE
                 };
@@ -1229,26 +1260,28 @@ impl eframe::App for Viewer {
                 } else {
                     ui.visuals().warn_fg_color
                 };
-                egui::Frame::none()
-                    .fill(ui.visuals().widgets.inactive.bg_fill)
-                    .rounding(egui::Rounding::same(999.0))
+                let badge = egui::Frame::none()
+                    .fill(if connected && !self.test_pattern { egui::Color32::from_rgb(18, 36, 30) } else { egui::Color32::from_gray(31) })
+                    .rounding(egui::Rounding::same(7.0))
                     .inner_margin(egui::Margin::symmetric(9.0, 4.0))
                     .show(ui, |ui| {
                         ui.label(
                             egui::RichText::new(format!("{status_icon} {status_text}"))
                                 .size(11.5)
-                                .color(status_color),
+                                .strong().color(status_color),
                         );
                     });
+                toolbar_tip(badge.response, &status);
                 ui.separator();
-                egui::ComboBox::from_id_salt("remote_scaling")
+                let scaling_menu = egui::ComboBox::from_id_salt("remote_scaling")
                     .selected_text(format!("{} {}", crate::lucide::MAXIMIZE, scale_label(self.scaling)))
-                    .width(88.0)
+                    .width(if compact { 60.0 } else { 74.0 })
                     .show_ui(ui, |ui| {
                         for scale in [Scaling::Fit, Scaling::Native, Scaling::Fill] {
                             ui.selectable_value(&mut self.scaling, scale, scale_label(scale));
                         }
                     });
+                toolbar_tip(scaling_menu.response, "Change how the remote display fits this window");
                 ui.add_enabled_ui(connected && !self.view_only, |ui| {
                     let keyboard_capture = self.capture.keyboard_capture();
                     if toolbar_toggle_button(
@@ -1413,7 +1446,7 @@ impl eframe::App for Viewer {
                         }
                     })
                     }).inner;
-                    stats.response.on_hover_text("Connection statistics");
+                    toolbar_tip(stats.response, "Connection statistics");
                 });
                 if self.protocol == DesktopProtocol::Rdp {
                     if let Some(connection) = &self.connection {
@@ -1450,7 +1483,7 @@ impl eframe::App for Viewer {
                                 }
                             )
                             .inner
-                            .on_hover_text("Change remote display resolution");
+                            .hover_tip("Change remote display resolution");
                         if resize_to_fit != self.dynamic_resize {
                             self.dynamic_resize = resize_to_fit;
                             connection.rdp_resize_enabled = resize_to_fit;
@@ -1464,7 +1497,7 @@ impl eframe::App for Viewer {
                             self.last_window_size = Some(size);
                         }
                         if !connection.rdp_resize_supported {
-                            response.on_disabled_hover_text(
+                            response.disabled_hover_tip(
                                 "Waiting for RDP Display Control support from the server.",
                             );
                         }
@@ -1508,9 +1541,9 @@ impl eframe::App for Viewer {
                                 },
                             )
                             .inner
-                            .on_hover_text("Change remote display resolution");
+                            .hover_tip("Change remote display resolution");
                         if connection.vnc_screen.is_none() {
-                            menu.on_disabled_hover_text(
+                            menu.disabled_hover_tip(
                                 "The VNC server must support single-screen remote resizing.",
                             );
                         }
@@ -1527,6 +1560,40 @@ impl eframe::App for Viewer {
                     self.fullscreen = !fullscreen;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
                 }
+                ui.separator();
+                let download_label = if compact {
+                    crate::lucide::DOWNLOAD.to_owned()
+                } else if remote_clipboard_file_count == 0 {
+                    format!("{} Download", crate::lucide::DOWNLOAD)
+                } else {
+                    format!("{} Download ({remote_clipboard_file_count})", crate::lucide::DOWNLOAD)
+                };
+                if toolbar_tip(ui.add_enabled(
+                    connected
+                        && !self.view_only
+                        && self.receive_clipboard
+                        && remote_clipboard_file_count > 0
+                        && self.transfer.is_none()
+                        && clipboard_file_download_progress.is_none(),
+                    egui::Button::new(egui::RichText::new(download_label).size(11.5).strong())
+                        .min_size(egui::vec2(if compact { 30.0 } else { 92.0 }, 28.0))
+                        .rounding(egui::Rounding::same(8.0)),
+                ), "Download copied remote files").clicked() {
+                    begin_clipboard_download = true;
+                }
+                if toolbar_tip(ui.add_enabled(
+                    connected
+                        && !self.view_only
+                        && self.send_clipboard
+                        && self.transfer.is_none()
+                        && clipboard_file_download_progress.is_none(),
+                    egui::Button::new(egui::RichText::new(if compact { crate::lucide::UPLOAD.to_owned() } else { format!("{} Upload", crate::lucide::UPLOAD) }).size(11.5).strong())
+                        .min_size(egui::vec2(if compact { 30.0 } else { 82.0 }, 28.0))
+                        .rounding(egui::Rounding::same(8.0)),
+                ), "Upload files to an SSH destination folder").clicked() {
+                    begin_clipboard_upload = true;
+                }
+                ui.separator();
                 if self.protocol == DesktopProtocol::Rdp {
                     let response = ui.add_enabled(
                         connected && !self.view_only && self.send_clipboard,
@@ -1534,7 +1601,7 @@ impl eframe::App for Viewer {
                             .min_size(egui::vec2(30.0, 28.0)),
                     );
                     if response
-                        .on_hover_text("Share files through the remote clipboard")
+                        .hover_tip("Share files through the remote clipboard")
                         .clicked()
                     {
                         if let Some(paths) = rfd::FileDialog::new()
@@ -1550,36 +1617,6 @@ impl eframe::App for Viewer {
                             }
                         }
                     }
-                }
-                let download_label = if remote_clipboard_file_count == 0 {
-                    format!("{} Download", crate::lucide::DOWNLOAD)
-                } else {
-                    format!("{} Download ({remote_clipboard_file_count})", crate::lucide::DOWNLOAD)
-                };
-                if ui.add_enabled(
-                    connected
-                        && !self.view_only
-                        && self.receive_clipboard
-                        && remote_clipboard_file_count > 0
-                        && self.transfer.is_none()
-                        && clipboard_file_download_progress.is_none(),
-                    egui::Button::new(egui::RichText::new(download_label).size(11.5))
-                        .min_size(egui::vec2(92.0, 28.0))
-                        .rounding(egui::Rounding::same(8.0)),
-                ).on_hover_text("Download copied remote files").clicked() {
-                    begin_clipboard_download = true;
-                }
-                if ui.add_enabled(
-                    connected
-                        && !self.view_only
-                        && self.send_clipboard
-                        && self.transfer.is_none()
-                        && clipboard_file_download_progress.is_none(),
-                    egui::Button::new(egui::RichText::new(format!("{} Upload", crate::lucide::UPLOAD)).size(11.5))
-                        .min_size(egui::vec2(82.0, 28.0))
-                        .rounding(egui::Rounding::same(8.0)),
-                ).on_hover_text("Upload files to an SSH destination folder").clicked() {
-                    begin_clipboard_upload = true;
                 }
                 if !connected && self.texture.is_some() && !self.test_pattern {
                     ui.label(&status);
@@ -1631,7 +1668,7 @@ impl eframe::App for Viewer {
                         egui::Button::new(toolbar_icon_text(crate::lucide::CIRCLE_DOT))
                             .min_size(egui::vec2(30.0, 28.0)),
                     )
-                    .on_hover_text("Start recording")
+                    .hover_tip("Start recording")
                     .clicked()
                 {
                     self.toggle_recording(ctx);
@@ -1682,7 +1719,7 @@ impl eframe::App for Viewer {
                     });
                     send_keys
                         .response
-                        .on_hover_text("Send a keyboard shortcut to the remote PC");
+                        .hover_tip("Send a keyboard shortcut to the remote PC");
                 });
                 let view_only_response = toolbar_toggle_button(
                     ui,
@@ -1713,16 +1750,17 @@ impl eframe::App for Viewer {
                         }
                     }
                 }
+                ui.separator();
                 if connected {
                     let label = if self.toolbar_pinned { "Unpin" } else { "Pin" };
                     if ui
                         .add(
                             egui::Button::new(label)
-                                .selected(self.toolbar_pinned)
+                                .fill(if self.toolbar_pinned { TOOLBAR_BLUE } else { egui::Color32::from_gray(28) })
                                 .min_size(egui::vec2(48.0, 28.0))
                                 .rounding(egui::Rounding::same(8.0)),
                         )
-                        .on_hover_text(if self.toolbar_pinned {
+                        .hover_tip(if self.toolbar_pinned {
                             "Unpin toolbar"
                         } else {
                             "Keep toolbar visible"
@@ -1734,12 +1772,13 @@ impl eframe::App for Viewer {
                         ctx.request_repaint();
                     }
                 }
-                if toolbar_icon_button(
-                    ui,
-                    crate::lucide::LOG_OUT,
-                    "Disconnect remote desktop",
-                    true,
-                )
+                if toolbar_tip(ui.add(
+                    egui::Button::new(toolbar_icon_text(crate::lucide::LOG_OUT)
+                        .color(egui::Color32::from_rgb(248, 103, 102)))
+                        .fill(egui::Color32::from_gray(37))
+                        .rounding(egui::Rounding::same(7.0))
+                        .min_size(egui::vec2(30.0, 28.0)),
+                ), "Disconnect remote desktop")
                 .clicked()
                 {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1766,9 +1805,9 @@ impl eframe::App for Viewer {
                 .frame(
                     egui::Frame::none()
                         .fill(ctx.style().visuals.panel_fill)
-                        .inner_margin(egui::Margin::symmetric(8.0, 6.0)),
+                        .inner_margin(egui::Margin::symmetric(4.0, 3.0)),
                 )
-                .show(ctx, toolbar);
+                .show(ctx, |ui| { toolbar_frame().show(ui, toolbar); });
         } else if let Some(until) = overlay_until {
             ctx.request_repaint_after(until - now);
             self.toolbar_rect = egui::Area::new(egui::Id::new("floating_viewer_tools"))
@@ -1776,7 +1815,7 @@ impl eframe::App for Viewer {
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     ui.set_max_width(screen.width());
-                    egui::Frame::popup(ui.style()).show(ui, toolbar);
+                    toolbar_frame().show(ui, toolbar);
                 })
                 .response
                 .rect;

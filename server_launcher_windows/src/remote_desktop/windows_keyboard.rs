@@ -16,10 +16,12 @@ use windows_sys::Win32::{
     Foundation::{GetLastError, LPARAM, LRESULT, WPARAM},
     System::LibraryLoader::GetModuleHandleW,
     System::Threading::{GetCurrentProcessId, GetCurrentThreadId},
+    UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyboardLayout, GetKeyState, ToUnicodeEx},
     UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW,
         GetWindowThreadProcessId, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
-        TranslateMessage, UnhookWindowsHookEx, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, MSG,
+        TranslateMessage, UnhookWindowsHookEx, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED,
+        LLKHF_ALTDOWN, LLKHF_INJECTED, MSG,
         PM_REMOVE, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
     },
 };
@@ -29,20 +31,22 @@ pub(crate) struct NativeKeyboardCapture {
     thread_id: Arc<std::sync::atomic::AtomicU32>,
     ready: Option<mpsc::Receiver<Result<(), String>>>,
     worker: Option<JoinHandle<()>>,
-    state: Option<Arc<Mutex<HookState>>>,
+    active: bool,
 }
 
 struct HookState {
     input: InputHandle,
     protocol: DesktopProtocol,
-    process_id: u32,
+    window: usize,
     host_key_enabled: bool,
+    release_key: u32,
     shortcuts: mpsc::Sender<HostShortcut>,
-    ctx: egui::Context,
     held: HashMap<u32, Input>,
     host_key: Option<(u32, HostKeyState)>,
     suppressed: HashSet<u32>,
     focused: bool,
+    altgr: bool,
+    toggles: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -60,27 +64,29 @@ impl NativeKeyboardCapture {
         protocol: DesktopProtocol,
         host_key_enabled: bool,
         shortcuts: mpsc::Sender<HostShortcut>,
-        ctx: egui::Context,
+        function_key: u8,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
         let thread_id = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let worker_thread_id = thread_id.clone();
         let (ready, started) = mpsc::sync_channel(1);
-        let state = connection.lock().unwrap().input_handle().map(|input| {
+        let state = foreground_viewer_window().and_then(|window| connection.lock().unwrap().input_handle().map(|input| {
             Arc::new(Mutex::new(HookState {
                 input,
                 protocol,
-                process_id: unsafe { GetCurrentProcessId() },
+                window,
                 host_key_enabled,
+                release_key: 0x6f + u32::from(function_key.clamp(10, 12)),
                 shortcuts,
-                ctx,
                 held: HashMap::new(),
                 host_key: None,
                 suppressed: HashSet::new(),
                 focused: true,
+                altgr: false,
+                toggles: keyboard_toggles(),
             }))
-        });
+        }));
         let worker_state = state.clone();
         let worker = thread::spawn(move || run(worker_state, worker_stop, worker_thread_id, ready));
         Self {
@@ -88,23 +94,18 @@ impl NativeKeyboardCapture {
             thread_id,
             ready: Some(started),
             worker: Some(worker),
-            state,
+            active: false,
         }
     }
 
-    pub(crate) fn set_focused(&self, focused: bool) {
-        if let Some(state) = &self.state {
-            let mut state = state.lock().unwrap();
-            if state.focused && !focused {
-                release_held(&mut state);
-            }
-            state.focused = focused;
-        }
+    pub(crate) fn is_active(&self) -> bool {
+        self.active
     }
 
     pub(crate) fn poll_ready(&mut self) -> Option<Result<(), String>> {
         match self.ready.as_ref()?.try_recv() {
             Ok(result) => {
+                self.active = result.is_ok();
                 self.ready = None;
                 Some(result)
             }
@@ -169,6 +170,15 @@ fn run(
         )));
         return;
     }
+    {
+        let mut state = state.lock().unwrap();
+        if state.window != 0 && unsafe { GetForegroundWindow() } as usize == state.window {
+            if state.protocol == DesktopProtocol::Rdp {
+                state.input.send(Input::RdpKeyboardSync(state.toggles));
+            }
+            sync_held_modifiers(&mut state);
+        }
+    }
     if ready.send(Ok(())).is_err() {
         unsafe { UnhookWindowsHookEx(hook) };
         global.lock().unwrap().take();
@@ -200,23 +210,24 @@ fn run(
 }
 
 unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM) -> LRESULT {
-    if code < HC_ACTION as i32 {
+    if code != HC_ACTION as i32 {
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     }
     let Some(global) = CAPTURE.get() else {
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     };
-    let Ok(capture) = global.lock() else {
+    let Ok(capture) = global.try_lock() else {
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     };
     let Some(state) = capture.as_ref().cloned() else {
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     };
-    let Ok(mut state) = state.lock() else {
+    drop(capture);
+    let Ok(mut state) = state.try_lock() else {
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     };
-    let foreground = foreground_process_id();
-    if foreground != state.process_id {
+    let foreground = GetForegroundWindow();
+    if foreground.is_null() || foreground as usize != state.window {
         if state.focused {
             release_held(&mut state);
             state.focused = false;
@@ -237,6 +248,14 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         }
     };
     let key = &*(data as *const KBDLLHOOKSTRUCT);
+    if key.flags & LLKHF_INJECTED != 0 {
+        return CallNextHookEx(ptr::null_mut(), code, message, data);
+    }
+    // Windows may report a synthetic left Ctrl before the physical AltGr event.
+    if key.scanCode == 0x21d && matches!(key.vkCode, 0x11 | 0xa2) {
+        state.altgr = pressed;
+        return 1;
+    }
     const PRINT_SCREEN: u32 = 0x2c;
     if key.vkCode == PRINT_SCREEN {
         // Windows can report Print Screen as a release without a preceding press.
@@ -255,11 +274,21 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     }
     let extended = key.flags & LLKHF_EXTENDED != 0;
     let identity = (key.scanCode & 0xff) | if extended { 0x100 } else { 0 };
-    // Keep ordinary typing and clipboard shortcuts on the viewer's window event path.
+    let ctrl = state.held.contains_key(&0x1d) || state.held.contains_key(&0x11d) || state.host_key.is_some();
+    let shift = state.held.contains_key(&0x2a) || state.held.contains_key(&0x36);
+    let alt = state.held.contains_key(&0x38) || state.held.contains_key(&0x138);
+    let win = state.held.values().any(is_windows_key);
+    if pressed && key.vkCode == state.release_key && ctrl && shift && alt {
+        release_held(&mut state);
+        state.focused = false;
+        let _ = state.shortcuts.send(HostShortcut::ReleaseCapture);
+        return 1;
+    }
+    // VNC keeps ordinary typing on the layout-aware window path. RDP takes physical scancodes.
     if !captures_key(
+        state.protocol,
         key.vkCode,
-        state.host_key_enabled,
-        state.host_key.is_some() || state.held.values().any(is_windows_key),
+        ctrl || shift || alt || win || key.flags & LLKHF_ALTDOWN != 0,
     ) && !state.suppressed.contains(&identity)
         && !state.held.contains_key(&identity)
     {
@@ -272,7 +301,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
             drop(state);
             return 1;
         }
-        if state.host_key_enabled && identity == RIGHT_CONTROL && state.host_key.is_none() {
+        if state.host_key_enabled && identity == RIGHT_CONTROL && state.host_key.is_none() && !ctrl && !shift && !alt && !win {
             state.host_key = Some((identity, HostKeyState::Pending));
             drop(state);
             return 1;
@@ -284,11 +313,10 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         }
         if let Some((host_identity, HostKeyState::Pending)) = state.host_key {
             if host_identity != identity {
-                if let Some(shortcut) = host_shortcut(key.vkCode) {
+                if let Some(shortcut) = host_shortcut(key.vkCode).filter(|_| !shift && !alt && !win) {
                     let _ = state.shortcuts.send(shortcut);
                     state.host_key = Some((host_identity, HostKeyState::Shortcut));
                     state.suppressed.insert(identity);
-                    state.ctx.request_repaint();
                     drop(state);
                     return 1;
                 }
@@ -305,11 +333,20 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
             drop(state);
             return 1;
         }
-        let Some(event) = remote_key(state.protocol, key.vkCode, key.scanCode, extended, true)
+        let Some(mut event) = remote_key(state.protocol, key.vkCode, key.scanCode, extended, true)
         else {
             drop(state);
             return CallNextHookEx(ptr::null_mut(), code, message, data);
         };
+        if let Input::Key { keysym, .. } = &mut event {
+            if identity == 0x138 && state.altgr {
+                *keysym = 0xfe03; // ISO_Level3_Shift
+            } else if let Some(Input::Key { keysym: previous, .. }) = state.held.get(&identity) {
+                *keysym = *previous;
+            } else if shift && !alt && !win {
+                *keysym = shifted_keysym(*keysym, key, foreground, ctrl);
+            }
+        }
         state.input.send(event.clone());
         state.held.insert(identity, event);
     } else {
@@ -348,8 +385,55 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     1
 }
 
-fn captures_key(vk: u32, host_key_enabled: bool, chord_active: bool) -> bool {
-    chord_active || matches!(vk, 0x5b | 0x5c) || (host_key_enabled && vk == 0xa3)
+fn captures_key(protocol: DesktopProtocol, vk: u32, chord_active: bool) -> bool {
+    protocol == DesktopProtocol::Rdp || chord_active
+        || matches!(vk, 0x10..=0x12 | 0x14 | 0x5b | 0x5c | 0x79 | 0xa0..=0xa5)
+}
+
+fn shifted_keysym(keysym: u32, key: &KBDLLHOOKSTRUCT, window: windows_sys::Win32::Foundation::HWND, ctrl: bool) -> u32 {
+    if ctrl {
+        return char::from_u32(keysym).map_or(keysym, |ch| u32::from(ch.to_ascii_uppercase()));
+    }
+    if !(0x20..0x7f).contains(&keysym) {
+        return keysym;
+    }
+    let mut state = [0; 256];
+    state[0x10] = 0x80;
+    let mut chars = [0; 4];
+    let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(window, ptr::null_mut())) };
+    // Flag 4 leaves the local dead-key state alone.
+    let count = unsafe { ToUnicodeEx(key.vkCode, key.scanCode, state.as_ptr(), chars.as_mut_ptr(), chars.len() as i32, 4, layout) };
+    if count == 1 && chars[0] >= 0x20 {
+        let code = u32::from(chars[0]);
+        return if code <= 0xff { code } else { 0x0100_0000 | code };
+    }
+    keysym
+}
+
+fn sync_held_modifiers(state: &mut HookState) {
+    for (vk, scan, extended) in [
+        (0xa0, 0x2a, false), (0xa1, 0x36, false), (0xa2, 0x1d, false),
+        (0xa3, 0x1d, true), (0xa4, 0x38, false), (0xa5, 0x38, true),
+        (0x5b, 0x5b, true), (0x5c, 0x5c, true),
+    ] {
+        if unsafe { GetAsyncKeyState(vk as i32) } < 0 {
+            if let Some(event) = remote_key(state.protocol, vk, scan, extended, true) {
+                state.input.send(event.clone());
+                state.held.insert(scan | if extended { 0x100 } else { 0 }, event);
+            }
+        }
+    }
+}
+
+fn keyboard_toggles() -> u8 {
+    // RDP synchronize bits are Scroll Lock, Num Lock, and Caps Lock in that order.
+    let mut toggles = 0;
+    for (index, vk) in [0x91, 0x90, 0x14].into_iter().enumerate() {
+        if unsafe { GetKeyState(vk) } & 1 != 0 {
+            toggles |= 1 << index;
+        }
+    }
+    toggles
 }
 
 fn is_windows_key(event: &Input) -> bool {
@@ -385,17 +469,17 @@ fn remote_key(
 }
 
 pub(crate) fn viewer_has_foreground() -> bool {
-    foreground_process_id() == unsafe { GetCurrentProcessId() }
+    foreground_viewer_window().is_some()
 }
 
-fn foreground_process_id() -> u32 {
+fn foreground_viewer_window() -> Option<usize> {
     let window = unsafe { GetForegroundWindow() };
     if window.is_null() {
-        return 0;
+        return None;
     }
     let mut process_id = 0;
     unsafe { GetWindowThreadProcessId(window, &mut process_id) };
-    process_id
+    (process_id == unsafe { GetCurrentProcessId() }).then_some(window as usize)
 }
 
 fn release_held(state: &mut HookState) {
@@ -404,6 +488,7 @@ fn release_held(state: &mut HookState) {
     }
     state.host_key = None;
     state.suppressed.clear();
+    state.altgr = false;
 }
 
 fn released(event: Input) -> Input {
@@ -498,12 +583,13 @@ mod tests {
 
     #[test]
     fn ordinary_typing_only_uses_the_hook_during_a_native_chord() {
-        assert!(!captures_key(0x41, true, false));
-        assert!(!captures_key(0x11, true, false));
-        assert!(!captures_key(0xa3, false, false));
-        assert!(captures_key(0xa3, true, false));
-        assert!(captures_key(0x5b, false, false));
-        assert!(captures_key(0x41, true, true));
+        assert!(!captures_key(DesktopProtocol::Vnc, 0x41, false));
+        assert!(captures_key(DesktopProtocol::Vnc, 0x11, false));
+        assert!(captures_key(DesktopProtocol::Vnc, 0xa3, false));
+        assert!(captures_key(DesktopProtocol::Vnc, 0x5b, false));
+        assert!(captures_key(DesktopProtocol::Vnc, 0x41, true));
+        assert!(captures_key(DesktopProtocol::Vnc, 0x79, false));
+        assert!(captures_key(DesktopProtocol::Rdp, 0x41, false));
     }
 
     #[test]

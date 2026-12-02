@@ -747,6 +747,21 @@ impl LauncherApp {
                                         ui.label(RichText::new("Shows received update batches and texture uploads per second in viewer windows.").size(10.5).color(palette.text_muted));
                                         ui.checkbox(&mut self.remote_desktop_settings.host_key_enabled, "Use Right Ctrl host key (Linux/X11)");
                                         ui.label(RichText::new("Right Ctrl + F fullscreen, + S screenshot, + R recording, + D disconnect, + K send keys.").size(10.5).color(palette.text_muted));
+                                        #[cfg(windows)]
+                                        {
+                                            ui.checkbox(&mut self.remote_desktop_settings.send_windows_system_keys, "Send Windows system keys to remote session");
+                                            let key = &mut self.remote_desktop_settings.windows_capture_release_function_key;
+                                            ui.horizontal(|ui| {
+                                                ui.label("Release capture with Ctrl+Alt+Shift");
+                                                egui::ComboBox::from_id_salt("windows_capture_release")
+                                                    .selected_text(format!("F{}", (*key).clamp(10, 12)))
+                                                    .show_ui(ui, |ui| {
+                                                        for function in 10..=12 {
+                                                            ui.selectable_value(key, function, format!("F{function}"));
+                                                        }
+                                                    });
+                                            });
+                                        }
                                         ui.add_space(8.0);
                                         ui.horizontal(|ui| {
                                             ui.label("New RDP/VNC profile quality");

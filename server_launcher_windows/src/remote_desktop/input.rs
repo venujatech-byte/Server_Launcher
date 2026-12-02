@@ -9,6 +9,8 @@ pub(crate) enum HostShortcut {
     Recording,
     Disconnect,
     SendKeys,
+    #[cfg(windows)]
+    ReleaseCapture,
 }
 
 pub(crate) fn host_shortcut(key: u32) -> Option<HostShortcut> {
@@ -34,9 +36,19 @@ pub(crate) struct Capture {
     wheel: Vec2,
     left_handed_mouse: bool,
     disable_smooth_scrolling: bool,
+    #[cfg(windows)]
+    native_modifiers: bool,
 }
 
 impl Capture {
+    #[cfg(windows)]
+    pub(crate) fn set_native_modifiers(&mut self, active: bool, mut send: impl FnMut(Input)) {
+        if self.native_modifiers != active {
+            self.release_keys(&mut send);
+            self.native_modifiers = active;
+        }
+    }
+
     pub(crate) fn new(left_handed_mouse: bool, disable_smooth_scrolling: bool) -> Self {
         Self {
             keyboard_capture: true,
@@ -263,6 +275,10 @@ impl Capture {
     }
 
     fn sync_modifiers(&mut self, next: Modifiers, mut send: impl FnMut(Input)) {
+        #[cfg(windows)]
+        if self.native_modifiers {
+            return;
+        }
         let previous = self.modifiers;
         for (keysym, old, pressed) in [
             (0xffe1, previous.shift, next.shift),

@@ -20,6 +20,11 @@ impl Encoder {
             | Input::ClipboardFiles(_)
             | Input::DownloadClipboardFiles { .. }
             | Input::CancelClipboardDownload => {}
+            #[cfg(windows)]
+            Input::RdpKeyboardSync(flags) => {
+                use ironrdp::pdu::input::fast_path::SynchronizeFlags;
+                out.push(FastPathInputEvent::SyncEvent(SynchronizeFlags::from_bits_truncate(flags)));
+            }
             #[cfg(target_os = "windows")]
             Input::RdpKey {
                 scan_code,

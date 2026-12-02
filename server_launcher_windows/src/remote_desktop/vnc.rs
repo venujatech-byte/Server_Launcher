@@ -54,6 +54,8 @@ pub(crate) enum Input {
         extended: bool,
         pressed: bool,
     },
+    #[cfg(windows)]
+    RdpKeyboardSync(u8),
     Pointer {
         x: u16,
         y: u16,
@@ -101,7 +103,7 @@ impl Input {
                 Ok(false)
             }
             #[cfg(target_os = "windows")]
-            Self::RdpKey { .. } => Ok(false),
+            Self::RdpKey { .. } | Self::RdpKeyboardSync(_) => Ok(false),
             Self::UnicodeText(ch) => {
                 let codepoint = u32::from(ch);
                 let keysym = if codepoint <= 0xff {

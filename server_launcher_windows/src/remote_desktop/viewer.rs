@@ -280,6 +280,10 @@ pub(crate) fn run(
                 native_keyboard: None,
                 #[cfg(target_os = "windows")]
                 native_keyboard_attempted: false,
+                #[cfg(windows)]
+                windows_system_keys: config.remote_desktop.send_windows_system_keys,
+                #[cfg(windows)]
+                windows_capture_release_key: config.remote_desktop.windows_capture_release_function_key.clamp(10, 12),
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 native_shortcut_tx,
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -415,6 +419,10 @@ struct Viewer {
     native_keyboard: Option<super::windows_keyboard::NativeKeyboardCapture>,
     #[cfg(target_os = "windows")]
     native_keyboard_attempted: bool,
+    #[cfg(windows)]
+    windows_system_keys: bool,
+    #[cfg(windows)]
+    windows_capture_release_key: u8,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     native_shortcut_tx: mpsc::Sender<super::input::HostShortcut>,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -630,6 +638,11 @@ impl Viewer {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 super::input::HostShortcut::SendKeys => self.show_send_keys = true,
+                #[cfg(windows)]
+                super::input::HostShortcut::ReleaseCapture => {
+                    self.windows_system_keys = false;
+                    self.native_keyboard.take();
+                }
             }
         }
     }
@@ -737,6 +750,9 @@ impl Viewer {
         focused: bool,
         connected: bool,
     ) {
+        #[cfg(windows)]
+        let connected = connected && focused && self.windows_system_keys && !self.show_send_keys
+            && self.remote_upload_picker.is_none() && !ctx.wants_keyboard_input();
         if !connected || self.view_only || !self.capture.keyboard_capture() {
             self.native_keyboard.take();
             self.native_keyboard_attempted = false;
@@ -756,20 +772,17 @@ impl Viewer {
                 }
                 #[cfg(target_os = "windows")]
                 {
+                    self.capture.set_native_modifiers(true, |event| connection.lock().unwrap().send_input(event));
                     self.native_keyboard =
                         Some(super::windows_keyboard::NativeKeyboardCapture::start(
                             connection.clone(),
                             self.protocol,
                             self.host_key_enabled,
                             self.native_shortcut_tx.clone(),
-                            ctx.clone(),
+                            self.windows_capture_release_key,
                         ));
                 }
             }
-        }
-        #[cfg(target_os = "windows")]
-        if let Some(capture) = &self.native_keyboard {
-            capture.set_focused(focused);
         }
         if let Some(Err(error)) = self
             .native_keyboard
@@ -780,6 +793,16 @@ impl Viewer {
             self.keyboard_capture_feedback = Some(format!(
                 "System shortcuts may stay local; use Send keys if needed. {error}"
             ));
+        }
+        #[cfg(windows)]
+        {
+            if let Some(connection) = &self.connection {
+                self.capture.set_native_modifiers(self.native_keyboard.is_some(), |event| connection.lock().unwrap().send_input(event));
+            }
+            if self.native_keyboard.is_some() {
+                // Poll the hook's shortcut queue without calling egui from the hook callback.
+                ctx.request_repaint_after(std::time::Duration::from_millis(25));
+            }
         }
     }
 
@@ -829,7 +852,17 @@ impl Drop for Viewer {
 
 impl eframe::App for Viewer {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        {
+            if ctx.input(|input| input.viewport().close_requested()) {
+                self.native_keyboard.take();
+                return;
+            }
+            self.handle_native_shortcuts(ctx);
+        }
         if self.closed.load(Ordering::Acquire) {
+            #[cfg(windows)]
+            self.native_keyboard.take();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
@@ -1313,6 +1346,25 @@ impl eframe::App for Viewer {
                 }).inner;
                 toolbar_tip(scaling_menu.response, "Change how the remote display fits this window");
                 ui.add_enabled_ui(connected && !self.view_only, |ui| {
+                    #[cfg(windows)]
+                    {
+                        let active = self.native_keyboard.as_ref().is_some_and(|hook| hook.is_active());
+                        let tip = if active {
+                            format!("Windows system keys are sent to the remote session. Release with Ctrl+Alt+Shift+F{}.", self.windows_capture_release_key)
+                        } else if self.windows_system_keys {
+                            "Windows system-key capture is armed. Click to turn it off.".to_owned()
+                        } else {
+                            "Send Windows system keys to remote session".to_owned()
+                        };
+                        if toolbar_toggle_button(ui, crate::lucide::KEYBOARD, &tip, active, true).clicked() {
+                            self.windows_system_keys = !self.windows_system_keys;
+                            self.native_keyboard.take();
+                            self.native_keyboard_attempted = false;
+                            self.keyboard_capture_feedback = None;
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
                     let keyboard_capture = self.capture.keyboard_capture();
                     if toolbar_toggle_button(
                         ui,
@@ -1355,6 +1407,7 @@ impl eframe::App for Viewer {
                                 });
                             }
                         }
+                    }
                     }
                     if let Some(feedback) = &self.keyboard_capture_feedback {
                         ui.label(feedback);
@@ -2285,7 +2338,7 @@ impl eframe::App for Viewer {
             }
             self.send_input(ctx, screen, clip, pixels);
         });
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        #[cfg(target_os = "linux")]
         self.handle_native_shortcuts(ctx);
         self.send_keys_window(ctx);
     }
@@ -2294,8 +2347,7 @@ impl eframe::App for Viewer {
 fn viewer_has_focus(_ctx: &egui::Context) -> bool {
     #[cfg(target_os = "windows")]
     {
-        // Match the native keyboard hook's foreground check even when egui's focus is stale.
-        super::windows_keyboard::viewer_has_foreground()
+        _ctx.input(|input| input.focused) && super::windows_keyboard::viewer_has_foreground()
     }
     #[cfg(not(target_os = "windows"))]
     _ctx.input(|input| input.focused)

@@ -59,7 +59,6 @@ pub(super) struct PackageInstaller {
     pub(super) open: bool,
     query: String,
     manager: Option<Manager>,
-    show_downloads: bool,
     completed_tab: bool,
     paused: bool,
     #[cfg(windows)]
@@ -67,12 +66,22 @@ pub(super) struct PackageInstaller {
     pub(super) sudo_password: String,
     probe: Option<mpsc::Receiver<Result<Manager, String>>>,
     download_control: Option<Arc<DownloadControl>>,
-    confirm_remove: Option<PackageJob>,
+    confirmation: Option<Confirmation>,
     jobs: PackageJobs,
     selected: HashSet<String>,
     results: Vec<Package>,
     message: String,
     search: Option<mpsc::Receiver<Result<Vec<Package>, String>>>,
+}
+
+enum Confirmation {
+    Remove(PackageJob),
+    Install {
+        manager: Manager,
+        packages: Vec<(String, Option<String>)>,
+        checked: usize,
+        sizes: mpsc::Receiver<Option<String>>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -317,7 +326,87 @@ fn search_packages(manager: Manager, query: &str, host: Option<&crate::config::S
         .collect())
 }
 
+fn package_download_size(manager: Manager, id: &str, host: Option<&crate::config::SshRemoteHost>) -> Option<String> {
+    if !valid_package(id) {
+        return None;
+    }
+    let (program, args): (&str, &[&str]) = match manager {
+        Manager::Apt => ("apt-cache", &["--no-all-versions", "show"]),
+        Manager::Dnf(dnf) => (dnf, &["-q", "repoquery", "--available", "--latest-limit=1", "--queryformat", "%{downloadsize}"]),
+        Manager::Pacman => ("env", &["LC_ALL=C", "pacman", "-Si"]),
+        #[cfg(windows)]
+        Manager::Winget => return winget_download_size(id),
+    };
+    let mut command = Command::new(program);
+    command.args(args).args(["--", id]);
+    if let Some(host) = host {
+        let script = super::remote::shell_command(&command);
+        command = crate::remote::build_ssh_command(host, &script);
+    }
+    let output = crate::remote::ssh_probe_output(command, std::time::Duration::from_secs(10)).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let bytes = match manager {
+        Manager::Apt => text.lines().find_map(|line| line.strip_prefix("Size:")?.trim().parse::<u64>().ok())?,
+        Manager::Dnf(_) => {
+            let mut sizes = text.lines().filter_map(|line| line.trim().parse::<u64>().ok());
+            let size = sizes.next()?;
+            sizes.all(|other| other == size).then_some(size)?
+        }
+        Manager::Pacman => return text.lines().filter_map(|line| line.split_once(':'))
+            .find(|(key, _)| key.trim() == "Download Size")
+            .map(|(_, size)| size.trim().to_owned()),
+        #[cfg(windows)]
+        Manager::Winget => unreachable!(),
+    };
+    Some(super::actions::format_bytes(bytes))
+}
+
+#[cfg(windows)]
+fn winget_download_size(id: &str) -> Option<String> {
+    use std::{os::windows::process::CommandExt, time::Duration};
+    let mut command = winget();
+    command.args(["show", "--source", "winget", "--exact", "--disable-interactivity", "--id", id]);
+    let output = crate::remote::ssh_probe_output(command, Duration::from_secs(10)).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let url = text.lines().find_map(|line| line.trim().strip_prefix("Installer Url:").map(str::trim))?;
+    let output = Command::new("curl.exe")
+        .creation_flags(0x08000000)
+        .args(["--disable", "--silent", "--head", "--location", "--fail", "--max-time", "8",
+            "--proto", "=https,http", "--proto-redir", "=https,http", "--url", url])
+        .stdin(Stdio::null()).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let headers = String::from_utf8_lossy(&output.stdout);
+    let bytes = headers.lines().rev().take_while(|line| !line.starts_with("HTTP/"))
+        .filter_map(|line| line.split_once(':'))
+        .find(|(key, _)| key.eq_ignore_ascii_case("Content-Length"))?
+        .1.trim().parse::<u64>().ok()?;
+    Some(super::actions::format_bytes(bytes))
+}
+
 impl PackageInstaller {
+    fn confirm_install(&mut self, manager: Manager, ids: Vec<String>, host: Option<crate::config::SshRemoteHost>, ctx: &egui::Context) {
+        let (tx, sizes) = mpsc::channel();
+        let packages = ids.iter().map(|id| (id.clone(), None)).collect();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            for id in ids {
+                if tx.send(package_download_size(manager, &id, host.as_ref())).is_err() {
+                    break;
+                }
+                ctx.request_repaint();
+            }
+        });
+        self.confirmation = Some(Confirmation::Install { manager, packages, checked: 0, sizes });
+    }
+
     pub(super) fn open(&mut self, host: Option<&crate::config::SshRemoteHost>) {
         if let Some(host) = host {
             self.open = true;
@@ -711,15 +800,7 @@ fn download_panel(
         ui.label(package_text(ui, crate::lucide::DOWNLOAD).color(palette.accent));
         let title = package_text(ui, "Download manager")
             .size(egui::TextStyle::Body.resolve(ui.style()).size + 1.0).strong();
-        let width = (ui.available_width() - 32.0).max(0.0);
-        ui.allocate_ui_with_layout(egui::vec2(width, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.add(egui::Label::new(title).truncate());
-        });
-        if package_button(ui, crate::lucide::X, egui::vec2(24.0, 24.0), egui::Color32::TRANSPARENT, palette.text_muted, true)
-            .on_hover_text("Hide download manager").clicked()
-        {
-            installer.show_downloads = false;
-        }
+        ui.add(egui::Label::new(title).truncate());
     });
     ui.add_space(4.0);
     egui::Frame::none().fill(palette.bg_card).rounding(10.0).inner_margin(4.0)
@@ -742,21 +823,6 @@ fn download_panel(
                 }
             });
         });
-    if let Some(job) = installer.confirm_remove.clone() {
-        ui.add(egui::Label::new(format!("Uninstall {}?", job.package)).truncate());
-        ui.horizontal(|ui| {
-            if package_button(ui, "Keep package", egui::vec2(0.0, 26.0), palette.bg_button, palette.text_primary, true).clicked() {
-                installer.confirm_remove = None;
-            }
-            if package_button(ui, "Confirm uninstall", egui::vec2(0.0, 26.0), palette.danger_subtle, palette.danger,
-                !installer.jobs.contains(&job.package)).clicked()
-            {
-                installer.jobs.enqueue(job.package, job.manager, true);
-                installer.confirm_remove = None;
-                installer.completed_tab = false;
-            }
-        });
-    }
     let queue_buttons = !installer.completed_tab && (!installer.jobs.queued.is_empty() || installer.paused);
     let mut list = inner;
     list.min.y = ui.cursor().top() + 8.0;
@@ -803,7 +869,7 @@ fn download_panel(
                         if show_uninstall && package_button(ui, "Uninstall", egui::vec2(button_width, 26.0),
                             palette.danger_subtle, palette.danger, !installer.jobs.contains(&job.package)).clicked()
                         {
-                            installer.confirm_remove = Some(job.clone());
+                            installer.confirmation = Some(Confirmation::Remove(job.clone()));
                         }
                     });
                 }));
@@ -925,34 +991,34 @@ struct PackageLayout {
     left: egui::Rect,
     results: egui::Rect,
     actions: egui::Rect,
-    manager: Option<egui::Rect>,
-    manager_only: bool,
+    manager: egui::Rect,
 }
 
-fn package_layout(screen: egui::Rect, show_manager: bool, remote: bool) -> PackageLayout {
-    let size = egui::vec2((screen.width() - 32.0).clamp(240.0, 820.0),
-        (screen.height() - 32.0).clamp(296.0, 450.0));
+fn package_layout(screen: egui::Rect, remote: bool) -> PackageLayout {
+    let width = (screen.width() - 32.0).clamp(240.0, 1020.0);
+    let stacked = width < 720.0;
+    let size = egui::vec2(width, (screen.height() - 32.0).clamp(296.0, if stacked { 640.0 } else { 500.0 }));
     let dialog = egui::Rect::from_center_size(screen.center(), size);
     let pad = if size.x < 500.0 { 12.0 } else { 16.0 };
     let top = dialog.top() + 56.0;
     let bottom = dialog.bottom() - 16.0;
-    let manager_only = show_manager && size.x < 720.0;
     let mut left = egui::Rect::from_min_max(
         egui::pos2(dialog.left() + pad, top), egui::pos2(dialog.right() - pad, bottom));
-    let manager = if show_manager && !manager_only {
+    let manager = if stacked {
+        let panel_height = ((bottom - top) * 0.35).clamp(88.0, 210.0);
+        let panel = egui::Rect::from_min_max(egui::pos2(left.left(), bottom - panel_height), left.max);
+        left.max.y = panel.top() - 8.0;
+        panel
+    } else {
         let panel = egui::Rect::from_min_max(egui::pos2(left.right() - 250.0, top), left.max);
         left.max.x = panel.left() - 16.0;
-        Some(panel)
-    } else if manager_only {
-        Some(egui::Rect::from_min_max(left.min + egui::vec2(0.0, 36.0), left.max))
-    } else {
-        None
+        panel
     };
-    let actions = egui::Rect::from_min_max(egui::pos2(left.left(), bottom - 29.0), left.max);
+    let actions = egui::Rect::from_min_max(egui::pos2(left.left(), left.bottom() - 29.0), left.max);
     let results = egui::Rect::from_min_max(
         left.min + egui::vec2(0.0, if remote { 66.0 } else { 40.0 }),
         egui::pos2(left.right(), actions.top() - 10.0));
-    PackageLayout { dialog, left, results, actions, manager, manager_only }
+    PackageLayout { dialog, left, results, actions, manager }
 }
 
 fn result_status(installer: &PackageInstaller, manager: Manager, package: &str, palette: &Palette) -> Option<(&'static str, egui::Color32)> {
@@ -966,6 +1032,80 @@ fn result_status(installer: &PackageInstaller, manager: Manager, package: &str, 
     installer.jobs.completed.iter().find(|(job, success, _)| {
         *success && job.manager == manager && job.package == package
     }).filter(|(job, _, _)| !job.remove).map(|_| ("Installed", palette.success))
+}
+
+fn render_confirmation(ui: &mut egui::Ui, dialog: egui::Rect, installer: &mut PackageInstaller, palette: &Palette, host_name: Option<&str>) {
+    let Some(mut confirmation) = installer.confirmation.take() else { return };
+    if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        return;
+    }
+    ui.painter().rect_filled(dialog, 16.0, egui::Color32::from_black_alpha(140));
+    let (title, action, ready, fill, text, height) = match &mut confirmation {
+        Confirmation::Remove(job) => ("Uninstall package?", "Uninstall", !installer.jobs.contains(&job.package),
+            palette.danger_subtle, palette.danger, 146.0),
+        Confirmation::Install { packages, checked, sizes, .. } => {
+            while *checked < packages.len() {
+                match sizes.try_recv() {
+                    Ok(size) => {
+                        packages[*checked].1 = size;
+                        *checked += 1;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => *checked = packages.len(),
+                }
+            }
+            ("Download and install?", "Install", *checked == packages.len() &&
+                packages.iter().any(|(id, _)| !installer.jobs.contains(id)),
+                palette.accent, palette.accent_text, (146.0 + 25.0 * packages.len() as f32).min(320.0))
+        }
+    };
+    let rect = egui::Rect::from_center_size(dialog.center(),
+        egui::vec2((dialog.width() - 24.0).min(460.0), height.min(dialog.height() - 24.0)));
+    ui.painter().rect_filled(rect, 14.0, palette.bg_card);
+    ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.0, palette.bg_button));
+    let inner = rect.shrink(14.0);
+    let top_down = egui::Layout::top_down(egui::Align::Min);
+    let mut content = section(ui, inner, "confirmation", top_down);
+    content.label(package_text(&content, title).strong());
+    match &confirmation {
+        Confirmation::Remove(job) => {
+            let label = format!("Remove {} from {}?", job.package, host_name.unwrap_or("this computer"));
+            content.add(egui::Label::new(label).wrap());
+        }
+        Confirmation::Install { packages, checked, .. } => {
+            content.add(egui::Label::new(minor_text(&content, "Package download sizes before dependencies or cache savings.", palette)).wrap());
+            let max_height = (inner.bottom() - content.cursor().top() - 38.0).max(0.0);
+            egui::ScrollArea::vertical().max_height(max_height).show(&mut content, |ui| {
+                for (index, (id, size)) in packages.iter().enumerate() {
+                    let size = size.as_deref().unwrap_or(if index < *checked { "Size unavailable" } else { "Checking size…" });
+                    ui.horizontal(|ui| {
+                        ui.label(package_text(ui, size).strong());
+                        ui.add(egui::Label::new(minor_text(ui, id, palette)).truncate()).on_hover_text(id);
+                    });
+                }
+            });
+        }
+    }
+    let footer = egui::Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - 28.0), inner.max);
+    let mut buttons = section(ui, footer, "confirmation_actions", egui::Layout::right_to_left(egui::Align::Center));
+    if package_button(&mut buttons, action, egui::vec2(76.0, 28.0), fill, text, ready).clicked() {
+        match confirmation {
+            Confirmation::Remove(job) => installer.jobs.enqueue(job.package, job.manager, true),
+            Confirmation::Install { manager, packages, .. } => {
+                for (id, _) in packages {
+                    if !installer.jobs.contains(&id) {
+                        installer.selected.remove(&id);
+                        installer.jobs.enqueue(id, manager, false);
+                    }
+                }
+            }
+        }
+        installer.completed_tab = false;
+    } else if !package_button(&mut buttons, "Cancel", egui::vec2(66.0, 28.0),
+        palette.bg_button, palette.text_primary, true).clicked()
+    {
+        installer.confirmation = Some(confirmation);
+    }
 }
 
 pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette: &crate::theme::ThemePalette) {
@@ -1000,7 +1140,7 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
     }
     let id = egui::Id::new(("apps_package_installer", state.remote_host.as_ref().map(|host| (&host.id, &host.host, host.port))));
     crate::modals::modal_backdrop(ctx, id);
-    let layout = package_layout(ctx.screen_rect(), installer.show_downloads, state.remote_host.is_some());
+    let layout = package_layout(ctx.screen_rect(), state.remote_host.is_some());
     let mut colors = palette.clone();
     if colors.bg_card == egui::Color32::from_rgb(22, 25, 34) {
         colors.text_secondary = egui::Color32::from_rgb(205, 209, 217);
@@ -1028,39 +1168,30 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
             let (dialog, _) = ui.allocate_exact_size(layout.dialog.size(), egui::Sense::hover());
             ui.set_clip_rect(ui.clip_rect().intersect(dialog));
             ui.painter().rect_filled(dialog, 16.0, palette.bg_card);
+            let mut body = section(ui, dialog, "body", top_down);
+            if installer.confirmation.is_some() {
+                body.disable();
+            }
+            let panel_ui = ui;
+            let ui = &mut body;
 
             let header = egui::Rect::from_min_max(
                 egui::pos2(layout.left.left(), dialog.top()), egui::pos2(dialog.right() - 16.0, dialog.top() + 48.0));
-            let mut header_ui = section(ui, header, "header", centered_row);
+            let mut close_ui = section(ui, header, "close", egui::Layout::right_to_left(egui::Align::Center));
+            let close = package_button(&mut close_ui, crate::lucide::X, egui::vec2(28.0, 28.0),
+                egui::Color32::TRANSPARENT, palette.text_muted, true).on_hover_text("Close");
+            if close.clicked() {
+                installer.open = false;
+            }
+            let mut title_rect = header;
+            title_rect.max.x = close.rect.left() - 8.0;
+            let mut header_ui = section(ui, title_rect, "header", centered_row);
             header_ui.label(package_text(&header_ui, crate::lucide::PACKAGE).size(14.0).color(palette.accent));
             let title = state.remote_host.as_ref().map_or_else(|| "Install packages".to_owned(), |host| format!("Install on {}", host.name));
             let title_size = egui::TextStyle::Body.resolve(header_ui.style()).size + 3.0;
-            let title_width = (header_ui.available_width() - 66.0).max(0.0);
-            header_ui.allocate_ui_with_layout(egui::vec2(title_width, 28.0), centered_row, |ui| {
-                ui.add(egui::Label::new(package_text(ui, title).size(title_size).strong()).truncate());
-            });
-            if package_button(&mut header_ui, crate::lucide::DOWNLOAD, egui::vec2(32.0, 28.0),
-                if installer.show_downloads { palette.accent } else { palette.bg_button },
-                if installer.show_downloads { palette.accent_text } else { palette.text_primary }, true)
-                .on_hover_text("Download manager").clicked()
-            {
-                installer.show_downloads = !installer.show_downloads;
-            }
-            if package_button(&mut header_ui, crate::lucide::X, egui::vec2(22.0, 28.0),
-                egui::Color32::TRANSPARENT, palette.text_muted, true).on_hover_text("Close").clicked()
-            {
-                installer.open = false;
-            }
+            header_ui.add(egui::Label::new(package_text(&header_ui, title).size(title_size).strong()).truncate());
 
-            if layout.manager_only {
-                let mut navigation = section(ui, egui::Rect::from_min_size(layout.left.min,
-                    egui::vec2(layout.left.width(), 30.0)), "manager_back", centered_row);
-                if package_button(&mut navigation, "Back to packages", egui::vec2(0.0, 26.0),
-                    palette.bg_button, palette.text_primary, true).clicked()
-                {
-                    installer.show_downloads = false;
-                }
-            } else if let Some(manager) = installer.manager {
+            if let Some(manager) = installer.manager {
                 let tools = egui::Rect::from_min_size(layout.left.min, egui::vec2(layout.left.width(), 29.0));
                 let chip_width = if tools.width() < 340.0 { 58.0 } else { 68.0 };
                 let search_width = if tools.width() < 340.0 { 60.0 } else { 84.0 };
@@ -1163,25 +1294,23 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                 let packages: Vec<_> = installer.results.iter()
                     .filter(|package| installer.selected.contains(&package.id) && !installer.jobs.contains(&package.id))
                     .collect();
-                let mut action_ui = section(ui, layout.actions, "install_actions", centered_row);
                 let caption = match packages.as_slice() {
                     [] => "Select packages to install".to_owned(),
                     [package] => package.id.clone(),
                     _ => format!("{} packages selected", packages.len()),
                 };
-                let caption_width = (layout.actions.width() - 174.0).max(0.0);
-                action_ui.allocate_ui_with_layout(egui::vec2(caption_width, 29.0), centered_row, |ui| {
-                    ui.add(egui::Label::new(minor_text(ui, &caption, palette)).truncate()).on_hover_text(caption);
-                });
-                if package_button(&mut action_ui, format!("{}  Download and install", crate::lucide::DOWNLOAD),
-                    egui::vec2(166.0, 29.0), palette.accent, palette.accent_text, !packages.is_empty()).clicked()
-                {
-                    for package in &packages {
-                        installer.jobs.enqueue(package.id.clone(), manager, false);
-                    }
-                    installer.selected.clear();
-                    installer.show_downloads = true;
-                    installer.completed_tab = false;
+                let mut action_ui = section(ui, layout.actions, "install_actions", egui::Layout::right_to_left(egui::Align::Center));
+                let install = package_button(&mut action_ui, format!("{}  Download and install", crate::lucide::DOWNLOAD),
+                    egui::vec2(166.0, 29.0), palette.accent, palette.accent_text, !packages.is_empty());
+                if install.clicked() {
+                    let ids = packages.iter().map(|package| package.id.clone()).collect();
+                    installer.confirm_install(manager, ids, state.remote_host.clone(), ctx);
+                }
+                let mut caption_rect = layout.actions;
+                caption_rect.max.x = install.rect.left() - 8.0;
+                if caption_rect.width() > 0.0 {
+                    let mut caption_ui = section(ui, caption_rect, "selection_caption", centered_row);
+                    caption_ui.add(egui::Label::new(minor_text(&caption_ui, &caption, palette)).truncate()).on_hover_text(caption);
                 }
             } else {
                 let mut message = section(ui, layout.left, "detected_provider", egui::Layout::centered_and_justified(egui::Direction::TopDown));
@@ -1190,9 +1319,8 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                     else { "No supported package manager found." };
                 message.add(egui::Label::new(minor_text(&message, text, palette)).truncate()).on_hover_text(text);
             }
-            if let Some(panel) = layout.manager {
-                download_panel(ui, installer, latest_output, panel, palette);
-            }
+            download_panel(ui, installer, latest_output, layout.manager, palette);
+            render_confirmation(panel_ui, dialog, installer, palette, state.remote_host.as_ref().map(|host| host.name.as_str()));
         });
     start_next(state, ctx);
 }
@@ -1201,20 +1329,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn package_dialog_layout_keeps_shared_edges_and_fixed_size() {
-        for viewport in [egui::vec2(1366.0, 768.0), egui::vec2(1024.0, 600.0), egui::vec2(780.0, 520.0)] {
+    fn package_dialog_keeps_both_panels_visible() {
+        for viewport in [egui::vec2(1366.0, 768.0), egui::vec2(1024.0, 600.0), egui::vec2(780.0, 520.0), egui::vec2(600.0, 460.0)] {
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, viewport);
             for remote in [false, true] {
-                let closed = package_layout(screen, false, remote);
-                let open = package_layout(screen, true, remote);
-                assert_eq!(closed.dialog, open.dialog);
-                assert_eq!(open.results.left(), open.actions.left());
-                assert_eq!(open.results.bottom() + 10.0, open.actions.top());
-                if let Some(manager) = open.manager.filter(|_| !open.manager_only) {
-                    assert_eq!(open.left.top(), manager.top());
-                    assert_eq!(open.left.bottom(), manager.bottom());
-                    assert_eq!(open.left.right() + 16.0, manager.left());
-                    assert_eq!(manager.width(), 250.0);
+                let layout = package_layout(screen, remote);
+                assert!(layout.dialog.contains_rect(layout.manager));
+                assert!(layout.dialog.contains_rect(layout.left));
+                assert!(layout.results.is_positive());
+                assert_eq!(layout.results.right(), layout.actions.right());
+                assert_eq!(layout.results.bottom() + 10.0, layout.actions.top());
+                if layout.dialog.width() >= 720.0 {
+                    assert_eq!(layout.left.right() + 16.0, layout.manager.left());
+                    assert_eq!(layout.left.top(), layout.manager.top());
+                    assert_eq!(layout.manager.width(), 250.0);
+                } else {
+                    assert_eq!(layout.left.bottom() + 8.0, layout.manager.top());
+                    assert_eq!(layout.left.width(), layout.manager.width());
                 }
             }
         }

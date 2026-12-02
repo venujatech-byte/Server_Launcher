@@ -3176,8 +3176,8 @@ HostDetails,
             let audio_status = match (protocol, report.xrdp_audio_installed) {
                 (DesktopProtocol::Vnc, _) => "This VNC viewer uses RFB without an audio channel.",
                 (DesktopProtocol::Rdp, _) if report.os_id.as_deref() == Some("windows") => "Windows Remote Desktop manages audio through Windows settings and policy.",
-                (_, Some(true)) if report.xrdp_audio_files_present == Some(true) => "Module and startup entry found. Sign out and start a new xrdp login to test playback.",
-                (_, Some(true)) => "Package installed. Module or startup files could not be confirmed.",
+                (_, Some(true)) if report.xrdp_audio_files_present == Some(true) => "Module and startup entry found. Audio routing in the XRDP desktop still needs verification.",
+                (_, Some(true)) => "Package installed. Module or startup files could not be confirmed. Check audio routing inside the XRDP desktop.",
                 (_, Some(false)) if report.audio_stack.is_none() => "Module missing. Sound server unknown. Check the intended XRDP session in Manual steps.",
                 (_, Some(false)) if report.xrdp_audio_candidate.is_some() => "The SSH user's sound server has a matching package candidate. See Setup for prerequisites.",
                 (_, Some(false)) => "No matching module was found in the configured repositories.",
@@ -3207,6 +3207,16 @@ HostDetails,
                         audio.add(egui::Label::new(audio_status).wrap());
                         if let Some(stack) = &report.audio_stack {
                             audio.weak(format!("SSH user sound server · {stack}"));
+                        }
+                        if protocol == DesktopProtocol::Rdp && !windows && report.rdp.installed == Some(true) {
+                            audio.add(egui::Label::new("Play a test sound inside the intended XRDP desktop, then run these commands in that desktop's terminal. Check that the default sink is the XRDP sink and the test stream appears under that sink's index.").wrap());
+                            let commands = [
+                                "pactl info".to_owned(),
+                                "pactl get-default-sink".to_owned(),
+                                "pactl list short sinks".to_owned(),
+                                "pactl list short sink-inputs".to_owned(),
+                            ];
+                            show_manual_commands(audio, "Check the XRDP desktop audio route", &commands, manual_copied, palette);
                         }
                     });
                 });

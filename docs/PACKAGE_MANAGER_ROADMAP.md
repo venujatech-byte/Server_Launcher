@@ -2,6 +2,14 @@
 
 Implementation handoff for the Windows and Linux desktop apps. Baseline reviewed at `bb61b14a`. **Ship WinGet, APT, DNF4 and DNF5 as four independently verified backends.** Keep existing Pacman installation available throughout. Extend Linux coverage by installed backend and capabilities. A distribution name alone cannot establish which operations its package system supports.
 
+## Open fixes from the audit at `29876dd6`
+
+Pause and Cancel currently affect waiting packages only. Track the following fixes for Windows and Linux. Record runtime results for WinGet, APT, DNF4 and DNF5 before checking off each item.
+
+- [ ] **Pause and resume an active download.** Follow sections 2 and 3. Pause mid-transfer, confirm the byte count stops, reopen the launcher and resume from the saved offset on a range-capable source. Verify the final package checksum.
+- [ ] **Cancel an active or paused download and delete its partial files.** Follow section 3. Cancel after one dependency finishes and another is partially downloaded. Confirm the installer never starts, every job-owned payload is removed and another job's files survive. A deletion failure must remain visible as **Cleanup pending** until retry succeeds.
+- [ ] **Include uninstall in Download Manager history.** Follow section 4. Confirm removal from the installed-app list, details panel or an exactly matched search result. Verify each route creates one job, records its outcome against the correct package and host, and refreshes inventory after success.
+
 ## Start here
 
 Open the following paths under **both** `server_launcher_windows/src/apps/` and `server_launcher_rust/src/apps/`. At the baseline, `install.rs` is identical. The other modules have platform-specific differences. Apply matching edits to common logic and review each platform integration independently.

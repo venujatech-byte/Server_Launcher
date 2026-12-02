@@ -136,7 +136,7 @@ impl LauncherApp {
                     }
                     if let Some(stderr) = child.stderr.take() {
                         crate::service::spawn_stream_reader_with_repaint(
-                            stderr,
+                            crate::remote::watch_ssh_auth_prompt(stderr),
                             logs_clone.clone(),
                             1000,
                             crate::service::LogKind::Stderr,

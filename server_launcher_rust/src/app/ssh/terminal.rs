@@ -96,7 +96,7 @@ impl LauncherApp {
                         crate::service::spawn_stream_reader_with_repaint(stdout, logs_clone.clone(), 1000, crate::service::LogKind::Stdout, ctx_clone.clone());
                     }
                     if let Some(stderr) = child.stderr.take() {
-                        crate::service::spawn_stream_reader_with_repaint(stderr, logs_clone.clone(), 1000, crate::service::LogKind::Stderr, ctx_clone.clone());
+                        crate::service::spawn_stream_reader_with_repaint(crate::remote::watch_ssh_auth_prompt(stderr), logs_clone.clone(), 1000, crate::service::LogKind::Stderr, ctx_clone.clone());
                     }
                     loop {
                         let message = match child.try_wait() {

@@ -1,3 +1,10 @@
+#[path = "../../shared/tailscale_ssh_check.rs"]
+mod tailscale_ssh_check;
+
+pub(crate) fn watch_ssh_auth_prompt<R: std::io::Read>(stderr: R) -> impl std::io::Read {
+    tailscale_ssh_check::TailscaleCheck::new(stderr)
+}
+
 use crate::config::SshRemoteHost;
 use std::collections::BTreeSet;
 use std::process::Command;
@@ -169,7 +176,7 @@ pub(crate) fn ssh_probe_output_cancellable(
     timeout: std::time::Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, cancel, None, None, 4 * 1024 * 1024)
+    ssh_probe_output_inner(command, timeout, cancel, None, None, 4 * 1024 * 1024, false)
 }
 
 pub(crate) fn ssh_probe_output_with_diagnostics(
@@ -178,7 +185,7 @@ pub(crate) fn ssh_probe_output_with_diagnostics(
     input: Option<&[u8]>,
     partial: &mut (Vec<u8>, Vec<u8>),
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, None, input, Some(partial), 4 * 1024 * 1024)
+    ssh_probe_output_inner(command, timeout, None, input, Some(partial), 4 * 1024 * 1024, false)
 }
 
 pub(crate) fn ssh_clipboard_output(
@@ -188,7 +195,7 @@ pub(crate) fn ssh_clipboard_output(
     input: Option<&[u8]>,
     max_output: usize,
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64)
+    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false)
 }
 
 fn ssh_probe_output_inner(
@@ -198,6 +205,7 @@ fn ssh_probe_output_inner(
     input: Option<&[u8]>,
     partial: Option<&mut (Vec<u8>, Vec<u8>)>,
     max_output: u64,
+    open_ssh_auth_prompt: bool,
 ) -> std::io::Result<std::process::Output> {
     use std::io::{Read, Seek, SeekFrom, Write};
     use std::process::Stdio;
@@ -205,7 +213,14 @@ fn ssh_probe_output_inner(
 
     // Files avoid pipe backpressure and can be read even if a descendant inherited a handle.
     let mut stdout = tempfile::tempfile()?;
-    let mut stderr = tempfile::tempfile()?;
+    let (mut stderr, mut auth_prompt) = if open_ssh_auth_prompt {
+        // The monitor needs a separate cursor while the SSH process appends to stderr.
+        let capture = tempfile::NamedTempFile::new()?;
+        let monitor = tailscale_ssh_check::TailscaleCheck::new(capture.reopen()?);
+        (capture.into_file(), Some(monitor))
+    } else {
+        (tempfile::tempfile()?, None)
+    };
     let stdin = if let Some(input) = input {
         // A file lets SSH read the script without blocking the probe timeout on pipe writes.
         let mut file = tempfile::tempfile()?;
@@ -229,8 +244,17 @@ fn ssh_probe_output_inner(
         return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled"));
     }
     let mut child = command.spawn()?;
-    let deadline = Instant::now() + timeout;
+    let mut deadline = Instant::now() + timeout;
     let status = loop {
+        if !cancelled() {
+            if let Some(monitor) = &mut auth_prompt {
+                let _ = monitor.read(&mut [0; 4096]);
+                if monitor.offered() {
+                    deadline = deadline.max(Instant::now() + Duration::from_secs(120));
+                    auth_prompt = None;
+                }
+            }
+        }
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
             Ok(None) if Instant::now() < deadline && !cancelled() => std::thread::sleep(Duration::from_millis(25)),
@@ -305,7 +329,15 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
     let target = format!("{}@{}", host.user.trim(), host.host.trim());
     cmd.arg("--").arg(&target).arg("echo __LAUNCHER_SSH_OK__");
 
-    match ssh_probe_output(cmd, std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120)))) {
+    match ssh_probe_output_inner(
+        cmd,
+        std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120))),
+        None,
+        None,
+        None,
+        4 * 1024 * 1024,
+        true,
+    ) {
         Ok(out) => {
             if out.status.success() {
                 let stdout = String::from_utf8_lossy(&out.stdout);

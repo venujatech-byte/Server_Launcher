@@ -236,7 +236,7 @@ fn absent(path: &str) -> String {
     format!("if [ -e {path} ] || [ -L {path} ]; then printf 'Destination already exists: %s\\n' {path} >&2; exit 1; fi")
 }
 
-fn move_without_overwrite(from: &str, to: &str) -> String {
+pub(super) fn move_without_overwrite(from: &str, to: &str) -> String {
     let from = shell_quote(from);
     let to = shell_quote(to);
     format!("mv -nT -- {from} {to} && if [ -e {from} ] || [ -L {from} ]; then printf 'Destination already exists: %s\\n' {to} >&2; exit 1; fi")

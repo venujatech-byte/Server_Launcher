@@ -141,13 +141,17 @@ fn download(
             }
             literal.push(ch);
         }
-        let target = destination.file_name().ok_or("Invalid download destination.")?;
+        let staging = tempfile::Builder::new()
+            .prefix(".server-launcher-")
+            .tempdir_in(directory)
+            .map_err(|error| format!("Could not stage download: {error}"))?;
+        let staged = staging.path().join("item");
         let mut command = build_scp_command(host);
-        command.current_dir(directory)
+        command.current_dir(staging.path())
             .arg("-r")
             .arg("--")
             .arg(remote_operand(host, &literal))
-            .arg(Path::new(".").join(target));
+            .arg("./item");
         let progress = Progress {
             direction: "Downloading",
             name: name.escape_debug().to_string(),
@@ -159,9 +163,65 @@ fn download(
             total_bytes: remote_bytes(host, source, cancel),
             speed: None,
         };
-        transfer_with_progress(command, cancel, tx, ctx, progress, |_| local_bytes(&destination))?;
+        transfer_with_progress(command, cancel, tx, ctx, progress, |_| local_bytes(&staged))?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Download cancelled.".into());
+        }
+        publish_download(&staged, &destination)
+            .map_err(|error| format!("Could not save {}: {error}", name.escape_debug()))?;
     }
     Ok(format!("Downloaded {} item(s).", paths.len()))
+}
+
+#[cfg(target_os = "linux")]
+fn publish_download(staged: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let staged = CString::new(staged.as_os_str().as_bytes())?;
+    let destination = CString::new(destination.as_os_str().as_bytes())?;
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            staged.as_ptr(),
+            libc::AT_FDCWD,
+            destination.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+#[cfg(windows)]
+fn publish_download(staged: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileW(existing: *const u16, new: *const u16) -> i32;
+    }
+    let wide_path = |path: &Path| {
+        path.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>()
+    };
+    let staged = wide_path(staged);
+    let destination = wide_path(destination);
+    if unsafe { MoveFileW(staged.as_ptr(), destination.as_ptr()) } != 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn publish_download(staged: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let staged = CString::new(staged.as_os_str().as_bytes())?;
+    let destination = CString::new(destination.as_os_str().as_bytes())?;
+    let result = unsafe { libc::renamex_np(staged.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn publish_download(_staged: &Path, _destination: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Safe file publication is unavailable on this platform"))
 }
 
 fn check_local_destination(path: &Path) -> Result<(), String> {
@@ -240,13 +300,24 @@ fn upload(
             .and_then(|name| name.to_str())
             .ok_or("Invalid upload name.")?;
 
+        let staging = remote_staging_directory(host, directory, cancel)?;
+        let parent = staging.rsplit_once('/')
+            .map(|(parent, _)| parent)
+            .filter(|parent| !parent.is_empty())
+            .unwrap_or("/");
+        let staging_arg = shell_quote(&staging);
+        let scope = format!(
+            "CDPATH= cd -P -- {} && [ \"$(pwd -P)\" = {} ] && [ -d {staging_arg} ] && [ ! -L {staging_arg} ]",
+            shell_quote(directory),
+            shell_quote(parent),
+        );
+        let staged = model::join(&staging, name);
         let mut command = build_scp_command(host);
         command
             .arg("-r")
             .arg("--")
             .arg(path)
-            .arg(remote_operand(host, directory));
-        let destination = model::join(directory, name);
+            .arg(remote_operand(host, &staging));
         let progress = Progress {
             direction: "Uploading",
             name: name.escape_debug().to_string(),
@@ -260,11 +331,61 @@ fn upload(
             total_bytes: local_bytes(path),
             speed: None,
         };
-        transfer_with_progress(command, cancel, tx, ctx, progress, |stop| {
-            remote_bytes(host, &destination, stop)
-        })?;
+        let result = transfer_with_progress(command, cancel, tx, ctx, progress, |stop| {
+            remote_bytes(host, &staged, stop)
+        }).and_then(|()| {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Upload cancelled.".into());
+            }
+            let publish = backend::move_without_overwrite(&staged, name);
+            let staging = shell_quote(&staging);
+            let command = format!("{scope} && [ -d {staging} ] && [ ! -L {staging} ] && {publish}");
+            backend::execute(host, &command, 15).map(|_| ())
+        });
+        let remove = if result.is_ok() { "rmdir --" } else { "rm -rf --" };
+        let cleanup = backend::execute(
+            host,
+            &format!("{scope} && {remove} {staging_arg}"),
+            15,
+        );
+        match (result, cleanup) {
+            (Ok(()), Ok(_)) => {}
+            (Err(error), Ok(_)) => return Err(error),
+            (Ok(()), Err(error)) => {
+                return Err(format!("Uploaded {}, but temporary upload cleanup failed: {error}", name.escape_debug()));
+            }
+            (Err(error), Err(cleanup_error)) => {
+                return Err(format!("{error} Temporary upload cleanup failed: {cleanup_error}"));
+            }
+        }
     }
     Ok(format!("Uploaded {} item(s).", paths.len()))
+}
+
+fn remote_staging_directory(
+    host: &SshRemoteHost,
+    directory: &str,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    let directory = shell_quote(directory);
+    let output = backend::execute_cancellable(
+        host,
+        &format!(r#"CDPATH= cd -P -- {directory} && mktemp -d -- "$(pwd -P)/.server-launcher-XXXXXXXX""#),
+        15,
+        Some(cancel),
+    )?;
+    let path = std::str::from_utf8(&output)
+        .map_err(|_| "Could not read the temporary upload path.")?
+        .strip_suffix('\n')
+        .ok_or("Could not read the temporary upload path.")?;
+    let suffix = path.rsplit('/').next()
+        .and_then(|name| name.strip_prefix(".server-launcher-"));
+    if !path.starts_with('/') || !suffix.is_some_and(|name| {
+        name.len() == 8 && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    }) {
+        return Err("The remote host returned an invalid temporary upload path.".into());
+    }
+    Ok(path.to_owned())
 }
 
 fn absolute_upload_path(path: PathBuf, current_dir: &Path) -> PathBuf {
@@ -391,6 +512,24 @@ fn transfer(command: std::process::Command, cancel: &AtomicBool) -> Result<(), S
 mod tests {
     use super::absolute_upload_path;
     use std::path::{Path, PathBuf};
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn staged_downloads_keep_existing_targets_and_publish_complete_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let staged = root.path().join("partial");
+        std::fs::create_dir(&staged).unwrap();
+        std::fs::write(staged.join("item"), b"complete").unwrap();
+        let destination = root.path().join("final");
+        std::fs::create_dir(&destination).unwrap();
+        assert!(super::publish_download(&staged, &destination).is_err());
+        assert!(!destination.join("item").exists());
+        assert!(staged.join("item").is_file());
+        std::fs::remove_dir(&destination).unwrap();
+        super::publish_download(&staged, &destination).unwrap();
+        assert_eq!(std::fs::read(destination.join("item")).unwrap(), b"complete");
+        assert!(!staged.exists());
+    }
 
     #[test]
     fn upload_paths_are_made_absolute_before_scp() {

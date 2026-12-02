@@ -112,6 +112,7 @@ impl ClipboardSync {
                                 }
                             }
                             PendingClipboard::Image(image) => {
+                                #[cfg(not(windows))]
                                 let written = clipboard
                                     .set_image(arboard::ImageData {
                                         width: image.width,
@@ -120,7 +121,7 @@ impl ClipboardSync {
                                     })
                                     .is_ok();
                                 #[cfg(windows)]
-                                let written = written || write_windows_dib(image.clone()).is_ok();
+                                let written = write_windows_image(&image, None).is_ok();
                                 if written {
                                     last_image = Some(image_fingerprint(&image));
                                     last_clipboard = None;
@@ -322,11 +323,12 @@ fn read_image(clipboard: &mut arboard::Clipboard, limit: usize) -> Result<Option
     let image = match clipboard.get_image() {
         Ok(image) => image,
         #[cfg(windows)]
-        Err(arboard::Error::ContentNotAvailable | arboard::Error::ConversionFailure) => {
+        Err(_) => {
             return read_windows_dib(limit);
         }
         #[cfg(not(windows))]
         Err(arboard::Error::ContentNotAvailable) => return Ok(None),
+        #[cfg(not(windows))]
         Err(error) => return Err(format!("Could not read the copied image: {error}")),
     };
     validate_image(image.width, image.height, image.bytes.len(), limit)?;
@@ -338,50 +340,97 @@ fn read_image(clipboard: &mut arboard::Clipboard, limit: usize) -> Result<Option
 }
 
 #[cfg(windows)]
-pub(super) fn write_windows_dib(image: ClipboardImage) -> Result<(), ()> {
+pub(super) fn write_windows_image(
+    image: &ClipboardImage,
+    saved_path: Option<&std::path::Path>,
+) -> Result<(), String> {
     use windows_sys::Win32::{
         Foundation::GlobalFree,
         System::{
-            DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
+            DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData},
             Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE},
         },
-        UI::WindowsAndMessaging::GetForegroundWindow,
+        UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE},
     };
+    use std::{io, ptr};
 
     const CF_DIB: u32 = 8;
-    let dib = super::clipboard_image::encode_dib_with_limit(&image, super::clipboard_image::MAX_BYTES)
-        .map_err(|_| ())?;
-    if !super::windows_keyboard::viewer_has_foreground() {
-        return Err(());
+    const CF_HDROP: u32 = 15;
+    let limit = super::clipboard_image::MAX_BYTES;
+    let dib = super::clipboard_image::encode_dib_with_limit(image, limit)?;
+    let png = match saved_path {
+        Some(path) => std::fs::read(path).map_err(|error| error.to_string())?,
+        None => super::vnc_clipboard::encode_png(image, limit, limit + 1024 * 1024)?,
+    };
+    let file = saved_path.map(screenshot_file_drop).transpose().map_err(|error| error.to_string())?;
+    let png_format = unsafe { RegisterClipboardFormatW(windows_sys::w!("PNG")) };
+    let mut formats = vec![(CF_DIB, dib)];
+    if png_format != 0 {
+        formats.push((png_format, png));
     }
-    // The system takes ownership of the global block only after SetClipboardData succeeds.
+    if let Some(file) = file {
+        formats.push((CF_HDROP, file));
+    }
+    // The worker owns this HWND even if the user switches to the paste destination during PNG encoding.
     unsafe {
-        let owner = GetForegroundWindow();
-        let handle = GlobalAlloc(GMEM_MOVEABLE, dib.len());
-        if handle.is_null() {
-            return Err(());
+        let owner = CreateWindowExW(0, windows_sys::w!("STATIC"), ptr::null(), 0, 0, 0, 0, 0,
+            HWND_MESSAGE, ptr::null_mut(), ptr::null_mut(), ptr::null());
+        if owner.is_null() {
+            return Err(io::Error::last_os_error().to_string());
         }
-        let data = GlobalLock(handle).cast::<u8>();
-        if data.is_null() {
-            GlobalFree(handle);
-            return Err(());
-        }
-        std::ptr::copy_nonoverlapping(dib.as_ptr(), data, dib.len());
-        GlobalUnlock(handle);
-        let mut published = false;
-        if !owner.is_null() && OpenClipboard(owner) != 0 {
-            published = EmptyClipboard() != 0 && !SetClipboardData(CF_DIB, handle).is_null();
+        let result = (|| {
+            for attempt in 0..10 {
+                if OpenClipboard(owner) != 0 {
+                    break;
+                }
+                if attempt == 9 {
+                    return Err(io::Error::last_os_error());
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            let result = (|| {
+                if EmptyClipboard() == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                for (format, bytes) in formats {
+                    let handle = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+                    if handle.is_null() {
+                        return Err(io::Error::last_os_error());
+                    }
+                    let data = GlobalLock(handle).cast::<u8>();
+                    if !data.is_null() {
+                        ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+                        GlobalUnlock(handle);
+                        if !SetClipboardData(format, handle).is_null() {
+                            continue; // Windows now owns this block.
+                        }
+                    }
+                    let error = io::Error::last_os_error();
+                    GlobalFree(handle);
+                    return Err(error);
+                }
+                Ok(())
+            })();
             CloseClipboard();
-        }
-        if published {
-            Ok(())
-        } else {
-            GlobalFree(handle);
-            Err(())
-        }
+            result
+        })();
+        DestroyWindow(owner);
+        result.map_err(|error| error.to_string())
     }
 }
 
+#[cfg(windows)]
+fn screenshot_file_drop(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::os::windows::ffi::OsStrExt;
+    // DROPFILES followed by a double-NUL-terminated list of UTF-16 paths.
+    let mut bytes = vec![0; 20];
+    bytes[..4].copy_from_slice(&20_u32.to_le_bytes());
+    bytes[16] = 1;
+    for unit in std::path::absolute(path)?.as_os_str().encode_wide().chain([0, 0]) {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    Ok(bytes)
+}
 #[cfg(windows)]
 fn read_windows_dib(limit: usize) -> Result<Option<ClipboardImage>, String> {
     use windows_sys::Win32::System::{

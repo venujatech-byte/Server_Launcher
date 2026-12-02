@@ -457,7 +457,7 @@ struct Viewer {
     connection_error_notice: Option<(Instant, String)>,
     last_connection_error: Option<String>,
     copy_screenshot: bool,
-    screenshot_clipboard: Option<arboard::Clipboard>,
+    screenshot_clipboard: Option<super::screenshot::ClipboardOwner>,
     screenshot_queued: bool,
     recording: Option<super::recording::Recording>,
     recording_result: Option<Result<PathBuf, String>>,

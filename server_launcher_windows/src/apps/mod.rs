@@ -274,10 +274,11 @@ impl AppsManagerState {
                     }
                 }
                 AppsEvent::TaskFinished {
-                    success: _,
+                    success,
                     summary,
                     refresh_needed,
                 } => {
+                    self.package_installer.finish(success);
                     self.task_running = false;
                     self.status_text = summary.clone();
                     self.task_logs.push(format!("==> {}", summary));
@@ -290,6 +291,7 @@ impl AppsManagerState {
         if refresh_after {
             self.trigger_discovery(ctx);
         }
+        install::start_next(self, ctx);
         if self.dirty_filter {
             self.rebuild_filter();
         }

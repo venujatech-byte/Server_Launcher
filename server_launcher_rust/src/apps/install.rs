@@ -6,6 +6,12 @@ use std::{process::{Command, Stdio}, sync::mpsc, thread};
 pub(super) struct PackageInstaller {
     pub(super) open: bool,
     query: String,
+    show_downloads: bool,
+    completed_tab: bool,
+    paused: bool,
+    queued: std::collections::VecDeque<String>,
+    active: Option<String>,
+    completed: Vec<(String, bool)>,
     selected: Option<usize>,
     results: Vec<Package>,
     message: String,
@@ -226,38 +232,145 @@ fn search_packages(manager: Manager, query: &str) -> Result<Vec<Package>, String
         .collect())
 }
 
+impl PackageInstaller {
+    pub(super) fn finish(&mut self, success: bool) {
+        if let Some(package) = self.active.take() {
+            self.completed.insert(0, (package, success));
+            self.completed.truncate(50);
+        }
+    }
+}
+
+pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
+    let installer = &mut state.package_installer;
+    if installer.queued.is_empty() || installer.paused || state.task_running || state.loading || state.checking_updates {
+        return;
+    }
+    let Some(manager) = Manager::detect() else { return };
+    let Some(package) = installer.queued.pop_front() else { return };
+    installer.active = Some(package.clone());
+    state.task_running = true;
+    let tx = state.tx.clone();
+    let ctx = ctx.clone();
+    thread::spawn(move || {
+        let _ = tx.send(AppsEvent::TaskStarted { title: format!("Installing {package}") });
+        ctx.request_repaint();
+        let result = manager.install(&package).and_then(|mut cmd| {
+            stream_command_output(cmd.stdin(Stdio::null()), &tx, &ctx)
+        });
+        let success = matches!(result, Ok(true));
+        let summary = match result {
+            Ok(true) => format!("Installed {package}."),
+            Ok(false) => format!("Installation failed for {package}. See the task log."),
+            Err(error) => error,
+        };
+        let _ = tx.send(AppsEvent::TaskFinished { success, summary, refresh_needed: success });
+        ctx.request_repaint();
+    });
+}
+
 fn result_columns(
     ui: &mut egui::Ui,
     cells: [&str; 4],
     icon: Option<&egui::TextureHandle>,
     row: bool,
+    selected: bool,
+    id: egui::Id,
     palette: &crate::theme::ThemePalette,
-) {
-    let width = (ui.available_width() - ui.spacing().item_spacing.x * 3.0).max(0.0);
-    for (index, (text, fraction)) in cells.into_iter().zip([0.31, 0.34, 0.13, 0.22]).enumerate() {
-        ui.allocate_ui_with_layout(
-            egui::vec2(width * fraction, 22.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.set_max_width(width * fraction);
-                if index == 0 {
-                    if let Some(icon) = icon {
-                        ui.image((icon.id(), egui::vec2(16.0, 16.0)));
-                    } else {
-                        ui.label(egui::RichText::new(crate::lucide::PACKAGE).color(palette.accent));
-                    }
-                }
-                let label = egui::RichText::new(text).color(if row && index == 0 {
-                    palette.text_primary
-                } else {
-                    palette.text_secondary
-                });
-                ui.add(egui::Label::new(label).truncate()).on_hover_text(text);
-            },
-        );
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), if row { 34.0 } else { 32.0 }),
+        egui::Sense::hover(),
+    );
+    let response = ui.interact(rect, id, if row { egui::Sense::click() } else { egui::Sense::hover() });
+    if selected || response.hovered() || !row {
+        ui.painter().rect_filled(rect, 6.0, if selected { palette.accent_subtle } else { palette.bg_card_hover });
     }
+    if selected {
+        ui.painter().rect_stroke(rect.shrink(0.5), 6.0, egui::Stroke::new(1.0, palette.accent));
+    }
+    let width = (rect.width() - 16.0).max(0.0);
+    let mut x = rect.left() + 8.0;
+    for (index, (text, fraction)) in cells.into_iter().zip([0.32, 0.34, 0.13, 0.21]).enumerate() {
+        let cell_width = width * fraction;
+        let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(cell_width, rect.height()));
+        {
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(cell).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            ui.set_clip_rect(ui.clip_rect().intersect(cell));
+            if index == 0 {
+                if let Some(icon) = icon {
+                    ui.image((icon.id(), egui::vec2(18.0, 18.0)));
+                } else {
+                    ui.label(egui::RichText::new(crate::lucide::PACKAGE).color(palette.accent));
+                }
+            }
+            let mut label = egui::RichText::new(if text.is_empty() { "—" } else { text })
+                .size(13.0)
+                .color(if row && index == 0 { palette.text_primary } else { palette.text_secondary });
+            if !row || index == 0 {
+                label = label.strong();
+            }
+            ui.add(egui::Label::new(label).truncate()).on_hover_text(text);
+        }
+        x += cell_width;
+    }
+    if row { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
 
+fn download_panel(ui: &mut egui::Ui, installer: &mut PackageInstaller, palette: &crate::theme::ThemePalette) {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(format!("{}  Download manager", crate::lucide::DOWNLOAD)).strong().color(palette.accent));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button(crate::lucide::X).on_hover_text("Hide download manager").clicked() {
+                installer.show_downloads = false;
+            }
+        });
+    });
+    ui.separator();
+    ui.horizontal(|ui| {
+        let active = installer.queued.len() + usize::from(installer.active.is_some());
+        ui.selectable_value(&mut installer.completed_tab, false, format!("Active ({active})"));
+        ui.selectable_value(&mut installer.completed_tab, true, format!("Completed ({})", installer.completed.len()));
+    });
+    egui::ScrollArea::vertical().id_salt("package_download_queue").max_height(180.0).show(ui, |ui| {
+        if installer.completed_tab {
+            if installer.completed.is_empty() { ui.label("No completed installations."); }
+            for (package, success) in &installer.completed {
+                ui.label(format!("{}  {package}", if *success { "Installed" } else { "Failed" }));
+            }
+        } else {
+            if let Some(package) = &installer.active {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!("Downloading or installing {package}"));
+                });
+            }
+            if installer.active.is_none() && installer.queued.is_empty() { ui.label("No packages in the queue."); }
+            let mut remove = None;
+            for (index, package) in installer.queued.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{}  {package}", if installer.paused { "Paused" } else { "Queued" }));
+                    if ui.button(crate::lucide::X).on_hover_text("Remove from queue").clicked() {
+                        remove = Some(index);
+                    }
+                });
+            }
+            if let Some(index) = remove {
+                installer.queued.remove(index);
+            }
+        }
+    });
+    ui.separator();
+    ui.horizontal_wrapped(|ui| {
+        let control = if installer.paused { "Resume queue" } else { "Pause queue" };
+        if ui.button(control).clicked() {
+            installer.paused = !installer.paused;
+        }
+        if ui.add_enabled(!installer.queued.is_empty(), egui::Button::new("Stop queued downloads")).clicked() {
+            installer.queued.clear();
+        }
+    });
+}
 pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette: &crate::theme::ThemePalette) {
     let installer = &mut state.package_installer;
     if let Some(rx) = &installer.search {
@@ -280,17 +393,44 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
     if !installer.open {
         return;
     }
-    let mut open = true;
-    egui::Window::new(format!("{}  Install packages", crate::lucide::PACKAGE))
-        .id(egui::Id::new("apps_package_installer"))
-        .open(&mut open)
-        .default_width(680.0_f32.min(ctx.screen_rect().width() - 32.0).max(260.0))
-        .collapsible(false)
+    let id = egui::Id::new("apps_package_installer");
+    crate::modals::modal_backdrop(ctx, id);
+    let side_panel = installer.show_downloads && ctx.screen_rect().width() >= 1000.0;
+    let max_width = if side_panel { 1060.0 } else { 780.0 };
+    let width = (ctx.screen_rect().width() - 48.0).clamp(260.0, max_width);
+    egui::Window::new("Install packages")
+        .id(id)
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .title_bar(false)
+        .resizable(false)
+        .frame(egui::Frame::window(&ctx.style()).fill(palette.bg_card)
+            .stroke(egui::Stroke::new(1.0, palette.border)).rounding(12.0).inner_margin(14.0))
         .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(crate::lucide::PACKAGE).size(20.0).color(palette.accent));
+                ui.label(egui::RichText::new("Install packages").size(19.0).strong().color(palette.text_primary));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(crate::lucide::X).on_hover_text("Close").clicked() {
+                        installer.open = false;
+                    }
+                    if ui.selectable_label(installer.show_downloads, crate::lucide::DOWNLOAD).on_hover_text("Download manager").clicked() {
+                        installer.show_downloads = !installer.show_downloads;
+                    }
+                });
+            });
+            ui.separator();
             let Some(manager) = Manager::detect() else {
                 ui.label("No supported package manager found. This menu supports APT, DNF, and Pacman.");
                 return;
             };
+            ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+            if side_panel {
+                ui.set_width(width - 300.0);
+                ui.set_max_width(width - 300.0);
+            }
             ui.label(egui::RichText::new(manager.label()).color(palette.text_muted));
             ui.horizontal(|ui| {
                 let width = (ui.available_width() - 130.0).max(90.0);
@@ -318,13 +458,15 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
             ui.add_space(6.0);
             egui::Frame::none().fill(palette.bg_input).rounding(8.0)
                 .inner_margin(8.0).show(ui, |ui| {
-                    ui.horizontal(|ui| result_columns(
+                    result_columns(
                         ui,
                         ["Name", "Package ID", "Version", if cfg!(windows) { "Match" } else { "Details" }],
-                        None, false, palette,
-                    ));
+                        None, false, false, id.with("columns"), palette,
+                    );
                     ui.separator();
-                    egui::ScrollArea::vertical().id_salt("package_results").max_height(270.0).show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt("package_results")
+                        .max_height((ctx.screen_rect().height() * if installer.show_downloads && !side_panel { 0.25 } else { 0.44 }).max(70.0))
+                        .show(ui, |ui| {
                         if installer.search.is_some() {
                             ui.horizontal(|ui| {
                                 ui.spinner();
@@ -338,18 +480,10 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                             let icon = state.apps.iter().enumerate()
                                 .find(|(app_index, app)| app.id.eq_ignore_ascii_case(&package.id) && state.icons.contains_key(app_index))
                                 .and_then(|(app_index, _)| state.icons.get(&app_index));
-                            let row = egui::Frame::none().rounding(6.0)
-                                .fill(if installer.selected == Some(index) { palette.accent_subtle } else { palette.bg_card })
-                                .inner_margin(egui::Margin::symmetric(5.0, 4.0))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| result_columns(
-                                        ui, [&package.name, &package.id, &package.version, &package.detail],
-                                        icon, true, palette,
-                                    ));
-                                });
-                            let response = ui.interact(row.response.rect, ui.id().with(("package", &package.id)), egui::Sense::click())
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if response.clicked() {
+                            if result_columns(
+                                ui, [&package.name, &package.id, &package.version, &package.detail],
+                                icon, true, installer.selected == Some(index), id.with(("row", &package.id)), palette,
+                            ).clicked() {
                                 installer.selected = Some(index);
                             }
                         }
@@ -358,37 +492,34 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
             ui.add_space(6.0);
             let selected = installer.selected.and_then(|index| installer.results.get(index));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let ready = selected.is_some() && !state.task_running && !state.loading && !state.checking_updates;
+                let ready = selected.is_some_and(|package| !installer.queued.contains(&package.id) && installer.active.as_ref() != Some(&package.id));
                 let button = egui::Button::new(egui::RichText::new(format!(
                     "{}  Download and install", crate::lucide::DOWNLOAD
                 )).color(palette.accent_text)).fill(palette.accent).rounding(8.0);
                 if ui.add_enabled(ready, button).clicked() {
-                    let package = selected.unwrap().id.clone();
-                    let tx = state.tx.clone();
-                    let ctx = ctx.clone();
-                    state.task_running = true;
-                    installer.open = false;
-                    thread::spawn(move || {
-                        let _ = tx.send(AppsEvent::TaskStarted { title: format!("Installing {package}") });
-                        ctx.request_repaint();
-                        let result = manager.install(&package).and_then(|mut cmd| {
-                            stream_command_output(cmd.stdin(Stdio::null()), &tx, &ctx)
-                        });
-                        let success = matches!(result, Ok(true));
-                        let summary = match result {
-                            Ok(true) => format!("Installed {package}."),
-                            Ok(false) => format!("Installation failed for {package}. See the task log."),
-                            Err(error) => error,
-                        };
-                        let _ = tx.send(AppsEvent::TaskFinished { success, summary, refresh_needed: success });
-                        ctx.request_repaint();
-                    });
+                    installer.queued.push_back(selected.unwrap().id.clone());
+                    installer.show_downloads = true;
+                    installer.completed_tab = false;
                 }
                 let caption = selected.map_or("Select a package to install", |package| package.id.as_str());
                 ui.add(egui::Label::new(egui::RichText::new(caption).color(palette.text_secondary)).truncate());
             });
+            });
+            if side_panel {
+                ui.vertical(|ui| {
+                    ui.set_width(280.0);
+                    egui::Frame::none().fill(palette.bg_input).rounding(8.0).inner_margin(10.0)
+                        .show(ui, |ui| download_panel(ui, installer, palette));
+                });
+            }
+            });
+            if installer.show_downloads && !side_panel {
+                ui.add_space(8.0);
+                egui::Frame::none().fill(palette.bg_input).rounding(8.0).inner_margin(10.0)
+                    .show(ui, |ui| download_panel(ui, installer, palette));
+            }
         });
-    installer.open &= open;
+    start_next(state, ctx);
 }
 #[cfg(test)]
 mod tests {
@@ -408,6 +539,19 @@ mod tests {
         assert_eq!(package_row(Manager::Apt, "curl - transfer data", &[]).unwrap().id, "curl");
         assert_eq!(package_row(Manager::Dnf, "curl.x86_64 : transfer data", &[]).unwrap().id, "curl");
         assert_eq!(package_row(Manager::Pacman, "extra/curl 8.0-1", &[]).unwrap().id, "curl");
+    }
+
+    #[test]
+    fn finishing_an_install_preserves_waiting_packages() {
+        let mut installer = PackageInstaller {
+            queued: ["next".to_owned()].into(),
+            active: Some("current".into()),
+            ..Default::default()
+        };
+        installer.finish(false);
+        assert!(installer.active.is_none());
+        assert_eq!(installer.completed, [("current".to_owned(), false)]);
+        assert_eq!(installer.queued.front().map(String::as_str), Some("next"));
     }
 
     #[test]

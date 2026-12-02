@@ -194,8 +194,19 @@ impl AppsManagerState {
         }
     }
 
-    pub fn poll_events(&mut self, ctx: &egui::Context) {
+    pub fn with_downloads(downloads: Vec<crate::config::PackageDownload>) -> Self {
+        let mut state = Self::default();
+        state.package_installer.restore_downloads(downloads);
+        state
+    }
+
+    pub fn downloads(&self) -> Vec<crate::config::PackageDownload> {
+        self.package_installer.downloads()
+    }
+
+    pub fn poll_events(&mut self, ctx: &egui::Context) -> bool {
         let mut refresh_after = false;
+        let mut downloads_changed = false;
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
                 AppsEvent::DiscoveryBatch {
@@ -292,6 +303,7 @@ impl AppsManagerState {
                         self.status_text = summary.clone();
                         self.task_logs.push(format!("==> {summary}"));
                         refresh_after |= success || cancelled;
+                        downloads_changed |= success;
                     }
                 }
             }
@@ -307,6 +319,7 @@ impl AppsManagerState {
         if self.dirty_filter {
             self.rebuild_filter();
         }
+        downloads_changed
     }
 
     pub fn mark_filter_dirty(&mut self) {

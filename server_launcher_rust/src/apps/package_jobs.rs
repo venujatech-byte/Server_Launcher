@@ -18,6 +18,11 @@ pub(super) struct PackageJobs {
 }
 
 impl PackageJobs {
+    pub fn restore_install(&mut self, package: String, manager: Manager) {
+        self.next_id += 1;
+        self.completed.push((PackageJob { job_id: self.next_id, package, manager, remove: false }, true, false));
+    }
+
     pub fn contains(&self, package: &str) -> bool {
         self.active.iter().chain(&self.queued).any(|job| job.package == package)
     }

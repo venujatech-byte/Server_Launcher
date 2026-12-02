@@ -273,6 +273,12 @@ impl Default for SshProbeTimeouts {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageDownload {
+    pub package: String,
+    pub manager: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ConfigFile {
     pub servers: Vec<ServerConfig>,
@@ -286,6 +292,8 @@ pub struct ConfigFile {
     pub scripts: Vec<CustomScript>,
     #[serde(default)]
     pub saved_commands: Vec<SavedCommand>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub package_downloads: std::collections::BTreeMap<String, Vec<PackageDownload>>,
     #[serde(default)]
     pub theme: Option<String>,
     #[serde(default)]

@@ -920,6 +920,7 @@ impl LauncherApp {
 
         let selected_machine = "local".to_string();
         let mut ssh_hosts = config_file.ssh_hosts;
+        let mut package_downloads = config_file.package_downloads;
         let mut credential_warning = None;
         for host in &mut ssh_hosts {
             if host.password.is_empty() {
@@ -1229,8 +1230,10 @@ impl LauncherApp {
             proc_affinity_loading: false,
             proc_affinity_receiver: Arc::new(Mutex::new(None)),
 
-            apps_manager: crate::apps::AppsManagerState::default(),
-            remote_apps_managers: std::collections::HashMap::new(),
+            apps_manager: crate::apps::AppsManagerState::with_downloads(package_downloads.remove("local").unwrap_or_default()),
+            remote_apps_managers: package_downloads.into_iter()
+                .map(|(endpoint, downloads)| (endpoint, crate::apps::AppsManagerState::with_downloads(downloads)))
+                .collect(),
 
             // ADB / Android Device Cockpit State
             adb_devices,
@@ -1550,6 +1553,11 @@ impl LauncherApp {
     }
 
     fn build_config_snapshot(&self, ssh_hosts: Vec<SshRemoteHost>) -> ConfigFile {
+        let package_downloads = self.remote_apps_managers.iter()
+            .map(|(endpoint, state)| (endpoint.clone(), state.downloads()))
+            .chain(std::iter::once(("local".into(), self.apps_manager.downloads())))
+            .filter(|(_, downloads)| !downloads.is_empty())
+            .collect();
         ConfigFile {
             servers: self.services.iter().map(|s| s.config.clone()).collect(),
             server_tab_order: self.server_tab_order.clone(),
@@ -1557,6 +1565,7 @@ impl LauncherApp {
             adb_devices: self.adb_devices.clone(),
             scripts: self.scripts.clone(),
             saved_commands: self.saved_commands.clone(),
+            package_downloads,
             theme: Some(self.theme.id_str().to_string()),
             accent_color: self.custom_accent_color.clone(),
             app_autostart: self.app_autostart,
@@ -3207,9 +3216,12 @@ fn read_proc_cmd_and_cwd(pid: u32) -> (Option<String>, Option<String>) {
 
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        self.apps_manager.poll_events(ctx);
+        let mut downloads_changed = self.apps_manager.poll_events(ctx);
         for state in self.remote_apps_managers.values_mut() {
-            state.poll_events(ctx);
+            downloads_changed |= state.poll_events(ctx);
+        }
+        if downloads_changed {
+            self.persist_config();
         }
         let refresh_hosts = ctx.data_mut(|data| {
             data.remove_temp::<BTreeSet<String>>(egui::Id::new(REMOTE_LISTENER_REFRESH))

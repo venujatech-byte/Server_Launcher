@@ -40,6 +40,31 @@ pub(crate) fn encode_dibv5_with_limit(
     Ok(dib)
 }
 
+pub(crate) fn encode_dib_with_limit(
+    image: &ClipboardImage,
+    max_bytes: usize,
+) -> Result<Vec<u8>, &'static str> {
+    validate_image(image.width, image.height, image.rgba.len(), max_bytes.min(MAX_BYTES))?;
+    const HEADER_SIZE: usize = 40;
+    let stride = (image.width * 3).next_multiple_of(4);
+    let size = stride * image.height;
+    let mut dib = vec![0; HEADER_SIZE + size];
+    dib[0..4].copy_from_slice(&(HEADER_SIZE as u32).to_le_bytes());
+    dib[4..8].copy_from_slice(&(image.width as i32).to_le_bytes());
+    dib[8..12].copy_from_slice(&(image.height as i32).to_le_bytes());
+    dib[12..14].copy_from_slice(&1_u16.to_le_bytes());
+    dib[14..16].copy_from_slice(&24_u16.to_le_bytes());
+    dib[20..24].copy_from_slice(&(size as u32).to_le_bytes());
+    for (rgba_row, bgr_row) in image.rgba.chunks_exact(image.width * 4).rev()
+        .zip(dib[HEADER_SIZE..].chunks_exact_mut(stride))
+    {
+        for (rgba, bgr) in rgba_row.chunks_exact(4).zip(bgr_row.chunks_exact_mut(3)) {
+            bgr.copy_from_slice(&[rgba[2], rgba[1], rgba[0]]);
+        }
+    }
+    Ok(dib)
+}
+
 pub(crate) fn decode_dib_with_limit(
     dib: &[u8],
     max_bytes: usize,
@@ -172,6 +197,9 @@ pub(crate) fn validate_image(
     byte_count: usize,
     max_bytes: usize,
 ) -> Result<(), &'static str> {
+    if width == 0 || height == 0 {
+        return Err("The clipboard image dimensions are invalid.");
+    }
     let expected = width
         .checked_mul(height)
         .filter(|area| {

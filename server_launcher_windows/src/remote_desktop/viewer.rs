@@ -298,6 +298,7 @@ pub(crate) fn run(
                 protocol,
                 confirm_unencrypted_vnc,
                 clipboard_notice: None,
+                clipboard_image_request: None,
                 clipboard_upload_offer: Vec::new(),
                 clipboard_prompt_dismissed: false,
                 clipboard_remote_prompt_revision: 0,
@@ -437,6 +438,10 @@ struct Viewer {
     protocol: DesktopProtocol,
     confirm_unencrypted_vnc: bool,
     clipboard_notice: Option<(Instant, String)>,
+    clipboard_image_request: Option<(
+        Instant,
+        mpsc::Receiver<Result<Option<super::clipboard_image::ClipboardImage>, String>>,
+    )>,
     clipboard_upload_offer: Vec<std::path::PathBuf>,
     clipboard_prompt_dismissed: bool,
     clipboard_remote_prompt_revision: u64,
@@ -1174,6 +1179,47 @@ impl eframe::App for Viewer {
                 }
             }
         }
+        if let Some((started, receiver)) = &self.clipboard_image_request {
+            if !connected || Some(*started) != connected_since {
+                self.clipboard_image_request = None;
+            } else {
+                match receiver.try_recv() {
+                    Ok(result) => {
+                        self.clipboard_image_request = None;
+                        match result {
+                            Ok(Some(image)) => {
+                                if let Some(connection) = &self.connection {
+                                    let connection = connection.lock().unwrap();
+                                    if connection.connected && connection.connected_since == connected_since {
+                                        connection.send_input(Input::ClipboardImage(image));
+                                    }
+                                }
+                            }
+                            Ok(None) => {
+                                if let Some(paths) = rfd::FileDialog::new()
+                                    .set_title("Share files with the remote PC")
+                                    .pick_files()
+                                {
+                                    if let Some(connection) = &self.connection {
+                                        let connection = connection.lock().unwrap();
+                                        if connection.connected && connection.connected_since == connected_since {
+                                            connection.send_input(Input::ClipboardFiles(paths));
+                                            self.clipboard_notice = Some((Instant::now(), "Files offered to the remote clipboard".into()));
+                                        }
+                                    }
+                                }
+                            }
+                            Err(error) => self.clipboard_notice = Some((Instant::now(), error)),
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.clipboard_image_request = None;
+                        self.clipboard_notice = Some((Instant::now(), "Could not read the copied image.".into()));
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
+            }
+        }
         if self.screenshot_queued {
             if connected {
                 self.take_screenshot(ctx);
@@ -1719,25 +1765,17 @@ impl eframe::App for Viewer {
                 toolbar_divider(ui);
                 if self.protocol == DesktopProtocol::Rdp {
                     let response = ui.add_enabled(
-                        connected && !self.view_only && self.send_clipboard,
+                        connected && !self.view_only && self.send_clipboard
+                            && self.clipboard_image_request.is_none(),
                         egui::Button::new(toolbar_icon_text(crate::lucide::CLIPBOARD))
                             .min_size(egui::vec2(30.0, 28.0)),
                     );
                     if response
-                        .hover_tip("Share files through the remote clipboard")
+                        .hover_tip("Share a copied image with the remote clipboard, or choose files")
                         .clicked()
                     {
-                        if let Some(paths) = rfd::FileDialog::new()
-                            .set_title("Share files with the remote PC")
-                            .pick_files()
-                        {
-                            if let Some(connection) = &self.connection {
-                                connection.lock().unwrap().send_input(Input::ClipboardFiles(paths));
-                                self.clipboard_notice = Some((
-                                    Instant::now(),
-                                    "Files offered to the remote clipboard".into(),
-                                ));
-                            }
+                        if let (Some(clipboard), Some(started)) = (&self.clipboard_sync, connected_since) {
+                            self.clipboard_image_request = Some((started, clipboard.request_image()));
                         }
                     }
                 }

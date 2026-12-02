@@ -63,7 +63,7 @@ pub(super) struct ClipboardBackend {
     share_files_enabled: bool,
     max_image_bytes: usize,
     pub(super) local_text: Option<String>,
-    pub(super) local_image: Option<Vec<u8>>,
+    pub(super) local_image: Option<super::clipboard_image::ClipboardImage>,
     pub(super) reply: Option<OwnedFormatDataResponse>,
     pending: Option<ClipboardFormatId>,
     superseded: bool,
@@ -178,7 +178,7 @@ impl ClipboardBackend {
         self.local_image = None;
     }
 
-    pub(super) fn set_local_image(&mut self, image: Vec<u8>) {
+    pub(super) fn set_local_image(&mut self, image: super::clipboard_image::ClipboardImage) {
         self.local_files.clear();
         self.local_text = None;
         self.local_image = Some(image);
@@ -414,13 +414,13 @@ impl CliprdrBackend for ClipboardBackend {
             (Some(text), _) if request.format == ClipboardFormatId::CF_UNICODETEXT => {
                 FormatDataResponse::new_unicode_string(text)
             }
-            (_, Some(image))
-                if matches!(
-                    request.format,
-                    ClipboardFormatId::CF_DIB | ClipboardFormatId::CF_DIBV5
-                ) =>
-            {
-                FormatDataResponse::new_data(image.clone())
+            (_, Some(image)) if request.format == ClipboardFormatId::CF_DIBV5 => {
+                super::clipboard_image::encode_dibv5_with_limit(image, self.max_image_bytes)
+                    .map(FormatDataResponse::new_data).unwrap_or_else(|_| FormatDataResponse::new_error())
+            }
+            (_, Some(image)) if request.format == ClipboardFormatId::CF_DIB => {
+                super::clipboard_image::encode_dib_with_limit(image, self.max_image_bytes)
+                    .map(FormatDataResponse::new_data).unwrap_or_else(|_| FormatDataResponse::new_error())
             }
             _ => FormatDataResponse::new_error(),
         });
@@ -705,17 +705,20 @@ mod tests {
 
     #[test]
     fn local_image_can_be_requested_in_both_dib_formats() {
-        let payload = vec![1, 2, 3];
-        let mut backend = ClipboardBackend {
-            local_image: Some(payload.clone()),
-            ..Default::default()
+        let image = super::super::clipboard_image::ClipboardImage {
+            width: 1, height: 2, rgba: vec![255, 0, 0, 255, 0, 0, 255, 255],
         };
+        let limit = super::super::clipboard_image::MAX_BYTES;
+        let mut backend = ClipboardBackend::new(true, true, limit);
+        backend.set_local_image(image.clone());
 
-        for format in [ClipboardFormatId::CF_DIBV5, ClipboardFormatId::CF_DIB] {
+        for (format, header) in [(ClipboardFormatId::CF_DIBV5, 124), (ClipboardFormatId::CF_DIB, 40)] {
             backend.on_format_data_request(FormatDataRequest { format });
             let response = backend.reply.take().unwrap();
             assert!(!response.is_error());
-            assert_eq!(response.data(), payload);
+            assert_eq!(u32::from_le_bytes(response.data()[..4].try_into().unwrap()), header);
+            let decoded = super::super::clipboard_image::decode_dib_with_limit(response.data(), limit).unwrap();
+            assert_eq!(decoded, image);
         }
     }
 
@@ -736,10 +739,11 @@ mod tests {
         let next = directory.path().join("next.txt");
         fs::write(&next, b"next").unwrap();
         backend.set_local_files(shared_file_descriptors(&[next]).0);
-        backend.set_local_image(vec![1, 2, 3]);
+        let image = super::super::clipboard_image::ClipboardImage { width: 1, height: 1, rgba: vec![1, 2, 3, 255] };
+        backend.set_local_image(image.clone());
         assert!(backend.local_files.is_empty());
         assert!(backend.local_text.is_none());
-        assert_eq!(backend.local_image.as_deref(), Some(&[1, 2, 3][..]));
+        assert_eq!(backend.local_image, Some(image));
     }
 
     #[test]

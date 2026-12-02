@@ -704,23 +704,16 @@ fn run(
                     profile.clipboard,
                     Clipboard::Both | Clipboard::LocalToRemote
                 ) {
-                    if let Ok(image) = super::clipboard_image::encode_dibv5_with_limit(
-                        image,
-                        max_clipboard_image_bytes,
-                    ) {
-                        if let Some(channel) = stage.get_svc_processor_mut::<CliprdrClient>() {
-                            if let Some(clipboard) = channel
-                                .downcast_backend_mut::<super::rdp_clipboard::ClipboardBackend>()
-                            {
-                                clipboard.set_local_image(image);
-                                if let Ok(offer) = channel.initiate_copy(&[
-                                    ClipboardFormat::new(ClipboardFormatId::CF_DIBV5),
-                                    ClipboardFormat::new(ClipboardFormatId::CF_DIB),
-                                ]) {
-                                    if let Ok(packet) = stage.process_svc_processor_messages(offer)
-                                    {
-                                        framed.write_all(&packet)?;
-                                    }
+                    if let Some(channel) = stage.get_svc_processor_mut::<CliprdrClient>() {
+                        if let Some(clipboard) = channel.downcast_backend_mut::<super::rdp_clipboard::ClipboardBackend>() {
+                            clipboard.set_local_image(image.clone());
+                            if let Ok(offer) = channel.initiate_copy(&[
+                                ClipboardFormat::new(ClipboardFormatId::CF_DIBV5),
+                                ClipboardFormat::new(ClipboardFormatId::CF_DIB),
+                            ]) {
+                                if let Ok(packet) = stage.process_svc_processor_messages(offer) {
+                                    framed.write_all(&packet)?;
+                                    state.lock().unwrap().clipboard_sent.store(true, Ordering::Relaxed);
                                 }
                             }
                         }

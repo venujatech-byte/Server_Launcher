@@ -1,9 +1,6 @@
-#[cfg(target_os = "linux")]
 use super::actions::stream_command_status;
-#[cfg(target_os = "linux")]
 use std::sync::{Arc, Condvar, Mutex};
 
-#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DownloadPhase {
     Downloading,
@@ -13,13 +10,11 @@ enum DownloadPhase {
     Applying,
 }
 
-#[cfg(target_os = "linux")]
 struct DownloadControl {
     phase: Mutex<DownloadPhase>,
     changed: Condvar,
 }
 
-#[cfg(target_os = "linux")]
 impl DownloadControl {
     fn new() -> Self {
         Self { phase: Mutex::new(DownloadPhase::Downloading), changed: Condvar::new() }
@@ -69,7 +64,8 @@ pub(super) struct PackageInstaller {
     paused: bool,
     #[cfg(windows)]
     cancel: Option<mpsc::Sender<()>>,
-    #[cfg(target_os = "linux")]
+    pub(super) sudo_password: String,
+    probe: Option<mpsc::Receiver<Result<Manager, String>>>,
     download_control: Option<Arc<DownloadControl>>,
     confirm_remove: Option<PackageJob>,
     jobs: PackageJobs,
@@ -83,11 +79,8 @@ pub(super) struct PackageInstaller {
 pub(super) enum Manager {
     #[cfg(windows)]
     Winget,
-    #[cfg(target_os = "linux")]
     Apt,
-    #[cfg(target_os = "linux")]
     Dnf(&'static str),
-    #[cfg(target_os = "linux")]
     Pacman,
 }
 
@@ -118,11 +111,8 @@ impl Manager {
         match self {
             #[cfg(windows)]
             Self::Winget => "WinGet",
-            #[cfg(target_os = "linux")]
             Self::Apt => "APT",
-            #[cfg(target_os = "linux")]
             Self::Dnf(_) => "DNF",
-            #[cfg(target_os = "linux")]
             Self::Pacman => "Pacman",
         }
     }
@@ -135,19 +125,16 @@ impl Manager {
                 cmd.args(["search", "--source", "winget", "--count", "50", "--disable-interactivity", "--query", query]);
                 cmd
             }
-            #[cfg(target_os = "linux")]
             Self::Apt => {
                 let mut cmd = Command::new("apt-cache");
                 cmd.args(["search", "--names-only", "--", query]);
                 cmd
             }
-            #[cfg(target_os = "linux")]
             Self::Dnf(dnf) => {
                 let mut cmd = Command::new(dnf);
                 cmd.args(["-q", "search", "--", query]);
                 cmd
             }
-            #[cfg(target_os = "linux")]
             Self::Pacman => {
                 let mut cmd = Command::new("pacman");
                 cmd.args(["-Ss", "--", query]);
@@ -163,6 +150,8 @@ impl Manager {
             Self::Apt => package_command("apt-get"),
             Self::Dnf(dnf) => package_command(dnf),
             Self::Pacman => package_command("pacman"),
+            #[cfg(windows)]
+            Self::Winget => unreachable!(),
         };
         match self {
             #[cfg(target_os = "linux")]
@@ -199,6 +188,8 @@ impl Manager {
                 cmd.args(["uninstall", "--source", "winget", "--exact", "--disable-interactivity", "--id", package]);
                 cmd
             }
+            #[cfg(not(target_os = "linux"))]
+            _ => unreachable!("Remote package removal uses SSH"),
             #[cfg(target_os = "linux")]
             manager => {
                 let (program, args): (&str, &[&str]) = match manager {
@@ -252,19 +243,16 @@ fn package_row(manager: Manager, line: &str, _columns: &[usize]) -> Option<Packa
             }
             (cells[0], cells[1], cells[2], cells[3])
         }
-        #[cfg(target_os = "linux")]
         Manager::Apt => {
             let (id, summary) = line.split_once(" - ")?;
             (id, id, "", summary)
         }
-        #[cfg(target_os = "linux")]
         Manager::Dnf(_) => {
             let (id, summary) = line.trim_start().split_once(|ch: char| ch == ':' || ch.is_whitespace())?;
             let summary = summary.trim_start().strip_prefix(':').unwrap_or(summary);
             let (name, _) = id.rsplit_once('.')?;
             (name, id, "", summary.trim())
         }
-        #[cfg(target_os = "linux")]
         Manager::Pacman => {
             let mut fields = line.split_whitespace();
             let (repo, id) = fields.next()?.split_once('/')?;
@@ -279,8 +267,15 @@ fn package_row(manager: Manager, line: &str, _columns: &[usize]) -> Option<Packa
     })
 }
 
-fn search_packages(manager: Manager, query: &str) -> Result<Vec<Package>, String> {
-    let output = manager.search(query).stdin(Stdio::null()).output()
+fn search_packages(manager: Manager, query: &str, host: Option<&crate::config::SshRemoteHost>) -> Result<Vec<Package>, String> {
+    let command = manager.search(query);
+    let output = if let Some(host) = host {
+        let script = super::remote::shell_command(&command);
+        crate::remote::ssh_probe_output(crate::remote::build_ssh_command(host, &script), std::time::Duration::from_secs(45))
+    } else {
+        let mut command = command;
+        command.stdin(Stdio::null()).output()
+    }
         .map_err(|error| format!("Could not run {}: {error}", manager.label()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
@@ -293,9 +288,12 @@ fn search_packages(manager: Manager, query: &str) -> Result<Vec<Package>, String
             message.lines().take(6).collect::<Vec<_>>().join("\n")
         });
     }
+    #[allow(unused_mut)]
     let mut lines = stdout.lines();
+    #[allow(unused_mut)]
     let mut columns = Vec::new();
-    if cfg!(windows) {
+    #[cfg(windows)]
+    if manager == Manager::Winget {
         // Use fixed column starts so package names can contain spaces.
         let mut header = "";
         for line in lines.by_ref() {
@@ -320,7 +318,17 @@ fn search_packages(manager: Manager, query: &str) -> Result<Vec<Package>, String
 }
 
 impl PackageInstaller {
-    pub(super) fn open(&mut self) {
+    pub(super) fn open(&mut self, host: Option<&crate::config::SshRemoteHost>) {
+        if let Some(host) = host {
+            self.open = true;
+            if self.manager.is_none() && self.probe.is_none() {
+                let host = host.clone();
+                let (tx, rx) = mpsc::channel();
+                self.probe = Some(rx);
+                thread::spawn(move || { let _ = tx.send(super::remote::detect_manager(&host)); });
+            }
+            return;
+        }
         let manager = Manager::detect();
         if self.manager != manager {
             self.manager = manager;
@@ -344,24 +352,17 @@ impl PackageInstaller {
         {
             self.cancel = None;
         }
-        #[cfg(target_os = "linux")]
-        { self.download_control = None; }
+        self.download_control = None;
         true
     }
 }
 
-#[cfg(target_os = "linux")]
-fn download_packages(
-    manager: Manager, package: &str, control: &Arc<DownloadControl>,
-    tx: &mpsc::Sender<AppsEvent>, ctx: &egui::Context,
-) -> Result<bool, String> {
-    use std::io::Write;
-    // The elevated shell signals only the isolated download group. The package transaction is a separate command.
-    let script = r#"
+// The elevated shell signals only the isolated download group. The package transaction is a separate command.
+const DOWNLOAD_SCRIPT: &str = r#"
         exec 3<&0
         setsid -- "$@" </dev/null 3<&- &
         download=$!
-        (if IFS= read -r cancel && [ "$cancel" = cancel ]; then
+        (if ! IFS= read -r cancel || [ "$cancel" = cancel ]; then
             kill -TERM "-$download" 2>/dev/null || kill -TERM "$download" 2>/dev/null
         fi) <&3 &
         watcher=$!
@@ -371,26 +372,31 @@ fn download_packages(
         wait "$watcher" 2>/dev/null
         exit "$result"
     "#;
-    let mut cmd = super::linux::package_command("/bin/sh");
-    cmd.args(["-c", script, "package-download"]);
-    match manager {
-        Manager::Apt => cmd.args(["apt-get", "install", "-y", "--no-remove", "--download-only"]),
-        Manager::Dnf(dnf) => cmd.args([dnf, "install", "-y", "--downloadonly"]),
-        Manager::Pacman => unreachable!("Pacman has no managed download phase"),
-    };
-    cmd.args(["--", package]).stdin(Stdio::piped());
+
+fn download_packages(
+    mut cmd: Command, password: Option<&str>, control: &Arc<DownloadControl>,
+    tx: &mpsc::Sender<AppsEvent>, ctx: &egui::Context,
+) -> Result<bool, String> {
+    use std::io::Write;
+    cmd.stdin(Stdio::piped());
+    let password = password.filter(|password| !password.is_empty() && !password.contains(['\r', '\n'])).map(str::to_owned);
     let control = Arc::clone(control);
     let mut watcher = None;
     let (done, stopped) = mpsc::channel();
     let status = stream_command_status(&mut cmd, tx, ctx, |child| {
         let Some(mut input) = child.stdin.take() else { return };
-        watcher = Some(thread::spawn(move || loop {
-            if matches!(control.phase(), DownloadPhase::Pausing | DownloadPhase::Cancelling) {
-                let _ = input.write_all(b"cancel\n");
-                break;
+        watcher = Some(thread::spawn(move || {
+            if let Some(password) = password {
+                let _ = writeln!(input, "{password}");
             }
-            if !matches!(stopped.recv_timeout(std::time::Duration::from_millis(50)), Err(mpsc::RecvTimeoutError::Timeout)) {
-                break;
+            loop {
+                if matches!(control.phase(), DownloadPhase::Pausing | DownloadPhase::Cancelling) {
+                    let _ = input.write_all(b"cancel\n");
+                    break;
+                }
+                if !matches!(stopped.recv_timeout(std::time::Duration::from_millis(50)), Err(mpsc::RecvTimeoutError::Timeout)) {
+                    break;
+                }
             }
         }));
     });
@@ -399,6 +405,43 @@ fn download_packages(
         let _ = watcher.join();
     }
     status.map(|status| status.success())
+}
+
+fn download_command(manager: Manager, package: &str) -> Command {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", DOWNLOAD_SCRIPT, "package-download"]);
+    match manager {
+        Manager::Apt => cmd.args(["apt-get", "install", "-y", "--no-remove", "--download-only"]),
+        Manager::Dnf(dnf) => cmd.args([dnf, "install", "-y", "--downloadonly"]),
+        _ => unreachable!("Provider has no managed download phase"),
+    };
+    cmd.args(["--", package]);
+    cmd
+}
+
+fn run_download(
+    mut command: impl FnMut() -> Command,
+    password: Option<&str>,
+    control: Arc<DownloadControl>,
+    tx: &mpsc::Sender<AppsEvent>,
+    ctx: &egui::Context,
+    apply: impl FnOnce() -> Result<(bool, bool), String>,
+) -> Result<(bool, bool), String> {
+    loop {
+        if control.phase() == DownloadPhase::Cancelling {
+            return Ok((false, true));
+        }
+        let downloaded = download_packages(command(), password, &control, tx, ctx);
+        let phase = control.end_attempt();
+        ctx.request_repaint();
+        match phase {
+            DownloadPhase::Applying => {
+                return if downloaded? { apply() } else { Ok((false, false)) };
+            }
+            DownloadPhase::Paused if control.wait_until_resumed() => {}
+            _ => return Ok((false, true)),
+        }
+    }
 }
 
 pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
@@ -413,15 +456,16 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
     #[cfg(windows)]
     let cancel_rx = {
         let (tx, rx) = mpsc::channel();
-        installer.cancel = (!remove).then_some(tx);
+        installer.cancel = (!remove && manager == Manager::Winget).then_some(tx);
         rx
     };
-    #[cfg(target_os = "linux")]
     let download_control = {
         installer.download_control = (!remove && matches!(manager, Manager::Apt | Manager::Dnf(_)))
             .then(|| Arc::new(DownloadControl::new()));
         installer.download_control.clone()
     };
+    let host = state.remote_host.clone();
+    let password = installer.sudo_password.clone();
     let tx = state.tx.clone();
     let ctx = ctx.clone();
     thread::spawn(move || {
@@ -432,7 +476,22 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
             super::actions::stream_command_output(cmd.stdin(Stdio::null()), &tx, &ctx)
                 .map(|success| (success, false))
         };
-        let result = if remove {
+        let result = if host.is_some() && password.contains(['\r', '\n']) {
+            Err("The sudo password cannot contain a line break.".into())
+        } else if let Some(host) = host {
+            let apply = || super::remote::run_package(&host, manager, &package, remove, &password, &tx, &ctx)
+                .map(|ok| (ok, false));
+            if let Some(control) = download_control {
+                super::remote::validate_install(&host, manager, &package).and_then(|()| {
+                    run_download(
+                        || super::remote::privileged_command(&host, &download_command(manager, &package), &password),
+                        Some(&password), control, &tx, &ctx, apply,
+                    )
+                })
+            } else {
+                apply()
+            }
+        } else if remove {
             run(manager.remove(&package))
         } else {
             #[cfg(windows)]
@@ -441,23 +500,15 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
             {
                 manager.install(&package).and_then(|install| {
                     let Some(control) = download_control else { return run(install) };
-                    loop {
-                        if control.phase() == DownloadPhase::Cancelling {
-                            break Ok((false, true));
-                        }
-                        let downloaded = download_packages(manager, &package, &control, &tx, &ctx);
-                        let phase = control.end_attempt();
-                        ctx.request_repaint();
-                        match phase {
-                            DownloadPhase::Applying => {
-                                break downloaded.and_then(|ok| {
-                                    if ok { run(install) } else { Ok((false, false)) }
-                                });
-                            }
-                            DownloadPhase::Paused if control.wait_until_resumed() => continue,
-                            _ => break Ok((false, true)),
-                        }
-                    }
+                    run_download(
+                        || {
+                            let download = download_command(manager, &package);
+                            let mut cmd = super::linux::package_command("/bin/sh");
+                            cmd.args(download.get_args());
+                            cmd
+                        },
+                        None, control, &tx, &ctx, || run(install),
+                    )
                 })
             }
         };
@@ -603,18 +654,12 @@ fn download_panel(
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            #[cfg(windows)]
-                            ui.spinner();
-                            #[cfg(target_os = "linux")]
                             if !installer.download_control.as_ref().is_some_and(|control| control.phase() == DownloadPhase::Paused) {
                                 ui.spinner();
                             }
                             ui.add(egui::Label::new(egui::RichText::new(package).strong()).truncate())
                                 .on_hover_text(package);
                         });
-                        #[cfg(windows)]
-                        ui.label(egui::RichText::new("Package manager running").small().color(palette.accent));
-                        #[cfg(target_os = "linux")]
                         if installer.download_control.is_none() {
                             ui.label(egui::RichText::new("Package manager running").small().color(palette.accent));
                         }
@@ -628,10 +673,9 @@ fn download_panel(
                                 let _ = cancel.send(());
                                 installer.cancel = None;
                             }
-                        } else if !job.remove {
+                        } else if !job.remove && job.manager == Manager::Winget {
                             ui.label("Cancellation requested. Waiting for WinGet.");
                         }
-                        #[cfg(target_os = "linux")]
                         if let Some(control) = &installer.download_control {
                             use DownloadPhase::*;
                             let phase = control.phase();
@@ -700,6 +744,14 @@ fn download_panel(
 }
 pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette: &crate::theme::ThemePalette) {
     let installer = &mut state.package_installer;
+    if let Some(probe) = &installer.probe {
+        match probe.try_recv() {
+            Ok(Ok(manager)) => { installer.manager = Some(manager); installer.probe = None; installer.message.clear(); }
+            Ok(Err(error)) => { installer.message = error; installer.probe = None; }
+            Err(mpsc::TryRecvError::Disconnected) => { installer.message = "Could not detect the remote package manager.".into(); installer.probe = None; }
+            Err(mpsc::TryRecvError::Empty) => { ctx.request_repaint_after(std::time::Duration::from_millis(150)); }
+        }
+    }
     if let Some(rx) = &installer.search {
         match rx.try_recv() {
             Ok(results) => {
@@ -720,7 +772,7 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
     if !installer.open {
         return;
     }
-    let id = egui::Id::new("apps_package_installer");
+    let id = egui::Id::new(("apps_package_installer", state.remote_host.as_ref().map(|host| (&host.id, &host.host, host.port))));
     crate::modals::modal_backdrop(ctx, id);
     let screen = ctx.screen_rect();
     let side_panel = installer.show_downloads && screen.width() >= 840.0;
@@ -746,7 +798,8 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(crate::lucide::PACKAGE).size(17.0).color(palette.accent));
-                ui.label(egui::RichText::new("Install packages").size(16.0).strong().color(palette.text_primary));
+                let title = state.remote_host.as_ref().map_or_else(|| "Install packages".to_owned(), |host| format!("Install on {}", host.name));
+                ui.label(egui::RichText::new(title).size(16.0).strong().color(palette.text_primary));
                 ui.add_space((ui.available_width() - 58.0).max(0.0));
                 if ui.selectable_label(installer.show_downloads, crate::lucide::DOWNLOAD).on_hover_text("Download manager").clicked() {
                     installer.show_downloads = !installer.show_downloads;
@@ -764,14 +817,28 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                 return;
             }
             let Some(manager) = installer.manager else {
-                ui.label("No supported package manager found. This menu supports APT, DNF, and Pacman.");
+                if installer.probe.is_some() {
+                    ui.spinner();
+                    ui.label("Detecting remote package manager…");
+                } else if !installer.message.is_empty() {
+                    ui.label(&installer.message);
+                } else {
+                    ui.label("No supported package manager found.");
+                }
                 return;
             };
             ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
             ui.set_width(search_width);
             ui.set_max_width(search_width);
-            ui.label(egui::RichText::new(manager.label()).color(palette.text_muted));
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(manager.label()).color(palette.text_muted));
+                if state.remote_host.is_some() {
+                    ui.add(egui::TextEdit::singleline(&mut installer.sudo_password).password(true)
+                        .desired_width(150.0).char_limit(256).hint_text("Remote sudo password"))
+                        .on_hover_text("Optional for root or passwordless sudo. Used only for this SSH host.");
+                }
+            });
             ui.horizontal(|ui| {
                 let width = (ui.available_width() - 130.0).max(90.0);
                 let search = ui.add(egui::TextEdit::singleline(&mut installer.query)
@@ -795,8 +862,9 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                     installer.message.clear();
                     let query = query.to_owned();
                     let ctx = ctx.clone();
+                    let host = state.remote_host.clone();
                     thread::spawn(move || {
-                        let _ = tx.send(search_packages(manager, &query));
+                        let _ = tx.send(search_packages(manager, &query, host.as_ref()));
                         ctx.request_repaint();
                     });
                 }

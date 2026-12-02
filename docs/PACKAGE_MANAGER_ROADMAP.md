@@ -16,7 +16,7 @@ Linux update checks report failed providers and preserve dotted DNF package name
 
 Completed installs offer an Uninstall action with confirmation. The removal runs in the same local queue and its outcome appears in Completed. Uninstall from the main Apps list and remote uninstall still use their existing routes.
 
-On a remote Linux host, Apps → Install opens an SSH terminal for an exact package ID and uses the host’s APT, DNF, or Pacman. Native prompts handle authorization and confirmation. Refresh the remote inventory after the terminal operation completes. Verify on disposable hosts before release.
+On an SSH-connected Linux host, Apps → Install uses the shared browser and per-host queue with remote APT, DNF, or Pacman. APT and DNF transfers use the same cache-based controls over SSH. Completed and inventory uninstall, update checks, and updates execute on the chosen host. Enter a remote sudo password in the package browser when noninteractive sudo requires one. The password is sent over SSH stdin. In-flight download control depends on the SSH connection, and jobs are not durable across launcher restarts. Native runtime verification on SSH hosts is still pending.
 
 Linux desktop rows offer Uninstall when RPM, dpkg, or Pacman reports one installed owner of the system desktop file. The worker checks ownership before removing the package. Local privileged installs and removals use the Polkit prompt, or configured sudo askpass when Polkit’s launcher is unavailable. Remote operations can prompt for sudo in the SSH terminal.
 

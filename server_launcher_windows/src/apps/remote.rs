@@ -1,12 +1,15 @@
+use super::install::Manager;
+use std::process::{Command, Stdio};
 use super::{actions::format_bytes, AppEntry, AppSource, AppsEvent, AppsManagerState};
 use crate::config::SshRemoteHost;
 use crate::remote::{
-    build_ssh_command, launch_external_ssh_command, shell_quote, ssh_probe_output,
+    build_ssh_command, shell_quote, ssh_probe_output,
 };
 use std::time::Duration;
 
 impl AppsManagerState {
     pub fn refresh_remote(&mut self, host: &SshRemoteHost, ctx: &egui::Context) {
+        self.remote_host = Some(host.clone());
         if self.loading {
             return;
         }
@@ -146,100 +149,266 @@ fn parse_entry(line: &str) -> Option<AppEntry> {
         update_available: None,
         user_installed: flatpak_scope == Some(true),
         can_launch: false,
-        can_update: false,
+        can_update: matches!(source, AppSource::AptDpkg | AppSource::DnfRpm | AppSource::Pacman),
         can_uninstall: true,
     })
 }
 
-pub(super) fn render_install(
-    state: &mut AppsManagerState,
-    host: &SshRemoteHost,
-    ctx: &egui::Context,
-) {
-    let Some(package) = &mut state.remote_install_package else { return };
-    let mut open = true;
-    let mut submit = false;
-    egui::Window::new(format!("Install on {}", host.name))
-        .id(egui::Id::new(("ssh-package-install", &host.id)))
-        .collapsible(false)
-        .resizable(false)
-        .open(&mut open)
-        .show(ctx, |ui| {
-            ui.label("Package ID");
-            let field = ui.text_edit_singleline(package);
-            let valid = super::install::valid_package(package.trim());
-            submit = ui.add_enabled(valid, egui::Button::new("Open SSH terminal")).clicked()
-                || (valid && field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)));
-        });
-    if submit {
-        state.status_text = match install(host, package.trim()) {
-            Ok(()) => "Install opened in SSH terminal. Refresh after it finishes.".into(),
-            Err(error) => {
-                state.status_text = format!("Could not open SSH install: {error}");
-                return;
-            }
-        };
-        open = false;
-    }
-    if !open {
-        state.remote_install_package = None;
-    }
+pub(super) fn shell_command(command: &Command) -> String {
+    std::iter::once(command.get_program())
+        .chain(command.get_args())
+        .map(|arg| shell_quote(&arg.to_string_lossy()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-fn install(host: &SshRemoteHost, package: &str) -> Result<(), String> {
-    if !super::install::valid_package(package) {
-        return Err("Enter a valid package ID.".into());
-    }
-    let package = shell_quote(package);
-    let script = r#"
-if [ "$(id -u)" != 0 ]; then set -- sudo --; else set --; fi
-if command -v apt-get >/dev/null 2>&1 && command -v apt-cache >/dev/null 2>&1; then
-    apt-cache pkgnames -- "$package" | grep -Fxq -- "$package" || {
-        printf '%s\n' 'No exact APT package found.' >&2
-        exit 1
-    }
-    "$@" apt-get install --no-remove -- "$package"
-elif command -v dnf >/dev/null 2>&1; then
-    "$@" dnf install -- "$package"
-elif command -v dnf5 >/dev/null 2>&1; then
-    "$@" dnf5 install -- "$package"
-elif command -v dnf4 >/dev/null 2>&1; then
-    "$@" dnf4 install -- "$package"
-elif command -v pacman >/dev/null 2>&1; then
-    "$@" pacman -S --needed -- "$package"
+const DETECT: &str = r#"
+if command -v apt-get >/dev/null && command -v apt-cache >/dev/null; then
+    printf '%s\n' apt-get
 else
-    printf '%s\n' 'Install requires APT, DNF, or Pacman on this Linux host.' >&2
-    exit 1
+    for manager in dnf dnf5 dnf4 pacman; do
+        if command -v "$manager" >/dev/null; then
+            printf '%s\n' "$manager"
+            break
+        fi
+    done
 fi
 "#;
-    launch_external_ssh_command(host, &format!("{{\npackage={package}\n{script}\n}}"))
+
+fn probe(host: &SshRemoteHost, script: &str) -> Result<std::process::Output, String> {
+    ssh_probe_output(build_ssh_command(host, script), Duration::from_secs(45))
+        .map_err(|error| format!("SSH command failed: {error}"))
 }
 
-pub(super) fn uninstall(host: &SshRemoteHost, app: &AppEntry) -> Result<(), String> {
-    let permission = r#"elevate() {
-    if [ "$(id -u)" = 0 ]; then "$@"; else sudo -- "$@"; fi
+pub(super) fn detect_manager(host: &SshRemoteHost) -> Result<Manager, String> {
+    let output = probe(host, DETECT)?;
+    if !output.status.success() {
+        return Err(format!("Could not detect package manager: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    match String::from_utf8_lossy(&output.stdout).trim() {
+        "apt-get" => Ok(Manager::Apt),
+        "dnf" => Ok(Manager::Dnf("dnf")),
+        "dnf5" => Ok(Manager::Dnf("dnf5")),
+        "dnf4" => Ok(Manager::Dnf("dnf4")),
+        "pacman" => Ok(Manager::Pacman),
+        _ => Err("The remote package browser supports Linux hosts with APT, DNF, or Pacman.".into()),
+    }
 }
-"#;
-    let package = shell_quote(&app.id);
-    let command = match app.source {
-        AppSource::AptDpkg => format!("elevate apt-get remove -- {package}"),
-        AppSource::DnfRpm => {
-            let package = shell_quote(&format!("{}-{}", app.id, app.version));
-            format!("if command -v dnf >/dev/null 2>&1; then elevate dnf remove -- {package}; elif command -v yum >/dev/null 2>&1; then elevate yum remove -- {package}; else printf '%s\n' 'Package removal requires DNF or YUM on this host.' >&2; exit 1; fi")
-        }
-        AppSource::Pacman => format!("elevate pacman -R -- {package}"),
-        AppSource::Flatpak if app.user_installed => {
-            format!("flatpak uninstall --user -- {package}")
-        }
-        AppSource::Flatpak => format!("elevate flatpak uninstall --system -- {package}"),
-        _ => return Err("Uninstall is unavailable for this package source.".into()),
+
+pub(super) fn privileged_command(host: &SshRemoteHost, command: &Command, password: &str) -> Command {
+    let command = shell_command(command);
+    let auth = if password.is_empty() {
+        ""
+    } else {
+        r#"IFS= read -r password || exit 1
+if [ "$(id -u)" -ne 0 ]; then
+    printf '%s\n' "$password" | sudo -S -p '' -v || exit
+fi
+unset password
+"#
     };
-    launch_external_ssh_command(host, &format!("{permission}{command}"))
+    let script = format!(
+        "export LC_ALL=C\n{auth}if [ \"$(id -u)\" -eq 0 ]; then {command}; else sudo -n -- {command}; fi"
+    );
+    build_ssh_command(host, &script)
+}
+
+fn stream_privileged(
+    host: &SshRemoteHost, command: &Command, password: &str,
+    tx: &std::sync::mpsc::Sender<AppsEvent>, ctx: &egui::Context,
+) -> Result<bool, String> {
+    use std::io::Write;
+    if password.contains(['\r', '\n']) {
+        return Err("The sudo password cannot contain a line break.".into());
+    }
+    let mut cmd = privileged_command(host, command, password);
+    cmd.stdin(if password.is_empty() { Stdio::null() } else { Stdio::piped() });
+    super::actions::stream_command_status(&mut cmd, tx, ctx, |child| {
+        if let Some(mut input) = child.stdin.take() {
+            let _ = writeln!(input, "{password}");
+        }
+    }).map(|status| status.success())
+}
+
+pub(super) fn validate_install(host: &SshRemoteHost, manager: Manager, package: &str) -> Result<(), String> {
+    if !super::install::valid_package(package) {
+        return Err("Invalid package ID.".into());
+    }
+    let check = match manager {
+        Manager::Apt => format!("apt-cache pkgnames -- {0} | grep -Fxq -- {0}", shell_quote(package)),
+        Manager::Pacman => format!("pacman -Si -- {} >/dev/null", shell_quote(package)),
+        _ => return Ok(()),
+    };
+    if probe(host, &check)?.status.success() {
+        Ok(())
+    } else {
+        Err(format!("Could not verify the exact package {package} on {}.", host.name))
+    }
+}
+
+pub(super) fn run_package(
+    host: &SshRemoteHost, manager: Manager, package: &str, remove: bool, password: &str,
+    tx: &std::sync::mpsc::Sender<AppsEvent>, ctx: &egui::Context,
+) -> Result<bool, String> {
+    if !remove && manager == Manager::Pacman {
+        validate_install(host, manager, package)?;
+    }
+    let (bin, args): (&str, &[&str]) = match (manager, remove) {
+        (Manager::Apt, false) => ("apt-get", &["install", "--no-remove", "--no-download", "-y"]),
+        (Manager::Apt, true) => ("apt-get", &["remove", "-y"]),
+        (Manager::Dnf(bin), false) => (bin, &["install", "--cacheonly", "-y"]),
+        (Manager::Dnf(bin), true) => (bin, &["remove", "-y"]),
+        (Manager::Pacman, false) => ("pacman", &["-S", "--needed", "--noconfirm"]),
+        (Manager::Pacman, true) => ("pacman", &["-R", "--noconfirm"]),
+        #[cfg(windows)]
+        (Manager::Winget, _) => return Err("The SSH package workflow is for Linux hosts.".into()),
+    };
+    let mut cmd = Command::new(bin);
+    cmd.args(args).args(["--", package]);
+    stream_privileged(host, &cmd, password, tx, ctx)
+}
+
+pub(super) fn check_updates(host: SshRemoteHost, tx: std::sync::mpsc::Sender<AppsEvent>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let mut updates = std::collections::HashMap::new();
+        let result = (|| {
+            let manager = detect_manager(&host)?;
+            let script = match manager {
+                Manager::Apt => "LC_ALL=C apt list --upgradable".to_owned(),
+                Manager::Dnf(bin) => format!("LC_ALL=C {bin} -q check-update"),
+                Manager::Pacman => "LC_ALL=C pacman -Qu".to_owned(),
+                #[cfg(windows)]
+                Manager::Winget => unreachable!(),
+            };
+            let output = probe(&host, &script)?;
+            if !(output.status.success()
+                || matches!(manager, Manager::Dnf(_)) && output.status.code() == Some(100)
+                || manager == Manager::Pacman && output.status.code() == Some(1) && output.stderr.is_empty())
+            {
+                return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+            }
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                if matches!(manager, Manager::Dnf(_)) && line.starts_with("Obsoleting") {
+                    break;
+                }
+                let mut fields = line.split_whitespace();
+                let row = match manager {
+                    Manager::Apt => line.split_once('/').and_then(|(name, detail)| detail.split_whitespace().nth(1).map(|version| (name, version))),
+                    Manager::Dnf(_) => fields.next().and_then(|name| name.rsplit_once('.')).and_then(|(name, _)| fields.next().map(|version| (name, version))),
+                    Manager::Pacman => fields.next().zip(fields.nth(2)),
+                    #[cfg(windows)]
+                    Manager::Winget => unreachable!(),
+                };
+                if let Some((name, version)) = row {
+                    if super::install::valid_package(name) {
+                        updates.insert(name.to_owned(), version.to_owned());
+                    }
+                }
+            }
+            Ok(())
+        })();
+        let status = match result {
+            Ok(()) => format!("{} update(s) found on {}.", updates.len(), host.name),
+            Err(error) => format!("Could not check updates on {}. {}", host.name, error),
+        };
+        let _ = tx.send(AppsEvent::UpdatesChecked { updates, status });
+        ctx.request_repaint();
+    });
+}
+
+pub(super) fn update(state: &mut AppsManagerState, host: &SshRemoteHost, apps: Vec<AppEntry>, ctx: &egui::Context) {
+    if state.task_running || state.loading || state.checking_updates {
+        return;
+    }
+    state.task_running = true;
+    let host = host.clone();
+    let password = state.package_installer.sudo_password.clone();
+    let tx = state.tx.clone();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(AppsEvent::TaskStarted { title: format!("Updating packages on {}", host.name) });
+        ctx.request_repaint();
+        let result = detect_manager(&host).and_then(|manager| {
+            let (source, bin, args): (AppSource, &str, &[&str]) = match manager {
+                Manager::Apt => (AppSource::AptDpkg, "apt-get", &["install", "-y", "--only-upgrade", "--no-remove"]),
+                Manager::Dnf(bin) => (AppSource::DnfRpm, bin, &["upgrade", "-y"]),
+                Manager::Pacman => (AppSource::Pacman, "pacman", &["-S", "--noconfirm"]),
+                #[cfg(windows)]
+                Manager::Winget => unreachable!(),
+            };
+            if apps.is_empty() || apps.iter().any(|app| app.source != source) {
+                return Err("The selected packages do not match the remote package manager.".into());
+            }
+            let mut cmd = Command::new(bin);
+            cmd.args(args).arg("--").args(apps.iter().map(|app| &app.id));
+            stream_privileged(&host, &cmd, &password, &tx, &ctx)
+        });
+        let success = matches!(result, Ok(true));
+        let summary = match result {
+            Ok(true) => format!("Updates completed on {}.", host.name),
+            Ok(false) => format!("Remote update failed on {}. See the task log.", host.name),
+            Err(error) => error,
+        };
+        let _ = tx.send(AppsEvent::TaskFinished { success, summary, refresh_needed: success });
+        ctx.request_repaint();
+    });
+}
+
+pub(super) fn uninstall(state: &mut AppsManagerState, host: &SshRemoteHost, app: AppEntry, ctx: &egui::Context) {
+    if state.task_running || state.loading || state.checking_updates {
+        return;
+    }
+    state.task_running = true;
+    let host = host.clone();
+    let password = state.package_installer.sudo_password.clone();
+    let ctx = ctx.clone();
+    let tx = state.tx.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(AppsEvent::TaskStarted { title: format!("Uninstalling {} on {}", app.name, host.name) });
+        ctx.request_repaint();
+        let result = match app.source {
+            AppSource::Flatpak if app.user_installed => {
+                let script = format!("flatpak uninstall --user -y -- {}", shell_quote(&app.id));
+                let mut cmd = build_ssh_command(&host, &script);
+                super::actions::stream_command_output(cmd.stdin(Stdio::null()), &tx, &ctx)
+            }
+            AppSource::Flatpak => {
+                let mut cmd = Command::new("flatpak");
+                cmd.args(["uninstall", "--system", "-y", "--", &app.id]);
+                stream_privileged(&host, &cmd, &password, &tx, &ctx)
+            }
+            AppSource::AptDpkg => run_package(&host, Manager::Apt, &app.id, true, &password, &tx, &ctx),
+            AppSource::Pacman => run_package(&host, Manager::Pacman, &app.id, true, &password, &tx, &ctx),
+            AppSource::DnfRpm => match detect_manager(&host) {
+                Ok(manager @ Manager::Dnf(_)) => {
+                    let package = format!("{}-{}", app.id, app.version);
+                    run_package(&host, manager, &package, true, &password, &tx, &ctx)
+                }
+                _ => Err("No supported DNF executable found on the remote host.".into()),
+            },
+            _ => Err("Uninstall is unavailable for this package source.".into()),
+        };
+        let success = matches!(result, Ok(true));
+        let summary = match result {
+            Ok(true) => format!("Uninstalled {} on {}.", app.name, host.name),
+            Ok(false) => format!("Could not uninstall {} on {}. See the task log.", app.name, host.name),
+            Err(error) => error,
+        };
+        let _ = tx.send(AppsEvent::TaskFinished { success, summary, refresh_needed: success });
+        ctx.request_repaint();
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_command_quotes_each_remote_argument() {
+        let mut cmd = Command::new("apt-cache");
+        cmd.args(["search", "--", "one'; echo two"]);
+        assert_eq!(shell_command(&cmd), "'apt-cache' 'search' '--' 'one'\\''; echo two'");
+    }
 
     #[test]
     fn parses_installed_debs_and_converts_kibibytes() {

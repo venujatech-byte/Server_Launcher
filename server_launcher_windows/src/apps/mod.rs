@@ -21,7 +21,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 pub struct AppsManagerState {
     package_installer: install::PackageInstaller,
-    remote_install_package: Option<String>,
+    remote_host: Option<crate::config::SshRemoteHost>,
     pub apps: Vec<AppEntry>,
     icons: HashMap<usize, egui::TextureHandle>,
     pub repos: Vec<RepoEntry>,
@@ -53,7 +53,7 @@ impl Default for AppsManagerState {
         let (tx, rx) = mpsc::channel();
         Self {
             package_installer: install::PackageInstaller::default(),
-            remote_install_package: None,
+            remote_host: None,
             apps: Vec::new(),
             icons: HashMap::new(),
             repos: Vec::new(),
@@ -107,6 +107,10 @@ impl AppsManagerState {
         self.checking_updates = true;
         self.status_text = "Checking for updates…".to_string();
 
+        if let Some(host) = self.remote_host.clone() {
+            remote::check_updates(host, self.tx.clone(), ctx.clone());
+            return;
+        }
         #[cfg(target_os = "linux")]
         linux::check_updates(self.tx.clone(), ctx.clone());
         #[cfg(target_os = "windows")]
@@ -304,7 +308,11 @@ impl AppsManagerState {
             }
         }
         if refresh_after {
-            self.trigger_discovery(ctx);
+            if let Some(host) = self.remote_host.clone() {
+                self.refresh_remote(&host, ctx);
+            } else {
+                self.trigger_discovery(ctx);
+            }
         }
         install::start_next(self, ctx);
         if self.dirty_filter {

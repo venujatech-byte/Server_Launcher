@@ -42,9 +42,6 @@ pub fn render_apps_page(
             state.trigger_discovery(&ctx);
         }
     }
-    if remote.is_some() {
-        state.poll_events(&ctx);
-    }
 
     let mut pending_action: Option<AppAction> = None;
 
@@ -124,19 +121,12 @@ pub fn render_apps_page(
             });
     });
 
-    if let Some(host) = remote {
-        super::remote::render_install(state, host, &ctx);
-    } else {
-        super::install::render(state, &ctx, p);
-    }
+    super::install::render(state, &ctx, p);
     render_confirmation_modals(state, &ctx, p, &mut pending_action, remote);
     match (remote, pending_action) {
-        (Some(host), Some(AppAction::Uninstall(app))) => {
-            state.status_text = match super::remote::uninstall(host, &app) {
-                Ok(()) => "Uninstall opened in SSH terminal. Refresh after it finishes.".into(),
-                Err(error) => format!("Could not open SSH uninstall: {error}"),
-            };
-        }
+        (Some(host), Some(AppAction::Uninstall(app))) => super::remote::uninstall(state, host, app, &ctx),
+        (Some(host), Some(AppAction::Update(app))) => super::remote::update(state, host, vec![app], &ctx),
+        (Some(host), Some(AppAction::UpdateAll(apps))) => super::remote::update(state, host, apps, &ctx),
         (None, Some(action)) => state.dispatch_action(action, &ctx),
         _ => {}
     }
@@ -264,8 +254,7 @@ fn render_top_bar(
                         }
                     }
 
-                    if remote.is_none()
-                        && ghost_button(
+                    if ghost_button(
                             ui,
                             format!("{} Check Updates", crate::lucide::SPARKLES),
                             p.text_secondary,
@@ -302,11 +291,7 @@ fn render_top_bar(
                     )
                     .clicked()
                     {
-                        if remote.is_some() {
-                            state.remote_install_package = Some(String::new());
-                        } else {
-                            state.package_installer.open();
-                        }
+                        state.package_installer.open(remote);
                     }
                     let search_width = (ui.available_width() - 48.0).clamp(55.0, 210.0);
                     // Search box matching File Explorer's "Filter this folder"

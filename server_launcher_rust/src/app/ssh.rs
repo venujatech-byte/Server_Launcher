@@ -68,7 +68,8 @@ impl LauncherApp {
             )).is_some();
             if self.active_sidebar_tab == SidebarTab::Apps {
                 if dialog_open { ui.disable(); }
-                let state = self.remote_apps_managers.entry(host.id.clone()).or_default();
+                let endpoint = format!("{}\0{}\0{}\0{}", host.id, host.user, host.host, host.port);
+                let state = self.remote_apps_managers.entry(endpoint).or_default();
                 ui.push_id(("ssh_apps", &host.id), |ui| {
                     crate::apps::ui::render_apps_page(state, ui, &p, Some(&host));
                 });

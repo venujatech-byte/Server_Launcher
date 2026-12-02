@@ -279,7 +279,7 @@ fn result_columns(
     palette: &crate::theme::ThemePalette,
 ) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), if row { 34.0 } else { 32.0 }),
+        egui::vec2(ui.available_width(), if row { 27.0 } else { 26.0 }),
         egui::Sense::hover(),
     );
     let response = ui.interact(rect, id, if row { egui::Sense::click() } else { egui::Sense::hover() });
@@ -293,19 +293,20 @@ fn result_columns(
     let mut x = rect.left() + 8.0;
     for (index, (text, fraction)) in cells.into_iter().zip([0.32, 0.34, 0.13, 0.21]).enumerate() {
         let cell_width = width * fraction;
-        let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(cell_width, rect.height()));
+        let content_width = (cell_width - 8.0).max(0.0);
+        let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(content_width, rect.height()));
         {
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(cell).layout(egui::Layout::left_to_right(egui::Align::Center)));
             ui.set_clip_rect(ui.clip_rect().intersect(cell));
             if index == 0 {
                 if let Some(icon) = icon {
-                    ui.image((icon.id(), egui::vec2(18.0, 18.0)));
+                    ui.image((icon.id(), egui::vec2(15.0, 15.0)));
                 } else {
                     ui.label(egui::RichText::new(crate::lucide::PACKAGE).color(palette.accent));
                 }
             }
             let mut label = egui::RichText::new(if text.is_empty() { "—" } else { text })
-                .size(13.0)
+                .size(11.5)
                 .color(if row && index == 0 { palette.text_primary } else { palette.text_secondary });
             if !row || index == 0 {
                 label = label.strong();
@@ -317,14 +318,19 @@ fn result_columns(
     if row { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
 
-fn download_panel(ui: &mut egui::Ui, installer: &mut PackageInstaller, palette: &crate::theme::ThemePalette) {
+fn download_panel(
+    ui: &mut egui::Ui,
+    installer: &mut PackageInstaller,
+    latest_output: Option<&str>,
+    max_height: f32,
+    palette: &crate::theme::ThemePalette,
+) {
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(format!("{}  Download manager", crate::lucide::DOWNLOAD)).strong().color(palette.accent));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(crate::lucide::X).on_hover_text("Hide download manager").clicked() {
-                installer.show_downloads = false;
-            }
-        });
+        ui.add_space((ui.available_width() - 24.0).max(0.0));
+        if ui.add_sized([22.0, 20.0], egui::Button::new(crate::lucide::X).frame(false)).on_hover_text("Hide download manager").clicked() {
+            installer.show_downloads = false;
+        }
     });
     ui.separator();
     ui.horizontal(|ui| {
@@ -332,7 +338,7 @@ fn download_panel(ui: &mut egui::Ui, installer: &mut PackageInstaller, palette: 
         ui.selectable_value(&mut installer.completed_tab, false, format!("Active ({active})"));
         ui.selectable_value(&mut installer.completed_tab, true, format!("Completed ({})", installer.completed.len()));
     });
-    egui::ScrollArea::vertical().id_salt("package_download_queue").max_height(180.0).show(ui, |ui| {
+    egui::ScrollArea::vertical().id_salt("package_download_queue").max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
         if installer.completed_tab {
             if installer.completed.is_empty() { ui.label("No completed installations."); }
             for (package, success) in &installer.completed {
@@ -340,10 +346,24 @@ fn download_panel(ui: &mut egui::Ui, installer: &mut PackageInstaller, palette: 
             }
         } else {
             if let Some(package) = &installer.active {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(format!("Downloading or installing {package}"));
-                });
+                egui::Frame::none()
+                    .fill(palette.bg_card)
+                    .rounding(8.0)
+                    .inner_margin(8.0)
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.add(egui::Label::new(egui::RichText::new(package).strong()).truncate())
+                                .on_hover_text(package);
+                        });
+                        ui.label(egui::RichText::new("Package manager running").small().color(palette.accent));
+                        if let Some(output) = latest_output {
+                            ui.add(egui::Label::new(egui::RichText::new(output).small()).truncate())
+                                .on_hover_text(output);
+                        }
+                        ui.label(egui::RichText::new("Queue controls apply to waiting packages.").small().color(palette.text_muted));
+                    });
             }
             if installer.active.is_none() && installer.queued.is_empty() { ui.label("No packages in the queue."); }
             let mut remove = None;
@@ -362,11 +382,15 @@ fn download_panel(ui: &mut egui::Ui, installer: &mut PackageInstaller, palette: 
     });
     ui.separator();
     ui.horizontal_wrapped(|ui| {
-        let control = if installer.paused { "Resume queue" } else { "Pause queue" };
-        if ui.button(control).clicked() {
+        let (icon, control) = if installer.paused {
+            (crate::lucide::PLAY, "Resume queue")
+        } else {
+            (crate::lucide::PAUSE, "Pause queue")
+        };
+        if ui.add_enabled(installer.paused || !installer.queued.is_empty(), egui::Button::new(format!("{icon} {control}"))).clicked() {
             installer.paused = !installer.paused;
         }
-        if ui.add_enabled(!installer.queued.is_empty(), egui::Button::new("Stop queued downloads")).clicked() {
+        if ui.add_enabled(!installer.queued.is_empty(), egui::Button::new(format!("{} Clear queue", crate::lucide::X))).clicked() {
             installer.queued.clear();
         }
     });
@@ -395,30 +419,39 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
     }
     let id = egui::Id::new("apps_package_installer");
     crate::modals::modal_backdrop(ctx, id);
-    let side_panel = installer.show_downloads && ctx.screen_rect().width() >= 1000.0;
-    let max_width = if side_panel { 1060.0 } else { 780.0 };
-    let width = (ctx.screen_rect().width() - 48.0).clamp(260.0, max_width);
-    egui::Window::new("Install packages")
-        .id(id)
+    let screen = ctx.screen_rect();
+    let side_panel = installer.show_downloads && screen.width() >= 900.0;
+    let max_width = if side_panel { 880.0 } else { 660.0 };
+    let width = (screen.width() - 48.0).clamp(230.0, max_width);
+    let search_width = if side_panel { width - 252.0 } else { width };
+    let stacked = installer.show_downloads && !side_panel;
+    let results_height = (screen.height() * if stacked { 0.25 } else { 0.43 })
+        .clamp(65.0, 252.0);
+    let downloads_height = if stacked { 90.0 } else { 205.0 };
+    let latest_output = state.task_logs.iter().rev()
+        .map(|line| line.trim())
+        .find(|line| !line.is_empty());
+    egui::Area::new(id.with("panel"))
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .title_bar(false)
-        .resizable(false)
-        .frame(egui::Frame::window(&ctx.style()).fill(palette.bg_card)
-            .stroke(egui::Stroke::new(1.0_f32, palette.border)).rounding(12.0).inner_margin(14.0))
+        .movable(false)
         .show(ctx, |ui| {
+        egui::Frame::window(&ctx.style()).fill(palette.bg_card)
+            .stroke(egui::Stroke::new(1.0_f32, palette.border)).rounding(12.0).inner_margin(12.0)
+            .show(ui, |ui| {
             ui.set_width(width);
+            ui.set_max_width(width);
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(crate::lucide::PACKAGE).size(20.0).color(palette.accent));
-                ui.label(egui::RichText::new("Install packages").size(19.0).strong().color(palette.text_primary));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(crate::lucide::X).on_hover_text("Close").clicked() {
-                        installer.open = false;
-                    }
-                    if ui.selectable_label(installer.show_downloads, crate::lucide::DOWNLOAD).on_hover_text("Download manager").clicked() {
-                        installer.show_downloads = !installer.show_downloads;
-                    }
-                });
+                ui.label(egui::RichText::new(crate::lucide::PACKAGE).size(17.0).color(palette.accent));
+                ui.label(egui::RichText::new("Install packages").size(16.0).strong().color(palette.text_primary));
+                ui.add_space((ui.available_width() - 58.0).max(0.0));
+                if ui.add_sized([22.0, 22.0], egui::Button::new(crate::lucide::X).frame(false)).on_hover_text("Close").clicked() {
+                    installer.open = false;
+                }
+                if ui.selectable_label(installer.show_downloads, crate::lucide::DOWNLOAD).on_hover_text("Download manager").clicked() {
+                    installer.show_downloads = !installer.show_downloads;
+                }
             });
             ui.separator();
             let Some(manager) = Manager::detect() else {
@@ -427,10 +460,8 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
             };
             ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
-            if side_panel {
-                ui.set_width(width - 300.0);
-                ui.set_max_width(width - 300.0);
-            }
+            ui.set_width(search_width);
+            ui.set_max_width(search_width);
             ui.label(egui::RichText::new(manager.label()).color(palette.text_muted));
             ui.horizontal(|ui| {
                 let width = (ui.available_width() - 130.0).max(90.0);
@@ -465,7 +496,7 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                     );
                     ui.separator();
                     egui::ScrollArea::vertical().id_salt("package_results")
-                        .max_height((ctx.screen_rect().height() * if installer.show_downloads && !side_panel { 0.25 } else { 0.44 }).max(70.0))
+                        .max_height(results_height).auto_shrink([false, true])
                         .show(ui, |ui| {
                         if installer.search.is_some() {
                             ui.horizontal(|ui| {
@@ -491,7 +522,12 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                 });
             ui.add_space(6.0);
             let selected = installer.selected.and_then(|index| installer.results.get(index));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.horizontal(|ui| {
+                let caption = selected.map_or("Select a package to install", |package| package.id.as_str());
+                let caption_width = (ui.available_width() - 186.0).max(0.0);
+                ui.add_sized([caption_width, 24.0], egui::Label::new(
+                    egui::RichText::new(caption).color(palette.text_secondary),
+                ).truncate()).on_hover_text(caption);
                 let ready = selected.is_some_and(|package| !installer.queued.contains(&package.id) && installer.active.as_ref() != Some(&package.id));
                 let button = egui::Button::new(egui::RichText::new(format!(
                     "{}  Download and install", crate::lucide::DOWNLOAD
@@ -501,23 +537,23 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                     installer.show_downloads = true;
                     installer.completed_tab = false;
                 }
-                let caption = selected.map_or("Select a package to install", |package| package.id.as_str());
-                ui.add(egui::Label::new(egui::RichText::new(caption).color(palette.text_secondary)).truncate());
             });
             });
             if side_panel {
                 ui.vertical(|ui| {
-                    ui.set_width(280.0);
+                    ui.set_width(246.0);
+                    ui.set_max_width(246.0);
                     egui::Frame::none().fill(palette.bg_input).rounding(8.0).inner_margin(10.0)
-                        .show(ui, |ui| download_panel(ui, installer, palette));
+                        .show(ui, |ui| download_panel(ui, installer, latest_output, downloads_height, palette));
                 });
             }
             });
             if installer.show_downloads && !side_panel {
                 ui.add_space(8.0);
                 egui::Frame::none().fill(palette.bg_input).rounding(8.0).inner_margin(10.0)
-                    .show(ui, |ui| download_panel(ui, installer, palette));
+                    .show(ui, |ui| download_panel(ui, installer, latest_output, downloads_height, palette));
             }
+            });
         });
     start_next(state, ctx);
 }

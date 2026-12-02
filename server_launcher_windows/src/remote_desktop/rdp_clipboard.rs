@@ -446,7 +446,8 @@ impl CliprdrBackend for ClipboardBackend {
         if self.receive_enabled {
             if self.image_receive_enabled() {
                 self.remote_png = formats.iter().find(|format| {
-                    format.name().is_some_and(|name| name.value().eq_ignore_ascii_case("PNG"))
+                    format.id().0 >= 0xc000
+                        && format.name().is_some_and(|name| name.value().eq_ignore_ascii_case("PNG"))
                 }).map(ClipboardFormat::id);
                 self.offered.extend(self.remote_png);
             }
@@ -514,7 +515,7 @@ impl CliprdrBackend for ClipboardBackend {
                 }
             }
             ClipboardFormatId::CF_DIB | ClipboardFormatId::CF_DIBV5
-                if response.data().len() <= self.max_image_bytes =>
+                if self.image_receive_enabled() && response.data().len() <= self.max_image_bytes =>
             {
                 self.received_image = super::clipboard_image::decode_dib_with_limit(
                     response.data(),
@@ -816,6 +817,25 @@ mod tests {
         backend.on_format_data_response(FormatDataResponse::new_unicode_string("fallback ✓"));
         assert_eq!(backend.received.as_deref(), Some("fallback ✓"));
         assert_eq!(backend.request_format(), None);
+    }
+
+    #[test]
+    fn registered_png_round_trips_with_a_remote_format_id() {
+        let mut backend = ClipboardBackend::new(true, true, 4096);
+        let image = super::super::clipboard_image::ClipboardImage {
+            width: 1, height: 1, rgba: vec![255, 0, 0, 128],
+        };
+        backend.set_local_image(image.clone());
+        backend.on_format_data_request(FormatDataRequest { format: PNG_FORMAT });
+        let png = backend.reply.take().unwrap();
+        assert!(!png.is_error());
+
+        let mut remote = png_format();
+        remote.id = ClipboardFormatId(0xc400);
+        backend.on_remote_copy(&[remote]);
+        assert_eq!(backend.request_format(), Some(ClipboardFormatId(0xc400)));
+        backend.on_format_data_response(png);
+        assert_eq!(backend.received_image, Some(image));
     }
 
     #[test]

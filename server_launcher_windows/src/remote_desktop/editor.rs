@@ -465,7 +465,7 @@ pub(crate) fn rdp_input(
                     profile.clipboard_x11_display = use_x11.then_some(10);
                 }
                 if let Some(display) = &mut profile.clipboard_x11_display {
-                    ui.add(egui::DragValue::new(display).clamp_range(0..=999).prefix(":"))
+                    ui.add(egui::DragValue::new(display).range(0..=999).prefix(":"))
                         .on_hover_text("Use the display number from echo $DISPLAY inside this xrdp session. Requires xclip and the same SSH user.");
                 }
             });

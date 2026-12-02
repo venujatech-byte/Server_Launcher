@@ -8,7 +8,11 @@ The native package browser now accepts DNF4 colon-delimited rows and DNF5 padded
 
 The active WinGet job has a Cancel button that sends one cooperative console signal to its job process group and waits for WinGet to exit. WinGet owns download cleanup and installer behavior after handoff. Pause queue holds waiting jobs. Verify active WinGet cancellation on Windows before advertising it as tested.
 
-The local DNF job runs a cancellable download-only phase before the native install. Cancel stops that phase and prevents the RPM transaction. The final install uses the native cache. Managed download cleanup and pause/resume are still open.
+APT and DNF jobs run a download-only phase before the native install. Pause stops the download process group and releases its package-manager locks. Resume requests the same package again using the provider cache. Completed archives can be reused and a partial archive may restart. Cancel prevents the install and leaves shared caches to the package manager. The native install uses downloaded archives and has no transfer controls. [APT options](https://manpages.debian.org/bookworm/apt/apt-get.8.en.html) · [DNF5 caching](https://dnf5.readthedocs.io/en/stable/misc/caching.7.html)
+
+Byte-resume across launcher restarts still requires a job-private transfer and validated HTTP ranges or a durable BITS job. Native WinGet install exposes cancellation through its console handler. Its CLI download workflow has no pause or resume controls for an install job. [HTTP ranges](https://www.rfc-editor.org/rfc/rfc9110.html#name-range-requests) · [WinGet download](https://learn.microsoft.com/en-us/windows/package-manager/winget/download) · [BITS Suspend](https://learn.microsoft.com/en-us/windows/win32/api/bits/nf-bits-ibackgroundcopyjob-suspend)
+
+Linux update checks report failed providers and preserve dotted DNF package names. Update All passes the listed package IDs to each provider, and results identify which provider failed.
 
 Completed installs offer an Uninstall action with confirmation. The removal runs in the same local queue and its outcome appears in Completed. Uninstall from the main Apps list and remote uninstall still use their existing routes.
 

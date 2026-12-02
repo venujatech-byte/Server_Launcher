@@ -970,71 +970,68 @@ pub fn discover_all(tx: Sender<AppsEvent>, ctx: egui::Context) {
     });
 }
 
+fn dnf_update_row(line: &str) -> Option<(&str, &str)> {
+    let mut columns = line.split_whitespace();
+    let (package, _) = columns.next()?.rsplit_once('.')?;
+    let version = columns.next()?;
+    (super::install::valid_package(package) && columns.next().is_some()).then_some((package, version))
+}
+
 pub fn check_updates(tx: Sender<AppsEvent>, ctx: egui::Context) {
     std::thread::spawn(move || {
-        let mut updates: HashMap<String, String> = HashMap::new();
-
-        // Flatpak updates
-        if cmd_exists("flatpak") {
-            if let Ok(out) = Command::new("flatpak")
-                .args(["remote-ls", "--updates", "--columns=application,version"])
-                .output()
-            {
-                if out.status.success() {
-                    for line in String::from_utf8_lossy(&out.stdout).lines() {
-                        let cols: Vec<&str> = line.split('\t').collect();
-                        if !cols.is_empty() && !cols[0].trim().is_empty() {
-                            let id = cols[0].trim().to_string();
-                            let ver = cols.get(1).map(|s| s.trim()).filter(|s| !s.is_empty()).unwrap_or("Update available");
-                            updates.insert(id, ver.to_string());
-                        }
-                    }
+        let mut updates = HashMap::new();
+        let mut failures = Vec::new();
+        let providers: [(&str, Option<&str>, &[&str]); 4] = [
+            ("Flatpak", cmd_exists("flatpak").then_some("flatpak"), &["remote-ls", "--updates", "--columns=application,version"]),
+            ("DNF", dnf_binary(), &["-q", "check-update"]),
+            ("APT", cmd_exists("apt").then_some("apt"), &["list", "--upgradable"]),
+            ("Pacman", cmd_exists("pacman").then_some("pacman"), &["-Qu"]),
+        ];
+        for (provider, bin, args) in providers {
+            let Some(bin) = bin else { continue };
+            let Ok(output) = Command::new(bin).args(args).env("LC_ALL", "C").output() else {
+                failures.push(provider);
+                continue;
+            };
+            match (provider, output.status.code()) {
+                (_, Some(0)) | ("DNF", Some(100)) => {}
+                ("Pacman", Some(1)) if output.stdout.is_empty() && output.stderr.is_empty() => continue,
+                _ => {
+                    failures.push(provider);
+                    continue;
                 }
             }
-        }
-
-        // DNF updates (exit code 100 = updates available)
-        if cmd_exists("dnf") {
-            if let Ok(out) = Command::new("dnf").args(["check-update", "-q"]).output() {
-                if out.status.code() == Some(100) || out.status.success() {
-                    for line in String::from_utf8_lossy(&out.stdout).lines() {
-                        let cols: Vec<&str> = line.split_whitespace().collect();
-                        if cols.len() >= 2 && !cols[0].starts_with("Obsoleting") {
-                            let pkg = cols[0].split('.').next().unwrap_or(cols[0]).to_string();
-                            updates.insert(pkg, cols[1].to_string());
-                        }
-                    }
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                if provider == "DNF" && line.starts_with("Obsoleting") {
+                    break;
                 }
-            }
-        } else if cmd_exists("apt") {
-            if let Ok(out) = Command::new("apt").args(["list", "--upgradable"]).output() {
-                if out.status.success() {
-                    for line in String::from_utf8_lossy(&out.stdout).lines() {
-                        if let Some((pkg_part, rest)) = line.split_once('/') {
-                            let ver = rest.split_whitespace().nth(1).unwrap_or("Update available");
-                            updates.insert(pkg_part.trim().to_string(), ver.to_string());
-                        }
+                let row = match provider {
+                    "DNF" => dnf_update_row(line),
+                    "Flatpak" => Some(line.split_once('\t').unwrap_or((line, ""))),
+                    "APT" => line.split_once('/').and_then(|(package, info)| {
+                        Some((package, info.split_whitespace().nth(1)?))
+                    }),
+                    _ => {
+                        let mut fields = line.split_whitespace();
+                        fields.next().zip(fields.nth(2))
                     }
-                }
-            }
-        } else if cmd_exists("pacman") {
-            if let Ok(out) = Command::new("pacman").args(["-Qu"]).output() {
-                if out.status.success() {
-                    for line in String::from_utf8_lossy(&out.stdout).lines() {
-                        let cols: Vec<&str> = line.split_whitespace().collect();
-                        if cols.len() >= 4 {
-                            updates.insert(cols[0].to_string(), cols[3].to_string());
-                        }
+                };
+                if let Some((id, version)) = row {
+                    if !id.trim().is_empty() {
+                        let version = if version.trim().is_empty() { "Update available" } else { version.trim() };
+                        updates.insert(id.trim().to_owned(), version.to_owned());
                     }
                 }
             }
         }
 
         let count = updates.len();
-        let status = if count == 0 {
-            "All packages are up to date.".to_string()
+        let status = if !failures.is_empty() {
+            format!("{count} update(s) found. Could not check {}.", failures.join(", "))
+        } else if count == 0 {
+            "No updates found in available package metadata.".to_owned()
         } else {
-            format!("{} update(s) available.", count)
+            format!("{count} update(s) available.")
         };
         let _ = tx.send(AppsEvent::UpdatesChecked { updates, status });
         ctx.request_repaint();
@@ -1218,121 +1215,74 @@ pub fn open_app_location(app: &AppEntry) -> Result<(), String> {
     Err("Install location has not been resolved yet.".to_string())
 }
 
-pub fn run_update(app: AppEntry, tx: Sender<AppsEvent>, ctx: egui::Context) {
-    std::thread::spawn(move || {
-        let _ = tx.send(AppsEvent::TaskStarted {
-            title: format!("Updating {}", app.name),
-        });
-        ctx.request_repaint();
-
-        let res = match app.source {
-            AppSource::Flatpak => {
-                let mut cmd = Command::new("flatpak");
-                cmd.args(["update", "-y", &app.id]);
-                stream_command_output(&mut cmd, &tx, &ctx)
-            }
-            AppSource::DnfRpm => {
-                let mut cmd = Command::new("pkexec");
-                cmd.args(["dnf", "upgrade", "-y", &app.id]);
-                stream_command_output(&mut cmd, &tx, &ctx)
-            }
-            AppSource::AptDpkg => {
-                let mut cmd = Command::new("pkexec");
-                cmd.args(["apt-get", "install", "-y", "--only-upgrade", &app.id]);
-                stream_command_output(&mut cmd, &tx, &ctx)
-            }
-            AppSource::Pacman => {
-                let mut cmd = Command::new("pkexec");
-                cmd.args(["pacman", "-S", "--noconfirm", &app.id]);
-                stream_command_output(&mut cmd, &tx, &ctx)
-            }
-            AppSource::Snap => {
-                let mut cmd = Command::new("pkexec");
-                cmd.args(["snap", "refresh", &app.id]);
-                stream_command_output(&mut cmd, &tx, &ctx)
-            }
-            _ => Err("Update not supported for this item.".to_string()),
-        };
-
-        let (success, summary) = match res {
-            Ok(true) => (true, format!("Updated {} successfully.", app.name)),
-            Ok(false) => (false, format!("Update failed for {}.", app.name)),
-            Err(e) => (false, e),
-        };
-        let _ = tx.send(AppsEvent::TaskFinished {
-            success,
-            summary,
-            refresh_needed: success,
-        });
-        ctx.request_repaint();
+fn update_command(source: AppSource) -> Option<Command> {
+    let mut cmd = match source {
+        AppSource::Flatpak => Command::new("flatpak"),
+        AppSource::DnfRpm => package_command(dnf_binary()?),
+        AppSource::AptDpkg => package_command("apt-get"),
+        AppSource::Pacman => package_command("pacman"),
+        AppSource::Snap => package_command("snap"),
+        _ => return None,
+    };
+    cmd.args(match source {
+        AppSource::Flatpak => &["update", "-y", "--"][..],
+        AppSource::DnfRpm => &["upgrade", "-y", "--"],
+        AppSource::AptDpkg => &["install", "-y", "--only-upgrade", "--no-remove", "--"],
+        AppSource::Pacman => &["-S", "--noconfirm", "--"],
+        AppSource::Snap => &["refresh", "--"],
+        _ => unreachable!(),
     });
+    Some(cmd)
+}
+
+pub fn run_update(app: AppEntry, tx: Sender<AppsEvent>, ctx: egui::Context) {
+    run_update_all(vec![app], tx, ctx);
 }
 
 pub fn run_update_all(apps: Vec<AppEntry>, tx: Sender<AppsEvent>, ctx: egui::Context) {
     std::thread::spawn(move || {
-        let _ = tx.send(AppsEvent::TaskStarted {
-            title: format!("Updating {} item(s)", apps.len()),
-        });
+        let count = apps.len();
+        let title = if let [app] = apps.as_slice() {
+            format!("Updating {}", app.name)
+        } else {
+            format!("Updating {count} item(s)")
+        };
+        let _ = tx.send(AppsEvent::TaskStarted { title });
         ctx.request_repaint();
 
-        let has_flatpak = apps.iter().any(|a| a.source == AppSource::Flatpak);
-        let dnf_pkgs: Vec<String> = apps
-            .iter()
-            .filter(|a| a.source == AppSource::DnfRpm)
-            .map(|a| a.id.clone())
-            .collect();
-        let apt_pkgs: Vec<String> = apps
-            .iter()
-            .filter(|a| a.source == AppSource::AptDpkg)
-            .map(|a| a.id.clone())
-            .collect();
-        let pacman_pkgs: Vec<String> = apps
-            .iter()
-            .filter(|a| a.source == AppSource::Pacman)
-            .map(|a| a.id.clone())
-            .collect();
-
-        let mut all_ok = true;
-
-        if has_flatpak {
-            let _ = tx.send(AppsEvent::TaskOutput("==> Running flatpak update -y".to_string()));
-            let mut cmd = Command::new("flatpak");
-            cmd.args(["update", "-y"]);
-            if !matches!(stream_command_output(&mut cmd, &tx, &ctx), Ok(true)) {
-                all_ok = false;
-            }
-        }
-        if !dnf_pkgs.is_empty() {
-            let _ = tx.send(AppsEvent::TaskOutput("==> Running pkexec dnf upgrade -y".to_string()));
-            let mut cmd = Command::new("pkexec");
-            cmd.arg("dnf").arg("upgrade").arg("-y").args(&dnf_pkgs);
-            if !matches!(stream_command_output(&mut cmd, &tx, &ctx), Ok(true)) {
-                all_ok = false;
-            }
-        }
-        if !apt_pkgs.is_empty() {
-            let _ = tx.send(AppsEvent::TaskOutput("==> Running pkexec apt-get install -y --only-upgrade".to_string()));
-            let mut cmd = Command::new("pkexec");
-            cmd.args(["apt-get", "install", "-y", "--only-upgrade"]).args(&apt_pkgs);
-            if !matches!(stream_command_output(&mut cmd, &tx, &ctx), Ok(true)) {
-                all_ok = false;
-            }
-        }
-        if !pacman_pkgs.is_empty() {
-            let _ = tx.send(AppsEvent::TaskOutput("==> Running pkexec pacman -S --noconfirm".to_string()));
-            let mut cmd = Command::new("pkexec");
-            cmd.args(["pacman", "-S", "--noconfirm"]).args(&pacman_pkgs);
-            if !matches!(stream_command_output(&mut cmd, &tx, &ctx), Ok(true)) {
-                all_ok = false;
-            }
-        }
-
-        let _ = tx.send(AppsEvent::TaskFinished {
-            success: all_ok,
-            summary: if all_ok {
-                "All updates completed.".to_string()
+        let mut sources: Vec<(AppSource, Vec<&str>)> = Vec::new();
+        for app in &apps {
+            if let Some((_, packages)) = sources.iter_mut().find(|(source, _)| *source == app.source) {
+                if !packages.contains(&app.id.as_str()) {
+                    packages.push(&app.id);
+                }
             } else {
-                "Some updates failed; see task log.".to_string()
+                sources.push((app.source, vec![&app.id]));
+            }
+        }
+
+        let mut failed = Vec::new();
+        for (source, packages) in sources {
+            let _ = tx.send(AppsEvent::TaskOutput(format!("Updating {} packages via {}.", packages.len(), source.label())));
+            let result = match update_command(source) {
+                Some(mut cmd) => stream_command_output(cmd.args(packages), &tx, &ctx),
+                None => Err(format!("{} update command unavailable.", source.label())),
+            };
+            if let Err(error) = &result {
+                let _ = tx.send(AppsEvent::TaskOutput(error.clone()));
+            }
+            if !matches!(result, Ok(true)) {
+                failed.push(source.label());
+            }
+        }
+
+        let success = failed.is_empty();
+        let _ = tx.send(AppsEvent::TaskFinished {
+            success,
+            summary: if success {
+                "Updates completed.".to_owned()
+            } else {
+                format!("Updates failed for {}. See the task log.", failed.join(", "))
             },
             refresh_needed: true,
         });
@@ -1448,6 +1398,12 @@ pub fn run_clear_data(app: AppEntry, mode: ClearDataMode, tx: Sender<AppsEvent>,
 #[cfg(test)]
 mod package_owner_tests {
     use super::*;
+
+    #[test]
+    fn dnf_update_preserves_dots_in_the_package_name() {
+        assert_eq!(dnf_update_row("python3.13.x86_64   3.13.8-2.fc44   updates"), Some(("python3.13", "3.13.8-2.fc44")));
+        assert_eq!(dnf_update_row("Last metadata expiration check:"), None);
+    }
 
     #[test]
     fn desktop_uninstall_requires_one_exact_package_owner() {

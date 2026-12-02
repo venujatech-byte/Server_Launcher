@@ -1,13 +1,59 @@
 #[cfg(target_os = "linux")]
 use super::actions::stream_command_status;
 #[cfg(target_os = "linux")]
-use std::sync::{Arc, atomic::{AtomicU8, Ordering}};
+use std::sync::{Arc, Condvar, Mutex};
+
 #[cfg(target_os = "linux")]
-const DOWNLOADING: u8 = 0;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DownloadPhase {
+    Downloading,
+    Pausing,
+    Paused,
+    Cancelling,
+    Applying,
+}
+
 #[cfg(target_os = "linux")]
-const CANCELLING: u8 = 1;
+struct DownloadControl {
+    phase: Mutex<DownloadPhase>,
+    changed: Condvar,
+}
+
 #[cfg(target_os = "linux")]
-const APPLYING: u8 = 2;
+impl DownloadControl {
+    fn new() -> Self {
+        Self { phase: Mutex::new(DownloadPhase::Downloading), changed: Condvar::new() }
+    }
+
+    fn phase(&self) -> DownloadPhase {
+        *self.phase.lock().unwrap()
+    }
+
+    fn transition(&self, from: DownloadPhase, to: DownloadPhase) {
+        let mut phase = self.phase.lock().unwrap();
+        if *phase == from {
+            *phase = to;
+            self.changed.notify_one();
+        }
+    }
+
+    fn end_attempt(&self) -> DownloadPhase {
+        use DownloadPhase::*;
+        let mut phase = self.phase.lock().unwrap();
+        match *phase {
+            Downloading => *phase = Applying,
+            Pausing => *phase = Paused,
+            _ => {}
+        }
+        *phase
+    }
+
+    fn wait_until_resumed(&self) -> bool {
+        let phase = self.phase.lock().unwrap();
+        *self.changed.wait_while(phase, |phase| *phase == DownloadPhase::Paused).unwrap()
+            != DownloadPhase::Cancelling
+    }
+}
 use super::{ model::AppsEvent, package_jobs::{PackageJob, PackageJobs}, AppsManagerState};
 use eframe::egui;
 use std::collections::HashSet;
@@ -24,7 +70,7 @@ pub(super) struct PackageInstaller {
     #[cfg(windows)]
     cancel: Option<mpsc::Sender<()>>,
     #[cfg(target_os = "linux")]
-    dnf_phase: Option<Arc<AtomicU8>>,
+    download_control: Option<Arc<DownloadControl>>,
     confirm_remove: Option<PackageJob>,
     jobs: PackageJobs,
     selected: HashSet<String>,
@@ -126,7 +172,7 @@ impl Manager {
                 if !output.status.success() || !String::from_utf8_lossy(&output.stdout).lines().any(|name| name == package) {
                     return Err(format!("No exact APT package named {package}."));
                 }
-                cmd.args(["install", "--no-remove", "-y", "--", package])
+                cmd.args(["install", "--no-remove", "--no-download", "-y", "--", package])
             }
             #[cfg(target_os = "linux")]
             Self::Dnf(_) => cmd.args(["install", "--cacheonly", "-y", "--", package]),
@@ -299,24 +345,24 @@ impl PackageInstaller {
             self.cancel = None;
         }
         #[cfg(target_os = "linux")]
-        { self.dnf_phase = None; }
+        { self.download_control = None; }
         true
     }
 }
 
 #[cfg(target_os = "linux")]
-fn download_dnf(
-    dnf: &str, package: &str, phase: &Arc<AtomicU8>,
+fn download_packages(
+    manager: Manager, package: &str, control: &Arc<DownloadControl>,
     tx: &mpsc::Sender<AppsEvent>, ctx: &egui::Context,
 ) -> Result<bool, String> {
     use std::io::Write;
-    // The elevated shell only signals its download-only child. The RPM transaction is a separate command.
+    // The elevated shell signals only the isolated download group. The package transaction is a separate command.
     let script = r#"
         exec 3<&0
-        "$1" install -y --downloadonly -- "$2" </dev/null &
+        setsid -- "$@" </dev/null 3<&- &
         download=$!
         (if IFS= read -r cancel && [ "$cancel" = cancel ]; then
-            kill -TERM "$download" 2>/dev/null
+            kill -TERM "-$download" 2>/dev/null || kill -TERM "$download" 2>/dev/null
         fi) <&3 &
         watcher=$!
         wait "$download"
@@ -326,14 +372,20 @@ fn download_dnf(
         exit "$result"
     "#;
     let mut cmd = super::linux::package_command("/bin/sh");
-    cmd.args(["-c", script, "dnf-download", dnf, package]).stdin(Stdio::piped());
-    let phase = Arc::clone(phase);
+    cmd.args(["-c", script, "package-download"]);
+    match manager {
+        Manager::Apt => cmd.args(["apt-get", "install", "-y", "--no-remove", "--download-only"]),
+        Manager::Dnf(dnf) => cmd.args([dnf, "install", "-y", "--downloadonly"]),
+        Manager::Pacman => unreachable!("Pacman has no managed download phase"),
+    };
+    cmd.args(["--", package]).stdin(Stdio::piped());
+    let control = Arc::clone(control);
     let mut watcher = None;
     let (done, stopped) = mpsc::channel();
     let status = stream_command_status(&mut cmd, tx, ctx, |child| {
         let Some(mut input) = child.stdin.take() else { return };
         watcher = Some(thread::spawn(move || loop {
-            if phase.load(Ordering::Acquire) == CANCELLING {
+            if matches!(control.phase(), DownloadPhase::Pausing | DownloadPhase::Cancelling) {
                 let _ = input.write_all(b"cancel\n");
                 break;
             }
@@ -365,10 +417,10 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
         rx
     };
     #[cfg(target_os = "linux")]
-    let dnf_phase = {
-        installer.dnf_phase = (!remove && matches!(manager, Manager::Dnf(_)))
-            .then(|| Arc::new(AtomicU8::new(DOWNLOADING)));
-        installer.dnf_phase.clone()
+    let download_control = {
+        installer.download_control = (!remove && matches!(manager, Manager::Apt | Manager::Dnf(_)))
+            .then(|| Arc::new(DownloadControl::new()));
+        installer.download_control.clone()
     };
     let tx = state.tx.clone();
     let ctx = ctx.clone();
@@ -387,19 +439,26 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
             { super::winget_job::install(&package, cancel_rx, &tx, &ctx) }
             #[cfg(target_os = "linux")]
             {
-                if let (Manager::Dnf(dnf), Some(phase)) = (manager, dnf_phase) {
-                    let downloaded = download_dnf(dnf, &package, &phase, &tx, &ctx);
-                    if phase.compare_exchange(DOWNLOADING, APPLYING, Ordering::AcqRel, Ordering::Acquire).is_err() {
-                        Ok((false, true))
-                    } else {
+                manager.install(&package).and_then(|install| {
+                    let Some(control) = download_control else { return run(install) };
+                    loop {
+                        if control.phase() == DownloadPhase::Cancelling {
+                            break Ok((false, true));
+                        }
+                        let downloaded = download_packages(manager, &package, &control, &tx, &ctx);
+                        let phase = control.end_attempt();
                         ctx.request_repaint();
-                        downloaded.and_then(|ok| {
-                            if ok { manager.install(&package).and_then(run) } else { Ok((false, false)) }
-                        })
+                        match phase {
+                            DownloadPhase::Applying => {
+                                break downloaded.and_then(|ok| {
+                                    if ok { run(install) } else { Ok((false, false)) }
+                                });
+                            }
+                            DownloadPhase::Paused if control.wait_until_resumed() => continue,
+                            _ => break Ok((false, true)),
+                        }
                     }
-                } else {
-                    manager.install(&package).and_then(run)
-                }
+                })
             }
         };
         let (success, cancelled) = result.as_ref().copied().unwrap_or_default();
@@ -544,11 +603,21 @@ fn download_panel(
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
+                            #[cfg(windows)]
                             ui.spinner();
+                            #[cfg(target_os = "linux")]
+                            if !installer.download_control.as_ref().is_some_and(|control| control.phase() == DownloadPhase::Paused) {
+                                ui.spinner();
+                            }
                             ui.add(egui::Label::new(egui::RichText::new(package).strong()).truncate())
                                 .on_hover_text(package);
                         });
+                        #[cfg(windows)]
                         ui.label(egui::RichText::new("Package manager running").small().color(palette.accent));
+                        #[cfg(target_os = "linux")]
+                        if installer.download_control.is_none() {
+                            ui.label(egui::RichText::new("Package manager running").small().color(palette.accent));
+                        }
                         if let Some(output) = latest_output {
                             ui.add(egui::Label::new(egui::RichText::new(output).small()).truncate())
                                 .on_hover_text(output);
@@ -563,16 +632,34 @@ fn download_panel(
                             ui.label("Cancellation requested. Waiting for WinGet.");
                         }
                         #[cfg(target_os = "linux")]
-                        if let Some(phase) = &installer.dnf_phase {
-                            match phase.load(Ordering::Acquire) {
-                                DOWNLOADING => {
-                                    if ui.button("Cancel download").clicked() {
-                                        let _ = phase.compare_exchange(DOWNLOADING, CANCELLING, Ordering::AcqRel, Ordering::Acquire);
-                                    }
+                        if let Some(control) = &installer.download_control {
+                            use DownloadPhase::*;
+                            let phase = control.phase();
+                            let status = match phase {
+                                Downloading => "Downloading packages",
+                                Pausing => "Pausing download…",
+                                Paused => "Download paused",
+                                Cancelling => "Cancelling download…",
+                                Applying => "Applying packages…",
+                            };
+                            ui.label(egui::RichText::new(status).small().strong().color(palette.accent));
+                            ui.horizontal(|ui| {
+                                if phase == Downloading && ui.button("Pause").on_hover_text(
+                                    "Stop this download and keep the package cache for Resume",
+                                ).clicked() {
+                                    control.transition(Downloading, Pausing);
                                 }
-                                CANCELLING => { ui.label("Cancelling download…"); }
-                                _ => { ui.label("Applying packages…"); }
-                            }
+                                if phase == Paused && ui.button("Resume").on_hover_text(
+                                    "Restart using cached packages. A partial file may restart.",
+                                ).clicked() {
+                                    control.transition(Paused, Downloading);
+                                }
+                                if matches!(phase, Downloading | Paused | Pausing)
+                                    && ui.button(egui::RichText::new("Cancel").color(palette.danger)).clicked()
+                                {
+                                    control.transition(phase, Cancelling);
+                                }
+                            });
                         }
                     });
             }
@@ -793,6 +880,25 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pause_and_cancel_cannot_cross_into_package_application() {
+        use DownloadPhase::*;
+        let control = DownloadControl::new();
+        control.transition(Downloading, Pausing);
+        assert!(control.end_attempt() == Paused);
+        control.transition(Paused, Downloading);
+        assert!(control.wait_until_resumed());
+        control.transition(Downloading, Pausing);
+        control.transition(Pausing, Cancelling);
+        assert!(control.end_attempt() == Cancelling);
+        assert!(!control.wait_until_resumed());
+        let control = DownloadControl::new();
+        assert!(control.end_attempt() == Applying);
+        control.transition(Downloading, Pausing);
+        assert!(control.phase() == Applying);
+    }
 
     #[cfg(windows)]
     #[test]

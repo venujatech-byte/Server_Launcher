@@ -146,9 +146,41 @@ impl ClipboardSync {
                         }
                     }
                     if read_local {
-                        let files = clipboard.get().file_list().unwrap_or_default();
-                        let files = bounded_file_list(files);
                         let image_files = worker_send_images.load(Ordering::Acquire);
+                        if image_files {
+                            match read_image(clipboard, max_image_bytes) {
+                                Ok(Some(image)) => {
+                                    image_error_reported = false;
+                                    let fingerprint = image_fingerprint(&image);
+                                    if last_image != Some(fingerprint) {
+                                        last_image = Some(fingerprint);
+                                        queue_latest(&worker_pending_local, PendingClipboard::Image(image));
+                                        ctx.request_repaint();
+                                    }
+                                    if !last_files.is_empty() {
+                                        last_files.clear();
+                                        *worker_files.lock().unwrap() = Some(Vec::new());
+                                        ctx.request_repaint();
+                                    }
+                                    thread::sleep(Duration::from_millis(200));
+                                    continue;
+                                }
+                                Ok(None) => {
+                                    image_error_reported = false;
+                                    last_image = None;
+                                }
+                                Err(_) => {
+                                    if !image_error_reported {
+                                        report_notice(&worker_notice, "Could not share the copied image. Check the clipboard image size limit.");
+                                        ctx.request_repaint();
+                                        image_error_reported = true;
+                                    }
+                                }
+                            }
+                        } else {
+                            last_image = None;
+                        }
+                        let files = bounded_file_list(clipboard.get().file_list().unwrap_or_default());
                         if files != last_files || image_files != last_image_files {
                             last_files.clone_from(&files);
                             last_image_files = image_files;
@@ -176,32 +208,6 @@ impl ClipboardSync {
                         if !last_files.is_empty() {
                             thread::sleep(Duration::from_millis(200));
                             continue;
-                        }
-                        if worker_send_images.load(Ordering::Acquire) {
-                            match read_image(clipboard, max_image_bytes) {
-                                Ok(Some(image)) => {
-                                    image_error_reported = false;
-                                    let fingerprint = image_fingerprint(&image);
-                                    if last_image != Some(fingerprint) {
-                                        last_image = Some(fingerprint);
-                                        queue_latest(&worker_pending_local, PendingClipboard::Image(image));
-                                        ctx.request_repaint();
-                                    }
-                                    thread::sleep(Duration::from_millis(200));
-                                    continue;
-                                }
-                                Ok(None) => {
-                                    image_error_reported = false;
-                                    last_image = None;
-                                }
-                                Err(_) => {
-                                    if !image_error_reported {
-                                        report_notice(&worker_notice, "Could not share the copied image. Check the clipboard image size limit.");
-                                        ctx.request_repaint();
-                                        image_error_reported = true;
-                                    }
-                                }
-                            }
                         }
                         if let Ok(text) = clipboard.get_text() {
                             if should_forward(&text, &mut last_clipboard) {

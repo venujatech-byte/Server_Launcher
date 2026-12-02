@@ -725,12 +725,11 @@ fn run(
                         if let Some(clipboard) = channel.downcast_backend_mut::<super::rdp_clipboard::ClipboardBackend>() {
                             clipboard.set_local_image(image.clone());
                             if let Ok(offer) = channel.initiate_copy(&[
-                                ClipboardFormat::new(ClipboardFormatId::CF_DIBV5),
                                 ClipboardFormat::new(ClipboardFormatId::CF_DIB),
+                                ClipboardFormat::new(ClipboardFormatId::CF_DIBV5),
                             ]) {
                                 if let Ok(packet) = stage.process_svc_processor_messages(offer) {
                                     framed.write_all(&packet)?;
-                                    state.lock().unwrap().clipboard_sent.store(true, Ordering::Relaxed);
                                 }
                             }
                         }

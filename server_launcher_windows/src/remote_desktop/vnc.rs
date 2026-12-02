@@ -363,6 +363,18 @@ impl Connection {
         (receiver, self.input_overflow.clone())
     }
 
+    pub(super) fn set_remote_clipboard_paths(&mut self, paths: Vec<String>) -> bool {
+        if self.remote_clipboard_paths == paths {
+            return false;
+        }
+        let count = paths.iter()
+            .filter(|path| !super::clipboard_image::is_image_file(std::path::Path::new(path)))
+            .count();
+        self.remote_clipboard_offer = (self.remote_clipboard_offer.0.wrapping_add(1), count);
+        self.remote_clipboard_paths = paths;
+        true
+    }
+
     pub(crate) fn send_input(&self, event: Input) {
         if let Some(input) = &self.input {
             enqueue_input(input, &self.input_overflow, event);
@@ -736,16 +748,10 @@ fn run(
                     let text: String = text.into_iter().map(char::from).collect();
                     let paths = remote_file_uri_paths(&text);
                     let mut state = state.lock().unwrap();
-                    let count = paths.iter().filter(|path|
+                    state.clipboard_text = (paths.is_empty() || paths.iter().any(|path|
                         !super::clipboard_image::is_image_file(std::path::Path::new(path))
-                    ).count();
-                    state.remote_clipboard_offer = (state.remote_clipboard_offer.0.wrapping_add(1), count);
-                    if paths.is_empty() || count != 0 {
-                        state.clipboard_text = Some(text);
-                    } else {
-                        state.clipboard_text = None;
-                    }
-                    state.remote_clipboard_paths = paths;
+                    )).then_some(text);
+                    state.set_remote_clipboard_paths(paths);
                     drop(state);
                     ctx.request_repaint();
                 }
@@ -755,7 +761,7 @@ fn run(
     }
 }
 
-fn remote_file_uri_paths(text: &str) -> Vec<String> {
+pub(super) fn remote_file_uri_paths(text: &str) -> Vec<String> {
     let mut paths = Vec::new();
     for line in text
         .lines()
@@ -778,11 +784,7 @@ fn remote_file_uri_paths(text: &str) -> Vec<String> {
         let Some(path) = percent_decode_uri_path(&path) else {
             continue;
         };
-        let parsed = std::path::Path::new(&path);
-        if !parsed.is_absolute()
-            || parsed
-                .components()
-                .any(|component| matches!(component, std::path::Component::ParentDir))
+        if !path.starts_with('/') || path.split('/').any(|component| component == "..")
             || path.contains(['\0', '\r', '\n'])
         {
             continue;

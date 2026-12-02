@@ -478,7 +478,7 @@ struct Viewer {
 
 impl Viewer {
     fn sync_incoming_images(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
-        let enabled = self.receive_clipboard && self.send_clipboard_images && self.copy_screenshot;
+        let enabled = self.receive_clipboard && self.send_clipboard_images;
         if !enabled {
             if let Some(clipboard) = &self.clipboard_sync {
                 clipboard.discard_remote_image();
@@ -1068,7 +1068,7 @@ impl eframe::App for Viewer {
                     ctx.copy_text(text);
                 }
             }
-            if let Some(image) = connection.clipboard_image.take().filter(|_| self.receive_clipboard && self.send_clipboard_images && self.copy_screenshot) {
+            if let Some(image) = connection.clipboard_image.take().filter(|_| self.receive_clipboard && self.send_clipboard_images) {
                 if let Some(clipboard) = &self.clipboard_sync {
                     clipboard.set_remote_image(image);
                 }
@@ -1176,7 +1176,7 @@ impl eframe::App for Viewer {
         }
         let incoming_gate = self.sync_incoming_images();
         if self.protocol == DesktopProtocol::Vnc {
-            let active = connected && self.send_clipboard_images;
+            let active = connected && (self.receive_clipboard || self.send_clipboard_images);
             if !active || self.vnc_clipboard.as_ref().is_some_and(|(started, _)| Some(*started) != connected_since) {
                 self.vnc_clipboard = None;
                 self.vnc_photo_revision = None;
@@ -1185,7 +1185,7 @@ impl eframe::App for Viewer {
                 if let (Some(host), Some(started), Some(gate)) = (&self.session_host, connected_since, incoming_gate.as_ref()) {
                     if let Some(port) = host.vnc.as_ref().map(|profile| profile.port) {
                         match super::vnc_clipboard::VncClipboard::start(
-                            host.clone(), port, gate.clone(), self.clipboard_image_limit_bytes, ctx.clone(),
+                            host.clone(), port, self.receive_clipboard, gate.clone(), self.clipboard_image_limit_bytes, ctx.clone(),
                         ) {
                             Ok(clipboard) => self.vnc_clipboard = Some((started, clipboard)),
                             Err(error) => {
@@ -1200,7 +1200,12 @@ impl eframe::App for Viewer {
                 }
             }
             if let Some((_, remote)) = &self.vnc_clipboard {
-                let incoming = self.receive_clipboard && self.copy_screenshot && self.send_clipboard_images;
+                if let (Some(paths), Some(connection)) = (remote.take_files(), &self.connection) {
+                    if connection.lock().unwrap().set_remote_clipboard_paths(paths) {
+                        ctx.request_repaint();
+                    }
+                }
+                let incoming = self.receive_clipboard && self.send_clipboard_images;
                 let image = remote.receive();
                 let result = remote.photo_result();
                 if incoming {
@@ -1866,9 +1871,6 @@ impl eframe::App for Viewer {
                             clipboard.set_send_images(self.send_clipboard_images && send);
                         }
                         self.sync_incoming_images();
-                        if !self.send_clipboard_images {
-                            self.vnc_clipboard = None;
-                        }
                         ctx.request_repaint();
                     }
                     if rdp && connected && send {
@@ -1986,14 +1988,13 @@ impl eframe::App for Viewer {
                 if toolbar_toggle_button(
                     ui,
                     crate::lucide::COPY,
-                    "Copy viewer screenshots and receive remote clipboard images when image sync is enabled",
+                    "Copy viewer screenshots to this PC’s clipboard",
                     self.copy_screenshot,
                     true,
                 )
                 .clicked()
                 {
                     self.copy_screenshot = !self.copy_screenshot;
-                    self.sync_incoming_images();
                 }
                 ui.add_enabled_ui(connected && !self.view_only, |ui| {
                     ui.spacing_mut().interact_size = egui::vec2(30.0, 28.0);
@@ -2332,7 +2333,7 @@ impl eframe::App for Viewer {
                                         } else {
                                             egui::RichText::new(&message)
                                         });
-                                        if ui.button("Cancel").clicked() {
+                                        if ui.button("Dismiss").clicked() {
                                             self.transfer_result = None;
                                             self.clipboard_prompt_dismissed = true;
                                         }

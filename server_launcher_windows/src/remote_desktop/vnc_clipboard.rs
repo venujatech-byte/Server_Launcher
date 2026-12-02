@@ -18,6 +18,7 @@ struct Mailbox {
     outgoing: Option<ClipboardImage>,
     incoming: Option<ClipboardImage>,
     notice: Option<String>,
+    files: Option<Vec<String>>,
     remote_photo: Option<(u64, String)>,
     photo_result: Option<(u64, Result<ClipboardImage, String>)>,
 }
@@ -31,7 +32,8 @@ impl VncClipboard {
     pub(super) fn start(
         host: SshRemoteHost,
         port: u16,
-        receive: Arc<AtomicBool>,
+        receive_files: bool,
+        receive_images: Arc<AtomicBool>,
         limit: usize,
         ctx: egui::Context,
     ) -> Result<Self, &'static str> {
@@ -46,10 +48,13 @@ impl VncClipboard {
         thread::spawn(move || {
             let mut previous = None;
             let mut last_error = None;
+            let mut last_files = Vec::new();
             let max_png = limit + 65536;
-            let xclip = format!("xclip -display :{display} -selection clipboard -target image/png");
+            let xclip = format!("xclip -display :{display} -selection clipboard");
             let prefix = "command -v xclip >/dev/null 2>&1 || exit 127; ";
-            let push = format!("{prefix}{xclip} -in >/dev/null");
+            // The selection owner survives the SSH command. Close its inherited output
+            // descriptors so SSH can finish while xclip continues serving paste requests.
+            let push = format!("{prefix}{xclip} -target image/png -silent -in >/dev/null 2>&1");
             // shortcut: polls over SSH once per second; use a persistent helper if connection setup dominates.
             while !worker_stopped.load(Ordering::Acquire) {
                 let (outgoing, remote_photo) = {
@@ -70,22 +75,38 @@ impl VncClipboard {
                         Ok(())
                     })
                 } else if let Some((revision, path)) = remote_photo {
-                    if receive.load(Ordering::Acquire) {
+                    if receive_images.load(Ordering::Acquire) {
                         let result = read_remote_photo(&host, &path, limit, &worker_stopped);
                         worker_mailbox.lock().unwrap().photo_result = Some((revision, result));
                         ctx.request_repaint();
                     }
                     Ok(())
-                } else if receive.load(Ordering::Acquire) {
+                } else if receive_files {
+                    let images = receive_images.load(Ordering::Acquire);
                     let previous_hash =
                         previous.map_or_else(String::new, |digest| format!("{digest:x}"));
                     let pull = format!(
                         "{prefix}{}",
-                        pull_command(&xclip, max_png + 1, &previous_hash),
+                        pull_command(&xclip, max_png + 1, &previous_hash, images),
                     );
                     exchange(&host, &pull, None, max_png, &worker_stopped).and_then(|output| {
                         if !output.status.success() || String::from_utf8_lossy(&output.stderr).contains("Can't open display") {
                             return Err("Could not access the VNC X11 clipboard. SSH must use the VNC desktop user.".to_owned());
+                        }
+                        let files = output.stdout.strip_prefix(b"files\n");
+                        let paths = files
+                            .filter(|bytes| bytes.len() <= super::vnc::CLIPBOARD_LIMIT)
+                            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                            .map(super::vnc::remote_file_uri_paths)
+                            .unwrap_or_default();
+                        if paths != last_files {
+                            last_files.clone_from(&paths);
+                            worker_mailbox.lock().unwrap().files = Some(paths);
+                            ctx.request_repaint();
+                        }
+                        if files.is_some() {
+                            previous = None;
+                            return Ok(());
                         }
                         if output.stdout == b"unchanged\n" {
                             return Ok(());
@@ -96,7 +117,7 @@ impl VncClipboard {
                         }
                         let digest = Sha256::digest(&output.stdout);
                         if previous != Some(digest) {
-                            let image = decode_png(&output.stdout, limit)?;
+                            let image = decode_clipboard_image(&output.stdout, limit)?;
                             previous = Some(digest);
                             worker_mailbox.lock().unwrap().incoming = Some(image);
                             ctx.request_repaint();
@@ -131,6 +152,10 @@ impl VncClipboard {
         self.mailbox.lock().unwrap().incoming.take()
     }
 
+    pub(super) fn take_files(&self) -> Option<Vec<String>> {
+        self.mailbox.lock().unwrap().files.take()
+    }
+
     pub(super) fn request_photo(&self, revision: u64, path: String) {
         self.mailbox.lock().unwrap().remote_photo = Some((revision, path));
     }
@@ -150,16 +175,34 @@ impl Drop for VncClipboard {
     }
 }
 
-fn pull_command(xclip: &str, max_bytes: usize, previous_hash: &str) -> String {
+fn pull_command(xclip: &str, max_bytes: usize, previous_hash: &str, images: bool) -> String {
+    let file_limit = super::vnc::CLIPBOARD_LIMIT + 1;
     format!(
-        r#"if [ -n '{previous_hash}' ] && command -v sha256sum >/dev/null 2>&1; then
-    hash=$({xclip} -out | head -c {max_bytes} | sha256sum)
+        r#"targets=$({xclip} -target TARGETS -out)
+case "$targets" in
+    *text/uri-list*) file_target=text/uri-list ;;
+    *x-special/gnome-copied-files*) file_target=x-special/gnome-copied-files ;;
+    *) file_target= ;;
+esac
+if [ -n "$file_target" ]; then
+    printf 'files\n'
+    {xclip} -target "$file_target" -out | head -c {file_limit}
+    exit 0
+fi
+[ '{images}' = true ] || exit 0
+case "$targets" in
+    *image/png*) target=image/png ;;
+    *image/jpeg*) target=image/jpeg ;;
+    *) exit 0 ;;
+esac
+if [ -n '{previous_hash}' ] && command -v sha256sum >/dev/null 2>&1; then
+    hash=$({xclip} -target "$target" -out | head -c {max_bytes} | sha256sum)
     if [ "${{hash%% *}}" = '{previous_hash}' ]; then
         printf 'unchanged\n'
         exit 0
     fi
 fi
-{xclip} -out | head -c {max_bytes}"#
+{xclip} -target "$target" -out | head -c {max_bytes}"#
     )
 }
 
@@ -202,8 +245,13 @@ fn encode_png(image: &ClipboardImage, limit: usize, max_png: usize) -> Result<Ve
     Ok(png)
 }
 
-fn decode_png(bytes: &[u8], limit: usize) -> Result<ClipboardImage, String> {
-    super::clipboard_image::decode_photo(bytes, image::ImageFormat::Png, limit)
+fn decode_clipboard_image(bytes: &[u8], limit: usize) -> Result<ClipboardImage, String> {
+    let format = if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        image::ImageFormat::Jpeg
+    } else {
+        image::ImageFormat::Png
+    };
+    super::clipboard_image::decode_photo(bytes, format, limit)
 }
 
 fn read_remote_photo(
@@ -225,6 +273,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn decodes_jpeg_clipboard_payload() {
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode(&[127; 12], 2, 2, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let decoded = decode_clipboard_image(&jpeg, 1024).unwrap();
+        assert_eq!((decoded.width, decoded.height, decoded.rgba.len()), (2, 2, 16));
+    }
+
+    #[test]
     fn png_roundtrip_and_decoded_size_limit() {
         let image = ClipboardImage {
             width: 8,
@@ -232,7 +290,7 @@ mod tests {
             rgba: vec![127; 256],
         };
         let png = encode_png(&image, 1024, 1024).unwrap();
-        assert_eq!(decode_png(&png, 1024).unwrap(), image);
-        assert!(decode_png(&png, 128).is_err());
+        assert_eq!(decode_clipboard_image(&png, 1024).unwrap(), image);
+        assert!(decode_clipboard_image(&png, 128).is_err());
     }
 }

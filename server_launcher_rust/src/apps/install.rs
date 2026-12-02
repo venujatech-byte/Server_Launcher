@@ -1062,7 +1062,7 @@ fn render_confirmation(ui: &mut egui::Ui, dialog: egui::Rect, installer: &mut Pa
     let rect = egui::Rect::from_center_size(dialog.center(),
         egui::vec2((dialog.width() - 24.0).min(460.0), height.min(dialog.height() - 24.0)));
     ui.painter().rect_filled(rect, 14.0, palette.bg_card);
-    ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.0, palette.bg_button));
+    ui.painter().rect_stroke(rect, 14.0, egui::Stroke::new(1.0_f32, palette.bg_button));
     let inner = rect.shrink(14.0);
     let top_down = egui::Layout::top_down(egui::Align::Min);
     let mut content = section(ui, inner, "confirmation", top_down);

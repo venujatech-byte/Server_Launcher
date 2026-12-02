@@ -18,7 +18,8 @@ impl Encoder {
             | Input::ClipboardText(_)
             | Input::ClipboardImage(_)
             | Input::ClipboardFiles(_)
-            | Input::DownloadClipboardFiles { .. } => {}
+            | Input::DownloadClipboardFiles { .. }
+            | Input::CancelClipboardDownload => {}
             #[cfg(target_os = "windows")]
             Input::RdpKey {
                 scan_code,

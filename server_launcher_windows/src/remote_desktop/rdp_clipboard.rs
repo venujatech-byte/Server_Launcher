@@ -4,11 +4,28 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime},
 };
 
 const MAX_SHARED_FILES: usize = 256;
 const MAX_FILE_CHUNK: usize = 1024 * 1024;
 const MAX_REMOTE_FILE_SIZE: u64 = u32::MAX as u64;
+const FILE_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(super) struct SharedFile {
+    file: Mutex<File>,
+    len: u64,
+    modified: SystemTime,
+}
+
+impl SharedFile {
+    fn unchanged(&self, file: &File) -> bool {
+        file.metadata().is_ok_and(|meta| {
+            meta.is_file() && meta.len() == self.len && meta.modified().ok() == Some(self.modified)
+        })
+    }
+}
 
 struct RemoteDownload {
     stream_id: u32,
@@ -52,8 +69,8 @@ pub(super) struct ClipboardBackend {
     superseded: bool,
     pub(super) received: Option<String>,
     pub(super) received_image: Option<super::clipboard_image::ClipboardImage>,
-    pub(super) local_files: Vec<PathBuf>,
-    locked_files: HashMap<u32, Vec<PathBuf>>,
+    local_files: Vec<Arc<SharedFile>>,
+    locked_files: HashMap<u32, Vec<Arc<SharedFile>>>,
     file_responses: VecDeque<FileContentsResponse<'static>>,
     remote_files: Vec<FileDescriptor>,
     remote_offer_revision: u64,
@@ -62,6 +79,7 @@ pub(super) struct ClipboardBackend {
     active_remote_download: Option<RemoteDownload>,
     remote_file_requests: VecDeque<FileContentsRequest>,
     next_remote_stream_id: u32,
+    remote_file_deadline: Option<Instant>,
     completed_remote_files: usize,
     failed_remote_files: usize,
     remote_download_total: usize,
@@ -130,7 +148,24 @@ impl ClipboardBackend {
     }
 
     pub(super) fn take_remote_file_request(&mut self) -> Option<FileContentsRequest> {
-        self.remote_file_requests.pop_front()
+        if self.remote_file_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            self.cancel_remote_download("The remote clipboard stopped responding.");
+        }
+        let request = self.remote_file_requests.pop_front()?;
+        self.remote_file_deadline = Some(Instant::now() + FILE_RESPONSE_TIMEOUT);
+        Some(request)
+    }
+
+    pub(super) fn cancel_remote_download(&mut self, reason: &str) {
+        if self.active_remote_download.take().is_some() {
+            self.remote_download_queue.clear();
+            self.remote_file_requests.clear();
+            self.remote_file_deadline = None;
+            self.remote_download_result = Some(format!(
+                "{reason} {} completed file(s) kept.",
+                self.completed_remote_files,
+            ));
+        }
     }
 
     pub(super) fn take_remote_download_result(&mut self) -> Option<String> {
@@ -149,7 +184,7 @@ impl ClipboardBackend {
         self.local_image = Some(image);
     }
 
-    pub(super) fn set_local_files(&mut self, files: Vec<PathBuf>) {
+    pub(super) fn set_local_files(&mut self, files: Vec<Arc<SharedFile>>) {
         self.local_text = None;
         self.local_image = None;
         self.local_files = files;
@@ -257,6 +292,7 @@ impl ClipboardBackend {
         if active.stream_id != response.stream_id() {
             return;
         }
+        self.remote_file_deadline = None;
         if response.is_error() {
             self.fail_active_remote_download();
             return;
@@ -461,11 +497,20 @@ impl CliprdrBackend for ClipboardBackend {
     }
 }
 
-pub(super) fn shared_file_descriptors(paths: &[PathBuf]) -> (Vec<PathBuf>, Vec<FileDescriptor>) {
+pub(super) fn shared_file_descriptors(paths: &[PathBuf]) -> (Vec<Arc<SharedFile>>, Vec<FileDescriptor>) {
     let mut shared_paths = Vec::new();
     let mut descriptors = Vec::new();
     for path in paths.iter().take(MAX_SHARED_FILES) {
-        let Ok(metadata) = fs::metadata(path) else {
+        if !fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
+            continue;
+        }
+        let Ok(file) = File::open(path) else {
+            continue;
+        };
+        let Ok(metadata) = file.metadata() else {
+            continue;
+        };
+        let Ok(modified) = metadata.modified() else {
             continue;
         };
         if !metadata.is_file() || metadata.len() > u64::from(u32::MAX) {
@@ -477,7 +522,11 @@ pub(super) fn shared_file_descriptors(paths: &[PathBuf]) -> (Vec<PathBuf>, Vec<F
         if name.is_empty() || name.contains('\0') || name.encode_utf16().count() > 259 {
             continue;
         }
-        shared_paths.push(path.clone());
+        shared_paths.push(Arc::new(SharedFile {
+            file: Mutex::new(file),
+            len: metadata.len(),
+            modified,
+        }));
         descriptors.push(
             FileDescriptor::new(name)
                 .with_file_size(metadata.len())
@@ -488,44 +537,40 @@ pub(super) fn shared_file_descriptors(paths: &[PathBuf]) -> (Vec<PathBuf>, Vec<F
 }
 
 pub(super) fn file_contents_response(
-    paths: &[PathBuf],
+    paths: &[Arc<SharedFile>],
     request: FileContentsRequest,
 ) -> FileContentsResponse<'static> {
     let error = || FileContentsResponse::new_error(request.stream_id);
     if request.flags.validate().is_err() {
         return error();
     }
-    let Some(path) = usize::try_from(request.index)
+    let Some(shared) = usize::try_from(request.index)
         .ok()
         .and_then(|index| paths.get(index))
     else {
         return error();
     };
+    let Ok(mut file) = shared.file.lock() else {
+        return error();
+    };
+    if !shared.unchanged(&file) {
+        return error();
+    }
     if request.flags == FileContentsFlags::SIZE {
-        return fs::metadata(path)
-            .map(|metadata| {
-                FileContentsResponse::new_size_response(request.stream_id, metadata.len())
-            })
-            .unwrap_or_else(|_| error());
+        return FileContentsResponse::new_size_response(request.stream_id, shared.len);
     }
     if request.flags != FileContentsFlags::RANGE
         || request.requested_size as usize > MAX_FILE_CHUNK
     {
         return error();
     }
-    let Ok(mut file) = File::open(path) else {
-        return error();
-    };
-    let Ok(metadata) = file.metadata() else {
-        return error();
-    };
-    if !metadata.is_file() || file.seek(SeekFrom::Start(request.position)).is_err() {
+    if file.seek(SeekFrom::Start(request.position)).is_err() {
         return error();
     }
-    let available = metadata.len().saturating_sub(request.position);
+    let available = shared.len.saturating_sub(request.position);
     let length = (request.requested_size as u64).min(available) as usize;
     let mut data = vec![0; length];
-    if file.read_exact(&mut data).is_err() {
+    if file.read_exact(&mut data).is_err() || !shared.unchanged(&file) {
         return error();
     }
     FileContentsResponse::new_data_response(request.stream_id, data)
@@ -680,7 +725,7 @@ mod tests {
         let file = directory.path().join("shared.txt");
         std::fs::write(&file, b"private content").unwrap();
         let mut backend = ClipboardBackend {
-            local_files: vec![file],
+            local_files: shared_file_descriptors(&[file]).0,
             ..Default::default()
         };
 
@@ -688,7 +733,9 @@ mod tests {
         assert!(backend.local_files.is_empty());
         assert_eq!(backend.local_text.as_deref(), Some("new clipboard text"));
 
-        backend.set_local_files(vec![directory.path().join("next.txt")]);
+        let next = directory.path().join("next.txt");
+        fs::write(&next, b"next").unwrap();
+        backend.set_local_files(shared_file_descriptors(&[next]).0);
         backend.set_local_image(vec![1, 2, 3]);
         assert!(backend.local_files.is_empty());
         assert!(backend.local_text.is_none());
@@ -701,7 +748,7 @@ mod tests {
         let file = directory.path().join("source.txt");
         std::fs::write(&file, b"remote clipboard file").unwrap();
         let (paths, descriptors) = shared_file_descriptors(std::slice::from_ref(&file));
-        assert_eq!(paths, [file]);
+        assert_eq!(paths.len(), 1);
         assert_eq!(descriptors.len(), 1);
         assert_eq!(descriptors[0].name, "source.txt");
 
@@ -731,6 +778,43 @@ mod tests {
             },
         );
         assert!(invalid.is_error());
+    }
+
+    #[test]
+    fn stalled_download_discards_partial_output_and_allows_retry() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut backend = ClipboardBackend::new(true, true, 1024);
+        backend.on_remote_file_list(&[FileDescriptor::new("file.txt")], None);
+        backend.start_remote_download(directory.path().to_path_buf());
+        assert!(backend.take_remote_file_request().is_some());
+        let path = directory.path().join("file.txt");
+        assert!(path.exists());
+
+        backend.remote_file_deadline = Some(Instant::now());
+        assert!(backend.take_remote_file_request().is_none());
+        assert!(backend.remote_download_progress().is_none());
+        assert!(!path.exists());
+
+        backend.start_remote_download(directory.path().to_path_buf());
+        assert!(backend.take_remote_file_request().is_some());
+    }
+
+    #[test]
+    fn changing_an_offered_file_invalidates_reads() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("file.txt");
+        fs::write(&path, b"original").unwrap();
+        let (files, _) = shared_file_descriptors(std::slice::from_ref(&path));
+        fs::write(path, b"updated content").unwrap();
+        let response = file_contents_response(&files, FileContentsRequest {
+            stream_id: 1,
+            index: 0,
+            flags: FileContentsFlags::RANGE,
+            position: 0,
+            requested_size: 8,
+            data_id: None,
+        });
+        assert!(response.is_error());
     }
 
     #[test]
@@ -818,9 +902,9 @@ mod tests {
         std::fs::write(&original, b"original").unwrap();
         std::fs::write(&replacement, b"replacement").unwrap();
         let mut backend = ClipboardBackend::new(true, true, 1024);
-        backend.local_files = vec![original];
+        backend.local_files = shared_file_descriptors(&[original]).0;
         backend.on_lock(LockDataId(4));
-        backend.local_files = vec![replacement];
+        backend.local_files = shared_file_descriptors(&[replacement]).0;
 
         backend.on_file_contents_request(FileContentsRequest {
             stream_id: 12,

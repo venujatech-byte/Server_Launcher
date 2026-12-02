@@ -599,6 +599,15 @@ fn run(
                         }
                     }
                 }
+            } else if matches!(&event, Input::CancelClipboardDownload) {
+                if let Some(clipboard) = stage
+                    .get_svc_processor_mut::<CliprdrClient>()
+                    .and_then(|channel| {
+                        channel.downcast_backend_mut::<super::rdp_clipboard::ClipboardBackend>()
+                    })
+                {
+                    clipboard.cancel_remote_download("Clipboard download cancelled.");
+                }
             } else if let Input::ClipboardFiles(paths) = &event {
                 if matches!(
                     profile.clipboard,

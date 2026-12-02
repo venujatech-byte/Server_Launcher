@@ -1993,6 +1993,11 @@ impl eframe::App for Viewer {
                                             }
                                         });
                                     } else if let Some(progress) = &clipboard_file_download_progress {
+                                        if ui.button("Cancel download").clicked() {
+                                            if let Some(connection) = &self.connection {
+                                                connection.lock().unwrap().send_input(Input::CancelClipboardDownload);
+                                            }
+                                        }
                                         ui.horizontal_wrapped(|ui| {
                                             ui.spinner();
                                             ui.label(format!(

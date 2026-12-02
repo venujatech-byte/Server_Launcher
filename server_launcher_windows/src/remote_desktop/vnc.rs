@@ -75,6 +75,7 @@ pub(crate) enum Input {
     ClipboardImage(super::clipboard_image::ClipboardImage),
     ClipboardFiles(Vec<PathBuf>),
     DownloadClipboardFiles { directory: PathBuf, revision: u64 },
+    CancelClipboardDownload,
     VncResize {
         size: [u16; 2],
         screen: [u8; 16],
@@ -96,7 +97,7 @@ impl Input {
                 stream.write_all(&[6, 0, 0, 0, a, b, c, d])?;
                 stream.write_all(&text).map(|()| true)
             }
-            Self::ClipboardImage(_) | Self::ClipboardFiles(_) | Self::DownloadClipboardFiles { .. } => {
+            Self::ClipboardImage(_) | Self::ClipboardFiles(_) | Self::DownloadClipboardFiles { .. } | Self::CancelClipboardDownload => {
                 Ok(false)
             }
             #[cfg(target_os = "windows")]

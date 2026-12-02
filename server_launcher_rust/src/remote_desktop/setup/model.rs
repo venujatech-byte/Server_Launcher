@@ -533,6 +533,7 @@ fn set_field(
                         | "tigervnc-openrc"
                         | "xorg-x11-Xvnc"
                         | "dbus-x11"
+                        | "xclip"
                 );
                 if version.is_empty() || (!known_server_package && !XFCE_REMOVAL_PACKAGES.contains(&name)) {
                     return Err("The inventory contains an unsupported installed package record.".into());
@@ -843,6 +844,22 @@ mod tests {
         assert_eq!(report.xrdp_audio_package.as_deref(), Some("pipewire-module-xrdp"));
         assert_eq!(report.xrdp_audio_files_present, Some(true));
         assert_eq!(report.xrdp_audio_removed, ["pulseaudio-module-xrdp"]);
+    }
+
+    #[test]
+    fn accepts_xclip_in_vnc_setup_inventory() {
+        let report = parse_inventory(concat!(
+            "SLD/1\tbegin\n",
+            "SLD/1\tfield\thost\tpackage_scan_complete\t1\n",
+            "SLD/1\tfield\thost\tinstalled_package\txclip@0.13-3\n",
+            "SLD/1\tfield\tvnc\tlistener_scan_complete\t1\n",
+            "SLD/1\tend\n",
+        ))
+        .unwrap();
+        assert_eq!(report.package_scan_complete, Some(true));
+        assert!(report.vnc.listener_scan_complete);
+        assert_eq!(report.installed_packages[0].name, "xclip");
+        assert_eq!(report.installed_packages[0].version, "0.13-3");
     }
 
     #[test]

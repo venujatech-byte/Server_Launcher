@@ -135,15 +135,15 @@ impl LauncherApp {
                                 ("Model", battery.model_name.clone()),
                                 ("CPU temperature", format!("{} °C", reported_sensor_value(snap.cpu_temp, 1))),
                             ];
-                            ui.horizontal_wrapped(|ui| {
-                                for (label, value) in metrics {
-                                    Frame::none().fill(p.bg_subtle).rounding(Rounding::same(7.0))
-                                        .inner_margin(egui::Margin::symmetric(9.0, 6.0)).show(ui, |ui| {
-                                            ui.label(RichText::new(label).size(10.5).color(p.text_muted));
-                                            ui.label(RichText::new(if value.trim().is_empty() { "Unavailable" } else { &value })
-                                                .size(12.0).strong());
-                                        });
-                                }
+                            sensor_card_columns(ui, metrics.len(), |ui, index| {
+                                let (label, value) = &metrics[index];
+                                Frame::none().fill(p.bg_subtle).rounding(Rounding::same(7.0))
+                                    .inner_margin(egui::Margin::symmetric(9.0, 6.0)).show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.add(egui::Label::new(RichText::new(*label).size(10.5).color(p.text_muted)).wrap());
+                                        let value = if value.trim().is_empty() { "Unavailable" } else { value.as_str() };
+                                        ui.add(egui::Label::new(RichText::new(value).size(12.0).strong()).wrap());
+                                    });
                             });
                         });
                 } else {
@@ -330,29 +330,25 @@ impl LauncherApp {
                             .size(11.0).color(p.text_muted));
                         draw_estimated_power_waveform(ui, 166.0, watts_val, accent);
                         ui.add_space(8.0);
-                        let width = ui.available_width();
-                        let columns = if width >= 640.0 { 3 } else if width >= 420.0 { 2 } else { 1 };
-                        let tile_width = (width - (columns - 1) as f32 * 8.0) / columns as f32;
-                        egui::Grid::new("power_component_estimates").num_columns(columns)
-                            .spacing([8.0, 8.0]).show(ui, |ui| {
-                                for (index, &(name, watts, cap)) in components.iter().enumerate() {
+                        let columns = sensor_grid_columns(ui.available_width(), ui.spacing().item_spacing.x, 3);
+                        for row in components.chunks(columns) {
+                            ui.columns(columns, |cells| {
+                                for (cell, &(name, watts, cap)) in cells.iter_mut().zip(row) {
                                     Frame::none().fill(p.bg_subtle).stroke(Stroke::new(1.0_f32, p.bg_button))
                                         .rounding(Rounding::same(8.0))
-                                        .inner_margin(egui::Margin::symmetric(10.0, 8.0)).show(ui, |ui| {
-                                            let content_width = (tile_width - 22.0).max(0.0);
+                                        .inner_margin(egui::Margin::symmetric(10.0, 8.0)).show(cell, |ui| {
+                                            let content_width = ui.available_width();
                                             ui.set_width(content_width);
-                                            ui.label(RichText::new(name).size(11.0).color(p.text_secondary));
-                                            ui.label(RichText::new(format!("{watts:.1} W estimated")).size(13.0).strong());
+                                            ui.add(egui::Label::new(RichText::new(name).size(11.0).color(p.text_secondary)).wrap());
+                                            ui.add(egui::Label::new(RichText::new(format!("{watts:.1} W estimated")).size(13.0).strong()).wrap());
                                             if cap.is_finite() && cap > 0.0 && watts.is_finite() {
                                                 ui.add(egui::ProgressBar::new((watts / cap).clamp(0.0, 1.0))
                                                     .desired_width(content_width).desired_height(4.0).fill(accent));
                                             }
                                         });
-                                    if (index + 1) % columns == 0 {
-                                        ui.end_row();
-                                    }
                                 }
                             });
+                        }
                     });
 
                 ui.add_space(8.0);

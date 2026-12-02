@@ -1,4 +1,6 @@
-use super::{actions::stream_command_output, model::AppsEvent, package_jobs::{PackageJob, PackageJobs}, AppsManagerState};
+#[cfg(target_os = "linux")]
+use super::actions::stream_command_output;
+use super::{ model::AppsEvent, package_jobs::{PackageJob, PackageJobs}, AppsManagerState};
 use eframe::egui;
 use std::collections::HashSet;
 use std::{process::{Command, Stdio}, sync::mpsc, thread};
@@ -11,6 +13,8 @@ pub(super) struct PackageInstaller {
     show_downloads: bool,
     completed_tab: bool,
     paused: bool,
+    #[cfg(windows)]
+    cancel: Option<mpsc::Sender<()>>,
     jobs: PackageJobs,
     selected: HashSet<String>,
     results: Vec<Package>,
@@ -25,7 +29,7 @@ pub(super) enum Manager {
     #[cfg(target_os = "linux")]
     Apt,
     #[cfg(target_os = "linux")]
-    Dnf,
+    Dnf(&'static str),
     #[cfg(target_os = "linux")]
     Pacman,
 }
@@ -42,8 +46,8 @@ impl Manager {
             if exists("apt-cache") && exists("apt-get") {
                 return Some(Self::Apt);
             }
-            if exists("dnf") {
-                return Some(Self::Dnf);
+            if let Some(dnf) = super::linux::dnf_binary() {
+                return Some(Self::Dnf(dnf));
             }
             if exists("pacman") {
                 return Some(Self::Pacman);
@@ -60,7 +64,7 @@ impl Manager {
             #[cfg(target_os = "linux")]
             Self::Apt => "APT",
             #[cfg(target_os = "linux")]
-            Self::Dnf => "DNF",
+            Self::Dnf(_) => "DNF",
             #[cfg(target_os = "linux")]
             Self::Pacman => "Pacman",
         }
@@ -81,8 +85,8 @@ impl Manager {
                 cmd
             }
             #[cfg(target_os = "linux")]
-            Self::Dnf => {
-                let mut cmd = Command::new("dnf");
+            Self::Dnf(dnf) => {
+                let mut cmd = Command::new(dnf);
                 cmd.args(["-q", "search", "--", query]);
                 cmd
             }
@@ -95,14 +99,15 @@ impl Manager {
         }
     }
 
+    #[cfg(target_os = "linux")]
     fn install(self, package: &str) -> Result<Command, String> {
-        #[cfg(target_os = "linux")]
-        let mut cmd = Command::new("pkexec");
-        #[cfg(windows)]
-        let mut cmd = winget();
+        use super::linux::package_command;
+        let mut cmd = match self {
+            Self::Apt => package_command("apt-get"),
+            Self::Dnf(dnf) => package_command(dnf),
+            Self::Pacman => package_command("pacman"),
+        };
         match self {
-            #[cfg(windows)]
-            Self::Winget => cmd.args(["install", "--source", "winget", "--exact", "--disable-interactivity", "--id", package]),
             #[cfg(target_os = "linux")]
             Self::Apt => {
                 let output = Command::new("apt-cache").args(["pkgnames", "--", package])
@@ -110,10 +115,10 @@ impl Manager {
                 if !output.status.success() || !String::from_utf8_lossy(&output.stdout).lines().any(|name| name == package) {
                     return Err(format!("No exact APT package named {package}."));
                 }
-                cmd.args(["apt-get", "install", "--no-remove", "-y", "--", package])
+                cmd.args(["install", "--no-remove", "-y", "--", package])
             }
             #[cfg(target_os = "linux")]
-            Self::Dnf => cmd.args(["dnf", "install", "-y", "--", package]),
+            Self::Dnf(_) => cmd.args(["install", "-y", "--", package]),
             #[cfg(target_os = "linux")]
             Self::Pacman => {
                 let lookup = Command::new("pacman").args(["-Si", "--", package])
@@ -122,7 +127,7 @@ impl Manager {
                 if !lookup.success() {
                     return Err(format!("No exact Pacman package named {package}."));
                 }
-                cmd.args(["pacman", "-S", "--needed", "--noconfirm", "--", package])
+                cmd.args(["-S", "--needed", "--noconfirm", "--", package])
             }
         };
         Ok(cmd)
@@ -137,7 +142,7 @@ fn winget() -> Command {
     cmd
 }
 
-fn valid_package(package: &str) -> bool {
+pub(super) fn valid_package(package: &str) -> bool {
     package.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && package.bytes().all(|byte| byte.is_ascii_alphanumeric() || b".+_-".contains(&byte))
 }
@@ -172,9 +177,9 @@ fn package_row(manager: Manager, line: &str, _columns: &[usize]) -> Option<Packa
             (id, id, "", summary)
         }
         #[cfg(target_os = "linux")]
-        Manager::Dnf => {
-            let (qualified, summary) = line.split_once(':').or_else(|| line.split_once(char::is_whitespace))?;
-            let id = qualified.trim();
+        Manager::Dnf(_) => {
+            let (id, summary) = line.trim_start().split_once(|ch: char| ch == ':' || ch.is_whitespace())?;
+            let summary = summary.trim_start().strip_prefix(':').unwrap_or(summary);
             let (name, _) = id.rsplit_once('.')?;
             (name, id, "", summary.trim())
         }
@@ -250,8 +255,15 @@ impl PackageInstaller {
         self.jobs.active.is_some()
     }
 
-    pub(super) fn finish(&mut self, job_id: u64, success: bool) -> bool {
-        self.jobs.finish(job_id, success)
+    pub(super) fn finish(&mut self, job_id: u64, success: bool, cancelled: bool) -> bool {
+        if !self.jobs.finish(job_id, success, cancelled) {
+            return false;
+        }
+        #[cfg(windows)]
+        {
+            self.cancel = None;
+        }
+        true
     }
 }
 
@@ -264,21 +276,33 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
     let PackageJob { job_id, package, manager } = job.clone();
     installer.jobs.active = Some(job);
     state.task_running = true;
+    #[cfg(windows)]
+    let cancel_rx = {
+        let (tx, rx) = mpsc::channel();
+        installer.cancel = Some(tx);
+        rx
+    };
     let tx = state.tx.clone();
     let ctx = ctx.clone();
     thread::spawn(move || {
         let _ = tx.send(AppsEvent::TaskStarted { title: format!("Installing {package}") });
         ctx.request_repaint();
+        #[cfg(windows)]
+        let result = match manager {
+            Manager::Winget => super::winget_job::install(&package, cancel_rx, &tx, &ctx),
+        };
+        #[cfg(not(windows))]
         let result = manager.install(&package).and_then(|mut cmd| {
-            stream_command_output(cmd.stdin(Stdio::null()), &tx, &ctx)
+            stream_command_output(cmd.stdin(Stdio::null()), &tx, &ctx).map(|success| (success, false))
         });
-        let success = matches!(result, Ok(true));
+        let (success, cancelled) = result.as_ref().copied().unwrap_or_default();
         let summary = match result {
-            Ok(true) => format!("Installed {package}."),
-            Ok(false) => format!("Installation failed for {package}. See the task log."),
+            Ok((true, _)) => format!("Installed {package}."),
+            Ok((_, true)) => format!("WinGet cancelled {package}."),
+            Ok((false, false)) => format!("Installation failed for {package}. See the task log."),
             Err(error) => error,
         };
-        let _ = tx.send(AppsEvent::PackageFinished { job_id, success, summary });
+        let _ = tx.send(AppsEvent::PackageFinished { job_id, success, cancelled, summary });
         ctx.request_repaint();
     });
 }
@@ -364,9 +388,9 @@ fn download_panel(
     egui::ScrollArea::vertical().id_salt("package_download_queue").max_height(max_height).auto_shrink([false, false]).show(ui, |ui| {
         if installer.completed_tab {
             if installer.jobs.completed.is_empty() { ui.label("No completed installations."); }
-            for (job, success) in &installer.jobs.completed {
+            for (job, success, cancelled) in &installer.jobs.completed {
                 let package = &job.package;
-                ui.label(format!("{}  {package}", if *success { "Installed" } else { "Failed" }));
+                ui.label(format!("{}  {package}", if *success { "Installed" } else if *cancelled { "Cancelled" } else { "Failed" }));
             }
         } else {
             if let Some(job) = &installer.jobs.active {
@@ -387,7 +411,15 @@ fn download_panel(
                             ui.add(egui::Label::new(egui::RichText::new(output).small()).truncate())
                                 .on_hover_text(output);
                         }
-                        ui.label(egui::RichText::new("Queue controls apply to waiting packages.").small().color(palette.text_muted));
+                        #[cfg(windows)]
+                        if let Some(cancel) = &installer.cancel {
+                            if ui.button("Cancel").on_hover_text("Ask WinGet to cancel this job").clicked() {
+                                let _ = cancel.send(());
+                                installer.cancel = None;
+                            }
+                        } else {
+                            ui.label("Cancellation requested. Waiting for WinGet.");
+                        }
                     });
             }
             if installer.jobs.active.is_none() && installer.jobs.queued.is_empty() { ui.label("No packages in the queue."); }
@@ -619,7 +651,10 @@ mod tests {
     #[test]
     fn linux_rows_keep_the_installable_package_name() {
         assert_eq!(package_row(Manager::Apt, "curl - transfer data", &[]).unwrap().id, "curl");
-        assert_eq!(package_row(Manager::Dnf, "curl.x86_64 : transfer data", &[]).unwrap().id, "curl.x86_64");
+        assert_eq!(package_row(Manager::Dnf("dnf"), "curl.x86_64 : transfer data", &[]).unwrap().id, "curl.x86_64");
+        let dnf5 = package_row(Manager::Dnf("dnf"), " curl.x86_64\tTransfer data: via HTTP", &[]).unwrap();
+        assert_eq!(dnf5.id, "curl.x86_64");
+        assert_eq!(dnf5.detail, "Transfer data: via HTTP");
         assert_eq!(package_row(Manager::Pacman, "extra/curl 8.0-1", &[]).unwrap().id, "curl");
     }
 

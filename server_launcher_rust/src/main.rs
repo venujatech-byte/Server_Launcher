@@ -227,6 +227,10 @@ fn main() -> eframe::Result<()> {
         }
         std::process::exit(0);
     }
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--winget-job") {
+        apps::winget_job::run();
+    }
     let mut session_args = std::env::args_os().skip(1);
     if session_args.next().is_some_and(|arg| arg == "--remote-session") {
         use remote_desktop::credentials::DesktopProtocol;

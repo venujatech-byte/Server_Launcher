@@ -13,7 +13,7 @@ pub(super) struct PackageJobs {
     next_id: u64,
     pub queued: VecDeque<PackageJob>,
     pub active: Option<PackageJob>,
-    pub completed: Vec<(PackageJob, bool)>,
+    pub completed: Vec<(PackageJob, bool, bool)>,
 }
 
 impl PackageJobs {
@@ -26,12 +26,12 @@ impl PackageJobs {
         self.queued.push_back(PackageJob { job_id: self.next_id, package, manager });
     }
 
-    pub fn finish(&mut self, job_id: u64, success: bool) -> bool {
+    pub fn finish(&mut self, job_id: u64, success: bool, cancelled: bool) -> bool {
         if self.active.as_ref().map(|job| job.job_id) != Some(job_id) {
             return false;
         }
         if let Some(job) = self.active.take() {
-            self.completed.insert(0, (job, success));
+            self.completed.insert(0, (job, success, cancelled));
             self.completed.truncate(50);
         }
         true
@@ -52,12 +52,12 @@ mod tests {
         jobs.enqueue("first".into(), manager);
         jobs.enqueue("next".into(), manager);
         jobs.active = jobs.queued.pop_front();
-        assert!(jobs.finish(1, true));
+        assert!(jobs.finish(1, true, false));
         assert!(jobs.contains("next"));
         jobs.active = jobs.queued.pop_front();
-        assert!(!jobs.finish(1, false));
+        assert!(!jobs.finish(1, false, true));
         assert_eq!(jobs.active.as_ref().map(|job| job.package.as_str()), Some("next"));
         assert_eq!(jobs.completed.len(), 1);
-        assert!(jobs.finish(2, false));
+        assert!(jobs.finish(2, false, true));
     }
 }

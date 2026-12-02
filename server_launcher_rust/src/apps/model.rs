@@ -216,6 +216,7 @@ pub enum AppsEvent {
     PackageFinished {
         job_id: u64,
         success: bool,
+        cancelled: bool,
         summary: String,
     },
     TaskFinished {

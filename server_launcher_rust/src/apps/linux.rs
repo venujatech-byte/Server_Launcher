@@ -24,6 +24,64 @@ fn cmd_exists(bin: &str) -> bool {
     false
 }
 
+pub(super) fn dnf_binary() -> Option<&'static str> {
+    ["dnf", "dnf5", "dnf4"].into_iter().find(|name| cmd_exists(name))
+}
+
+pub(super) fn package_command(program: &str) -> Command {
+    // Polkit can prompt on the desktop even though the package job runs in a worker.
+    if unsafe { libc::geteuid() } == 0 {
+        Command::new(program)
+    } else if !cmd_exists("pkexec") && std::env::var_os("SUDO_ASKPASS").is_some() {
+        let mut cmd = Command::new("sudo");
+        cmd.args(["-A", "--", program]);
+        cmd
+    } else {
+        let mut cmd = Command::new("pkexec");
+        cmd.arg(program);
+        cmd
+    }
+}
+
+fn desktop_package_owner(path: &str) -> Option<(AppSource, String)> {
+    if !Path::new(path).starts_with("/usr/share/applications") {
+        return None;
+    }
+    let (source, output) = if cmd_exists("apt-get") && cmd_exists("dpkg-query") {
+        (AppSource::AptDpkg, Command::new("dpkg-query").args(["-S", "--", path]).output())
+    } else if dnf_binary().is_some() && cmd_exists("rpm") {
+        (AppSource::DnfRpm, Command::new("rpm")
+            .args(["-qf", "--qf", "%{NAME}.%{ARCH}\n", "--", path]).output())
+    } else if cmd_exists("pacman") {
+        (AppSource::Pacman, Command::new("pacman").args(["-Qqo", "--", path]).output())
+    } else {
+        return None;
+    };
+    let output = output.ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let owners = std::str::from_utf8(&output.stdout).ok()?;
+    Some((source, parse_desktop_owner(source, path, owners)?.to_owned()))
+}
+
+fn parse_desktop_owner<'a>(source: AppSource, path: &str, owners: &'a str) -> Option<&'a str> {
+    let mut lines = owners.lines();
+    let owner = lines.next()?.trim();
+    if lines.next().is_some() {
+        return None;
+    }
+    let owner = if source == AppSource::AptDpkg {
+        owner.strip_suffix(path)?.strip_suffix(": ")?
+    } else {
+        owner
+    };
+    if !owner.splitn(2, ':').all(super::install::valid_package) {
+        return None;
+    }
+    Some(owner)
+}
+
 /// Strip XDG `.desktop` Exec field codes (`%u`, `%U`, `%f`, `%F`, `%i`, `%c`, `%k`).
 fn clean_desktop_exec(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -355,7 +413,7 @@ fn discover_desktop_entries() -> Vec<AppEntry> {
                 user_installed: is_user_dir,
                 can_launch,
                 can_update: false,
-                can_uninstall: is_pwa,
+                can_uninstall: is_pwa || desktop_package_owner(&path.to_string_lossy()).is_some(),
             });
         }
     }
@@ -477,8 +535,9 @@ fn discover_rpm_dnf() -> Vec<AppEntry> {
         return Vec::new();
     }
     let mut user_installed = HashSet::new();
-    if cmd_exists("dnf") {
-        if let Ok(out) = Command::new("dnf")
+    let dnf = dnf_binary();
+    if let Some(dnf) = dnf {
+        if let Ok(out) = Command::new(dnf)
             .args(["repoquery", "--userinstalled", "--qf", "%{NAME}"])
             .output()
         {
@@ -547,7 +606,7 @@ fn discover_rpm_dnf() -> Vec<AppEntry> {
             user_installed: is_user,
             can_launch: false,
             can_update: cmd_exists("dnf"),
-            can_uninstall: cmd_exists("dnf"),
+            can_uninstall: dnf.is_some(),
         });
     }
     apps
@@ -891,13 +950,9 @@ pub fn discover_all(tx: Sender<AppsEvent>, ctx: egui::Context) {
 
         // Batch 2: Native system packages (RPM/DNF, APT, Pacman, Snap)
         let mut sys_pkgs = Vec::new();
-        if cmd_exists("rpm") {
-            sys_pkgs.extend(discover_rpm_dnf());
-        } else if cmd_exists("dpkg-query") {
-            sys_pkgs.extend(discover_apt_dpkg());
-        } else if cmd_exists("pacman") {
-            sys_pkgs.extend(discover_pacman());
-        }
+        sys_pkgs.extend(discover_rpm_dnf());
+        sys_pkgs.extend(discover_apt_dpkg());
+        sys_pkgs.extend(discover_pacman());
         if cmd_exists("snap") {
             sys_pkgs.extend(discover_snaps());
         }
@@ -1326,34 +1381,44 @@ pub fn run_uninstall(app: AppEntry, tx: Sender<AppsEvent>, ctx: egui::Context) {
             return;
         }
 
-        let res = match app.source {
-            AppSource::Flatpak => {
-                let mut cmd = Command::new("flatpak");
-                cmd.args(["uninstall", "-y", &app.id]);
-                stream_command_output(&mut cmd, &tx, &ctx)
-            }
-            AppSource::DnfRpm => {
-                let mut cmd = Command::new("pkexec");
-                cmd.args(["dnf", "remove", "-y", &app.id]);
-                stream_command_output(&mut cmd, &tx, &ctx)
-            }
-            AppSource::AptDpkg => {
-                let mut cmd = Command::new("pkexec");
-                cmd.args(["apt-get", "remove", "-y", &app.id]);
-                stream_command_output(&mut cmd, &tx, &ctx)
-            }
-            AppSource::Pacman => {
-                let mut cmd = Command::new("pkexec");
-                cmd.args(["pacman", "-R", "--noconfirm", &app.id]);
-                stream_command_output(&mut cmd, &tx, &ctx)
-            }
-            AppSource::Snap => {
-                let mut cmd = Command::new("pkexec");
-                cmd.args(["snap", "remove", &app.id]);
-                stream_command_output(&mut cmd, &tx, &ctx)
-            }
-            _ => Err("Uninstall not supported for this item.".to_string()),
-        };
+        let res = (|| {
+            let (source, package) = if app.source == AppSource::Desktop {
+                app.desktop_file.as_deref().and_then(desktop_package_owner)
+                    .ok_or_else(|| "Could not verify which package owns this desktop entry.".to_owned())?
+            } else {
+                (app.source, app.id.clone())
+            };
+            let mut cmd = match source {
+                AppSource::Flatpak => {
+                    let mut cmd = Command::new("flatpak");
+                    cmd.args(["uninstall", "-y"]);
+                    cmd
+                }
+                AppSource::DnfRpm => {
+                    let mut cmd = package_command(dnf_binary().ok_or("DNF is unavailable.")?);
+                    cmd.args(["remove", "-y"]);
+                    cmd
+                }
+                AppSource::AptDpkg => {
+                    let mut cmd = package_command("apt-get");
+                    cmd.args(["remove", "-y"]);
+                    cmd
+                }
+                AppSource::Pacman => {
+                    let mut cmd = package_command("pacman");
+                    cmd.args(["-R", "--noconfirm"]);
+                    cmd
+                }
+                AppSource::Snap => {
+                    let mut cmd = package_command("snap");
+                    cmd.arg("remove");
+                    cmd
+                }
+                _ => return Err("Uninstall not supported for this item.".into()),
+            };
+            cmd.args(["--", &package]);
+            stream_command_output(&mut cmd, &tx, &ctx)
+        })();
 
         let (success, summary) = match res {
             Ok(true) => (true, format!("Uninstalled {} successfully.", app.name)),
@@ -1377,4 +1442,19 @@ pub fn run_clear_data(app: AppEntry, mode: ClearDataMode, tx: Sender<AppsEvent>,
         ctx.request_repaint();
         super::actions::clear_app_data(&app, mode, &tx, &ctx);
     });
+}
+
+
+#[cfg(test)]
+mod package_owner_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_uninstall_requires_one_exact_package_owner() {
+        let path = "/usr/share/applications/htop.desktop";
+        assert_eq!(parse_desktop_owner(AppSource::DnfRpm, path, "htop.x86_64\n"), Some("htop.x86_64"));
+        assert_eq!(parse_desktop_owner(AppSource::AptDpkg, path, "htop:amd64: /usr/share/applications/htop.desktop\n"), Some("htop:amd64"));
+        assert!(parse_desktop_owner(AppSource::DnfRpm, path, "htop.x86_64\nother.x86_64\n").is_none());
+        assert!(parse_desktop_owner(AppSource::AptDpkg, path, "htop: /usr/share/applications/other.desktop\n").is_none());
+    }
 }

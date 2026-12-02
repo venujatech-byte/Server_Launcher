@@ -1,5 +1,7 @@
 pub mod actions;
 mod install;
+#[cfg(windows)]
+pub(crate) mod winget_job;
 mod package_jobs;
 pub mod model;
 mod remote;
@@ -17,6 +19,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 pub struct AppsManagerState {
     package_installer: install::PackageInstaller,
+    remote_install_package: Option<String>,
     pub apps: Vec<AppEntry>,
     icons: HashMap<usize, egui::TextureHandle>,
     pub repos: Vec<RepoEntry>,
@@ -48,6 +51,7 @@ impl Default for AppsManagerState {
         let (tx, rx) = mpsc::channel();
         Self {
             package_installer: install::PackageInstaller::default(),
+            remote_install_package: None,
             apps: Vec::new(),
             icons: HashMap::new(),
             repos: Vec::new(),
@@ -278,12 +282,12 @@ impl AppsManagerState {
                         refresh_after = true;
                     }
                 }
-                AppsEvent::PackageFinished { job_id, success, summary } => {
-                    if self.package_installer.finish(job_id, success) {
+                AppsEvent::PackageFinished { job_id, success, cancelled, summary } => {
+                    if self.package_installer.finish(job_id, success, cancelled) {
                         self.task_running = false;
                         self.status_text = summary.clone();
                         self.task_logs.push(format!("==> {summary}"));
-                        refresh_after |= success;
+                        refresh_after |= success || cancelled;
                     }
                 }
             }

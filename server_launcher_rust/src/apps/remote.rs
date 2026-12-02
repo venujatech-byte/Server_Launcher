@@ -144,6 +144,70 @@ fn parse_entry(line: &str) -> Option<AppEntry> {
     })
 }
 
+pub(super) fn render_install(
+    state: &mut AppsManagerState,
+    host: &SshRemoteHost,
+    ctx: &egui::Context,
+) {
+    let Some(package) = &mut state.remote_install_package else { return };
+    let mut open = true;
+    let mut submit = false;
+    egui::Window::new(format!("Install on {}", host.name))
+        .id(egui::Id::new(("ssh-package-install", &host.id)))
+        .collapsible(false)
+        .resizable(false)
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.label("Package ID");
+            let field = ui.text_edit_singleline(package);
+            let valid = super::install::valid_package(package.trim());
+            submit = ui.add_enabled(valid, egui::Button::new("Open SSH terminal")).clicked()
+                || (valid && field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+        });
+    if submit {
+        state.status_text = match install(host, package.trim()) {
+            Ok(()) => "Install opened in SSH terminal. Refresh after it finishes.".into(),
+            Err(error) => {
+                state.status_text = format!("Could not open SSH install: {error}");
+                return;
+            }
+        };
+        open = false;
+    }
+    if !open {
+        state.remote_install_package = None;
+    }
+}
+
+fn install(host: &SshRemoteHost, package: &str) -> Result<(), String> {
+    if !super::install::valid_package(package) {
+        return Err("Enter a valid package ID.".into());
+    }
+    let package = shell_quote(package);
+    let script = r#"
+if [ "$(id -u)" != 0 ]; then set -- sudo --; else set --; fi
+if command -v apt-get >/dev/null 2>&1 && command -v apt-cache >/dev/null 2>&1; then
+    apt-cache pkgnames -- "$package" | grep -Fxq -- "$package" || {
+        printf '%s\n' 'No exact APT package found.' >&2
+        exit 1
+    }
+    "$@" apt-get install --no-remove -- "$package"
+elif command -v dnf >/dev/null 2>&1; then
+    "$@" dnf install -- "$package"
+elif command -v dnf5 >/dev/null 2>&1; then
+    "$@" dnf5 install -- "$package"
+elif command -v dnf4 >/dev/null 2>&1; then
+    "$@" dnf4 install -- "$package"
+elif command -v pacman >/dev/null 2>&1; then
+    "$@" pacman -S --needed -- "$package"
+else
+    printf '%s\n' 'Install requires APT, DNF, or Pacman on this Linux host.' >&2
+    exit 1
+fi
+"#;
+    launch_external_ssh_command(host, &format!("{{\npackage={package}\n{script}\n}}"))
+}
+
 pub(super) fn uninstall(host: &SshRemoteHost, app: &AppEntry) -> Result<(), String> {
     let permission = r#"elevate() {
     if [ "$(id -u)" = 0 ]; then "$@"; else sudo -- "$@"; fi

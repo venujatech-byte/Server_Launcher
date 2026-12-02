@@ -4,7 +4,15 @@ Implementation handoff for the Windows and Linux desktop apps. Baseline reviewed
 
 ## Open fixes from the audit at `29876dd6`
 
-Pause and Cancel currently affect waiting packages only. Track the following fixes for Windows and Linux. Record runtime results for WinGet, APT, DNF4 and DNF5 before checking off each item.
+The native package browser now accepts DNF4 colon-delimited rows and DNF5 padded, tab-delimited rows. Fedora DNF5 5.4.8.0 returned matching rows for `curl`. DNF4 returned the expected installed `htop` row with repositories disabled. Both still need a launcher UI check.
+
+The active WinGet job has a Cancel button that sends one cooperative console signal to its job process group and waits for WinGet to exit. WinGet owns download cleanup and installer behavior after handoff. Pause queue holds waiting jobs. Verify active WinGet cancellation on Windows before advertising it as tested.
+
+On a remote Linux host, Apps → Install opens an SSH terminal for an exact package ID and uses the host’s APT, DNF, or Pacman. Native prompts handle authorization and confirmation. Refresh the remote inventory after the terminal operation completes. Verify on disposable hosts before release.
+
+Linux desktop rows offer Uninstall when RPM, dpkg, or Pacman reports one installed owner of the system desktop file. The worker checks ownership before removing the package. Local privileged installs and removals use the Polkit prompt, or configured sudo askpass when Polkit’s launcher is unavailable. Remote operations can prompt for sudo in the SSH terminal.
+
+Record runtime results for WinGet, APT, DNF4 and DNF5 before checking off the managed-transfer items below.
 
 - [ ] **Pause and resume an active download.** Follow sections 2 and 3. Pause mid-transfer, confirm the byte count stops, reopen the launcher and resume from the saved offset on a range-capable source. Verify the final package checksum.
 - [ ] **Cancel an active or paused download and delete its partial files.** Follow section 3. Cancel after one dependency finishes and another is partially downloaded. Confirm the installer never starts, every job-owned payload is removed and another job's files survive. A deletion failure must remain visible as **Cleanup pending** until retry succeeds.
@@ -16,9 +24,9 @@ Open the following paths under **both** `server_launcher_windows/src/apps/` and 
 
 | Current entry point | What the next developer needs to know |
 |---|---|
-| `install.rs` — `Manager::{detect,search,install}`, `package_row`, `search_packages` | Windows assumes WinGet exists and parses printed column positions. APT drops version, DNF parsing drops architecture, Pacman uses repository text as detail. Deduplication by ID can merge distinct candidates. |
-| `PackageInstaller`, `start_next`, `finish` | Queue entries and active job are strings, history is a capped list of success flags, selection is a row index. State lives in memory. One subprocess downloads and installs. Pausing sets a queue flag. The active transfer has no controller. |
-| `actions.rs::stream_command_output`, `model.rs::AppsEvent`, `mod.rs::poll_events` | Logs and generic task completions drive existing actions. Introduce job-specific events. An unrelated update finishing must never complete a download. Keep ordinary Apps logs working. |
+| `install.rs` — `Manager::{detect,search,install}`, `package_row`, `search_packages` | Windows assumes WinGet exists and parses printed column positions. APT and DNF search leave version blank. DNF keeps architecture in the install ID. Pacman uses repository text as detail. Deduplication by ID can merge distinct candidates. |
+| `PackageInstaller`, `start_next`, `finish` | Install jobs carry a job ID, package ID and provider. Selection uses package IDs and completed installs have capped in-memory history. One native subprocess handles download and install. Pausing holds the queue. Native WinGet supports a cooperative cancellation request. Managed transfer controls and durable state are still open. |
+| `actions.rs::stream_command_output`, `model.rs::AppsEvent`, `mod.rs::poll_events` | PackageFinished carries the install job ID and outcome. Other Apps actions still use generic task events. Extend job-specific events for managed transfers and uninstall history. |
 | `install.rs::{render,result_columns,download_panel}` | The results header and rows share a painter. Icons are matched against installed inventory by ID. The side panel starts at a screen-width threshold of 900 points. The existing backdrop calls `modals::modal_backdrop`. |
 | `ui.rs`, `mod.rs`, `windows.rs::run_uninstall`, `linux.rs::run_uninstall`, `remote.rs` | Existing installed-app actions include confirmation, platform dispatch and remote uninstall. Preserve these entry points and existing sources. Keep local downloads tied to this PC when switching hosts. |
 | Existing tests at the bottom of `install.rs` | Retain parser, validation and queue coverage. Extend with the cases below. Each OS has its own Cargo manifest and release directory. |

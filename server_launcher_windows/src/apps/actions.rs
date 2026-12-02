@@ -119,11 +119,21 @@ pub fn stream_command_output(
     tx: &Sender<AppsEvent>,
     ctx: &egui::Context,
 ) -> Result<bool, String> {
+    stream_command_status(cmd, tx, ctx, |_| {}).map(|status| status.success())
+}
+
+pub(super) fn stream_command_status(
+    cmd: &mut Command,
+    tx: &Sender<AppsEvent>,
+    ctx: &egui::Context,
+    on_spawn: impl FnOnce(&mut std::process::Child),
+) -> Result<std::process::ExitStatus, String> {
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Failed to spawn command: {}", e))?;
 
+    on_spawn(&mut child);
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
@@ -157,7 +167,7 @@ pub fn stream_command_output(
     let _ = out_handle.join();
     let _ = err_handle.join();
 
-    Ok(status.success())
+    Ok(status)
 }
 
 /// Delete verified app data paths according to `mode` and stream progress.

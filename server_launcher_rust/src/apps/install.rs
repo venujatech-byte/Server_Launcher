@@ -287,7 +287,7 @@ fn result_columns(
         ui.painter().rect_filled(rect, 6.0, if selected { palette.accent_subtle } else { palette.bg_card_hover });
     }
     if selected {
-        ui.painter().rect_stroke(rect.shrink(0.5), 6.0, egui::Stroke::new(1.0, palette.accent));
+        ui.painter().rect_stroke(rect.shrink(0.5), 6.0, egui::Stroke::new(1.0_f32, palette.accent));
     }
     let width = (rect.width() - 16.0).max(0.0);
     let mut x = rect.left() + 8.0;
@@ -405,7 +405,7 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
         .title_bar(false)
         .resizable(false)
         .frame(egui::Frame::window(&ctx.style()).fill(palette.bg_card)
-            .stroke(egui::Stroke::new(1.0, palette.border)).rounding(12.0).inner_margin(14.0))
+            .stroke(egui::Stroke::new(1.0_f32, palette.border)).rounding(12.0).inner_margin(14.0))
         .show(ctx, |ui| {
             ui.set_width(width);
             ui.horizontal(|ui| {

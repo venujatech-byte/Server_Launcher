@@ -3428,26 +3428,6 @@ impl eframe::App for LauncherApp {
                                     }
                                 },
                             );
-                        } else {
-                            // Local actions share one height; shortcuts live in tooltips.
-                            let add = egui::Button::new(RichText::new(format!("{} Add Server", crate::lucide::PLUS))
-                                .size(11.0).strong().color(p.accent_text))
-                                .fill(p.accent).stroke(Stroke::NONE).rounding(Rounding::same(6.0))
-                                .min_size(egui::vec2(90.0, 22.0));
-                            if ui.add(add).hover_tip("Configure a new server").clicked() {
-                                self.add_edit_modal.open_new();
-                            }
-                            let compact_actions = ui.available_width() < 320.0;
-                            let quick_label = if compact_actions { crate::lucide::ZAP.to_string() } else { format!("{} Quick Launch", crate::lucide::ZAP) };
-                            let quick = egui::Button::new(RichText::new(quick_label)
-                                .size(11.0).color(p.text_secondary))
-                                .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(6.0))
-                                .min_size(egui::vec2(if compact_actions { 22.0 } else { 92.0 }, 22.0));
-                            if ui.add(quick).hover_tip("Quick Launch · Ctrl+P or Ctrl+K").clicked() {
-                                self.palette_modal.open = true;
-                                self.palette_modal.query.clear();
-                            }
-
                         }
                         if remote_host_opt.is_some() || self.selected_machine == "local" {
                             tabs_bounds = Some((left_edge, ui.cursor().right() - 8.0, remote_host_opt.is_some()));

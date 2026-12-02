@@ -25,6 +25,11 @@ pub(crate) enum PendingClipboard {
     Image(ClipboardImage),
 }
 
+enum ClipboardFingerprint {
+    Text(String),
+    Image(u64),
+}
+
 fn queue_latest(slot: &Mutex<Option<PendingClipboard>>, value: PendingClipboard) {
     *slot.lock().unwrap() = Some(value);
 }
@@ -52,9 +57,8 @@ impl ClipboardSync {
 
         thread::spawn(move || {
             let mut clipboard = None;
-            let mut last_text = None;
+            let mut last_clipboard = None;
             let mut last_files = Vec::new();
-            let mut last_image = None;
             let mut init_notice_sent = false;
             let mut remote_write_failed = false;
             while !worker_stopped.load(Ordering::Acquire) {
@@ -83,7 +87,7 @@ impl ClipboardSync {
                         match remote {
                             PendingClipboard::Text(text) => {
                                 if clipboard.set_text(text.clone()).is_ok() {
-                                    last_text = Some(text);
+                                    last_clipboard = Some(ClipboardFingerprint::Text(text));
                                     remote_write_failed = false;
                                     report_notice(
                                         &worker_notice,
@@ -119,7 +123,7 @@ impl ClipboardSync {
                                     })
                                     .is_ok()
                                 {
-                                    last_image = Some(fingerprint);
+                                    last_clipboard = Some(ClipboardFingerprint::Image(fingerprint));
                                     remote_write_failed = false;
                                     report_notice(
                                         &worker_notice,
@@ -149,6 +153,7 @@ impl ClipboardSync {
                         if files != last_files {
                             last_files.clone_from(&files);
                             if !files.is_empty() {
+                                last_clipboard = None;
                                 worker_pending_local.lock().unwrap().take();
                             }
                             *worker_files.lock().unwrap() = Some(files);
@@ -183,8 +188,9 @@ impl ClipboardSync {
                                     image.height,
                                     &image.rgba,
                                 );
-                                if last_image != Some(fingerprint) {
-                                    last_image = Some(fingerprint);
+                                if !matches!(&last_clipboard, Some(ClipboardFingerprint::Image(previous)) if *previous == fingerprint)
+                                {
+                                    last_clipboard = Some(ClipboardFingerprint::Image(fingerprint));
                                     queue_latest(
                                         &worker_pending_local,
                                         PendingClipboard::Image(image),
@@ -193,7 +199,7 @@ impl ClipboardSync {
                                 }
                             }
                         } else if let Ok(text) = local_text {
-                            if should_forward(&text, &mut last_text) {
+                            if should_forward(&text, &mut last_clipboard) {
                                 queue_latest(&worker_pending_local, PendingClipboard::Text(text));
                                 ctx.request_repaint();
                             }
@@ -274,11 +280,13 @@ impl Drop for ClipboardSync {
     }
 }
 
-fn should_forward(text: &str, last_text: &mut Option<String>) -> bool {
-    if text.len() > super::vnc::CLIPBOARD_LIMIT || last_text.as_deref() == Some(text) {
+fn should_forward(text: &str, last_clipboard: &mut Option<ClipboardFingerprint>) -> bool {
+    if text.len() > super::vnc::CLIPBOARD_LIMIT
+        || matches!(last_clipboard, Some(ClipboardFingerprint::Text(previous)) if previous == text)
+    {
         return false;
     }
-    *last_text = Some(text.to_owned());
+    *last_clipboard = Some(ClipboardFingerprint::Text(text.to_owned()));
     true
 }
 
@@ -304,6 +312,8 @@ mod tests {
         let mut last = None;
         assert!(should_forward("local", &mut last));
         assert!(!should_forward("local", &mut last));
+        last = Some(super::ClipboardFingerprint::Image(1));
+        assert!(should_forward("local", &mut last));
         assert!(!should_forward(
             &"x".repeat(super::super::vnc::CLIPBOARD_LIMIT + 1),
             &mut last

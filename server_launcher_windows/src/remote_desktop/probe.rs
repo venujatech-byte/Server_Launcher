@@ -2278,7 +2278,7 @@ HostDetails,
                                                 reference.vnc_service,
                                             ));
                                             ui.weak(format!(
-                                                "Support: RDP {} · VNC {} · RDP audio: {} · VNC audio: none",
+                                                "Support: RDP {} · VNC {} · RDP audio: {} · VNC audio: Linux output over SSH",
                                                 reference.rdp_support,
                                                 reference.vnc_support,
                                                 reference.rdp_audio,
@@ -3078,7 +3078,8 @@ HostDetails,
                     });
                 });
             let audio_status = match (protocol, report.xrdp_audio_installed) {
-                (DesktopProtocol::Vnc, _) => "This VNC viewer uses RFB without an audio channel.",
+                (DesktopProtocol::Vnc, _) if windows => "SSH audio playback requires a Linux desktop host.",
+                (DesktopProtocol::Vnc, _) => "Enable Play remote audio over SSH in the VNC profile. Use the same SSH and desktop account with PulseAudio or PipeWire.",
                 (DesktopProtocol::Rdp, _) if report.os_id.as_deref() == Some("windows") => "Windows Remote Desktop manages audio through Windows settings and policy.",
                 (_, Some(true)) if report.xrdp_audio_files_present == Some(true) => "Module and startup entry found. Audio routing in the XRDP desktop still needs verification.",
                 (_, Some(true)) => "Package installed. Module or startup files could not be confirmed. Check audio routing inside the XRDP desktop.",

@@ -768,7 +768,7 @@ mod tests {
         );
         assert_eq!(
             apt_server_packages(&report, DesktopProtocol::Vnc).unwrap(),
-            ["tigervnc-standalone-server", "tigervnc-tools", "dbus-x11"]
+            ["tigervnc-standalone-server", "tigervnc-tools", "dbus-x11", "pulseaudio-utils"]
         );
 
         let invalid = include_str!("installer_registry.json")

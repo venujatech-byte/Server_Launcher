@@ -155,7 +155,7 @@ Alpine 3.24 also has experimental TigerVNC XFCE/localhost configuration and
 password actions; its OpenRC service start remains a manual step.
 Linux xrdp can offer a matching PipeWire or PulseAudio module from the
 configured APT repositories. Audio activates on a new xrdp desktop login.
-Classic VNC carries no audio. The app never changes firewall rules.
+For a Linux VNC host, enable **Play remote audio over SSH** in the VNC profile. Both desktop apps play the SSH account's default output through a separate SSH stream. Use the same account for SSH and the VNC desktop. The remote desktop needs a running PulseAudio server or PipeWire with PulseAudio compatibility. Supported VNC install recipes include the command-line audio tools. For existing hosts, install `pulseaudio-utils` or, on Arch Linux, `libpulse`. The viewer's connection info shows audio status. The app never changes firewall rules.
 
 #### Remote desktop release checks
 

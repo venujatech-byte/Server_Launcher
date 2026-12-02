@@ -173,6 +173,8 @@ pub(crate) struct VncProfile {
     pub encodings: Vec<Encoding>,
     pub color_depth: u8,
     pub view_only: bool,
+    #[serde(default)]
+    pub playback_over_ssh: bool,
     pub show_remote_cursor: bool,
     pub disable_smooth_scrolling: bool,
     pub tcp_user_timeout_secs: u32,
@@ -202,6 +204,7 @@ impl Default for VncProfile {
             ],
             color_depth: 32,
             view_only: false,
+            playback_over_ssh: false,
             show_remote_cursor: true,
             disable_smooth_scrolling: false,
             tcp_user_timeout_secs: 0,

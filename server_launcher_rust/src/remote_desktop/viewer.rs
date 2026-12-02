@@ -1429,6 +1429,10 @@ impl eframe::App for Viewer {
                         ui.label(&status);
                         if self.protocol == DesktopProtocol::Rdp {
                             ui.label(format!("Audio  {}", rdp_playback_status.label()));
+                        } else if let Some(connection) = &self.connection {
+                            if let Some(status) = &connection.lock().unwrap().audio_status {
+                                ui.label(format!("Audio  {}", *status.lock().unwrap()));
+                            }
                         }
                         if let Some(texture) = &self.texture {
                             let [width, height] = texture.size();

@@ -719,7 +719,7 @@ pub(crate) fn build_plan(
                     id: "install",
                     title: "Install TigerVNC",
                     command: Cow::Owned(apt_install),
-                    effect: "Installs tigervnc-standalone-server without prompts; does not set a VNC password or start a session.",
+                    effect: "Installs TigerVNC and the SSH audio tools. Set the VNC password and start the session separately.",
                     needs_root: true,
                     undo_note: "Package removal is not part of automatic undo.",
                 },
@@ -1669,7 +1669,7 @@ fn linux_package_plan(
     if opensuse_vnc {
         match intent {
             Intent::InstallAndStart => {
-                let mut warnings = vec!["Experimental. This installs only the Xvnc package; openSUSE session setup and service lifecycle remain manual. Review the Zypper transaction output before proceeding.".into()];
+                let mut warnings = vec!["Experimental. Review the Zypper transaction for Xvnc and the SSH audio tools. Configure the openSUSE session and service manually.".into()];
                 if report.os_id.as_deref() == Some("opensuse-tumbleweed") {
                     warnings.push("Tumbleweed is rolling; package availability and transaction effects depend on the host's configured repository snapshot.".into());
                 }
@@ -1679,7 +1679,7 @@ fn linux_package_plan(
                         ActionStep {
                             id: "package-preview",
                             title: "Preview the Xvnc package transaction",
-                            command: format!("sudo zypper --non-interactive install --no-recommends --no-force-resolution --dry-run {package}").into(),
+                            command: format!("sudo zypper --non-interactive install --no-recommends --no-force-resolution --dry-run {package} pulseaudio-utils").into(),
                             effect: "Checks the configured repository and dependency solution without installing packages.",
                             needs_root: true,
                             undo_note: "The dry run does not change installed packages.",
@@ -1687,8 +1687,8 @@ fn linux_package_plan(
                         ActionStep {
                             id: "install",
                             title: "Install the Xvnc server package",
-                            command: format!("sudo zypper --non-interactive install --no-recommends --no-force-resolution {package}").into(),
-                            effect: "Installs only the registry-selected Xvnc package and required dependencies; recommended packages are omitted.",
+                            command: format!("sudo zypper --non-interactive install --no-recommends --no-force-resolution {package} pulseaudio-utils").into(),
+                            effect: "Installs Xvnc and the SSH audio tools with required dependencies.",
                             needs_root: true,
                             undo_note: "Review the package transaction before using the explicit Uninstall action.",
                         },
@@ -1733,16 +1733,19 @@ fn linux_package_plan(
                     warnings: uninstall_warnings(report, DesktopProtocol::Vnc),
                 });
             }
-            _ => return Err("Only the Xvnc package can be managed automatically; openSUSE VNC session and service actions remain manual."),
+            _ => return Err("Configure and manage openSUSE VNC sessions and services manually."),
         }
     }
     if report.os_id.as_deref() == Some("alpine") && intent == Intent::InstallAndStart {
         if report.init_system != Some(InitSystem::OpenRc) {
             return Err("The Alpine remote desktop package recipe requires OpenRC.");
         }
-        let packages = super::registry::apk_server_packages(report, protocol)
+        let mut packages = super::registry::apk_server_packages(report, protocol)
             .ok_or("The registry has no pinned stable Alpine package recipe for this component.")?
             .join(" ");
+        if protocol == DesktopProtocol::Vnc {
+            packages.push_str(" pulseaudio-utils");
+        }
         return Ok(alpine_install_plan(
             match protocol {
                 DesktopProtocol::Rdp => "Install Alpine XRDP",
@@ -1867,6 +1870,10 @@ fn linux_package_plan(
     } else {
         package.to_owned()
     };
+    let packages = if protocol == DesktopProtocol::Vnc && intent == Intent::InstallAndStart {
+        let audio = if report.package_manager.as_deref() == Some("pacman") { "libpulse" } else { "pulseaudio-utils" };
+        format!("{packages} {audio}")
+    } else { packages };
     steps.push(ActionStep {
         id,
         title,
@@ -2396,7 +2403,7 @@ mod tests {
         report.os_version = None;
         report.vnc.installed = Some(false);
         let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallAndStart).unwrap();
-        assert!(plan.steps[1].command.ends_with("tigervnc-standalone-server tigervnc-tools dbus-x11"));
+        assert!(plan.steps[1].command.ends_with("tigervnc-standalone-server tigervnc-tools dbus-x11 pulseaudio-utils"));
         report.rdp.configured_loopback = None;
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).is_err());
         report.rdp.configured_loopback = Some(true);
@@ -3233,14 +3240,14 @@ mod tests {
 
         for (distro, manager, protocol, install, remove) in [
             ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp xorgxrdp xrdp-selinux", Some("sudo rpm -e xrdp")),
-            ("fedora", "dnf", Vnc, "sudo dnf -y install tigervnc-x11-server", Some("sudo rpm -e tigervnc-x11-server")),
-            ("amzn", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo rpm -e tigervnc-server")),
+            ("fedora", "dnf", Vnc, "sudo dnf -y install tigervnc-x11-server pulseaudio-utils", Some("sudo rpm -e tigervnc-x11-server")),
+            ("amzn", "dnf", Vnc, "sudo dnf -y install tigervnc-server pulseaudio-utils", Some("sudo rpm -e tigervnc-server")),
             ("ol", "dnf", Rdp, "sudo dnf -y install xrdp xorgxrdp xrdp-selinux", Some("sudo rpm -e xrdp")),
-            ("ol", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo rpm -e tigervnc-server")),
-            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server", Some("sudo rpm -e tigervnc-server")),
+            ("ol", "dnf", Vnc, "sudo dnf -y install tigervnc-server pulseaudio-utils", Some("sudo rpm -e tigervnc-server")),
+            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server pulseaudio-utils", Some("sudo rpm -e tigervnc-server")),
             ("rocky", "yum", Rdp, "sudo yum -y install xrdp xorgxrdp xrdp-selinux", Some("sudo rpm -e xrdp")),
-            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install --no-recommends --no-force-resolution xorg-x11-Xvnc", Some("sudo rpm -e xorg-x11-Xvnc")),
-            ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc", Some("sudo pacman -R --noconfirm tigervnc")),
+            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install --no-recommends --no-force-resolution xorg-x11-Xvnc pulseaudio-utils", Some("sudo rpm -e xorg-x11-Xvnc")),
+            ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc libpulse", Some("sudo pacman -R --noconfirm tigervnc")),
         ] {
             let mut report = ServiceInventoryReport {
                 os_id: Some(distro.into()),

@@ -205,7 +205,10 @@ pub(crate) fn instructions(
                 })
                 .cloned()
                 .collect::<Vec<_>>();
-            let packages = packages.join(" ");
+            let mut packages = packages.join(" ");
+            if protocol == DesktopProtocol::Vnc {
+                packages.push_str(" pulseaudio-utils");
+            }
             let prefix = format!("sudo {}", super::registry::ALPINE_APK_PREFIX);
             instructions.install = vec![
                 format!("{prefix} --simulate add {packages}"),
@@ -472,6 +475,10 @@ fn legacy_instructions(
         DesktopProtocol::Vnc => Some(vnc_package),
     } {
         install.push(format!("{install_prefix} {package}"));
+    }
+    if protocol == DesktopProtocol::Vnc && manager != "apt" {
+        let audio = if manager == "pacman" { "libpulse" } else { "pulseaudio-utils" };
+        install.push(format!("{install_prefix} {audio}"));
     }
     let listener = format!("ss -ltn | grep ':{port} '");
     if manager != "apt" {

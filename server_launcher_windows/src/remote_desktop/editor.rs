@@ -662,6 +662,11 @@ pub(crate) fn vnc_connection(
                 "Classic VNC is unencrypted. Use an SSH tunnel on untrusted networks.",
             );
         }
+        kit::switch(
+            ui,
+            &mut profile.playback_over_ssh,
+            "Play remote audio over SSH",
+            Some("Listen to the Linux SSH user?s default desktop output during this VNC session."), palette);
         if let Some(port) = vnc_port(port_text, host) {
             profile.port = port;
         }

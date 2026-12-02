@@ -185,6 +185,7 @@ impl InputHandle {
 }
 
 pub(crate) struct Connection {
+    pub(crate) audio_status: Option<Arc<Mutex<&'static str>>>,
     pub framebuffer: Framebuffer,
     pub status: String,
     pub connected: bool,
@@ -244,6 +245,7 @@ impl Connection {
         run: impl Fn(&Arc<Mutex<Self>>, &egui::Context) -> io::Result<()> + Send + 'static,
     ) -> Arc<Mutex<Self>> {
         let state = Arc::new(Mutex::new(Self {
+            audio_status: None,
             framebuffer: Framebuffer::default(),
             status: initial_status.into(),
             connected: false,
@@ -538,6 +540,11 @@ fn run(
         }
     })?;
     drop(password);
+    let _audio = if profile.playback_over_ssh {
+        super::vnc_audio::start(host, state, ctx.clone())
+    } else {
+        None
+    };
     stream.set_read_timeout(TIMEOUT)?;
     {
         let mut state = state.lock().unwrap();

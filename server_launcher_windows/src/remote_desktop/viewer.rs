@@ -714,6 +714,9 @@ impl Viewer {
         };
         let connection = connection.lock().unwrap();
         if !connection.connected || self.view_only {
+            #[cfg(windows)]
+            self.capture.release_inputs(|event| connection.send_input(event));
+            #[cfg(not(windows))]
             self.capture.release(|event| connection.send_input(event));
             return;
         }
@@ -749,7 +752,7 @@ impl Viewer {
     #[cfg(windows)]
     fn windows_viewer_has_keyboard_focus(&self, ctx: &egui::Context) -> bool {
         viewer_has_focus(ctx)
-            && !ctx.wants_keyboard_input()
+            && !viewer_text_edit_focused(ctx)
             && !ctx.memory(|memory| memory.any_popup_open())
             && !self.show_send_keys
             && self.remote_upload_picker.is_none()
@@ -769,6 +772,7 @@ impl Viewer {
             self.native_keyboard_attempted = false;
             self.keyboard_capture_feedback = None;
         } else if focused && self.native_keyboard.is_none() && !self.native_keyboard_attempted {
+            #[cfg(not(windows))]
             self.native_keyboard_attempted = true;
             if let Some(connection) = &self.connection {
                 #[cfg(target_os = "linux")]
@@ -783,15 +787,20 @@ impl Viewer {
                 }
                 #[cfg(target_os = "windows")]
                 {
-                    self.capture.set_native_modifiers(true, |event| connection.lock().unwrap().send_input(event));
-                    self.native_keyboard =
-                        Some(super::windows_keyboard::NativeKeyboardCapture::start(
-                            connection.clone(),
+                    let input = connection.lock().unwrap().input_handle();
+                    if let Some(input) = input {
+                        self.native_keyboard_attempted = true;
+                        self.capture.set_native_modifiers(true, |event| input.send(event));
+                        self.native_keyboard = Some(super::windows_keyboard::NativeKeyboardCapture::start(
+                            input,
                             self.protocol,
                             self.host_key_enabled,
                             self.native_shortcut_tx.clone(),
                             self.windows_capture_release_key,
                         ));
+                    } else {
+                        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                    }
                 }
             }
         }
@@ -2363,10 +2372,30 @@ impl eframe::App for Viewer {
 fn viewer_has_focus(_ctx: &egui::Context) -> bool {
     #[cfg(target_os = "windows")]
     {
-        _ctx.input(|input| input.focused) && super::windows_keyboard::viewer_has_foreground()
+        super::windows_keyboard::viewer_has_foreground()
     }
     #[cfg(not(target_os = "windows"))]
     _ctx.input(|input| input.focused)
+}
+
+#[cfg(windows)]
+fn viewer_text_edit_focused(ctx: &egui::Context) -> bool {
+    let focused = ctx.memory(|memory| memory.focused());
+    focused.is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn toolbar_focus_does_not_count_as_text_input() {
+    let ctx = egui::Context::default();
+    let toolbar = egui::Id::new("test_toolbar_button");
+    ctx.memory_mut(|memory| memory.request_focus(toolbar));
+    assert!(!viewer_text_edit_focused(&ctx));
+
+    let edit = egui::Id::new("test_local_text_edit");
+    egui::TextEdit::store_state(&ctx, edit, Default::default());
+    ctx.memory_mut(|memory| memory.request_focus(edit));
+    assert!(viewer_text_edit_focused(&ctx));
 }
 
 fn key_sequence(keys: &[u32]) -> impl Iterator<Item = (u32, bool)> + '_ {

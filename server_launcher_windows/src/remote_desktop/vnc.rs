@@ -604,7 +604,8 @@ fn run(
     }
     stream.write_all(&encodings)?;
     let writer = Arc::new(Mutex::new(stream.input_socket()?));
-    if !profile.view_only {
+    // The Windows toolbar can turn off view-only mode without reconnecting.
+    if cfg!(windows) || !profile.view_only {
         let (pending, overflow) = state.lock().unwrap().open_input();
         let writer = writer.clone();
         let clipboard_sent = state.lock().unwrap().clipboard_sent.clone();

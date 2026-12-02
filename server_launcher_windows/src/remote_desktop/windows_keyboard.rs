@@ -1,7 +1,7 @@
 use super::{
     credentials::DesktopProtocol,
     input::{host_shortcut, HostShortcut},
-    vnc::{Connection, Input, InputHandle},
+    vnc::{Input, InputHandle},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -44,7 +44,7 @@ struct HookState {
     held: HashMap<u32, Input>,
     host_key: Option<(u32, HostKeyState)>,
     suppressed: HashSet<u32>,
-    focused: bool,
+    released: bool,
     altgr: bool,
     toggles: u8,
 }
@@ -60,7 +60,7 @@ static CAPTURE: OnceLock<Mutex<Option<Arc<Mutex<HookState>>>>> = OnceLock::new()
 
 impl NativeKeyboardCapture {
     pub(crate) fn start(
-        connection: Arc<Mutex<Connection>>,
+        input: InputHandle,
         protocol: DesktopProtocol,
         host_key_enabled: bool,
         shortcuts: mpsc::Sender<HostShortcut>,
@@ -71,7 +71,7 @@ impl NativeKeyboardCapture {
         let thread_id = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let worker_thread_id = thread_id.clone();
         let (ready, started) = mpsc::sync_channel(1);
-        let state = foreground_viewer_window().and_then(|window| connection.lock().unwrap().input_handle().map(|input| {
+        let state = foreground_viewer_window().map(|window| {
             Arc::new(Mutex::new(HookState {
                 input,
                 protocol,
@@ -82,11 +82,11 @@ impl NativeKeyboardCapture {
                 held: HashMap::new(),
                 host_key: None,
                 suppressed: HashSet::new(),
-                focused: true,
+                released: false,
                 altgr: false,
                 toggles: keyboard_toggles(),
             }))
-        }));
+        });
         let worker_state = state.clone();
         let worker = thread::spawn(move || run(worker_state, worker_stop, worker_thread_id, ready));
         Self {
@@ -142,7 +142,7 @@ fn run(
     ready: mpsc::SyncSender<Result<(), String>>,
 ) {
     let Some(state) = state else {
-        let _ = ready.send(Err("The remote keyboard channel is not ready yet.".into()));
+        let _ = ready.send(Err("The Windows viewer lost focus before keyboard capture could start.".into()));
         return;
     };
     let global = CAPTURE.get_or_init(|| Mutex::new(None));
@@ -232,14 +232,11 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     };
     let foreground = GetForegroundWindow();
     if foreground.is_null() || foreground as usize != state.window {
-        if state.focused {
-            release_held(&mut state);
-            state.focused = false;
-        }
+        release_held(&mut state);
         drop(state);
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     }
-    if !state.focused {
+    if state.released {
         drop(state);
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     }
@@ -284,7 +281,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     let win = state.held.values().any(is_windows_key);
     if pressed && key.vkCode == state.release_key && ctrl && shift && alt {
         release_held(&mut state);
-        state.focused = false;
+        state.released = true;
         let _ = state.shortcuts.send(HostShortcut::ReleaseCapture);
         return 1;
     }

@@ -242,7 +242,7 @@ impl Capture {
         self.release_inputs(&mut send);
     }
 
-    fn release_inputs(&mut self, mut send: impl FnMut(Input)) {
+    pub(crate) fn release_inputs(&mut self, mut send: impl FnMut(Input)) {
         self.active = false;
         self.release_keys(&mut send);
         for (button, bit) in [(1, 1), (2, 2)] {

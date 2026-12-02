@@ -1,5 +1,13 @@
 #[cfg(target_os = "linux")]
-use super::actions::stream_command_output;
+use super::actions::stream_command_status;
+#[cfg(target_os = "linux")]
+use std::sync::{Arc, atomic::{AtomicU8, Ordering}};
+#[cfg(target_os = "linux")]
+const DOWNLOADING: u8 = 0;
+#[cfg(target_os = "linux")]
+const CANCELLING: u8 = 1;
+#[cfg(target_os = "linux")]
+const APPLYING: u8 = 2;
 use super::{ model::AppsEvent, package_jobs::{PackageJob, PackageJobs}, AppsManagerState};
 use eframe::egui;
 use std::collections::HashSet;
@@ -15,6 +23,9 @@ pub(super) struct PackageInstaller {
     paused: bool,
     #[cfg(windows)]
     cancel: Option<mpsc::Sender<()>>,
+    #[cfg(target_os = "linux")]
+    dnf_phase: Option<Arc<AtomicU8>>,
+    confirm_remove: Option<PackageJob>,
     jobs: PackageJobs,
     selected: HashSet<String>,
     results: Vec<Package>,
@@ -118,7 +129,7 @@ impl Manager {
                 cmd.args(["install", "--no-remove", "-y", "--", package])
             }
             #[cfg(target_os = "linux")]
-            Self::Dnf(_) => cmd.args(["install", "-y", "--", package]),
+            Self::Dnf(_) => cmd.args(["install", "--cacheonly", "-y", "--", package]),
             #[cfg(target_os = "linux")]
             Self::Pacman => {
                 let lookup = Command::new("pacman").args(["-Si", "--", package])
@@ -132,6 +143,30 @@ impl Manager {
         };
         Ok(cmd)
     }
+    fn remove(self, package: &str) -> Command {
+        #[cfg(target_os = "linux")]
+        use super::linux::package_command;
+        match self {
+            #[cfg(windows)]
+            Self::Winget => {
+                let mut cmd = winget();
+                cmd.args(["uninstall", "--source", "winget", "--exact", "--disable-interactivity", "--id", package]);
+                cmd
+            }
+            #[cfg(target_os = "linux")]
+            manager => {
+                let (program, args): (&str, &[&str]) = match manager {
+                    Self::Apt => ("apt-get", &["remove", "-y"]),
+                    Self::Dnf(dnf) => (dnf, &["remove", "-y"]),
+                    Self::Pacman => ("pacman", &["-R", "--noconfirm"]),
+                };
+                let mut cmd = package_command(program);
+                cmd.args(args).args(["--", package]);
+                cmd
+            }
+        }
+    }
+
 }
 
 #[cfg(windows)]
@@ -263,8 +298,55 @@ impl PackageInstaller {
         {
             self.cancel = None;
         }
+        #[cfg(target_os = "linux")]
+        { self.dnf_phase = None; }
         true
     }
+}
+
+#[cfg(target_os = "linux")]
+fn download_dnf(
+    dnf: &str, package: &str, phase: &Arc<AtomicU8>,
+    tx: &mpsc::Sender<AppsEvent>, ctx: &egui::Context,
+) -> Result<bool, String> {
+    use std::io::Write;
+    // The elevated shell only signals its download-only child. The RPM transaction is a separate command.
+    let script = r#"
+        exec 3<&0
+        "$1" install -y --downloadonly -- "$2" </dev/null &
+        download=$!
+        (if IFS= read -r cancel && [ "$cancel" = cancel ]; then
+            kill -TERM "$download" 2>/dev/null
+        fi) <&3 &
+        watcher=$!
+        wait "$download"
+        result=$?
+        kill "$watcher" 2>/dev/null
+        wait "$watcher" 2>/dev/null
+        exit "$result"
+    "#;
+    let mut cmd = super::linux::package_command("/bin/sh");
+    cmd.args(["-c", script, "dnf-download", dnf, package]).stdin(Stdio::piped());
+    let phase = Arc::clone(phase);
+    let mut watcher = None;
+    let (done, stopped) = mpsc::channel();
+    let status = stream_command_status(&mut cmd, tx, ctx, |child| {
+        let Some(mut input) = child.stdin.take() else { return };
+        watcher = Some(thread::spawn(move || loop {
+            if phase.load(Ordering::Acquire) == CANCELLING {
+                let _ = input.write_all(b"cancel\n");
+                break;
+            }
+            if !matches!(stopped.recv_timeout(std::time::Duration::from_millis(50)), Err(mpsc::RecvTimeoutError::Timeout)) {
+                break;
+            }
+        }));
+    });
+    let _ = done.send(());
+    if let Some(watcher) = watcher {
+        let _ = watcher.join();
+    }
+    status.map(|status| status.success())
 }
 
 pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
@@ -273,32 +355,59 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
         return;
     }
     let Some(job) = installer.jobs.queued.pop_front() else { return };
-    let PackageJob { job_id, package, manager } = job.clone();
+    let PackageJob { job_id, package, manager, remove } = job.clone();
     installer.jobs.active = Some(job);
     state.task_running = true;
     #[cfg(windows)]
     let cancel_rx = {
         let (tx, rx) = mpsc::channel();
-        installer.cancel = Some(tx);
+        installer.cancel = (!remove).then_some(tx);
         rx
+    };
+    #[cfg(target_os = "linux")]
+    let dnf_phase = {
+        installer.dnf_phase = (!remove && matches!(manager, Manager::Dnf(_)))
+            .then(|| Arc::new(AtomicU8::new(DOWNLOADING)));
+        installer.dnf_phase.clone()
     };
     let tx = state.tx.clone();
     let ctx = ctx.clone();
     thread::spawn(move || {
-        let _ = tx.send(AppsEvent::TaskStarted { title: format!("Installing {package}") });
+        let action = if remove { "Uninstalling" } else { "Installing" };
+        let _ = tx.send(AppsEvent::TaskStarted { title: format!("{action} {package}") });
         ctx.request_repaint();
-        #[cfg(windows)]
-        let result = match manager {
-            Manager::Winget => super::winget_job::install(&package, cancel_rx, &tx, &ctx),
+        let run = |mut cmd: Command| {
+            super::actions::stream_command_output(cmd.stdin(Stdio::null()), &tx, &ctx)
+                .map(|success| (success, false))
         };
-        #[cfg(not(windows))]
-        let result = manager.install(&package).and_then(|mut cmd| {
-            stream_command_output(cmd.stdin(Stdio::null()), &tx, &ctx).map(|success| (success, false))
-        });
+        let result = if remove {
+            run(manager.remove(&package))
+        } else {
+            #[cfg(windows)]
+            { super::winget_job::install(&package, cancel_rx, &tx, &ctx) }
+            #[cfg(target_os = "linux")]
+            {
+                if let (Manager::Dnf(dnf), Some(phase)) = (manager, dnf_phase) {
+                    let downloaded = download_dnf(dnf, &package, &phase, &tx, &ctx);
+                    if phase.compare_exchange(DOWNLOADING, APPLYING, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                        Ok((false, true))
+                    } else {
+                        ctx.request_repaint();
+                        downloaded.and_then(|ok| {
+                            if ok { manager.install(&package).and_then(run) } else { Ok((false, false)) }
+                        })
+                    }
+                } else {
+                    manager.install(&package).and_then(run)
+                }
+            }
+        };
         let (success, cancelled) = result.as_ref().copied().unwrap_or_default();
         let summary = match result {
+            Ok((true, _)) if remove => format!("Uninstalled {package}."),
             Ok((true, _)) => format!("Installed {package}."),
-            Ok((_, true)) => format!("WinGet cancelled {package}."),
+            Ok((_, true)) => format!("Installation cancelled for {package}."),
+            Ok((false, false)) if remove => format!("Uninstall failed for {package}. See the task log."),
             Ok((false, false)) => format!("Installation failed for {package}. See the task log."),
             Err(error) => error,
         };
@@ -317,7 +426,7 @@ fn result_columns(
     palette: &crate::theme::ThemePalette,
 ) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), if row { 38.0 } else { 28.0 }),
+        egui::vec2(ui.available_width(), if row { 28.0 } else { 24.0 }),
         egui::Sense::hover(),
     );
     let response = ui.interact(rect, id, if row { egui::Sense::click() } else { egui::Sense::hover() });
@@ -385,12 +494,45 @@ fn download_panel(
         ui.selectable_value(&mut installer.completed_tab, false, format!("Active ({active})"));
         ui.selectable_value(&mut installer.completed_tab, true, format!("Completed ({})", installer.jobs.completed.len()));
     });
+    if let Some(job) = installer.confirm_remove.clone() {
+        ui.label(format!("Uninstall {}?", job.package));
+        ui.horizontal(|ui| {
+            if ui.button("Keep package").clicked() {
+                installer.confirm_remove = None;
+            }
+            if ui.add_enabled(!installer.jobs.contains(&job.package), egui::Button::new(
+                egui::RichText::new("Confirm uninstall").color(palette.danger),
+            )).clicked() {
+                installer.jobs.enqueue(job.package, job.manager, true);
+                installer.confirm_remove = None;
+                installer.completed_tab = false;
+            }
+        });
+    }
     egui::ScrollArea::vertical().id_salt("package_download_queue").max_height(max_height).auto_shrink([false, false]).show(ui, |ui| {
         if installer.completed_tab {
             if installer.jobs.completed.is_empty() { ui.label("No completed installations."); }
             for (job, success, cancelled) in &installer.jobs.completed {
                 let package = &job.package;
-                ui.label(format!("{}  {package}", if *success { "Installed" } else if *cancelled { "Cancelled" } else { "Failed" }));
+                ui.push_id(job.job_id, |ui| {
+                    ui.horizontal(|ui| {
+                        let status = match (*success, *cancelled, job.remove) {
+                            (true, _, true) => "Uninstalled",
+                            (true, _, false) => "Installed",
+                            (_, true, _) => "Cancelled",
+                            (_, _, true) => "Uninstall failed",
+                            _ => "Install failed",
+                        };
+                        ui.label(egui::RichText::new(status).small().color(palette.text_muted));
+                        ui.add_sized([80.0, 22.0], egui::Label::new(package).truncate())
+                            .on_hover_text(package);
+                        if *success && !job.remove
+                            && ui.add_enabled(!installer.jobs.contains(package), egui::Button::new("Uninstall")).clicked()
+                        {
+                            installer.confirm_remove = Some(job.clone());
+                        }
+                    });
+                });
             }
         } else {
             if let Some(job) = &installer.jobs.active {
@@ -417,8 +559,20 @@ fn download_panel(
                                 let _ = cancel.send(());
                                 installer.cancel = None;
                             }
-                        } else {
+                        } else if !job.remove {
                             ui.label("Cancellation requested. Waiting for WinGet.");
+                        }
+                        #[cfg(target_os = "linux")]
+                        if let Some(phase) = &installer.dnf_phase {
+                            match phase.load(Ordering::Acquire) {
+                                DOWNLOADING => {
+                                    if ui.button("Cancel download").clicked() {
+                                        let _ = phase.compare_exchange(DOWNLOADING, CANCELLING, Ordering::AcqRel, Ordering::Acquire);
+                                    }
+                                }
+                                CANCELLING => { ui.label("Cancelling download…"); }
+                                _ => { ui.label("Applying packages…"); }
+                            }
                         }
                     });
             }
@@ -427,7 +581,8 @@ fn download_panel(
             for (index, job) in installer.jobs.queued.iter().enumerate() {
                 let package = &job.package;
                 ui.horizontal(|ui| {
-                    ui.label(format!("{}  {package}", if installer.paused { "Paused" } else { "Queued" }));
+                    let status = if installer.paused { "Paused" } else if job.remove { "Queued uninstall" } else { "Queued" };
+                    ui.label(format!("{status}  {package}"));
                     if ui.button(crate::lucide::X).on_hover_text("Remove from queue").clicked() {
                         remove = Some(index);
                     }
@@ -481,13 +636,13 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
     let id = egui::Id::new("apps_package_installer");
     crate::modals::modal_backdrop(ctx, id);
     let screen = ctx.screen_rect();
-    let side_panel = installer.show_downloads && screen.width() >= 900.0;
-    let max_width = if side_panel { 1080.0 } else { 750.0 };
+    let side_panel = installer.show_downloads && screen.width() >= 840.0;
+    let max_width = if side_panel { 830.0 } else { 600.0 };
     let width = (screen.width() - 48.0).clamp(230.0, max_width);
-    let manager_width = (width * 0.30).clamp(270.0, 320.0);
+    let manager_width = 260.0;
     let search_width = if side_panel { width - manager_width - 6.0 } else { width };
     let manager_only = installer.show_downloads && !side_panel;
-    let results_height = (screen.height() - 200.0).clamp(65.0, 390.0);
+    let results_height = (screen.height() * 0.54 - 116.0).clamp(75.0, 250.0);
     let latest_output = state.task_logs.iter().rev()
         .map(|line| line.trim())
         .find(|line| !line.is_empty());
@@ -518,7 +673,7 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                 if ui.button("Back to packages").clicked() {
                     installer.show_downloads = false;
                 }
-                download_panel(ui, installer, latest_output, results_height, palette);
+                download_panel(ui, installer, latest_output, (results_height - 44.0).max(65.0), palette);
                 return;
             }
             let Some(manager) = installer.manager else {
@@ -612,7 +767,7 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                 )).color(palette.accent_text)).fill(palette.accent).rounding(8.0);
                 if ui.add_enabled(!packages.is_empty(), button).clicked() {
                     for package in &packages {
-                        installer.jobs.enqueue(package.id.clone(), manager);
+                        installer.jobs.enqueue(package.id.clone(), manager, false);
                     }
                     installer.selected.clear();
                     installer.show_downloads = true;
@@ -627,7 +782,7 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                     egui::Frame::none().fill(palette.bg_input)
                         .stroke(egui::Stroke::new(1.0_f32, palette.border))
                         .rounding(10.0).inner_margin(10.0)
-                        .show(ui, |ui| download_panel(ui, installer, latest_output, results_height, palette));
+                        .show(ui, |ui| download_panel(ui, installer, latest_output, (results_height - 44.0).max(65.0), palette));
                 });
             }
             });

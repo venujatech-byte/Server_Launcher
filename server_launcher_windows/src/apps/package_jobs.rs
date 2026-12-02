@@ -6,6 +6,7 @@ pub(super) struct PackageJob {
     pub job_id: u64,
     pub package: String,
     pub manager: Manager,
+    pub remove: bool,
 }
 
 #[derive(Default)]
@@ -21,9 +22,9 @@ impl PackageJobs {
         self.active.iter().chain(&self.queued).any(|job| job.package == package)
     }
 
-    pub fn enqueue(&mut self, package: String, manager: Manager) {
+    pub fn enqueue(&mut self, package: String, manager: Manager, remove: bool) {
         self.next_id += 1;
-        self.queued.push_back(PackageJob { job_id: self.next_id, package, manager });
+        self.queued.push_back(PackageJob { job_id: self.next_id, package, manager, remove });
     }
 
     pub fn finish(&mut self, job_id: u64, success: bool, cancelled: bool) -> bool {
@@ -31,6 +32,9 @@ impl PackageJobs {
             return false;
         }
         if let Some(job) = self.active.take() {
+            if success {
+                self.completed.retain(|(previous, _, _)| previous.package != job.package || previous.manager != job.manager);
+            }
             self.completed.insert(0, (job, success, cancelled));
             self.completed.truncate(50);
         }
@@ -49,8 +53,8 @@ mod tests {
         let manager = super::Manager::Winget;
         #[cfg(target_os = "linux")]
         let manager = super::Manager::Apt;
-        jobs.enqueue("first".into(), manager);
-        jobs.enqueue("next".into(), manager);
+        jobs.enqueue("first".into(), manager, false);
+        jobs.enqueue("next".into(), manager, false);
         jobs.active = jobs.queued.pop_front();
         assert!(jobs.finish(1, true, false));
         assert!(jobs.contains("next"));
@@ -59,5 +63,11 @@ mod tests {
         assert_eq!(jobs.active.as_ref().map(|job| job.package.as_str()), Some("next"));
         assert_eq!(jobs.completed.len(), 1);
         assert!(jobs.finish(2, false, true));
+
+        jobs.enqueue("first".into(), manager, true);
+        jobs.active = jobs.queued.pop_front();
+        assert!(jobs.finish(3, true, false));
+        assert_eq!(jobs.completed.iter().filter(|(job, _, _)| job.package == "first").count(), 1);
+        assert!(jobs.completed[0].0.remove);
     }
 }

@@ -8,6 +8,10 @@ The native package browser now accepts DNF4 colon-delimited rows and DNF5 padded
 
 The active WinGet job has a Cancel button that sends one cooperative console signal to its job process group and waits for WinGet to exit. WinGet owns download cleanup and installer behavior after handoff. Pause queue holds waiting jobs. Verify active WinGet cancellation on Windows before advertising it as tested.
 
+The local DNF job runs a cancellable download-only phase before the native install. Cancel stops that phase and prevents the RPM transaction. The final install uses the native cache. Managed download cleanup and pause/resume are still open.
+
+Completed installs offer an Uninstall action with confirmation. The removal runs in the same local queue and its outcome appears in Completed. Uninstall from the main Apps list and remote uninstall still use their existing routes.
+
 On a remote Linux host, Apps → Install opens an SSH terminal for an exact package ID and uses the host’s APT, DNF, or Pacman. Native prompts handle authorization and confirmation. Refresh the remote inventory after the terminal operation completes. Verify on disposable hosts before release.
 
 Linux desktop rows offer Uninstall when RPM, dpkg, or Pacman reports one installed owner of the system desktop file. The worker checks ownership before removing the package. Local privileged installs and removals use the Polkit prompt, or configured sudo askpass when Polkit’s launcher is unavailable. Remote operations can prompt for sudo in the SSH terminal.

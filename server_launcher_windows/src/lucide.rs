@@ -174,5 +174,15 @@ pub fn setup_lucide_font(ctx: &eframe::egui::Context) {
         .or_default()
         .push(FONT_NAME.to_owned());
 
+    for (name, bytes, fallback) in [
+        ("Logs UI", include_bytes!("../../shared/log_fonts/Inter.ttf").as_slice(), eframe::egui::FontFamily::Proportional),
+        ("Logs Mono", include_bytes!("../../shared/log_fonts/JetBrainsMono.ttf").as_slice(), eframe::egui::FontFamily::Monospace),
+    ] {
+        let mut family = vec![name.to_owned()];
+        family.extend(fonts.families.get(&fallback).into_iter().flatten().cloned());
+        fonts.font_data.insert(name.to_owned(), eframe::egui::FontData::from_static(bytes));
+        fonts.families.insert(eframe::egui::FontFamily::Name(name.into()), family);
+    }
+
     ctx.set_fonts(fonts);
 }

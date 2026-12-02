@@ -308,6 +308,7 @@ pub enum SettingsTab {
     Backup,
     Shortcuts,
     RemoteDesktop,
+    Logs,
     About,
 }
 
@@ -319,6 +320,7 @@ impl SettingsTab {
             SettingsTab::Backup,
             SettingsTab::Shortcuts,
             SettingsTab::RemoteDesktop,
+            SettingsTab::Logs,
             SettingsTab::About,
         ]
     }
@@ -330,6 +332,7 @@ impl SettingsTab {
             SettingsTab::Backup => "Data & Backup",
             SettingsTab::Shortcuts => "Shortcuts",
             SettingsTab::RemoteDesktop => "Remote Desktop",
+            SettingsTab::Logs => "Logs",
             SettingsTab::About => "About",
         }
     }
@@ -341,6 +344,7 @@ impl SettingsTab {
             SettingsTab::Backup => crate::lucide::PACKAGE,
             SettingsTab::Shortcuts => crate::lucide::KEYBOARD,
             SettingsTab::RemoteDesktop => crate::lucide::MONITOR,
+            SettingsTab::Logs => crate::lucide::FILE_TEXT,
             SettingsTab::About => crate::lucide::INFO,
         }
     }
@@ -683,6 +687,8 @@ pub struct LauncherApp {
 
     // Settings window open state
     pub settings_modal_open: bool,
+    logs_window: crate::launcher_logs_view::LogsWindow,
+    log_settings: crate::launcher_logs::LogSettings,
 
     // Process Diagnostics & Control Modals (Properties, Memory Maps, Open Files, Set Affinity)
     pub proc_properties_modal_open: bool,
@@ -860,6 +866,24 @@ impl LauncherApp {
             Err(error) => (ConfigFile::default(), Some(error)),
         };
 
+        let logs_dir = config_path.parent().unwrap_or_else(|| std::path::Path::new(".")).join("logs");
+        #[cfg(target_os = "linux")]
+        let logs_dir = std::env::var_os("XDG_DATA_HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from)
+                .filter(|path| path.is_absolute()).map(|path| path.join(".local/share")))
+            .map_or(logs_dir, |path| path.join("server-launcher/logs"));
+        crate::launcher_logs::init(logs_dir, config_file.logs.clone());
+        crate::launcher_logs::record(
+            crate::launcher_logs::Level::Info, crate::launcher_logs::Source::Launcher, None,
+            "Server Launcher started",
+        );
+        if let Some(error) = &config_load_error {
+            crate::launcher_logs::record(crate::launcher_logs::Level::Error, crate::launcher_logs::Source::Launcher, None, error);
+        } else {
+            crate::launcher_logs::record(crate::launcher_logs::Level::Info, crate::launcher_logs::Source::Launcher, None, "Loaded launcher configuration");
+        }
         let mut services: Vec<Service> = config_file
             .servers
             .into_iter()
@@ -1152,6 +1176,8 @@ impl LauncherApp {
             }).or(credential_warning),
             notified_ssh_error: None,
             settings_modal_open: false,
+            logs_window: Default::default(),
+            log_settings: config_file.logs,
 
             proc_properties_modal_open: false,
             proc_properties_pid: 0,
@@ -1452,6 +1478,7 @@ impl LauncherApp {
             ssh_idle: self.ssh_idle,
             ssh_probe_timeouts: self.ssh_probe_timeouts,
             remote_desktop: self.remote_desktop_settings.clone(),
+            logs: self.log_settings.clone(),
         }
     }
 
@@ -1489,7 +1516,10 @@ impl LauncherApp {
         let cfg = self.build_config_snapshot(ssh_hosts);
         if let Err(error) = cfg.save_to_file(&self.config_path) {
             crate::ssh_credentials::discard(staged_refs);
-            eprintln!("Configuration save failed: {error}");
+            crate::launcher_logs::record(
+                crate::launcher_logs::Level::Error, crate::launcher_logs::Source::Launcher, None,
+                format!("Configuration save failed: {error}"),
+            );
             self.import_status_msg = Some((format!("Could not save settings: {error}"), true, Instant::now()));
             false
         } else {
@@ -1958,6 +1988,7 @@ impl LauncherApp {
     fn run_service_action(&mut self, key: &str, command: &str) {
         if let Some(s) = self.find_service_mut(key) {
             s.append_log(format!("[action] Executing: {}", command), LogKind::Launcher);
+            let server = s.config.name.clone();
             let cwd = s.config.cwd.clone();
             let env_vars = s.config.env.clone();
             let cmd_str = command.to_string();
@@ -1977,70 +2008,13 @@ impl LauncherApp {
                 cmd.current_dir(&current_dir);
                 crate::service::prepare_environment(&mut cmd, &current_dir, &env_vars);
 
-                cmd.stdout(std::process::Stdio::piped());
-                cmd.stderr(std::process::Stdio::piped());
-
-                match cmd.spawn() {
-                    Ok(mut child) => {
-                        if let Some(stdout) = child.stdout.take() {
-                            crate::service::spawn_stream_reader(
-                                stdout,
-                                logs_clone.clone(),
-                                3000,
-                                crate::service::LogKind::Stdout,
-                            );
-                        }
-                        if let Some(stderr) = child.stderr.take() {
-                            crate::service::spawn_stream_reader(
-                                stderr,
-                                logs_clone.clone(),
-                                3000,
-                                crate::service::LogKind::Stderr,
-                            );
-                        }
-
-                        match child.wait() {
-                            Ok(status) => {
-                                if status.success() {
-                                    crate::service::push_log_line(
-                                        "[action completed successfully]",
-                                        &logs_clone,
-                                        3000,
-                                        crate::service::LogKind::Launcher,
-                                    );
-                                } else {
-                                    let code = status
-                                        .code()
-                                        .map(|c| c.to_string())
-                                        .unwrap_or_else(|| "signal".to_string());
-                                    crate::service::push_log_line(
-                                        &format!("[action exited with error code {}]", code),
-                                        &logs_clone,
-                                        3000,
-                                        crate::service::LogKind::Warning,
-                                    );
-                                }
-                            }
-                            Err(e) => {
-                                crate::service::push_log_line(
-                                    &format!("[action error] Failed while waiting: {}", e),
-                                    &logs_clone,
-                                    3000,
-                                    crate::service::LogKind::Error,
-                                );
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        let entry = crate::service::LogEntry::new(
-                            format!("[action error] Failed to execute: {}", e),
-                            crate::service::LogKind::Error,
-                        );
-                        if let Ok(mut l) = logs_clone.lock() {
-                            l.push_back(entry);
-                        }
-                    }
-                }
+                let result = crate::service::execute_logged_action(&mut cmd, logs_clone.clone(), 3000, Some(&server));
+                let (text, kind) = match result {
+                    Ok(status) if status.success() => ("[action completed successfully]".to_string(), LogKind::Launcher),
+                    Ok(status) => (format!("[action exited with error status {status}]"), LogKind::Warning),
+                    Err(error) => (format!("[action error] {error}"), LogKind::Error),
+                };
+                crate::service::push_log_line(&text, &logs_clone, 3000, kind);
             });
         }
     }
@@ -2159,22 +2133,13 @@ impl LauncherApp {
                 let empty_env = std::collections::HashMap::new();
                 crate::service::prepare_environment(&mut c, &cwd_owned, &empty_env);
 
-                c.stdout(std::process::Stdio::piped());
-                c.stderr(std::process::Stdio::piped());
-
-                match c.spawn() {
-                    Ok(mut child) => {
-                        if let Some(stdout) = child.stdout.take() {
-                            crate::service::spawn_stream_reader(stdout, logs_clone.clone(), 1000, crate::service::LogKind::Stdout);
-                        }
-                        if let Some(stderr) = child.stderr.take() {
-                            crate::service::spawn_stream_reader(stderr, logs_clone.clone(), 1000, crate::service::LogKind::Stderr);
-                        }
-                        let _ = child.wait();
-                    }
-                    Err(e) => {
-                        crate::service::push_log_line(&format!("[error] Failed to execute: {}", e), &logs_clone, 1000, crate::service::LogKind::Error);
-                    }
+                if let Err(error) = crate::service::execute_logged_action(&mut c, logs_clone.clone(), 1000, None) {
+                    crate::service::push_log_line(
+                        &format!("[error] Failed to execute: {error}"),
+                        &logs_clone,
+                        1000,
+                        crate::service::LogKind::Error,
+                    );
                 }
             });
         }
@@ -3248,6 +3213,22 @@ impl eframe::App for LauncherApp {
                         if ui.add(btn_settings).hover_tip("Settings & Preferences (Ctrl+,)").clicked() {
                             self.settings_modal_open = true;
                         }
+                        let logs = ui.add(
+                            egui::Button::new(RichText::new(crate::lucide::FILE_TEXT).size(10.5).color(p.text_secondary))
+                                .fill(p.bg_button)
+                                .stroke(Stroke::NONE)
+                                .rounding(Rounding::same(6.0))
+                                .min_size(egui::vec2(22.0, 22.0)),
+                        ).hover_tip("Logs");
+                        logs.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Logs"));
+                        if logs.clicked() {
+                            self.logs_window.open(
+                                ctx,
+                                self.services.iter().map(|service| service.config.name.clone())
+                                    .chain(self.ssh_hosts.iter().map(|host| host.name.clone())),
+                            );
+                        }
+
 
                         if let Some(ref host) = remote_host_opt {
                             let open_count = self.desktop_sessions.open_count(&host.id);
@@ -3459,6 +3440,8 @@ impl eframe::App for LauncherApp {
                     }
                 }
             });
+
+        self.logs_window.show(ctx);
 
         // ═════════════════════════════════════════════════════════════════════
         // LEFT MACHINES NAV BAR (Switch between This PC and SSH Remotes)

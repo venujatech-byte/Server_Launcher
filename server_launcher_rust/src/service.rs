@@ -1,4 +1,5 @@
 use crate::config::ServerConfig;
+use crate::launcher_logs::{self, Level, Run, Source, Stream};
 use chrono::Local;
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -215,6 +216,7 @@ pub struct Service {
     pub logs: Arc<Mutex<VecDeque<LogEntry>>>,
     stdin_writer: Option<Arc<Mutex<Box<dyn Write + Send>>>>,
     child_handle: Option<Child>,
+    command_run: Option<Run>,
 
     max_logs: usize,
 
@@ -222,6 +224,7 @@ pub struct Service {
     pub crash_timestamps: Vec<std::time::Instant>,
     // Rate-limit TCP port probes to every 5 seconds
     last_port_check: std::time::Instant,
+    last_health_log: Option<std::time::Instant>,
 }
 
 impl Service {
@@ -237,15 +240,26 @@ impl Service {
             logs: Arc::new(Mutex::new(VecDeque::new())),
             stdin_writer: None,
             child_handle: None,
+            command_run: None,
             max_logs: 2000,
             restart_at: None,
             crash_timestamps: Vec::new(),
             // Initialize far in the past so first poll immediately checks the port
             last_port_check: std::time::Instant::now() - std::time::Duration::from_secs(10),
+            last_health_log: None,
         }
     }
 
     pub fn append_log(&self, text: String, kind: LogKind) {
+        let level = match kind {
+            LogKind::Launcher => Some(Level::Info),
+            LogKind::Warning => Some(Level::Warn),
+            LogKind::Error => Some(Level::Error),
+            _ => None,
+        };
+        if let Some(level) = level {
+            launcher_logs::record(level, Source::Launcher, Some(&self.config.name), &text);
+        }
         if text.contains('\n') || text.contains('\r') {
             for line in text.split(|c| c == '\n' || c == '\r') {
                 let trimmed = line.trim_end();
@@ -383,6 +397,7 @@ impl Service {
             LogKind::Launcher,
         );
         self.state = ServiceState::Starting;
+        self.last_health_log = None;
         if let Ok(path) = pid_file(&self.config) { let _ = std::fs::remove_file(path); }
 
         let cmd_str = self.config.command.clone();
@@ -402,8 +417,9 @@ impl Service {
                 &cwd_str,
                 &env_vars,
             ) {
-                Ok(child) => {
+                Ok((child, run)) => {
                     let pid = child.id();
+                    self.command_run = Some(run);
                     self.pid = Some(pid);
                     self.started_at = Some(std::time::Instant::now());
                     self.state = ServiceState::Running;
@@ -453,9 +469,11 @@ impl Service {
 
         prepare_environment(&mut cmd, &cwd_str, &env_vars);
 
+        let run = Run::new(&cmd, Source::ServerProcess, Some(&self.config.name));
         match spawn_child(cmd) {
             Ok((child, io)) => {
                 let pid = child.id();
+                run.started(pid);
                 self.pid = Some(pid);
                 self.started_at = Some(std::time::Instant::now());
                 self.state = ServiceState::Running;
@@ -471,11 +489,13 @@ impl Service {
                     #[cfg(unix)]
                     SpawnedIo::Pty { reader, writer } => {
                         self.stdin_writer = Some(Arc::new(Mutex::new(Box::new(writer))));
-                        spawn_stream_reader(
+                        spawn_logged_stream_reader(
                             reader,
                             Arc::clone(&self.logs),
                             self.max_logs,
                             LogKind::Stdout,
+                            None,
+                            run.clone(),
                         );
                     }
                     SpawnedIo::Piped { stdin, stdout, stderr } => {
@@ -483,27 +503,33 @@ impl Service {
                             self.stdin_writer = Some(Arc::new(Mutex::new(Box::new(sin))));
                         }
                         if let Some(sout) = stdout {
-                            spawn_stream_reader(
+                            spawn_logged_stream_reader(
                                 sout,
                                 Arc::clone(&self.logs),
                                 self.max_logs,
                                 LogKind::Stdout,
+                                None,
+                                run.clone(),
                             );
                         }
                         if let Some(serr) = stderr {
-                            spawn_stream_reader(
+                            spawn_logged_stream_reader(
                                 serr,
                                 Arc::clone(&self.logs),
                                 self.max_logs,
                                 LogKind::Stderr,
+                                None,
+                                run.clone(),
                             );
                         }
                     }
                 }
 
+                self.command_run = Some(run);
                 self.child_handle = Some(child);
             }
             Err(err) => {
+                run.finish(None, false);
                 self.state = ServiceState::Errored;
                 self.append_log(
                     format!("[launcher] Failed to start service: {}", err),
@@ -556,21 +582,14 @@ impl Service {
 
         #[cfg(target_os = "linux")]
         {
-            let logs_clone = Arc::clone(&self.logs);
+            let logs = Arc::clone(&self.logs);
             let max_logs = self.max_logs;
+            let server = self.config.name.clone();
             thread::spawn(move || {
-                if let Ok(mut journal) = Command::new("journalctl")
-                    .args(["-q", "-b", &format!("_PID={}", pid), "-n", "25", "--no-pager"])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn()
-                {
-                    if let Some(stdout) = journal.stdout.take() {
-                        spawn_stream_reader(stdout, logs_clone, max_logs, LogKind::Stdout);
-                    }
-                    let _ = journal.wait();
-                }
+                let mut journal = Command::new("journalctl");
+                journal.args(["-q", "-b", &format!("_PID={pid}"), "-n", "25", "--no-pager"])
+                    .stdin(Stdio::null());
+                let _ = execute_logged_action(&mut journal, logs, max_logs, Some(&server));
             });
         }
     }
@@ -590,18 +609,16 @@ impl Service {
         if !self.config.stop_command.trim().is_empty() {
             let stop_cmd = self.config.stop_command.clone();
             let cwd = self.config.cwd.clone();
+            let server = self.config.name.clone();
             thread::spawn(move || {
                 #[cfg(target_os = "windows")]
-                let _ = Command::new("cmd.exe")
-                    .args(&["/C", &stop_cmd])
-                    .current_dir(cwd)
-                    .output();
-
+                let (shell, flag) = ("cmd.exe", "/C");
                 #[cfg(not(target_os = "windows"))]
-                let _ = Command::new("sh")
-                    .args(&["-c", &stop_cmd])
-                    .current_dir(cwd)
-                    .output();
+                let (shell, flag) = ("sh", "-c");
+                let mut cmd = Command::new(shell);
+                cmd.args([flag, &stop_cmd]).current_dir(cwd).stdin(Stdio::null());
+                let logs = Arc::new(Mutex::new(VecDeque::new()));
+                let _ = execute_logged_action(&mut cmd, logs, 0, Some(&server));
             });
         }
 
@@ -629,7 +646,10 @@ impl Service {
 
         if let Some(mut child) = self.child_handle.take() {
             let _ = child.kill();
-            let _ = child.wait();
+            let status = child.wait().ok();
+            if let Some(run) = self.command_run.take() {
+                run.finish(status, true);
+            }
         }
 
         self.pid = None;
@@ -642,6 +662,7 @@ impl Service {
     }
 
     pub fn restart(&mut self) {
+        self.append_log(format!("[launcher] Restarting service: {}", self.config.name), LogKind::Launcher);
         self.stop();
         self.start();
     }
@@ -725,6 +746,20 @@ impl Service {
         });
     }
 
+    fn log_process_health(&mut self, pid: u32, alive: bool) {
+        let now = std::time::Instant::now();
+        if !alive || self.last_health_log.is_none_or(|last| now - last >= Duration::from_secs(5)) {
+            self.last_health_log = Some(now);
+            let state = if alive { "running" } else { "exited" };
+            launcher_logs::record(
+                if alive { Level::Debug } else { Level::Warn },
+                Source::System,
+                Some(&self.config.name),
+                format!("Process health check {pid}: {state}"),
+            );
+        }
+    }
+
     pub fn poll_status(&mut self, sys: &System) {
         // Fast path: if service is completely stopped and no restart scheduled, do nothing
         if self.state == ServiceState::Stopped && self.child_handle.is_none() && self.pid.is_none() && self.restart_at.is_none() {
@@ -755,6 +790,11 @@ impl Service {
             // Unix terminal wrappers publish their shell PID after the terminal starts.
             if let Some(ProcessRecord::Legacy(pid)) = read_process_record(&self.config) {
                 if pid > 0 {
+                    if self.pid != Some(pid) {
+                        if let Some(run) = &self.command_run {
+                            run.started(pid);
+                        }
+                    }
                     self.pid = Some(pid);
                     self.save_process_identity(pid);
                 }
@@ -763,10 +803,15 @@ impl Service {
             if let Some(pid) = self.pid {
                 {
                     let alive = refresh_process_alive(pid);
+                    self.log_process_health(pid, alive);
                     if !alive {
                         self.state = ServiceState::Stopped;
                         self.pid = None;
-                        self.child_handle = None;
+                        let status = self.child_handle.take()
+                            .and_then(|mut child| child.try_wait().ok().flatten());
+                        if let Some(run) = self.command_run.take() {
+                            run.finish(status, false);
+                        }
                         self.started_at = None;
                         self.cpu_usage = 0.0;
                         self.memory_mb = 0.0;
@@ -807,6 +852,9 @@ impl Service {
         } else if let Some(child) = &mut self.child_handle {
             match child.try_wait() {
                 Ok(Some(status)) => {
+                    if let Some(run) = self.command_run.take() {
+                        run.finish(Some(status), false);
+                    }
                     self.pid = None;
                     self.child_handle = None;
                     self.stdin_writer = None;
@@ -853,12 +901,18 @@ impl Service {
                     return;
                 }
                 Ok(None) => {
+                    if let Some(pid) = self.pid {
+                        self.log_process_health(pid, true);
+                    }
                     self.state = ServiceState::Running;
                 }
-                Err(_) => {}
+                Err(error) => {
+                    launcher_logs::record(Level::Warn, Source::System, Some(&self.config.name), error.to_string());
+                }
             }
         } else if let Some(pid) = self.pid {
             let alive = refresh_process_alive(pid);
+            self.log_process_health(pid, alive);
 
             if !alive {
                 self.state = ServiceState::Stopped;
@@ -924,6 +978,12 @@ impl Service {
                     let addr = SocketAddr::from(([127, 0, 0, 1], self.config.port));
                     self.port_open = TcpStream::connect_timeout(&addr, Duration::from_millis(20)).is_ok();
                     self.last_port_check = std::time::Instant::now();
+                    launcher_logs::record(
+                        Level::Debug,
+                        Source::System,
+                        Some(&self.config.name),
+                        format!("TCP port check {}: {}", self.config.port, if self.port_open { "open" } else { "closed" }),
+                    );
                 }
             }
         } else {
@@ -1202,11 +1262,11 @@ fn spawn_own_console(
     cmd_str: &str,
     cwd_str: &str,
     env_vars: &std::collections::HashMap<String, String>,
-) -> std::io::Result<Child> {
+) -> std::io::Result<(Child, Run)> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        let _ = (key, name);
+        let _ = key;
         let mut cmd = Command::new("cmd.exe");
         cmd.args(["/D", "/K", cmd_str]);
         cmd.creation_flags(0x00000010); // CREATE_NEW_CONSOLE keeps this child tracked.
@@ -1214,7 +1274,9 @@ fn spawn_own_console(
             cmd.current_dir(cwd_str);
         }
         cmd.envs(env_vars);
-        cmd.spawn()
+        let run = Run::new(&cmd, Source::ServerProcess, Some(name));
+        let child = spawn_logged(&mut cmd, &run, Some(name))?;
+        Ok((child, run))
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -1273,9 +1335,15 @@ exit "$status"
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
-        let child = cmd.spawn()?;
+        let mut server_command = Command::new("bash");
+        server_command.arg("-c").arg(cmd_str);
+        if !cwd_str.is_empty() && cwd_str != "." {
+            server_command.current_dir(cwd_str);
+        }
+        let run = Run::new(&server_command, Source::ServerProcess, Some(name));
+        let child = spawn_logged(&mut cmd, &run, Some(name))?;
         script_path.keep().map_err(|error| error.error)?;
-        Ok(child)
+        Ok((child, run))
     }
 }
 
@@ -1361,28 +1429,150 @@ pub fn push_log_line(
     }
 }
 
-pub fn spawn_stream_reader<R: Read + Send + 'static>(
+/// Capture complete output lines while leaving the consumer’s byte stream unchanged.
+pub(crate) struct LoggedReader<R> {
+    inner: R,
+    run: Run,
+    stream: Stream,
+    pending: Vec<u8>,
+    overflow: bool,
+}
+
+impl<R> LoggedReader<R> {
+    pub(crate) fn new(inner: R, run: Run, stream: Stream) -> Self {
+        Self { inner, run, stream, pending: Vec::new(), overflow: false }
+    }
+
+    fn finish_line(&mut self) {
+        let bytes = self.pending.strip_suffix(b"\r").unwrap_or(&self.pending);
+        if self.overflow {
+            self.run.line(self.stream, "[Output line exceeded the 1 MiB capture limit]");
+        } else {
+            self.run.line(self.stream, &String::from_utf8_lossy(bytes));
+        }
+        self.pending.clear();
+        self.overflow = false;
+    }
+}
+
+impl<R: Read> Read for LoggedReader<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        // shortcut: cap pathological lines at 1 MiB until capture supports streaming redaction.
+        const MAX_LINE_BYTES: usize = 1024 * 1024;
+        let size = self.inner.read(buffer)?;
+        for part in buffer[..size].split_inclusive(|byte| *byte == b'\n') {
+            let line = part.strip_suffix(b"\n");
+            let bytes = line.unwrap_or(part);
+            if self.pending.len() + bytes.len() <= MAX_LINE_BYTES {
+                self.pending.extend_from_slice(bytes);
+            } else {
+                self.overflow = true;
+            }
+            if line.is_some() {
+                self.finish_line();
+            }
+        }
+        Ok(size)
+    }
+}
+
+impl<R> Drop for LoggedReader<R> {
+    fn drop(&mut self) {
+        if !self.pending.is_empty() || self.overflow {
+            self.finish_line();
+        }
+    }
+}
+
+pub(crate) fn spawn_logged(
+    command: &mut Command,
+    run: &Run,
+    server: Option<&str>,
+) -> std::io::Result<Child> {
+    match command.spawn() {
+        Ok(child) => {
+            run.started(child.id());
+            Ok(child)
+        }
+        Err(error) => {
+            run.finish(None, false);
+            launcher_logs::record(Level::Error, Source::Launcher, server, error.to_string());
+            Err(error)
+        }
+    }
+}
+
+pub(crate) fn logged_output(
+    command: &mut Command,
+    source: Source,
+    server: Option<&str>,
+) -> std::io::Result<std::process::Output> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let run = Run::new(command, source, server);
+    let mut child = spawn_logged(command, &run, server)?;
+    let mut stdout = LoggedReader::new(child.stdout.take().expect("piped stdout"), run.clone(), Stream::Stdout);
+    let mut stderr = LoggedReader::new(child.stderr.take().expect("piped stderr"), run.clone(), Stream::Stderr);
+    thread::scope(|scope| {
+        let stdout = scope.spawn(move || {
+            let mut bytes = Vec::new();
+            stdout.read_to_end(&mut bytes).map(|_| bytes)
+        });
+        let mut stderr_bytes = Vec::new();
+        let stderr_result = stderr.read_to_end(&mut stderr_bytes);
+        let status = child.wait();
+        run.finish(status.as_ref().ok().copied(), false);
+        Ok(std::process::Output {
+            status: status?,
+            stdout: stdout.join().expect("command output reader")?,
+            stderr: stderr_result.map(|_| stderr_bytes)?,
+        })
+    })
+}
+
+pub(crate) fn execute_logged_action(
+    command: &mut Command,
+    console: Arc<Mutex<VecDeque<LogEntry>>>,
+    max_logs: usize,
+    server: Option<&str>,
+) -> std::io::Result<std::process::ExitStatus> {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let run = Run::new(command, Source::Launcher, server);
+    let mut child = spawn_logged(command, &run, server)?;
+    if let Some(stdout) = child.stdout.take() {
+        spawn_logged_stream_reader(stdout, console.clone(), max_logs, LogKind::Stdout, None, run.clone());
+    }
+    if let Some(stderr) = child.stderr.take() {
+        spawn_logged_stream_reader(stderr, console, max_logs, LogKind::Stderr, None, run.clone());
+    }
+    let result = child.wait();
+    run.finish(result.as_ref().ok().copied(), false);
+    if let Err(error) = &result {
+        launcher_logs::record(Level::Error, Source::Launcher, server, error.to_string());
+    }
+    result
+}
+
+pub(crate) fn spawn_logged_stream_reader<R: Read + Send + 'static>(
     stream: R,
     logs: Arc<Mutex<VecDeque<LogEntry>>>,
     max_logs: usize,
     default_kind: LogKind,
-) {
-    spawn_stream_reader_with_repaint(stream, logs, max_logs, default_kind, None);
-}
-
-pub fn spawn_stream_reader_with_repaint<R: Read + Send + 'static>(
-    mut stream: R,
-    logs: Arc<Mutex<VecDeque<LogEntry>>>,
-    max_logs: usize,
-    default_kind: LogKind,
     repaint: Option<egui::Context>,
+    run: Run,
 ) {
+    let stream_kind = if default_kind == LogKind::Stderr { Stream::Stderr } else { Stream::Stdout };
+    let push = move |line: &str| {
+        if max_logs > 0 {
+            push_log_line(line, &logs, max_logs, default_kind.clone());
+        }
+    };
     let output_ready = move || {
         if let Some(ctx) = &repaint {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
     };
     thread::spawn(move || {
+        let mut stream = LoggedReader::new(stream, run, stream_kind);
         let mut buf = [0u8; 4096];
         let mut pending = Vec::new();
 
@@ -1393,7 +1583,7 @@ pub fn spawn_stream_reader_with_repaint<R: Read + Send + 'static>(
                     if !pending.is_empty() {
                         let text = String::from_utf8_lossy(&pending);
                         for line in text.split(|c| c == '\n' || c == '\r') {
-                            push_log_line(line, &logs, max_logs, default_kind.clone());
+                            push(line);
                         }
                         output_ready();
                     }
@@ -1414,7 +1604,7 @@ pub fn spawn_stream_reader_with_repaint<R: Read + Send + 'static>(
 
                         let complete_part = String::from_utf8_lossy(&pending[..last_delim]).to_string();
                         for line in complete_part.split(|c| c == '\n' || c == '\r') {
-                            push_log_line(line, &logs, max_logs, default_kind.clone());
+                            push(line);
                         }
 
                         pending = pending[last_delim..].to_vec();
@@ -1422,7 +1612,7 @@ pub fn spawn_stream_reader_with_repaint<R: Read + Send + 'static>(
                     } else if pending.len() > 1024 {
                         // Flush long output lines even without newline to prevent stalling
                         let text = String::from_utf8_lossy(&pending).to_string();
-                        push_log_line(&text, &logs, max_logs, default_kind.clone());
+                        push(&text);
                         pending.clear();
                         output_ready();
                     }
@@ -1431,7 +1621,7 @@ pub fn spawn_stream_reader_with_repaint<R: Read + Send + 'static>(
                     if !pending.is_empty() {
                         let text = String::from_utf8_lossy(&pending);
                         for line in text.split(|c| c == '\n' || c == '\r') {
-                            push_log_line(line, &logs, max_logs, default_kind.clone());
+                            push(line);
                         }
                         output_ready();
                     }

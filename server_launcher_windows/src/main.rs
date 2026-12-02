@@ -1,6 +1,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 pub mod adb;
 mod app;
+#[path = "../../shared/launcher_logs.rs"]
+mod launcher_logs;
+#[path = "../../shared/launcher_logs_view.rs"]
+mod launcher_logs_view;
 pub mod apps;
 pub mod autostart;
 pub mod bluetooth;
@@ -374,6 +378,7 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(LauncherApp::new(cc)))
         }),
     )?;
+    launcher_logs::flush();
     updater::install_pending();
     Ok(())
 }

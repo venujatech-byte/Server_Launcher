@@ -1020,6 +1020,95 @@ impl LauncherApp {
                                     self.persist_config();
                                 }
                             }
+                            SettingsTab::Logs => {
+                                let previous = self.log_settings.clone();
+                                Frame::none()
+                                    .fill(palette.bg_subtle)
+                                    .rounding(Rounding::same(12.0))
+                                    .inner_margin(egui::Margin::same(16.0))
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new("Logs").size(14.0).strong());
+                                        ui.checkbox(&mut self.log_settings.save_to_file, "Save logs to file");
+                                        if !self.log_settings.save_to_file {
+                                            ui.label(RichText::new("Logs are only kept until the app closes.").color(palette.text_muted));
+                                        }
+                                        ui.add_enabled_ui(self.log_settings.save_to_file, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label("Max file size");
+                                                ui.add(egui::DragValue::new(&mut self.log_settings.max_file_mb)
+                                                    .range(1..=100).suffix(" MB"));
+                                            });
+                                            ui.horizontal(|ui| {
+                                                ui.label("Files to keep");
+                                                ui.add(egui::DragValue::new(&mut self.log_settings.files_to_keep)
+                                                    .range(1..=20));
+                                            });
+                                            ui.horizontal(|ui| {
+                                                ui.label("Minimum level to save");
+                                                egui::ComboBox::from_id_salt("logs_min_level")
+                                                    .selected_text(self.log_settings.min_level.label())
+                                                    .show_ui(ui, |ui| {
+                                                        for level in crate::launcher_logs::Level::ALL {
+                                                            ui.selectable_value(&mut self.log_settings.min_level, level, level.label());
+                                                        }
+                                                    });
+                                            });
+                                        });
+                                        ui.add_space(8.0);
+                                        ui.horizontal(|ui| {
+                                            if ui.button("Open logs folder").clicked() {
+                                                if let Some(folder) = crate::launcher_logs::folder() {
+                                                    std::thread::spawn(move || {
+                                                        #[cfg(windows)]
+                                                        let program = "explorer.exe";
+                                                        #[cfg(target_os = "macos")]
+                                                        let program = "open";
+                                                        #[cfg(not(any(windows, target_os = "macos")))]
+                                                        let program = "xdg-open";
+                                                        let result = std::fs::create_dir_all(&folder).and_then(|_| {
+                                                            std::process::Command::new(program).arg(folder).spawn()
+                                                        });
+                                                        if let Err(error) = result {
+                                                            crate::launcher_logs::record(
+                                                                crate::launcher_logs::Level::Warn,
+                                                                crate::launcher_logs::Source::System,
+                                                                None,
+                                                                format!("Could not open logs folder: {error}"),
+                                                            );
+                                                        }
+                                                    });
+                                                }
+                                            }
+                                            let delete = ui.button(RichText::new("Delete saved logs").color(palette.danger));
+                                            let popup = delete.id.with("confirm_delete");
+                                            if delete.clicked() {
+                                                ui.memory_mut(|memory| memory.open_popup(popup));
+                                            }
+                                            egui::popup::popup_below_widget(
+                                                ui, popup, &delete, egui::popup::PopupCloseBehavior::CloseOnClickOutside,
+                                                |ui| {
+                                                    ui.label("Delete all saved log files?");
+                                                    ui.horizontal(|ui| {
+                                                        if ui.button("Cancel").clicked() {
+                                                            ui.memory_mut(|memory| memory.close_popup());
+                                                        }
+                                                        if ui.button(RichText::new("Delete").color(palette.danger)).clicked() {
+                                                            crate::launcher_logs::clear(true);
+                                                            ui.memory_mut(|memory| memory.close_popup());
+                                                        }
+                                                    });
+                                                },
+                                            );
+                                        });
+                                        if let Some(warning) = crate::launcher_logs::warning() {
+                                            ui.label(RichText::new(warning).color(palette.warning));
+                                        }
+                                    });
+                                if previous != self.log_settings {
+                                    crate::launcher_logs::configure(self.log_settings.clone());
+                                    self.persist_config();
+                                }
+                            }
                             SettingsTab::About => {
                                 crate::updater::render(ui, palette);
                                 ui.add_space(12.0);

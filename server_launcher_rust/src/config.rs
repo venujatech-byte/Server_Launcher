@@ -302,6 +302,8 @@ pub struct ConfigFile {
     pub ssh_probe_timeouts: SshProbeTimeouts,
     #[serde(default)]
     pub remote_desktop: RemoteDesktopSettings,
+    #[serde(default)]
+    pub logs: crate::launcher_logs::LogSettings,
 }
 
 impl ConfigFile {

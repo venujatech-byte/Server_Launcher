@@ -1,0 +1,1825 @@
+use crate::{
+    launcher_logs::{self, Entry, Kind, Level, Source, Status, Stream},
+    lucide,
+};
+use chrono::{
+    DateTime, Duration as ChronoDuration, Local, NaiveDate, NaiveDateTime, TimeZone, Utc,
+};
+use egui::{Color32, Context, FontFamily, FontId, RichText, Ui, Vec2};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs::File,
+    io::{self, BufWriter, Write},
+    sync::{mpsc, Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const BACKGROUND: Color32 = Color32::from_rgb(15, 17, 23);
+const PANEL: Color32 = Color32::from_rgb(22, 25, 34);
+const RAISED: Color32 = Color32::from_rgb(30, 35, 48);
+const ACCENT: Color32 = Color32::from_rgb(53, 132, 228);
+const MUTED: Color32 = Color32::from_rgb(154, 164, 178);
+const TEXT: Color32 = Color32::from_rgb(230, 233, 238);
+const GREEN: Color32 = Color32::from_rgb(81, 210, 160);
+const AMBER: Color32 = Color32::from_rgb(245, 183, 90);
+const RED: Color32 = Color32::from_rgb(255, 154, 154);
+const BLUE_TEXT: Color32 = Color32::from_rgb(143, 187, 245);
+const CMD_TEXT: Color32 = Color32::from_rgb(201, 176, 255);
+const DANGER: Color32 = Color32::from_rgb(42, 26, 30);
+const ROW_HEIGHT: f32 = 38.0;
+const LINE_LIMIT: usize = 10_000;
+
+#[derive(Default)]
+pub(crate) struct LogsWindow {
+    state: Arc<Mutex<Viewer>>,
+}
+
+fn viewport_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("launcher-activity-logs")
+}
+
+impl LogsWindow {
+    pub(crate) fn open(&mut self, ctx: &Context, servers: impl IntoIterator<Item = String>) {
+        let mut state = self.state.lock().unwrap();
+        state.configured_servers = servers.into_iter().collect();
+        if state.open {
+            ctx.send_viewport_cmd_to(viewport_id(), egui::ViewportCommand::Focus);
+        } else {
+            state.open = true;
+            launcher_logs::request_history(Some(Utc::now() - ChronoDuration::hours(24)));
+            ctx.request_repaint();
+        }
+    }
+
+    pub(crate) fn show(&mut self, ctx: &Context) {
+        if !self.state.lock().unwrap().open {
+            return;
+        }
+        // Native eframe can render a deferred viewport while the parent is minimized.
+        let state = self.state.clone();
+        ctx.show_viewport_deferred(
+            viewport_id(),
+            egui::ViewportBuilder::default()
+                .with_title("Logs / Server Launcher")
+                .with_inner_size([1040.0, 720.0])
+                .with_min_inner_size([800.0, 560.0])
+                .with_resizable(true)
+                .with_decorations(false),
+            move |ctx, class| {
+                if class == egui::ViewportClass::Embedded {
+                    return;
+                }
+                let mut state = state.lock().unwrap();
+                if state.open {
+                    state.render(ctx);
+                }
+            },
+        );
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Chip {
+    #[default]
+    All,
+    Commands,
+    Output,
+    Level(Level),
+}
+
+const CHIPS: [(Chip, &str); 7] = [
+    (Chip::All, "All"),
+    (Chip::Commands, "Commands"),
+    (Chip::Output, "Output"),
+    (Chip::Level(Level::Info), "Info"),
+    (Chip::Level(Level::Warn), "Warn"),
+    (Chip::Level(Level::Error), "Error"),
+    (Chip::Level(Level::Debug), "Debug"),
+];
+
+impl Chip {
+    fn includes(self, entry: &Entry) -> bool {
+        match self {
+            Self::All => true,
+            Self::Commands => entry.kind == Kind::Command,
+            Self::Output => entry.kind == Kind::Output,
+            Self::Level(level) => entry.level == level,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Range {
+    QuarterHour,
+    Hour,
+    #[default]
+    Today,
+    Week,
+    Custom,
+    Recent,
+}
+
+const RANGES: [(Range, &str); 6] = [
+    (Range::QuarterHour, "Last 15 min"),
+    (Range::Hour, "Last hour"),
+    (Range::Today, "Today"),
+    (Range::Week, "Last 7 days"),
+    (Range::Custom, "Custom range"),
+    (Range::Recent, "Last 24 hours"),
+];
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Group {
+    #[default]
+    None,
+    Server,
+    Command,
+    Level,
+}
+
+const GROUPS: [(Group, &str); 4] = [
+    (Group::None, "None"),
+    (Group::Server, "Server"),
+    (Group::Command, "Command run"),
+    (Group::Level, "Level"),
+];
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Sort {
+    #[default]
+    Time,
+    Level,
+    Server,
+    Duration,
+    Exit,
+}
+
+const SORTS: [(Sort, &str); 5] = [
+    (Sort::Time, "Time"),
+    (Sort::Level, "Level"),
+    (Sort::Server, "Server"),
+    (Sort::Duration, "Duration"),
+    (Sort::Exit, "Exit code"),
+];
+
+const STATUSES: [(Status, &str); 3] = [
+    (Status::Success, "Success"),
+    (Status::Failed, "Failed"),
+    (Status::Running, "Running"),
+];
+
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Filters {
+    query: String,
+    match_case: bool,
+    regex: bool,
+    range: Range,
+    from: String,
+    until: String,
+    servers: BTreeSet<String>,
+    sources: BTreeSet<Source>,
+    statuses: BTreeSet<Status>,
+    chip: Chip,
+    group: Group,
+    sort: Sort,
+    oldest: bool,
+}
+
+impl Filters {
+    fn active(&self) -> usize {
+        usize::from(!self.query.is_empty())
+            + usize::from(self.range != Range::Today)
+            + usize::from(!self.servers.is_empty())
+            + usize::from(!self.sources.is_empty())
+            + usize::from(!self.statuses.is_empty())
+            + usize::from(self.chip != Chip::All)
+    }
+
+    fn bounds(&self) -> Result<(Option<DateTime<Utc>>, Option<DateTime<Utc>>), &'static str> {
+        let now = Utc::now();
+        let since = match self.range {
+            Range::Recent => now - ChronoDuration::hours(24),
+            Range::QuarterHour => now - ChronoDuration::minutes(15),
+            Range::Hour => now - ChronoDuration::hours(1),
+            Range::Today => Local::now()
+                .date_naive()
+                .and_hms_opt(0, 0, 0)
+                .and_then(|date| Local.from_local_datetime(&date).earliest())
+                .map_or(now - ChronoDuration::hours(24), |date| {
+                    date.with_timezone(&Utc)
+                }),
+            Range::Week => now - ChronoDuration::days(7),
+            Range::Custom => {
+                let (start, end) = (parse_date(&self.from)?, parse_date(&self.until)?);
+                if matches!((start, end), (Some(start), Some(end)) if start > end) {
+                    return Err("Start time must come before end time.");
+                }
+                return Ok((start, end));
+            }
+        };
+        Ok((Some(since), None))
+    }
+}
+
+fn parse_date(text: &str) -> Result<Option<DateTime<Utc>>, &'static str> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if let Ok(date) = DateTime::parse_from_rfc3339(text) {
+        return Ok(Some(date.with_timezone(&Utc)));
+    }
+    let local = NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M")
+        .ok()
+        .or_else(|| {
+            NaiveDate::parse_from_str(text, "%Y-%m-%d")
+                .ok()?
+                .and_hms_opt(0, 0, 0)
+        });
+    local
+        .and_then(|value| Local.from_local_datetime(&value).earliest())
+        .map(|date| Some(date.with_timezone(&Utc)))
+        .ok_or("Use YYYY-MM-DD HH:MM or an ISO 8601 timestamp.")
+}
+
+enum Search {
+    Empty,
+    Exact(String),
+    Folded(String),
+    Regex(regex::Regex),
+}
+
+impl Search {
+    fn new(filters: &Filters) -> Result<Self, String> {
+        if filters.query.is_empty() {
+            return Ok(Self::Empty);
+        }
+        if filters.regex {
+            return regex::RegexBuilder::new(&filters.query)
+                .case_insensitive(!filters.match_case)
+                .build()
+                .map(Self::Regex)
+                .map_err(|error| {
+                    format!(
+                        "Invalid regex: {}",
+                        error
+                            .to_string()
+                            .lines()
+                            .last()
+                            .unwrap_or("invalid pattern")
+                    )
+                });
+        }
+        Ok(if filters.match_case {
+            Self::Exact(filters.query.clone())
+        } else {
+            Self::Folded(filters.query.to_lowercase())
+        })
+    }
+
+    fn matches(&self, text: &str) -> bool {
+        match self {
+            Self::Empty => true,
+            Self::Exact(query) => text.contains(query),
+            Self::Folded(query) => text.to_lowercase().contains(query),
+            Self::Regex(query) => query.is_match(text),
+        }
+    }
+}
+
+type Entries = Arc<Vec<Arc<Entry>>>;
+
+#[derive(Default)]
+struct Results {
+    entries: Vec<Arc<Entry>>,
+    servers: BTreeMap<String, usize>,
+    sources: BTreeMap<Source, usize>,
+    statuses: BTreeMap<Status, usize>,
+    levels: [usize; 7],
+    total: usize,
+    output: HashMap<u64, Vec<Arc<Entry>>>,
+    commands: HashMap<u64, Arc<Entry>>,
+}
+
+fn server_name(entry: &Entry) -> &str {
+    entry.server.as_deref().unwrap_or(match entry.source {
+        Source::Launcher => "launcher",
+        Source::ServerProcess => "server process",
+        Source::System => "system",
+    })
+}
+
+fn run_id(entry: &Entry) -> Option<u64> {
+    entry
+        .run_id
+        .or_else(|| entry.command.as_ref().map(|run| run.run_id))
+}
+
+fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, String> {
+    let search = Search::new(filters)?;
+    let (since, until) = filters.bounds().map_err(str::to_owned)?;
+    let mut results = Results {
+        total: all.len(),
+        ..Default::default()
+    };
+    let mut matching_output = BTreeSet::new();
+    for entry in all {
+        if let Some(id) = run_id(entry) {
+            match entry.kind {
+                Kind::Output => {
+                    results.output.entry(id).or_default().push(entry.clone());
+                    if since.is_none_or(|since| entry.ts >= since)
+                        && until.is_none_or(|until| entry.ts <= until)
+                        && search.matches(&entry.message)
+                    {
+                        matching_output.insert(id);
+                    }
+                }
+                Kind::Command => {
+                    let current = results.commands.entry(id).or_insert_with(|| entry.clone());
+                    if (entry.ts, entry.id) >= (current.ts, current.id) {
+                        *current = entry.clone();
+                    }
+                }
+                Kind::Log => {}
+            }
+        }
+    }
+    for lines in results.output.values_mut() {
+        lines.sort_unstable_by_key(|line| (line.ts, line.id));
+    }
+    for entry in all {
+        let id = run_id(entry);
+        let command = id
+            .and_then(|id| results.commands.get(&id))
+            .and_then(|entry| entry.command.as_ref());
+        if entry.kind == Kind::Command
+            && id
+                .and_then(|id| results.commands.get(&id))
+                .is_some_and(|latest| latest.id != entry.id)
+        {
+            continue;
+        }
+        if since.is_some_and(|since| entry.ts < since)
+            || until.is_some_and(|until| entry.ts > until)
+            || !(search.matches(&entry.message)
+                || entry.kind == Kind::Command
+                    && id.is_some_and(|id| matching_output.contains(&id)))
+        {
+            continue;
+        }
+        let status = command.map(|run| match run.status {
+            Status::Killed => Status::Failed,
+            status => status,
+        });
+        let chip_matches = filters.chip.includes(entry);
+        let source_matches = !filters.sources.contains(&entry.source);
+        let server_matches = filters.servers.is_empty()
+            || entry
+                .server
+                .as_ref()
+                .is_some_and(|server| !filters.servers.contains(server));
+        let status_matches = filters.statuses.is_empty()
+            || status.is_some_and(|status| !filters.statuses.contains(&status));
+        if chip_matches && server_matches && status_matches {
+            *results.sources.entry(entry.source).or_default() += 1;
+        }
+        if chip_matches && source_matches && status_matches {
+            if let Some(server) = &entry.server {
+                *results.servers.entry(server.clone()).or_default() += 1;
+            }
+        }
+        if chip_matches && source_matches && server_matches && entry.kind == Kind::Command {
+            if let Some(status) = status {
+                *results.statuses.entry(status).or_default() += 1;
+            }
+        }
+        if !(source_matches && server_matches && status_matches) {
+            continue;
+        }
+        for (index, (chip, _)) in CHIPS.iter().enumerate() {
+            results.levels[index] += usize::from(chip.includes(entry));
+        }
+        if chip_matches {
+            results.entries.push(entry.clone());
+        }
+    }
+    results.entries.sort_unstable_by(|left, right| {
+        let grouped = match filters.group {
+            Group::None => Ordering::Equal,
+            Group::Server => server_name(left).cmp(server_name(right)),
+            Group::Command => run_id(left).cmp(&run_id(right)),
+            Group::Level => left.level.cmp(&right.level),
+        };
+        grouped.then_with(|| {
+            let order = compare_entries(left, right, filters.sort);
+            if filters.oldest {
+                order
+            } else {
+                order.reverse()
+            }
+        })
+    });
+    Ok(results)
+}
+
+fn compare_entries(left: &Entry, right: &Entry, sort: Sort) -> Ordering {
+    match sort {
+        Sort::Time => Ordering::Equal,
+        Sort::Level => left.level.cmp(&right.level),
+        Sort::Server => server_name(left).cmp(server_name(right)),
+        Sort::Duration => left
+            .command
+            .as_ref()
+            .and_then(|run| run.duration_ms)
+            .cmp(&right.command.as_ref().and_then(|run| run.duration_ms)),
+        Sort::Exit => left
+            .command
+            .as_ref()
+            .and_then(|run| run.exit_code)
+            .cmp(&right.command.as_ref().and_then(|run| run.exit_code)),
+    }
+    .then(left.ts.cmp(&right.ts))
+    .then(left.id.cmp(&right.id))
+}
+
+#[derive(Clone, Copy)]
+enum Row {
+    Group(usize),
+    Entry(usize),
+    OutputHeader(u64),
+    OutputLine(u64, usize),
+}
+
+type FilterReply = (Filters, u64, Entries, Result<Results, String>);
+
+struct Viewer {
+    open: bool,
+    paused: bool,
+    auto_scroll: bool,
+    wrap: bool,
+    timestamps: bool,
+    confirm_clear: bool,
+    filters: Filters,
+    draft: String,
+    edited: Option<Instant>,
+    entries: Entries,
+    revision: u64,
+    applied: Option<Filters>,
+    task: Option<mpsc::Receiver<FilterReply>>,
+    next_poll: Instant,
+    last_filter: Instant,
+    new_logs: bool,
+    export_task: Option<mpsc::Receiver<String>>,
+    error: Option<String>,
+    notice: Option<String>,
+    results: Results,
+    selected: Option<u64>,
+    expanded: BTreeSet<u64>,
+    rows: Vec<Row>,
+    row_positions: Vec<f32>,
+    wrap_metrics: (f32, bool, f32, f32),
+    detail: Option<String>,
+    history_from: Option<DateTime<Utc>>,
+    configured_servers: BTreeSet<String>,
+}
+
+impl Default for Viewer {
+    fn default() -> Self {
+        Self {
+            open: false,
+            paused: false,
+            auto_scroll: true,
+            wrap: false,
+            timestamps: true,
+            confirm_clear: false,
+            filters: Filters::default(),
+            draft: String::new(),
+            edited: None,
+            entries: Arc::default(),
+            revision: 0,
+            applied: None,
+            task: None,
+            next_poll: Instant::now(),
+            last_filter: Instant::now(),
+            new_logs: true,
+            export_task: None,
+            error: None,
+            notice: None,
+            results: Results::default(),
+            selected: None,
+            expanded: BTreeSet::new(),
+            rows: Vec::new(),
+            row_positions: vec![0.0],
+            wrap_metrics: (760.0, true, 7.5, 16.0),
+            detail: None,
+            history_from: Some(Utc::now() - ChronoDuration::hours(24)),
+            configured_servers: BTreeSet::new(),
+        }
+    }
+}
+
+impl Viewer {
+    fn poll(&mut self, ctx: &Context) {
+        match self.task.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok((filters, revision, entries, result))) => {
+                self.task = None;
+                if self.filters != filters {
+                    return;
+                }
+                self.applied = Some(filters);
+                self.new_logs |= revision != self.revision;
+                self.revision = revision;
+                self.entries = entries;
+                match result {
+                    Ok(result) => {
+                        self.error = None;
+                        self.results = result;
+                        self.rebuild_rows();
+                    }
+                    Err(error) => self.error = Some(error),
+                }
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => self.task = None,
+            _ => {}
+        }
+        match self.export_task.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(notice)) => {
+                self.notice = Some(notice);
+                self.export_task = None;
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => self.export_task = None,
+            _ => {}
+        }
+        let now = Instant::now();
+        if self
+            .edited
+            .is_some_and(|changed| now.duration_since(changed) >= Duration::from_millis(150))
+        {
+            self.edited = None;
+            self.filters.query.clone_from(&self.draft);
+        }
+        if self.task.is_some() || now < self.next_poll {
+            return;
+        }
+        self.next_poll = now + Duration::from_millis(100);
+        if self.applied.as_ref() == Some(&self.filters)
+            && (self.paused || launcher_logs::revision() == self.revision)
+        {
+            // A time range may expire without new log entries.
+            if self.paused || now.duration_since(self.last_filter) < Duration::from_secs(5) {
+                return;
+            }
+        }
+        let (send, receive) = mpsc::channel();
+        let revision = self.revision;
+        let entries = self.entries.clone();
+        let paused = self.paused;
+        let filters = self.filters.clone();
+        let ctx = ctx.clone();
+        self.task = Some(receive);
+        self.last_filter = now;
+        std::thread::spawn(move || {
+            let (revision, entries) = if !paused && launcher_logs::revision() != revision {
+                let (revision, entries) = launcher_logs::snapshot();
+                (revision, Arc::new(entries))
+            } else {
+                (revision, entries)
+            };
+            let result = filter_entries(&entries, &filters);
+            let _ = send.send((filters, revision, entries, result));
+            ctx.request_repaint_of(viewport_id());
+        });
+    }
+
+    fn rebuild_rows(&mut self) {
+        self.rows.clear();
+        let mut previous: Option<&Entry> = None;
+        for (index, entry) in self.results.entries.iter().enumerate() {
+            let group = self.filters.group;
+            if group != Group::None
+                && previous.is_none_or(|previous| match group {
+                    Group::None => false,
+                    Group::Server => server_name(previous) != server_name(entry),
+                    Group::Command => run_id(previous) != run_id(entry),
+                    Group::Level => previous.level != entry.level,
+                })
+            {
+                self.rows.push(Row::Group(index));
+            }
+            previous = Some(entry);
+            self.rows.push(Row::Entry(index));
+            if let Some(id) = entry.command.as_ref().map(|run| run.run_id) {
+                if self.expanded.contains(&id) {
+                    self.rows.push(Row::OutputHeader(id));
+                    if let Some(lines) = self.results.output.get(&id) {
+                        self.rows
+                            .extend((0..lines.len()).map(|index| Row::OutputLine(id, index)));
+                    }
+                }
+            }
+        }
+        self.size_rows();
+    }
+
+    fn size_rows(&mut self) {
+        self.row_positions.clear();
+        self.row_positions.reserve(self.rows.len() + 1);
+        self.row_positions.push(0.0);
+        let (width, timestamps, glyph_width, line_height) = self.wrap_metrics;
+        let message_width =
+            width - 36.0 - 66.0 - 100.0 - 16.0 - if timestamps { 104.0 } else { 0.0 };
+        let output_width = width - 18.0 - 24.0 - 32.0 - if timestamps { 272.0 } else { 170.0 };
+        // A conservative width estimate keeps large wrapped histories virtualized.
+        let wrapped_height = |message: &str, width: f32| {
+            let long = message.len() > LINE_LIMIT;
+            let capacity = ((width - if long { 80.0 } else { 0.0 }) / glyph_width)
+                .floor()
+                .max(1.0) as usize;
+            let lines = if message.contains('\n') {
+                message
+                    .lines()
+                    .scan(LINE_LIMIT, |remaining, line| {
+                        let bytes = line.len().min(*remaining);
+                        *remaining -= bytes;
+                        Some(bytes.div_ceil(capacity).max(1))
+                    })
+                    .sum::<usize>()
+            } else {
+                message.len().min(LINE_LIMIT).div_ceil(capacity).max(1)
+            };
+            lines as f32 * line_height + 6.0
+        };
+        let mut end = 0.0;
+        for row in &self.rows {
+            end += match *row {
+                Row::Entry(index) if self.wrap => {
+                    let entry = &self.results.entries[index];
+                    let width = message_width - if entry.command.is_some() { 145.0 } else { 0.0 };
+                    ROW_HEIGHT.max(wrapped_height(&entry.message, width))
+                }
+                Row::Entry(_) => ROW_HEIGHT,
+                Row::Group(_) => 30.0,
+                Row::OutputHeader(_) => 32.0,
+                Row::OutputLine(run, index) if self.wrap => {
+                    let entry = &self.results.output[&run][index];
+                    19.0_f32.max(wrapped_height(&entry.message, output_width))
+                }
+                Row::OutputLine(_, _) => 19.0,
+            };
+            self.row_positions.push(end);
+        }
+    }
+
+    fn render(&mut self, ctx: &Context) {
+        if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
+            self.open = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        resize_viewport(ctx);
+        self.poll(ctx);
+        ctx.request_repaint_after(Duration::from_millis(100));
+
+        egui::TopBottomPanel::top("logs-toolbar")
+            .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin {
+                left: 20.0,
+                right: 20.0,
+                top: 11.0,
+                bottom: 16.0,
+            }))
+            .show(ctx, |ui| {
+                style(ui);
+                self.header(ui);
+                ui.add_space(15.0);
+                self.search_row(ui);
+                if let Some(error) = &self.error {
+                    ui.label(RichText::new(error).color(RED));
+                }
+                if let Some(warning) = launcher_logs::warning() {
+                    ui.label(RichText::new(warning).color(AMBER));
+                }
+                ui.add_space(12.0);
+                self.levels(ui);
+            });
+        egui::TopBottomPanel::bottom("logs-footer")
+            .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin::symmetric(20.0, 10.0)))
+            .show(ctx, |ui| {
+                style(ui);
+                self.footer(ui);
+            });
+
+        egui::SidePanel::left("logs-filters")
+            .exact_width(204.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin {
+                left: 12.0,
+                right: 0.0,
+                top: 0.0,
+                bottom: 12.0,
+            }))
+            .show(ctx, |ui| {
+                style(ui);
+                card(PANEL)
+                    .inner_margin(egui::Margin::same(16.0))
+                    .show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        egui::ScrollArea::vertical().show(ui, |ui| self.sidebar(ui));
+                    });
+            });
+        egui::CentralPanel::default()
+            .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin {
+                left: 12.0,
+                right: 12.0,
+                top: 0.0,
+                bottom: 12.0,
+            }))
+            .show(ctx, |ui| {
+                style(ui);
+                card(PANEL)
+                    .inner_margin(egui::Margin::ZERO)
+                    .show(ui, |ui| self.list(ui));
+            });
+
+        if self.confirm_clear {
+            egui::Window::new("Clear logs?")
+                .collapsible(false)
+                .resizable(false)
+                .frame(card(PANEL))
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    style(ui);
+                    ui.label("This removes current and saved logs.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            self.confirm_clear = false;
+                        }
+                        if ui.add(danger_button("Clear logs")).clicked() {
+                            launcher_logs::clear(false);
+                            self.results = Results::default();
+                            self.rows.clear();
+                            self.entries = Arc::default();
+                            self.expanded.clear();
+                            self.applied = None;
+                            self.task = None;
+                            self.selected = None;
+                            self.detail = None;
+                            self.paused = false;
+                            self.confirm_clear = false;
+                        }
+                    });
+                });
+        }
+        if let Some(detail) = &self.detail {
+            let mut open = true;
+            egui::Window::new("Full log message")
+                .open(&mut open)
+                .default_width(660.0)
+                .frame(card(PANEL))
+                .show(ctx, |ui| {
+                    style(ui);
+                    egui::ScrollArea::vertical()
+                        .max_height(450.0)
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(detail).monospace());
+                        });
+                    if ui.button("Copy message").clicked() {
+                        ui.ctx().copy_text(detail.clone());
+                    }
+                });
+            if !open {
+                self.detail = None;
+            }
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let title = ui.label(RichText::new("Logs").strong().size(14.0));
+            let app = ui.label(RichText::new("Server Launcher").color(MUTED));
+            if (title | app).interact(egui::Sense::drag()).drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icon_button(ui, lucide::X, "Close logs window", None, [28.0, 30.0]).clicked() {
+                    self.open = false;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                ui.label(RichText::new(if self.paused { "Paused" } else { "Live" }).color(MUTED));
+                ui.label(RichText::new("●").color(if self.paused { AMBER } else { GREEN }));
+            });
+        });
+    }
+
+    fn search_row(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let search_width = (ui.available_width() - 367.0).max(150.0);
+            let search = ui.add_sized(
+                [search_width, 36.0],
+                egui::TextEdit::singleline(&mut self.draft)
+                    .hint_text("Search messages, commands and output…"),
+            );
+            search.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, "Search logs")
+            });
+            if ui.input(|input| input.modifiers.command && input.key_pressed(egui::Key::F)) {
+                search.request_focus();
+            }
+            if search.changed() {
+                self.edited = Some(Instant::now());
+            }
+            let case = control(ui, "Aa", self.filters.match_case, [30.0, 30.0])
+                .on_hover_text("Match case");
+            case.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::Button,
+                    true,
+                    self.filters.match_case,
+                    "Match case",
+                )
+            });
+            if case.clicked() {
+                self.filters.match_case = !self.filters.match_case;
+            }
+            let regex = control(ui, ".*", self.filters.regex, [29.0, 30.0])
+                .on_hover_text("Use regular expression");
+            regex.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::Button,
+                    true,
+                    self.filters.regex,
+                    "Use regular expression",
+                )
+            });
+            if regex.clicked() {
+                self.filters.regex = !self.filters.regex;
+            }
+            ui.label(RichText::new("Time").color(MUTED));
+            let previous = self.filters.range;
+            select(ui, "logs-range", &mut self.filters.range, &RANGES, 136.0);
+            if self.filters.range != previous {
+                self.request_range();
+            }
+            if control(
+                ui,
+                if self.paused {
+                    "Resume live"
+                } else {
+                    "Pause live"
+                },
+                true,
+                [90.0, 36.0],
+            )
+            .clicked()
+            {
+                self.paused = !self.paused;
+                if self.paused {
+                    self.task = None;
+                }
+            }
+        });
+        if self.filters.range == Range::Custom {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Local time").color(MUTED));
+                let from = ui.add(
+                    egui::TextEdit::singleline(&mut self.filters.from)
+                        .desired_width(165.0)
+                        .hint_text("From YYYY-MM-DD HH:MM"),
+                );
+                let until = ui.add(
+                    egui::TextEdit::singleline(&mut self.filters.until)
+                        .desired_width(165.0)
+                        .hint_text("To YYYY-MM-DD HH:MM"),
+                );
+                if from.changed() || until.changed() {
+                    self.request_range();
+                }
+            });
+        }
+    }
+
+    fn request_range(&mut self) {
+        if let Ok((start, _)) = self.filters.bounds() {
+            let wider = match (start, self.history_from) {
+                (None, Some(_)) => true,
+                (Some(start), Some(loaded)) => start < loaded - ChronoDuration::seconds(5),
+                _ => false,
+            };
+            if wider {
+                launcher_logs::request_history(start);
+                self.history_from = start;
+            }
+        }
+    }
+
+    fn levels(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for (index, (chip, label)) in CHIPS.into_iter().enumerate() {
+                let text = format!("{label}  {}", self.results.levels[index]);
+                if control(ui, &text, self.filters.chip == chip, [0.0, 32.0]).clicked() {
+                    self.filters.chip = chip;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                select(ui, "logs-group", &mut self.filters.group, &GROUPS, 106.0);
+                ui.label(RichText::new("Group by").color(MUTED));
+            });
+        });
+    }
+
+    fn sidebar(&mut self, ui: &mut Ui) {
+        ui.set_min_width(172.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Filters").strong().size(14.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .link(RichText::new("Reset all").color(BLUE_TEXT))
+                    .clicked()
+                {
+                    self.reset_filters();
+                }
+            });
+        });
+        ui.add_space(14.0);
+        filter_heading(ui, "SERVER");
+        let mut names = self.results.servers.clone();
+        for name in self.configured_servers.iter().chain(&self.filters.servers) {
+            names.entry(name.clone()).or_default();
+        }
+        if names.is_empty() {
+            ui.label(RichText::new("No servers yet").small().color(MUTED));
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("server-names")
+            .max_height(144.0)
+            .show(ui, |ui| {
+                for (name, count) in names {
+                    filter_checkbox(ui, &mut self.filters.servers, name.clone(), &name, count);
+                }
+            });
+        ui.add_space(13.0);
+        filter_heading(ui, "SOURCE");
+        for source in Source::ALL {
+            filter_checkbox(
+                ui,
+                &mut self.filters.sources,
+                source,
+                source.label(),
+                self.results.sources.get(&source).copied().unwrap_or(0),
+            );
+        }
+        ui.add_space(13.0);
+        filter_heading(ui, "COMMAND STATUS");
+        for (status, label) in STATUSES {
+            filter_checkbox(
+                ui,
+                &mut self.filters.statuses,
+                status,
+                label,
+                self.results.statuses.get(&status).copied().unwrap_or(0),
+            );
+        }
+        ui.add_space(13.0);
+        filter_heading(ui, "SORT BY");
+        for (sort, label) in SORTS {
+            ui.radio_value(&mut self.filters.sort, sort, label);
+        }
+        ui.horizontal(|ui| {
+            if control(ui, "Newest", !self.filters.oldest, [0.0, 30.0]).clicked() {
+                self.filters.oldest = false;
+            }
+            if control(ui, "Oldest", self.filters.oldest, [0.0, 30.0]).clicked() {
+                self.filters.oldest = true;
+            }
+        });
+    }
+
+    fn reset_filters(&mut self) {
+        self.filters = Filters::default();
+        self.draft.clear();
+        self.edited = None;
+    }
+
+    fn list(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        if self.wrap && (width != self.wrap_metrics.0 || self.timestamps != self.wrap_metrics.1) {
+            let font = FontId::new(12.0, mono_family());
+            let (advance, height) =
+                ui.fonts(|fonts| (fonts.glyph_width(&font, '0'), fonts.row_height(&font)));
+            self.wrap_metrics = (width, self.timestamps, advance.max(1.0), height.max(1.0));
+            self.size_rows();
+        }
+        ui.set_min_width(width);
+        ui.allocate_ui_with_layout(
+            Vec2::new(width, 36.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.add_space(18.0);
+                columns(ui, self.timestamps, |ui, column| {
+                    ui.label(
+                        RichText::new(column.to_uppercase())
+                            .small()
+                            .strong()
+                            .color(MUTED),
+                    );
+                });
+            },
+        );
+        if self.rows.is_empty() {
+            ui.centered_and_justified(|ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new("No logs match your filters").color(MUTED));
+                    if ui.button("Reset filters").clicked() {
+                        self.reset_filters();
+                    }
+                });
+            });
+            return;
+        }
+        let mut toggle = None;
+        let newest_from_top = !self.filters.oldest
+            && self.filters.sort == Sort::Time
+            && self.filters.group == Group::None;
+        let mut area = egui::ScrollArea::vertical()
+            .id_salt("launcher-log-list")
+            .auto_shrink([false, false])
+            .stick_to_bottom(self.auto_scroll && !newest_from_top);
+        if self.auto_scroll && !self.paused && newest_from_top && self.new_logs {
+            area = area.vertical_scroll_offset(0.0);
+        }
+        self.new_logs = false;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let total_height = *self.row_positions.last().unwrap_or(&0.0);
+        let scroll = area.show_viewport(ui, |ui, viewport| {
+            ui.set_min_height(total_height);
+            let start = self
+                .row_positions
+                .partition_point(|top| *top <= viewport.min.y)
+                .saturating_sub(1);
+            let end = self
+                .row_positions
+                .partition_point(|top| *top < viewport.max.y)
+                .min(self.rows.len());
+            let area = ui.available_rect_before_wrap();
+            for row in start..end {
+                let top = area.top() + self.row_positions[row];
+                let row_height = self.row_positions[row + 1] - self.row_positions[row];
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(area.left(), top),
+                    Vec2::new(area.width(), row_height),
+                );
+                let mut row_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt(("log-row", row))
+                        .max_rect(rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                match self.rows[row] {
+                    Row::Group(index) => {
+                        row_ui.add_space(18.0);
+                        row_ui.label(
+                            RichText::new(group_label(
+                                &self.results.entries[index],
+                                self.filters.group,
+                            ))
+                            .strong()
+                            .color(ACCENT),
+                        );
+                    }
+                    Row::Entry(index) => {
+                        if let Some(run) = self.entry_row(&mut row_ui, index, row_height) {
+                            toggle = Some(run);
+                        }
+                    }
+                    Row::OutputHeader(run) => self.output_header(&mut row_ui, run),
+                    Row::OutputLine(run, index) => self.output_line(&mut row_ui, run, index),
+                }
+            }
+        });
+        if let Some(run) = toggle {
+            if !self.expanded.remove(&run) {
+                self.expanded.insert(run);
+                launcher_logs::request_history(self.history_from);
+            }
+            self.rebuild_rows();
+        }
+        let reached_older = if newest_from_top {
+            scroll.state.offset.y + scroll.inner_rect.height() >= scroll.content_size.y - 24.0
+                && scroll.state.offset.y > 24.0
+        } else {
+            scroll.state.offset.y < 12.0
+        };
+        if reached_older && self.history_from.is_some() {
+            self.history_from = None;
+            launcher_logs::request_history(None);
+        }
+    }
+
+    fn entry_row(&mut self, ui: &mut Ui, index: usize, height: f32) -> Option<u64> {
+        let entry = &self.results.entries[index];
+        let mut toggle = None;
+        let mut selected = false;
+        let rect =
+            egui::Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), height));
+        let expanded = entry
+            .command
+            .as_ref()
+            .is_some_and(|run| self.expanded.contains(&run.run_id));
+        if self.selected == Some(entry.id) || expanded {
+            ui.painter().rect_filled(rect, 0.0, RAISED);
+        }
+        let rect = rect.shrink2(Vec2::new(18.0, 0.0));
+        ui.push_id(entry.id, |ui| {
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+                ui.set_clip_rect(ui.clip_rect().intersect(rect));
+                ui.set_max_width(rect.width());
+                columns(ui, self.timestamps, |ui, column| match column {
+                    "Time" => {
+                        ui.label(mono(local_time(entry.ts)).color(MUTED));
+                    }
+                    "Level" => {
+                        let (label, color, background) = entry_badge(entry);
+                        badge(ui, label, color, background, false);
+                    }
+                    "Server" => {
+                        ui.add(egui::Label::new(mono(server_name(entry)).color(MUTED)).truncate())
+                            .on_hover_text(server_name(entry));
+                    }
+                    _ => {
+                        if let Some(run) = &entry.command {
+                            let icon = if expanded {
+                                lucide::CHEVRON_DOWN
+                            } else {
+                                lucide::CHEVRON_RIGHT
+                            };
+                            let name = if expanded {
+                                "Collapse command output"
+                            } else {
+                                "Expand command output"
+                            };
+                            if icon_button(ui, icon, name, Some(expanded), [22.0, 22.0]).clicked() {
+                                toggle = Some(run.run_id);
+                                selected = true;
+                            }
+                        }
+                        let (text, long) = limited(&entry.message);
+                        let command_text;
+                        let preview = if entry.command.is_some() {
+                            command_text = format!("$ {text}");
+                            &command_text
+                        } else {
+                            text
+                        };
+                        let status = entry.command.as_ref().map(status_text);
+                        let reserved = if status.is_some() { 110.0 } else { 0.0 }
+                            + if long { 73.0 } else { 0.0 };
+                        let width = (ui.available_width() - reserved).max(16.0);
+                        let response = ui.add(
+                            egui::Label::new(log_line(preview, TEXT, width, self.wrap))
+                                .sense(egui::Sense::click()),
+                        );
+                        if response.on_hover_text(text).clicked() {
+                            selected = true;
+                        }
+                        if (long) && ui.small_button("Show more").clicked() {
+                            self.detail = Some(entry.message.clone());
+                        }
+                        if let Some((text, color, background)) = status {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    badge(ui, &text, color, background, true);
+                                },
+                            );
+                        }
+                    }
+                });
+            });
+        });
+        if selected {
+            self.selected = Some(entry.id);
+        }
+        toggle
+    }
+
+    fn output_rect(&self, ui: &Ui) -> egui::Rect {
+        let indent: f32 = if self.timestamps { 272.0 } else { 170.0 };
+        let mut rect = ui.available_rect_before_wrap();
+        rect.min.x += indent.min((rect.width() - 120.0).max(0.0));
+        rect.max.x -= 18.0;
+        rect
+    }
+
+    fn output_header(&self, ui: &mut Ui, run: u64) {
+        let mut rect = self.output_rect(ui);
+        rect.min.y += 4.0;
+        let count = self.results.output.get(&run).map_or(0, Vec::len);
+        ui.painter().rect_filled(
+            rect,
+            egui::Rounding {
+                nw: 10.0,
+                ne: 10.0,
+                ..if count == 0 {
+                    egui::Rounding::same(10.0)
+                } else {
+                    egui::Rounding::ZERO
+                }
+            },
+            BACKGROUND,
+        );
+        ui.allocate_new_ui(
+            egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(12.0, 0.0))),
+            |ui| {
+                ui.label(
+                    RichText::new(format!("Output · {count} lines · stdout + stderr"))
+                        .color(MUTED)
+                        .size(11.0),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .link(RichText::new("Copy output").color(MUTED).size(11.0))
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(self.output_text(run));
+                    }
+                });
+            },
+        );
+    }
+
+    fn output_line(&mut self, ui: &mut Ui, run: u64, index: usize) {
+        let Some(entries) = self.results.output.get(&run) else {
+            return;
+        };
+        let Some(entry) = entries.get(index) else {
+            return;
+        };
+        let line = entry.output.as_ref().and_then(|output| output.first());
+        let text = line.map_or(entry.message.as_str(), |line| line.text.as_str());
+        let stderr = line.is_some_and(|line| line.stream == Stream::Stderr);
+        let color = if stderr || entry.level == Level::Error {
+            RED
+        } else if entry.level == Level::Warn {
+            AMBER
+        } else if text.to_ascii_lowercase().contains("success") {
+            GREEN
+        } else {
+            TEXT
+        };
+        let rect = self.output_rect(ui);
+        let rounding = if index + 1 == entries.len() {
+            egui::Rounding {
+                sw: 10.0,
+                se: 10.0,
+                ..egui::Rounding::ZERO
+            }
+        } else {
+            egui::Rounding::ZERO
+        };
+        ui.painter().rect_filled(rect, rounding, BACKGROUND);
+        let rect = rect.shrink2(Vec2::new(12.0, 0.0));
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(rect));
+            ui.label(mono(format!("{:>3}", index + 1)).color(MUTED));
+            let (preview, long) = limited(text);
+            if (long) && ui.small_button("Show more").clicked() {
+                self.detail = Some(text.to_owned());
+            }
+            ui.label(log_line(preview, color, ui.available_width(), self.wrap))
+                .on_hover_text(preview);
+        });
+    }
+
+    fn output_text(&self, run: u64) -> String {
+        self.results
+            .output
+            .get(&run)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.message.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn footer(&mut self, ui: &mut Ui) {
+        if let Some(notice) = &self.notice {
+            ui.label(RichText::new(notice).color(MUTED));
+        }
+        let filters_ready = self.applied.as_ref() == Some(&self.filters)
+            && self.edited.is_none()
+            && self.error.is_none();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!(
+                    "Showing {} of {} entries · {} filters active",
+                    self.results.entries.len(),
+                    self.results.total,
+                    self.filters.active()
+                ))
+                .color(MUTED),
+            );
+            ui.add_space((ui.available_width() - 670.0).max(0.0));
+            ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
+            if ui.checkbox(&mut self.wrap, "Wrap lines").changed() {
+                self.size_rows();
+            }
+            ui.checkbox(&mut self.timestamps, "Timestamps");
+            ui.add_space((ui.available_width() - 340.0).max(0.0));
+            let selected = self
+                .selected
+                .and_then(|id| self.results.entries.iter().find(|entry| entry.id == id));
+            if ui
+                .add_enabled(
+                    filters_ready && selected.is_some(),
+                    regular_button("Copy", [0.0, 30.0]),
+                )
+                .clicked()
+            {
+                if let Some(entry) = selected {
+                    let mut text = entry.message.clone();
+                    if let Some(command) = &entry.command {
+                        let output = self.output_text(command.run_id);
+                        if !output.is_empty() {
+                            text.push('\n');
+                            text.push_str(&output);
+                        }
+                    }
+                    ui.ctx().copy_text(text);
+                }
+            }
+            for (format, label) in [("log", "Export .log"), ("json", ".json"), ("csv", ".csv")] {
+                if ui
+                    .add_enabled(
+                        filters_ready && self.export_task.is_none(),
+                        regular_button(label, [0.0, 30.0]),
+                    )
+                    .clicked()
+                {
+                    let entries = self.results.entries.clone();
+                    let (sender, receiver) = mpsc::channel();
+                    self.export_task = Some(receiver);
+                    let ctx = ui.ctx().clone();
+                    std::thread::spawn(move || {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_file_name(format!("launcher-logs.{format}"))
+                            .add_filter(format, &[format])
+                            .save_file()
+                        {
+                            let notice = match export(&path, format, &entries) {
+                                Ok(()) => "Logs exported.".into(),
+                                Err(error) => format!("Could not export logs: {error}"),
+                            };
+                            let _ = sender.send(notice);
+                        }
+                        ctx.request_repaint_of(viewport_id());
+                    });
+                }
+            }
+            if ui
+                .add(danger_button("Clear logs").min_size([0.0, 30.0].into()))
+                .clicked()
+            {
+                self.confirm_clear = true;
+            }
+        });
+    }
+}
+
+fn group_label(entry: &Entry, group: Group) -> String {
+    match group {
+        Group::None => String::new(),
+        Group::Server => server_name(entry).to_owned(),
+        Group::Command => run_id(entry).map_or_else(
+            || "Launcher events".into(),
+            |id| format!("Command run {id}"),
+        ),
+        Group::Level => entry.level.label().to_owned(),
+    }
+}
+
+fn columns(ui: &mut Ui, timestamps: bool, mut cell: impl FnMut(&mut Ui, &str)) {
+    for (name, width) in [("Time", 96.0), ("Level", 66.0), ("Server", 100.0)] {
+        if timestamps || name != "Time" {
+            ui.allocate_ui_with_layout(
+                Vec2::new(width, 0.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(width);
+                    cell(ui, name);
+                },
+            );
+        }
+    }
+    cell(ui, "Message");
+}
+
+fn resize_viewport(ctx: &Context) {
+    use egui::{CursorIcon as Cursor, ResizeDirection as Direction};
+    let screen = ctx.screen_rect();
+    if let Some(cursor) = ctx.pointer_hover_pos() {
+        const EDGE: f32 = 5.0;
+        let horizontal = if cursor.x - screen.left() <= EDGE {
+            -1
+        } else if screen.right() - cursor.x <= EDGE {
+            1
+        } else {
+            0
+        };
+        let vertical = if cursor.y - screen.top() <= EDGE {
+            -1
+        } else if screen.bottom() - cursor.y <= EDGE {
+            1
+        } else {
+            0
+        };
+        let (direction, icon) = match (horizontal, vertical) {
+            (-1, -1) => (Direction::NorthWest, Cursor::ResizeNwSe),
+            (1, -1) => (Direction::NorthEast, Cursor::ResizeNeSw),
+            (-1, 1) => (Direction::SouthWest, Cursor::ResizeNeSw),
+            (1, 1) => (Direction::SouthEast, Cursor::ResizeNwSe),
+            (0, -1) => (Direction::North, Cursor::ResizeVertical),
+            (0, 1) => (Direction::South, Cursor::ResizeVertical),
+            (-1, 0) => (Direction::West, Cursor::ResizeHorizontal),
+            (1, 0) => (Direction::East, Cursor::ResizeHorizontal),
+            _ => return,
+        };
+        ctx.set_cursor_icon(icon);
+        if ctx.input(|input| input.pointer.primary_pressed()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+        }
+    }
+}
+
+fn panel_frame(color: Color32) -> egui::Frame {
+    egui::Frame::none()
+        .fill(color)
+        .inner_margin(egui::Margin::symmetric(12.0, 9.0))
+}
+
+fn card(color: Color32) -> egui::Frame {
+    panel_frame(color).rounding(egui::Rounding::same(12.0))
+}
+
+fn ui_family() -> FontFamily {
+    FontFamily::Name("Logs UI".into())
+}
+
+fn mono_family() -> FontFamily {
+    FontFamily::Name("Logs Mono".into())
+}
+
+fn mono(text: impl Into<String>) -> RichText {
+    RichText::new(text).font(FontId::new(12.0, mono_family()))
+}
+
+fn log_line(text: &str, color: Color32, width: f32, wrap: bool) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::simple(
+        text.to_owned(),
+        FontId::new(12.0, mono_family()),
+        color,
+        width,
+    );
+    job.wrap.max_rows = if wrap { usize::MAX } else { 1 };
+    job.wrap.break_anywhere = true;
+    job
+}
+
+fn style(ui: &mut Ui) {
+    let style = ui.style_mut();
+    style.spacing.item_spacing = Vec2::new(8.0, 5.0);
+    style.spacing.button_padding = Vec2::new(10.0, 5.0);
+    style
+        .text_styles
+        .insert(egui::TextStyle::Body, FontId::new(13.0, ui_family()));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Button, FontId::new(12.0, ui_family()));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Small, FontId::new(11.0, ui_family()));
+    style
+        .text_styles
+        .insert(egui::TextStyle::Monospace, FontId::new(12.0, mono_family()));
+    let visuals = &mut style.visuals;
+    visuals.override_text_color = Some(TEXT);
+    visuals.panel_fill = PANEL;
+    visuals.extreme_bg_color = PANEL;
+    visuals.window_fill = PANEL;
+    visuals.window_stroke = egui::Stroke::NONE;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
+    visuals.selection.bg_fill = ACCENT;
+    visuals.selection.stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
+    for widget in [
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+        &mut visuals.widgets.open,
+    ] {
+        widget.bg_fill = RAISED;
+        widget.weak_bg_fill = RAISED;
+        widget.bg_stroke = egui::Stroke::NONE;
+        widget.rounding = egui::Rounding::same(10.0);
+    }
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(2.0_f32, ACCENT);
+    visuals.widgets.inactive.bg_fill = PANEL;
+    visuals.widgets.inactive.weak_bg_fill = PANEL;
+}
+
+fn icon_button(
+    ui: &mut Ui,
+    icon: &str,
+    name: &str,
+    expanded: Option<bool>,
+    size: [f32; 2],
+) -> egui::Response {
+    let response = ui.add(
+        egui::Button::new(
+            RichText::new(icon)
+                .color(TEXT)
+                .family(FontFamily::Proportional),
+        )
+        .min_size(size.into())
+        .fill(RAISED)
+        .rounding(egui::Rounding::same(7.0)),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
+    if let Some(expanded) = expanded {
+        let _ = ui
+            .ctx()
+            .accesskit_node_builder(response.id, |node| node.set_expanded(expanded));
+    }
+    response.on_hover_text(name)
+}
+
+fn regular_button(label: &str, size: [f32; 2]) -> egui::Button<'_> {
+    egui::Button::new(label)
+        .fill(PANEL)
+        .rounding(egui::Rounding::same(10.0))
+        .min_size(size.into())
+}
+
+fn control(ui: &mut Ui, label: &str, selected: bool, size: [f32; 2]) -> egui::Response {
+    let text = RichText::new(label).color(if selected { Color32::WHITE } else { TEXT });
+    ui.add(
+        egui::Button::new(text)
+            .fill(if selected { ACCENT } else { PANEL })
+            .rounding(egui::Rounding::same(10.0))
+            .min_size(size.into()),
+    )
+}
+
+fn badge(ui: &mut Ui, label: &str, color: Color32, fill: Color32, pill: bool) {
+    egui::Frame::none()
+        .fill(fill)
+        .rounding(egui::Rounding::same(if pill { 10.0 } else { 5.0 }))
+        .inner_margin(egui::Margin::symmetric(if pill { 9.0 } else { 7.0 }, 1.0))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(label)
+                    .size(if pill { 11.0 } else { 10.0 })
+                    .strong()
+                    .color(color),
+            )
+        });
+}
+
+fn danger_button(label: &str) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(label).color(RED))
+        .fill(DANGER)
+        .rounding(egui::Rounding::same(10.0))
+}
+
+fn filter_heading(ui: &mut Ui, label: &str) {
+    ui.label(RichText::new(label).strong().color(MUTED));
+}
+
+fn filter_checkbox<T: Ord>(
+    ui: &mut Ui,
+    excluded: &mut BTreeSet<T>,
+    key: T,
+    label: &str,
+    count: usize,
+) {
+    ui.horizontal(|ui| {
+        let mut enabled = !excluded.contains(&key);
+        if ui.checkbox(&mut enabled, label).changed() {
+            if enabled {
+                excluded.remove(&key);
+            } else {
+                excluded.insert(key);
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(count.to_string()).small().color(MUTED));
+        });
+    });
+}
+
+fn select<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: &str,
+    current: &mut T,
+    options: &[(T, &str)],
+    width: f32,
+) {
+    let selected = options
+        .iter()
+        .find_map(|(value, label)| (*current == *value).then_some(*label))
+        .unwrap_or_default();
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = if id == "logs-range" { 36.0 } else { 30.0 };
+        egui::ComboBox::from_id_salt(id)
+            .width(width)
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                for (value, label) in options {
+                    ui.selectable_value(current, *value, *label);
+                }
+            });
+    });
+}
+
+fn limited(text: &str) -> (&str, bool) {
+    text.char_indices()
+        .nth(LINE_LIMIT)
+        .map_or((text, false), |(index, _)| (&text[..index], true))
+}
+
+fn local_time(ts: DateTime<Utc>) -> String {
+    ts.with_timezone(&Local).format("%H:%M:%S%.3f").to_string()
+}
+
+fn entry_badge(entry: &Entry) -> (&str, Color32, Color32) {
+    let info = Color32::from_rgb(27, 51, 84);
+    let error = Color32::from_rgb(74, 26, 29);
+    match (entry.kind, entry.level) {
+        (Kind::Command, Level::Error) | (_, Level::Error) => ("ERROR", RED, error),
+        (Kind::Command, _) => ("CMD", CMD_TEXT, Color32::from_rgb(46, 33, 80)),
+        (Kind::Output, _) => ("OUT", MUTED, RAISED),
+        (_, Level::Debug) => ("DEBUG", MUTED, RAISED),
+        (_, Level::Info) => ("INFO", BLUE_TEXT, info),
+        (_, Level::Warn) => ("WARN", AMBER, Color32::from_rgb(58, 44, 11)),
+    }
+}
+
+fn status_text(run: &launcher_logs::CommandRun) -> (String, Color32, Color32) {
+    let elapsed = run.duration_ms.map_or_else(
+        || (Utc::now() - run.started_at).num_milliseconds().max(0) as u64,
+        |duration| duration,
+    );
+    let duration = if elapsed >= 10_000 {
+        format!("{}s", elapsed / 1000)
+    } else {
+        format!("{:.1}s", elapsed as f64 / 1000.0)
+    };
+    match run.status {
+        Status::Running => (
+            format!("Running · {duration}"),
+            BLUE_TEXT,
+            Color32::from_rgb(27, 51, 84),
+        ),
+        Status::Success => (
+            format!("Exit {} · {duration}", run.exit_code.unwrap_or(0)),
+            GREEN,
+            Color32::from_rgb(18, 53, 31),
+        ),
+        Status::Failed => (
+            format!(
+                "{} · {duration}",
+                run.exit_code
+                    .map_or_else(|| "Failed".into(), |code| format!("Exit {code}"))
+            ),
+            RED,
+            Color32::from_rgb(74, 26, 29),
+        ),
+        Status::Killed => (
+            format!("Killed · {duration}"),
+            AMBER,
+            Color32::from_rgb(58, 44, 11),
+        ),
+    }
+}
+
+fn export(path: &std::path::Path, format: &str, entries: &[Arc<Entry>]) -> io::Result<()> {
+    let mut file = BufWriter::new(File::create(path)?);
+    match format {
+        "json" => {
+            let entries = entries.iter().map(AsRef::as_ref).collect::<Vec<_>>();
+            serde_json::to_writer_pretty(&mut file, &entries)?;
+        }
+        "csv" => {
+            writeln!(file, "time,level,source,server,type,run_id,message")?;
+            for entry in entries {
+                for (index, field) in [
+                    entry.ts.to_rfc3339(),
+                    entry.level.label().to_owned(),
+                    entry.source.label().to_owned(),
+                    server_name(entry).to_owned(),
+                    format!("{:?}", entry.kind).to_lowercase(),
+                    run_id(entry).map_or_else(String::new, |id| id.to_string()),
+                    entry.message.clone(),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if index > 0 {
+                        write!(file, ",")?;
+                    }
+                    let prefix = if field.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+                        "'"
+                    } else {
+                        ""
+                    };
+                    write!(file, "\"{}{}\"", prefix, field.replace('"', "\"\""))?;
+                }
+                writeln!(file)?;
+            }
+        }
+        _ => {
+            for entry in entries {
+                writeln!(
+                    file,
+                    "{} [{}] [{}] {}",
+                    entry.ts.to_rfc3339(),
+                    entry.level.label(),
+                    server_name(entry),
+                    entry.message
+                )?;
+            }
+        }
+    }
+    file.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: u64, server: &str, level: Level, message: &str) -> Arc<Entry> {
+        Arc::new(Entry {
+            id,
+            ts: Utc::now(),
+            level,
+            source: Source::Launcher,
+            server: Some(server.into()),
+            kind: Kind::Log,
+            message: message.into(),
+            command: None,
+            output: None,
+            run_id: None,
+        })
+    }
+
+    #[test]
+    fn text_server_and_level_filters_combine_and_sort() {
+        let entries = [
+            entry(1, "API", Level::Warn, "Request timed out"),
+            entry(2, "API", Level::Info, "request accepted"),
+            entry(3, "Worker", Level::Warn, "request cancelled"),
+            entry(4, "API", Level::Warn, "unrelated"),
+            entry(5, "API", Level::Warn, "request expired"),
+        ];
+        let filters = Filters {
+            query: "REQUEST".into(),
+            servers: BTreeSet::from(["Worker".into()]),
+            chip: Chip::Level(Level::Warn),
+            range: Range::Recent,
+            ..Default::default()
+        };
+        let results = filter_entries(&entries, &filters).unwrap();
+        assert_eq!(
+            results
+                .entries
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            [5, 1]
+        );
+        assert_eq!(results.levels[0], 3);
+    }
+
+    #[test]
+    fn invalid_regex_and_reversed_dates_are_reported() {
+        let mut filters = Filters {
+            query: "[".into(),
+            regex: true,
+            ..Default::default()
+        };
+        assert!(filter_entries(&[], &filters).is_err());
+        filters.regex = false;
+        filters.range = Range::Custom;
+        filters.from = "2026-04-02T12:00:00Z".into();
+        filters.until = "2026-04-01T12:00:00Z".into();
+        assert!(filter_entries(&[], &filters).is_err());
+    }
+
+    #[test]
+    fn truncation_respects_unicode_boundaries() {
+        let data = "λ".repeat(10_001);
+        let (shown, truncated) = limited(&data);
+        assert!(truncated);
+        assert_eq!(shown.chars().count(), 10_000);
+    }
+}

@@ -1,3 +1,4 @@
+use crate::launcher_logs::{Run, Source};
 use crate::config::{SavedCommand, SshRemoteHost};
 use crate::remote::build_ssh_command;
 use crate::service::{LogEntry, LogKind};
@@ -5,7 +6,10 @@ use std::collections::VecDeque;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::thread;
 
 /// Background console programs must not flash a console over the GUI.
@@ -52,6 +56,7 @@ pub struct TerminalSession {
     pub status: Arc<Mutex<TerminalCommandStatus>>,
     pub running_child: Option<Arc<Mutex<Option<Child>>>>,
     pub running_pid: Option<u32>,
+    cancel_logged_run: Arc<AtomicBool>,
     pub stdin_writer: Option<Arc<Mutex<std::process::ChildStdin>>>,
     pub cwd: PathBuf,
     pub prev_cwd: Option<PathBuf>,
@@ -70,6 +75,7 @@ impl Default for TerminalSession {
             status: Arc::new(Mutex::new(TerminalCommandStatus::Idle)),
             running_child: None,
             running_pid: None,
+            cancel_logged_run: Arc::default(),
             stdin_writer: None,
             cwd: initial_cwd,
             prev_cwd: None,
@@ -126,6 +132,7 @@ impl TerminalSession {
     }
 
     pub fn interrupt(&mut self) {
+        self.cancel_logged_run.store(true, Ordering::Release);
         if let Some(pid) = self.running_pid {
             #[cfg(windows)]
             if self.is_running() {
@@ -524,10 +531,13 @@ impl TerminalSession {
         let logs_arc = Arc::clone(&self.logs);
         let status_arc = Arc::clone(&self.status);
 
-        match command.spawn() {
+        let run = Run::new(&command, Source::Launcher, None);
+        match crate::service::spawn_logged(&mut command, &run, None) {
             Ok(child) => {
                 let pid = child.id();
                 self.running_pid = Some(pid);
+                self.cancel_logged_run = Arc::default();
+                let cancelled = self.cancel_logged_run.clone();
                 let child_arc = Arc::new(Mutex::new(Some(child)));
                 self.running_child = Some(Arc::clone(&child_arc));
 
@@ -549,20 +559,24 @@ impl TerminalSession {
                 };
 
                 if let Some(out) = stdout {
-                    crate::service::spawn_stream_reader(
+                    crate::service::spawn_logged_stream_reader(
                         out,
                         logs_arc.clone(),
                         2000,
                         LogKind::Stdout,
+                        None,
+                        run.clone(),
                     );
                 }
 
                 if let Some(err) = stderr {
-                    crate::service::spawn_stream_reader(
+                    crate::service::spawn_logged_stream_reader(
                         err,
                         logs_arc.clone(),
                         2000,
                         LogKind::Stderr,
+                        None,
+                        run.clone(),
                     );
                 }
 
@@ -582,6 +596,7 @@ impl TerminalSession {
                         }
                     };
 
+                    run.finish(exit, cancelled.load(Ordering::Acquire));
                     if let Some(res) = exit {
                         let code = res.code().unwrap_or(if res.success() { 0 } else { 1 });
                         if let Ok(mut st) = status_clone.lock() {
@@ -656,10 +671,14 @@ impl TerminalSession {
         let logs_arc = Arc::clone(&self.logs);
         let status_arc = Arc::clone(&self.status);
 
-        match command.spawn() {
+        let run = Run::new(&command, Source::Launcher, Some(&host.name));
+        run.redact_secret(&host.password);
+        match crate::service::spawn_logged(&mut command, &run, Some(host.name.as_str())) {
             Ok(child) => {
                 let pid = child.id();
                 self.running_pid = Some(pid);
+                self.cancel_logged_run = Arc::default();
+                let cancelled = self.cancel_logged_run.clone();
                 let child_arc = Arc::new(Mutex::new(Some(child)));
                 self.running_child = Some(Arc::clone(&child_arc));
 
@@ -681,20 +700,24 @@ impl TerminalSession {
                 };
 
                 if let Some(out) = stdout {
-                    crate::service::spawn_stream_reader(
+                    crate::service::spawn_logged_stream_reader(
                         out,
                         logs_arc.clone(),
                         2000,
                         LogKind::Stdout,
+                        None,
+                        run.clone(),
                     );
                 }
 
                 if let Some(err) = stderr {
-                    crate::service::spawn_stream_reader(
+                    crate::service::spawn_logged_stream_reader(
                         err,
                         logs_arc.clone(),
                         2000,
                         LogKind::Stderr,
+                        None,
+                        run.clone(),
                     );
                 }
 
@@ -714,6 +737,7 @@ impl TerminalSession {
                         }
                     };
 
+                    run.finish(exit, cancelled.load(Ordering::Acquire));
                     if let Some(res) = exit {
                         let code = res.code().unwrap_or(if res.success() { 0 } else { 1 });
                         if let Ok(mut st) = status_clone.lock() {

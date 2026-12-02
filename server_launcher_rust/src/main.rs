@@ -3,6 +3,10 @@ mod updater;
 #[path = "../../shared/ssh_credentials.rs"]
 mod ssh_credentials;
 mod app;
+#[path = "../../shared/launcher_logs.rs"]
+mod launcher_logs;
+#[path = "../../shared/launcher_logs_view.rs"]
+mod launcher_logs_view;
 mod config;
 mod modals;
 mod remote;
@@ -319,6 +323,7 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(LauncherApp::new(cc)))
         }),
     )?;
+    launcher_logs::flush();
     updater::install_pending();
     Ok(())
 }

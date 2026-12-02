@@ -1,3 +1,5 @@
+use crate::launcher_logs::Source;
+use crate::service::logged_output;
 use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -39,6 +41,10 @@ impl SystemPortScanner {
 
         thread::spawn(move || {
             let found = scan_system_listening_ports();
+            crate::launcher_logs::record(
+                crate::launcher_logs::Level::Debug, crate::launcher_logs::Source::System, None,
+                format!("Port scan found {} listening sockets", found.len()),
+            );
             let now = chrono::Local::now().format("%H:%M:%S").to_string();
 
             if let Ok(mut list) = listeners_arc.lock() {
@@ -80,7 +86,7 @@ pub fn scan_system_listening_ports() -> Vec<ListenerInfo> {
     #[cfg(not(target_os = "windows"))]
     {
         // 1. Try ss -tlpn
-        if let Ok(output) = Command::new("ss").args(["-tlpn"]).output() {
+        if let Ok(output) = logged_output(Command::new("ss").args(["-tlpn"]), Source::System, None) {
             let stdout = String::from_utf8_lossy(&output.stdout);
             for line in stdout.lines().skip(1) {
                 let parts: Vec<&str> = line.split_whitespace().collect();
@@ -123,9 +129,11 @@ pub fn scan_system_listening_ports() -> Vec<ListenerInfo> {
         }
 
         // 2. Try lsof -iTCP -sTCP:LISTEN -n -P to supplement user-owned listeners
-        if let Ok(output) = Command::new("lsof")
-            .args(["-iTCP", "-sTCP:LISTEN", "-n", "-P"])
-            .output()
+        if let Ok(output) = logged_output(
+            Command::new("lsof").args(["-iTCP", "-sTCP:LISTEN", "-n", "-P"]),
+            Source::System,
+            None,
+        )
         {
             let stdout = String::from_utf8_lossy(&output.stdout);
             for line in stdout.lines().skip(1) {
@@ -196,7 +204,7 @@ pub fn scan_system_listening_ports() -> Vec<ListenerInfo> {
 
     #[cfg(target_os = "windows")]
     {
-        if let Ok(output) = Command::new("netstat").args(["-ano", "-p", "tcp"]).output() {
+        if let Ok(output) = logged_output(Command::new("netstat").args(["-ano", "-p", "tcp"]), Source::System, None) {
             let stdout = String::from_utf8_lossy(&output.stdout);
             for line in stdout.lines() {
                 let parts: Vec<&str> = line.split_whitespace().collect();

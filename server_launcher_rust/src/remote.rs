@@ -1,3 +1,4 @@
+use crate::launcher_logs::{self, Level, Run, Source};
 #[path = "../../shared/tailscale_ssh_check.rs"]
 mod tailscale_ssh_check;
 
@@ -176,7 +177,8 @@ pub(crate) fn ssh_probe_output_cancellable(
     timeout: std::time::Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, cancel, None, None, 4 * 1024 * 1024, false)
+    let run = Run::new(&command, Source::System, None);
+    ssh_probe_output_inner(command, timeout, cancel, None, None, 4 * 1024 * 1024, false, Some(run))
 }
 
 pub(crate) fn ssh_probe_output_with_diagnostics(
@@ -185,7 +187,8 @@ pub(crate) fn ssh_probe_output_with_diagnostics(
     input: Option<&[u8]>,
     partial: &mut (Vec<u8>, Vec<u8>),
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, None, input, Some(partial), 4 * 1024 * 1024, false)
+    let run = Run::new(&command, Source::System, None);
+    ssh_probe_output_inner(command, timeout, None, input, Some(partial), 4 * 1024 * 1024, false, Some(run))
 }
 
 pub(crate) fn ssh_clipboard_output(
@@ -195,7 +198,8 @@ pub(crate) fn ssh_clipboard_output(
     input: Option<&[u8]>,
     max_output: usize,
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false)
+    // The probe transports clipboard payloads, including bytes and private paths.
+    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false, None)
 }
 
 fn ssh_probe_output_inner(
@@ -206,6 +210,7 @@ fn ssh_probe_output_inner(
     partial: Option<&mut (Vec<u8>, Vec<u8>)>,
     max_output: u64,
     open_ssh_auth_prompt: bool,
+    run: Option<Run>,
 ) -> std::io::Result<std::process::Output> {
     use std::io::{Read, Seek, SeekFrom, Write};
     use std::process::Stdio;
@@ -243,7 +248,12 @@ fn ssh_probe_output_inner(
     if cancelled() {
         return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled"));
     }
-    let mut child = command.spawn()?;
+    // Probe output can be structured device data or a credentials handshake.
+    // Keep the execution metadata without publishing those private payloads.
+    let mut child = match &run {
+        Some(run) => crate::service::spawn_logged(&mut command, run, None)?,
+        None => command.spawn()?,
+    };
     let mut deadline = Instant::now() + timeout;
     let status = loop {
         if !cancelled() {
@@ -256,7 +266,12 @@ fn ssh_probe_output_inner(
             }
         }
         match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
+            Ok(Some(status)) => {
+                if let Some(run) = &run {
+                    run.finish(Some(status), false);
+                }
+                break Ok(status);
+            }
             Ok(None) if Instant::now() < deadline && !cancelled() => std::thread::sleep(Duration::from_millis(25)),
             result => {
                 #[cfg(unix)]
@@ -265,7 +280,10 @@ fn ssh_probe_output_inner(
                     libc::kill(-(child.id() as i32), libc::SIGKILL);
                 }
                 let _ = child.kill();
-                let _ = child.wait();
+                let status = child.wait().ok();
+                if let Some(run) = &run {
+                    run.finish(status, true);
+                }
                 break Err(result.err().unwrap_or_else(|| {
                     if cancelled() {
                         std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled")
@@ -300,6 +318,11 @@ fn ssh_probe_output_inner(
         };
         *partial = (tail(&mut stdout).unwrap_or_default(), tail(&mut stderr).unwrap_or_default());
     }
+    if run.is_some() {
+        if let Err(error) = &output {
+            launcher_logs::record(Level::Warn, Source::System, None, error.to_string());
+        }
+    }
     output
 }
 
@@ -329,6 +352,7 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
     let target = format!("{}@{}", host.user.trim(), host.host.trim());
     cmd.arg("--").arg(&target).arg("echo __LAUNCHER_SSH_OK__");
 
+    let run = Run::new(&cmd, Source::System, Some(&host.name));
     match ssh_probe_output_inner(
         cmd,
         std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120))),
@@ -337,6 +361,7 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
         None,
         4 * 1024 * 1024,
         true,
+        Some(run),
     ) {
         Ok(out) => {
             if out.status.success() {
@@ -477,15 +502,19 @@ printf '%s\n' "$metrics"
 "#;
 
     let cmd = build_ssh_command(host, remote_script);
-    let out = ssh_probe_output(cmd, std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120)))).map_err(|e| format!("SSH error: {}", e))?;
+    let timeout = std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120)));
+    let run = Run::new(&cmd, Source::System, Some(&host.name));
+    let out = ssh_probe_output_inner(cmd, timeout, None, None, None, 4 * 1024 * 1024, false, Some(run))
+        .map_err(|error| format!("SSH error: {error}"))?;
 
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(if err.trim().is_empty() { "Failed to query remote ports".to_string() } else { err.trim().to_string() });
     }
 
-    let text = String::from_utf8_lossy(&out.stdout);
-    Ok(parse_remote_listeners_str(&text))
+    let listeners = parse_remote_listeners_str(&String::from_utf8_lossy(&out.stdout));
+    launcher_logs::record(Level::Debug, Source::System, Some(&host.name), format!("SSH port scan: {} listeners", listeners.len()));
+    Ok(listeners)
 }
 
 pub fn parse_remote_listeners_str(text: &str) -> Vec<RemoteListener> {
@@ -773,13 +802,24 @@ fn run_remote_power_action(host: &SshRemoteHost, password: &str, action: &str) -
     let mut command = build_ssh_command(host, &format!("{sudo} {action}"));
     command.stdin(if password.is_empty() { Stdio::null() } else { Stdio::piped() })
         .stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|e| format!("Could not start SSH: {e}"))?;
+    let run = Run::new(&command, Source::System, Some(&host.name));
+    run.redact_secret(password);
+    let mut child = crate::service::spawn_logged(&mut command, &run, Some(&host.name))
+        .map_err(|e| format!("Could not start SSH: {e}"))?;
     let write_result = if let Some(mut input) = child.stdin.take() {
         input.write_all(password.as_bytes()).and_then(|()| input.write_all(b"\n"))
     } else {
         Ok(())
     };
-    let output = child.wait_with_output().map_err(|e| format!("SSH failed: {e}"))?;
+    let result = child.wait_with_output();
+    run.finish(result.as_ref().ok().map(|output| output.status), false);
+    let output = result.map_err(|e| format!("SSH failed: {e}"))?;
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        run.line(crate::launcher_logs::Stream::Stdout, line);
+    }
+    for line in String::from_utf8_lossy(&output.stderr).lines() {
+        run.line(crate::launcher_logs::Stream::Stderr, line);
+    }
     if output.status.success() {
         return Ok(format!("Remote {action} command accepted."));
     }

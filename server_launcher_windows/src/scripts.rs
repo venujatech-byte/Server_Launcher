@@ -1,3 +1,4 @@
+use crate::launcher_logs::{self, Level, Run, Source, Stream};
 use crate::config::{CustomScript, SshRemoteHost};
 use crate::remote::build_ssh_command;
 use crate::service::{LogEntry, LogKind};
@@ -144,7 +145,7 @@ pub fn script_requires_sudo(script_body: &str) -> bool {
 pub fn check_local_sudo_needs_password() -> bool {
     #[cfg(unix)]
     {
-        let output = Command::new("sudo").arg("-n").arg("true").output();
+        let output = crate::service::logged_output(Command::new("sudo").args(["-n", "true"]), Source::System, None);
         match output {
             Ok(out) => !out.status.success(),
             Err(_) => true,
@@ -166,21 +167,23 @@ pub fn validate_local_sudo_password(password: &str) -> Result<(), String> {
     {
         use std::io::Write;
 
-        let mut child = Command::new("sudo")
-            .args(&["-S", "-k", "-v"])
+        let mut command = Command::new("sudo");
+        command.args(["-S", "-k", "-v"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("Failed to invoke sudo: {}", e))?;
+            .stderr(Stdio::piped());
+        let run = Run::new(&command, Source::System, None);
+        run.redact_secret(password);
+        let mut child = crate::service::spawn_logged(&mut command, &run, None)
+            .map_err(|e| format!("Failed to invoke sudo: {e}"))?;
 
         if let Some(mut stdin) = child.stdin.take() {
             let _ = writeln!(stdin, "{}", password);
         }
 
-        let output = child
-            .wait_with_output()
-            .map_err(|e| format!("Wait failed: {}", e))?;
+        let result = child.wait_with_output();
+        run.finish(result.as_ref().ok().map(|output| output.status), false);
+        let output = result.map_err(|e| format!("Wait failed: {e}"))?;
         if output.status.success() {
             Ok(())
         } else {
@@ -335,7 +338,12 @@ pub fn execute_local_script(
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
 
-    match cmd.spawn() {
+    let run = Run::new(&cmd, Source::Launcher, None);
+    if let Some(password) = sudo_password {
+        run.redact_secret(password);
+    }
+    let cancelled = execution.cancel_flag.clone();
+    match crate::service::spawn_logged(&mut cmd, &run, None) {
         Ok(mut child) => {
             let pid = child.id();
             execution.pid = Some(pid);
@@ -359,8 +367,9 @@ pub fn execute_local_script(
             // Spawn thread to read stdout
             let logs_out = Arc::clone(&logs_arc);
             if let Some(out) = stdout {
+                let output_run = run.clone();
                 thread::spawn(move || {
-                    let reader = BufReader::new(out);
+                    let reader = BufReader::new(crate::service::LoggedReader::new(out, output_run, Stream::Stdout));
                     for line in reader.lines() {
                         if let Ok(l) = line {
                             let mut queue = logs_out.lock().unwrap();
@@ -376,8 +385,9 @@ pub fn execute_local_script(
             // Spawn thread to read stderr
             let logs_err = Arc::clone(&logs_arc);
             if let Some(err) = stderr {
+                let output_run = run.clone();
                 thread::spawn(move || {
-                    let reader = BufReader::new(err);
+                    let reader = BufReader::new(crate::service::LoggedReader::new(err, output_run, Stream::Stderr));
                     for line in reader.lines() {
                         if let Ok(l) = line {
                             let mut queue = logs_err.lock().unwrap();
@@ -396,7 +406,9 @@ pub fn execute_local_script(
             let script_name = script.name.clone();
             let cleanup_dir = askpass_setup.as_ref().map(|(d, _)| d.clone());
             thread::spawn(move || {
-                match child.wait() {
+                let result = child.wait();
+                run.finish(result.as_ref().ok().copied(), cancelled.load(Ordering::Acquire));
+                match result {
                     Ok(exit) => {
                         let code = exit.code().unwrap_or(if exit.success() { 0 } else { 1 });
                         let mut l = logs_exit.lock().unwrap();
@@ -429,6 +441,7 @@ pub fn execute_local_script(
                         }
                     }
                     Err(e) => {
+                        launcher_logs::record(Level::Error, Source::Launcher, None, e.to_string());
                         let mut l = logs_exit.lock().unwrap();
                         l.push_back(LogEntry::new(
                             format!("{} Script wait error: {}", crate::lucide::X, e),
@@ -516,7 +529,15 @@ pub fn execute_remote_script(
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
 
-    match cmd.spawn() {
+    // The SSH transport wrapper may contain a supplied sudo password.
+    let logged_command = build_ssh_command(host, &format!("{} -c {}", shell, shlex_quote(&script.script)));
+    let run = Run::new(&logged_command, Source::Launcher, Some(&host.name));
+    run.redact_secret(&host.password);
+    if let Some(password) = effective_password {
+        run.redact_secret(password);
+    }
+    let cancelled = execution.cancel_flag.clone();
+    match crate::service::spawn_logged(&mut cmd, &run, Some(host.name.as_str())) {
         Ok(child) => {
             let pid = child.id();
             execution.pid = Some(pid);
@@ -545,8 +566,9 @@ pub fn execute_remote_script(
 
             let logs_out = Arc::clone(&logs_arc);
             if let Some(out) = stdout {
+                let output_run = run.clone();
                 thread::spawn(move || {
-                    let reader = BufReader::new(out);
+                    let reader = BufReader::new(crate::service::LoggedReader::new(out, output_run, Stream::Stdout));
                     for line in reader.lines() {
                         if let Ok(l) = line {
                             let mut queue = logs_out.lock().unwrap();
@@ -561,8 +583,9 @@ pub fn execute_remote_script(
 
             let logs_err = Arc::clone(&logs_arc);
             if let Some(err) = stderr {
+                let output_run = run.clone();
                 thread::spawn(move || {
-                    let reader = BufReader::new(err);
+                    let reader = BufReader::new(crate::service::LoggedReader::new(err, output_run, Stream::Stderr));
                     for line in reader.lines() {
                         if let Ok(l) = line {
                             let mut queue = logs_err.lock().unwrap();
@@ -589,6 +612,7 @@ pub fn execute_remote_script(
                     }
                 };
 
+                run.finish(res.as_ref().ok().copied(), cancelled.load(Ordering::Acquire));
                 match res {
                     Ok(exit) => {
                         let code = exit.code().unwrap_or(if exit.success() { 0 } else { 1 });
@@ -622,6 +646,7 @@ pub fn execute_remote_script(
                         }
                     }
                     Err(e) => {
+                        launcher_logs::record(Level::Error, Source::Launcher, None, e.to_string());
                         let mut l = logs_exit.lock().unwrap();
                         l.push_back(LogEntry::new(
                             format!("{} Remote script wait error: {}", crate::lucide::X, e),

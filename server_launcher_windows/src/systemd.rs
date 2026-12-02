@@ -1,3 +1,4 @@
+use crate::launcher_logs::{self, Level, Run, Source, Stream};
 use crate::config::SshRemoteHost;
 use crate::remote::{build_ssh_command, shell_quote};
 #[cfg(any(not(windows), test))]
@@ -67,7 +68,7 @@ fn read_service_output(
     Ok((output, exceeded))
 }
 
-fn run_command(mut command: Command, password: Option<&str>) -> Result<String, String> {
+fn run_command(mut command: Command, password: Option<&str>, server: Option<&str>) -> Result<String, String> {
     use std::io::Write;
     command
         .env("LC_ALL", "C")
@@ -78,8 +79,11 @@ fn run_command(mut command: Command, password: Option<&str>) -> Result<String, S
     } else {
         std::process::Stdio::null()
     });
-    let mut child = command
-        .spawn()
+    let run = Run::new(&command, Source::System, server);
+    if let Some(password) = password {
+        run.redact_secret(password);
+    }
+    let mut child = crate::service::spawn_logged(&mut command, &run, server)
         .map_err(|error| format!("Could not start service command: {}", error))?;
     if let Some(password) = password {
         if let Some(mut stdin) = child.stdin.take() {
@@ -89,11 +93,18 @@ fn run_command(mut command: Command, password: Option<&str>) -> Result<String, S
     let stdout = child.stdout.take().expect("piped service stdout");
     let stderr = child.stderr.take().expect("piped service stderr");
     let (stdout, stderr) = std::thread::scope(|scope| {
+        let stdout = crate::service::LoggedReader::new(stdout, run.clone(), Stream::Stdout);
+        let stderr = crate::service::LoggedReader::new(stderr, run.clone(), Stream::Stderr);
         let stdout = scope.spawn(move || read_service_output(stdout, SERVICE_OUTPUT_LIMIT));
         let stderr = read_service_output(stderr, SERVICE_OUTPUT_LIMIT);
         (stdout.join().expect("service output reader"), stderr)
     });
-    let status = child.wait().map_err(|error| error.to_string())?;
+    let result = child.wait();
+    run.finish(result.as_ref().ok().copied(), false);
+    let status = result.map_err(|error| {
+        launcher_logs::record(Level::Error, Source::System, server, error.to_string());
+        error.to_string()
+    })?;
     let (stdout, stdout_exceeded) = stdout.map_err(|error| error.to_string())?;
     let (stderr, stderr_exceeded) = stderr.map_err(|error| error.to_string())?;
     if stdout_exceeded || stderr_exceeded {
@@ -141,6 +152,7 @@ pub(crate) fn run_local(
         } else {
             None
         },
+        None,
     )
 }
 
@@ -187,6 +199,7 @@ pub(crate) fn remote_script(
     run_command(
         build_ssh_command(host, &command),
         if privileged { password } else { None },
+        Some(&host.name),
     )
 }
 

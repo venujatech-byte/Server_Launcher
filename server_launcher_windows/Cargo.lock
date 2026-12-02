@@ -6657,6 +6657,7 @@ dependencies = [
  "ironrdp-rdpsnd-native",
  "ironrdp-tls",
  "libc",
+ "regex",
  "rfd",
  "rustls",
  "rustls-native-certs",

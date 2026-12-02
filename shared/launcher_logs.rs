@@ -1,0 +1,1062 @@
+use chrono::{DateTime, SecondsFormat, Utc};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, VecDeque},
+    fs::{self, File, OpenOptions},
+    io::{self, BufRead, BufReader, BufWriter, Write},
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver, Sender},
+        Arc, Mutex, OnceLock, RwLock,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+const LIVE_LIMIT: usize = 5_000;
+const FILE_NAME: &str = "launcher-logs.jsonl";
+const SAVE_EVERY: Duration = Duration::from_millis(250);
+const PUBLISH_EVERY: Duration = Duration::from_millis(100);
+static LOGGER: OnceLock<Logger> = OnceLock::new();
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Level {
+    Debug,
+    #[default]
+    Info,
+    Warn,
+    Error,
+}
+
+impl Level {
+    pub(crate) const ALL: [Self; 4] = [Self::Debug, Self::Info, Self::Warn, Self::Error];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Debug => "Debug",
+            Self::Info => "Info",
+            Self::Warn => "Warn",
+            Self::Error => "Error",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Source {
+    Launcher,
+    ServerProcess,
+    System,
+}
+
+impl Source {
+    pub(crate) const ALL: [Self; 3] = [Self::Launcher, Self::ServerProcess, Self::System];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Launcher => "Launcher",
+            Self::ServerProcess => "Server process",
+            Self::System => "System",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Kind {
+    Log,
+    Command,
+    Output,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Status {
+    Running,
+    Success,
+    Failed,
+    Killed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Stream {
+    Stdout,
+    Stderr,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CommandRun {
+    pub(crate) run_id: u64,
+    pub(crate) cmd: String,
+    pub(crate) args: Vec<String>,
+    pub(crate) cwd: String,
+    pub(crate) pid: Option<u32>,
+    #[serde(with = "timestamp")]
+    pub(crate) started_at: DateTime<Utc>,
+    #[serde(with = "timestamp::optional")]
+    pub(crate) ended_at: Option<DateTime<Utc>>,
+    pub(crate) duration_ms: Option<u64>,
+    pub(crate) exit_code: Option<i32>,
+    pub(crate) status: Status,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct OutputLine {
+    #[serde(with = "timestamp")]
+    pub(crate) ts: DateTime<Utc>,
+    pub(crate) stream: Stream,
+    pub(crate) text: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Entry {
+    pub(crate) id: u64,
+    #[serde(with = "timestamp")]
+    pub(crate) ts: DateTime<Utc>,
+    pub(crate) level: Level,
+    pub(crate) source: Source,
+    pub(crate) server: Option<String>,
+    #[serde(rename = "type")]
+    pub(crate) kind: Kind,
+    pub(crate) message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) command: Option<CommandRun>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) output: Option<Vec<OutputLine>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) run_id: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct LogSettings {
+    pub(crate) save_to_file: bool,
+    pub(crate) max_file_mb: u32,
+    pub(crate) files_to_keep: u32,
+    pub(crate) min_level: Level,
+}
+
+impl Default for LogSettings {
+    fn default() -> Self {
+        Self {
+            save_to_file: true,
+            max_file_mb: 10,
+            files_to_keep: 5,
+            min_level: Level::Debug,
+        }
+    }
+}
+
+struct Logger {
+    folder: PathBuf,
+    sender: Sender<Operation>,
+    view: Arc<RwLock<View>>,
+    sequence: AtomicU64,
+}
+
+#[derive(Default)]
+struct View {
+    revision: u64,
+    live: VecDeque<Arc<Entry>>,
+    running: HashMap<u64, Arc<Entry>>,
+    history: HashMap<u64, Arc<Entry>>,
+    warning: Option<String>,
+}
+
+enum Operation {
+    Record(Entry),
+    Configure(LogSettings),
+    History(Option<DateTime<Utc>>),
+    HistoryLoaded {
+        generation: u64,
+        result: io::Result<HashMap<u64, Arc<Entry>>>,
+    },
+    Clear {
+        saved_only: bool,
+    },
+    Flush(Sender<()>),
+}
+
+pub(crate) fn init(folder: PathBuf, settings: LogSettings) {
+    LOGGER.get_or_init(|| {
+        let (sender, receiver) = mpsc::channel();
+        let view = Arc::new(RwLock::new(View::default()));
+        let worker_folder = folder.clone();
+        let worker_view = view.clone();
+        let worker_sender = sender.clone();
+        thread::spawn(move || {
+            worker(
+                worker_folder,
+                settings,
+                worker_view,
+                worker_sender,
+                receiver,
+            );
+        });
+        Logger {
+            folder,
+            sender,
+            view,
+            sequence: AtomicU64::new(Utc::now().timestamp_nanos_opt().unwrap_or_default() as u64),
+        }
+    });
+}
+
+pub(crate) fn configure(settings: LogSettings) {
+    send(Operation::Configure(settings));
+}
+
+pub(crate) fn folder() -> Option<PathBuf> {
+    LOGGER.get().map(|logger| logger.folder.clone())
+}
+
+pub(crate) fn clear(saved_only: bool) {
+    send(Operation::Clear { saved_only });
+}
+
+pub(crate) fn flush() {
+    let (sent, received) = mpsc::channel();
+    send(Operation::Flush(sent));
+    let _ = received.recv_timeout(Duration::from_secs(2));
+}
+
+pub(crate) fn warning() -> Option<String> {
+    LOGGER.get()?.view.read().unwrap().warning.clone()
+}
+
+pub(crate) fn revision() -> u64 {
+    LOGGER
+        .get()
+        .map_or(0, |logger| logger.view.read().unwrap().revision)
+}
+
+pub(crate) fn snapshot() -> (u64, Vec<Arc<Entry>>) {
+    let Some(logger) = LOGGER.get() else {
+        return (0, Vec::new());
+    };
+    let view = logger.view.read().unwrap();
+    let mut recent = view.running.clone();
+    recent.extend(view.live.iter().map(|entry| (entry.id, entry.clone())));
+    let mut entries = Vec::with_capacity(view.history.len() + recent.len());
+    entries.extend(
+        view.history
+            .values()
+            .filter(|entry| !recent.contains_key(&entry.id))
+            .cloned(),
+    );
+    entries.extend(recent.into_values());
+    (view.revision, entries)
+}
+
+pub(crate) fn request_history(since: Option<DateTime<Utc>>) {
+    send(Operation::History(since));
+}
+
+fn next_id() -> u64 {
+    LOGGER
+        .get()
+        .map_or(0, |logger| logger.sequence.fetch_add(1, Ordering::Relaxed))
+}
+
+fn send(operation: Operation) {
+    if let Some(logger) = LOGGER.get() {
+        let _ = logger.sender.send(operation);
+    }
+}
+
+pub(crate) fn record(level: Level, source: Source, server: Option<&str>, message: impl AsRef<str>) {
+    if LOGGER.get().is_none() {
+        return;
+    }
+    send(Operation::Record(Entry {
+        id: next_id(),
+        ts: Utc::now(),
+        level,
+        source,
+        server: server.map(str::to_owned),
+        kind: Kind::Log,
+        message: message.as_ref().to_owned(),
+        command: None,
+        output: None,
+        run_id: None,
+    }));
+}
+
+#[derive(Clone)]
+pub(crate) struct Run(Arc<RunState>);
+
+struct RunState {
+    source: Source,
+    server: Option<String>,
+    metadata: Mutex<CommandRun>,
+    started: Instant,
+    secrets: RwLock<Vec<String>>,
+}
+
+impl Run {
+    pub(crate) fn new(command: &Command, source: Source, server: Option<&str>) -> Self {
+        let cmd = command.get_program().to_string_lossy().into_owned();
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let (args, mut secrets) = redact_args(&cmd, &args);
+        secrets.extend(command.get_envs().filter_map(|(name, value)| {
+            value
+                .filter(|_| secret_name(&name.to_string_lossy()))
+                .map(|value| value.to_string_lossy().into_owned())
+                .filter(|value| !value.is_empty())
+        }));
+        secrets.sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
+        secrets.dedup();
+        let scrub = |text: &str| redact_known(text, &secrets);
+        let cwd = command
+            .get_current_dir()
+            .map(Path::to_path_buf)
+            .or_else(|| std::env::current_dir().ok())
+            .map_or_else(String::new, |path| scrub(&path.to_string_lossy()));
+        let metadata = CommandRun {
+            run_id: next_id(),
+            cmd: scrub(&cmd),
+            args: args.iter().map(|arg| scrub(arg)).collect(),
+            cwd,
+            pid: None,
+            started_at: Utc::now(),
+            ended_at: None,
+            duration_ms: None,
+            exit_code: None,
+            status: Status::Running,
+        };
+        Self(Arc::new(RunState {
+            source,
+            server: server.map(str::to_owned),
+            metadata: Mutex::new(metadata),
+            started: Instant::now(),
+            secrets: RwLock::new(secrets),
+        }))
+    }
+
+    pub(crate) fn started(&self, pid: u32) {
+        let mut metadata = self.0.metadata.lock().unwrap();
+        if metadata.ended_at.is_none() {
+            metadata.pid = Some(pid);
+            self.publish(&metadata);
+        }
+    }
+
+    pub(crate) fn redact_secret(&self, secret: &str) {
+        if secret.is_empty() {
+            return;
+        }
+        let mut known = self.0.secrets.write().unwrap();
+        if !known.iter().any(|item| item == secret) {
+            known.push(secret.into());
+            known.sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
+        }
+    }
+
+    pub(crate) fn line(&self, stream: Stream, line: &str) {
+        if LOGGER.get().is_none() {
+            return;
+        }
+        let text = redact_known(line, &self.0.secrets.read().unwrap());
+        let ts = Utc::now();
+        let run_id = self.0.metadata.lock().unwrap().run_id;
+        send(Operation::Record(Entry {
+            id: next_id(),
+            ts,
+            source: self.0.source,
+            server: self.0.server.clone(),
+            level: if stream == Stream::Stderr {
+                Level::Error
+            } else if text
+                .trim_start()
+                .get(..4)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("warn"))
+            {
+                Level::Warn
+            } else {
+                Level::Info
+            },
+            kind: Kind::Output,
+            message: text.clone(),
+            command: None,
+            output: Some(vec![OutputLine { ts, stream, text }]),
+            run_id: Some(run_id),
+        }));
+    }
+
+    pub(crate) fn finish(&self, exit: Option<ExitStatus>, killed: bool) {
+        let mut metadata = self.0.metadata.lock().unwrap();
+        if metadata.ended_at.is_some() {
+            return;
+        }
+        metadata.ended_at = Some(Utc::now());
+        metadata.duration_ms =
+            Some(self.0.started.elapsed().as_millis().min(u64::MAX as u128) as u64);
+        metadata.exit_code = exit.as_ref().and_then(ExitStatus::code);
+        metadata.status = if killed || exit.as_ref().is_some_and(|status| status.code().is_none()) {
+            Status::Killed
+        } else if exit.as_ref().is_some_and(ExitStatus::success) {
+            Status::Success
+        } else {
+            Status::Failed
+        };
+        self.publish(&metadata);
+    }
+
+    fn publish(&self, metadata: &CommandRun) {
+        let message = std::iter::once(metadata.cmd.clone())
+            .chain(metadata.args.iter().map(|arg| {
+                if arg.is_empty() || arg.chars().any(char::is_whitespace) {
+                    format!("{arg:?}")
+                } else {
+                    arg.clone()
+                }
+            }))
+            .collect::<Vec<_>>()
+            .join(" ");
+        send(Operation::Record(Entry {
+            id: metadata.run_id,
+            ts: metadata.started_at,
+            level: match metadata.status {
+                Status::Failed => Level::Error,
+                Status::Killed => Level::Warn,
+                _ => Level::Info,
+            },
+            source: self.0.source,
+            server: self.0.server.clone(),
+            kind: Kind::Command,
+            message,
+            command: Some(metadata.clone()),
+            output: None,
+            run_id: Some(metadata.run_id),
+        }));
+    }
+}
+
+fn worker(
+    folder: PathBuf,
+    mut settings: LogSettings,
+    view: Arc<RwLock<View>>,
+    sender: Sender<Operation>,
+    receiver: Receiver<Operation>,
+) {
+    let mut visible = Vec::new();
+    let mut unsaved = Vec::new();
+    let mut next_publish = Instant::now() + PUBLISH_EVERY;
+    let mut next_save = Instant::now() + SAVE_EVERY;
+    let mut history_cutoff: Option<Option<DateTime<Utc>>> = None;
+    let mut generation = 0_u64;
+    let mut disk_warning = false;
+    let mut disk_version = 0_u64;
+    let mut last_history_read: Option<(Instant, u64)> = None;
+
+    loop {
+        let now = Instant::now();
+        if now >= next_publish {
+            publish(&view, &mut visible);
+            next_publish = now + PUBLISH_EVERY;
+        }
+        if now >= next_save {
+            if save(&folder, &settings, &view, &mut unsaved, &mut disk_warning) {
+                disk_version = disk_version.wrapping_add(1);
+            }
+            next_save = now + SAVE_EVERY;
+        }
+        let wait = next_publish
+            .min(next_save)
+            .saturating_duration_since(Instant::now());
+        let operation = match receiver.recv_timeout(wait) {
+            Ok(operation) => operation,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                save(&folder, &settings, &view, &mut unsaved, &mut disk_warning);
+                break;
+            }
+        };
+        match operation {
+            Operation::Record(mut entry) => {
+                redact_entry(&mut entry);
+                let entry = Arc::new(entry);
+                if settings.save_to_file && entry.level >= settings.min_level {
+                    unsaved.push(entry.clone());
+                }
+                visible.push(entry);
+            }
+            Operation::Configure(updated) => {
+                unsaved.retain(|entry| updated.save_to_file && entry.level >= updated.min_level);
+                if !updated.save_to_file && disk_warning {
+                    set_warning(&view, None);
+                    disk_warning = false;
+                }
+                settings = updated;
+            }
+            Operation::History(since) => {
+                let wider = history_cutoff.is_none_or(|existing| match (existing, since) {
+                    (Some(old), Some(new)) => new < old,
+                    (Some(_), None) => true,
+                    (None, _) => false,
+                });
+                let stale = last_history_read.is_some_and(|(read_at, version)| {
+                    version != disk_version && read_at.elapsed() >= Duration::from_secs(2)
+                });
+                if wider || stale {
+                    let since = if wider {
+                        since
+                    } else {
+                        history_cutoff.unwrap_or(since)
+                    };
+                    generation = generation.wrapping_add(1);
+                    history_cutoff = Some(since);
+                    last_history_read = Some((Instant::now(), disk_version));
+                    let current = generation;
+                    let path = folder.clone();
+                    let tx = sender.clone();
+                    thread::spawn(move || {
+                        let result = load_history(&path, since);
+                        let _ = tx.send(Operation::HistoryLoaded {
+                            generation: current,
+                            result,
+                        });
+                    });
+                }
+            }
+            Operation::HistoryLoaded {
+                generation: loaded,
+                result,
+            } if loaded == generation => match result {
+                Ok(history) => {
+                    let mut view = view.write().unwrap();
+                    view.history = history;
+                    view.revision = view.revision.wrapping_add(1);
+                }
+                Err(error) => {
+                    history_cutoff = None;
+                    set_warning(&view, Some(format!("Could not read saved logs: {error}")));
+                }
+            },
+            Operation::HistoryLoaded { .. } => {}
+            Operation::Clear { saved_only } => {
+                generation = generation.wrapping_add(1);
+                history_cutoff = None;
+                last_history_read = None;
+                unsaved.clear();
+                if saved_only {
+                    publish(&view, &mut visible);
+                } else {
+                    visible.clear();
+                }
+                let deletion = delete_files(&folder);
+                let mut view = view.write().unwrap();
+                view.history.clear();
+                if !saved_only {
+                    view.live.clear();
+                    view.running.clear();
+                }
+                view.warning = deletion
+                    .err()
+                    .map(|error| format!("Could not delete saved logs: {error}"));
+                view.revision = view.revision.wrapping_add(1);
+                disk_warning = false;
+            }
+            Operation::Flush(done) => {
+                publish(&view, &mut visible);
+                if save(&folder, &settings, &view, &mut unsaved, &mut disk_warning) {
+                    disk_version = disk_version.wrapping_add(1);
+                }
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+fn publish(view: &RwLock<View>, visible: &mut Vec<Arc<Entry>>) {
+    if visible.is_empty() {
+        return;
+    }
+    let mut view = view.write().unwrap();
+    for entry in visible.drain(..) {
+        if let Some(command) = &entry.command {
+            if command.status == Status::Running {
+                view.running.insert(entry.id, entry.clone());
+            } else {
+                view.running.remove(&entry.id);
+            }
+            view.live.retain(|prior| prior.id != entry.id);
+            if view.history.contains_key(&entry.id) {
+                view.history.insert(entry.id, entry.clone());
+            }
+        }
+        view.live.push_back(entry);
+        if view.live.len() > LIVE_LIMIT {
+            view.live.pop_front();
+        }
+    }
+    view.revision = view.revision.wrapping_add(1);
+}
+
+fn set_warning(view: &RwLock<View>, warning: Option<String>) {
+    let mut view = view.write().unwrap();
+    if view.warning != warning {
+        view.warning = warning;
+        view.revision = view.revision.wrapping_add(1);
+    }
+}
+
+fn save(
+    folder: &Path,
+    settings: &LogSettings,
+    view: &RwLock<View>,
+    records: &mut Vec<Arc<Entry>>,
+    disk_warning: &mut bool,
+) -> bool {
+    if records.is_empty() {
+        return false;
+    }
+    let result = append_batch(
+        folder,
+        records,
+        u64::from(settings.max_file_mb.clamp(1, 1024)) * 1024 * 1024,
+        settings.files_to_keep.clamp(1, 50),
+    );
+    records.clear();
+    match result {
+        Ok(()) if *disk_warning => {
+            set_warning(view, None);
+            *disk_warning = false;
+            true
+        }
+        Ok(()) => true,
+        Err(error) => {
+            set_warning(
+                view,
+                Some(format!(
+                    "Could not save logs. Live logs remain in memory. {error}"
+                )),
+            );
+            *disk_warning = true;
+            false
+        }
+    }
+}
+
+fn log_path(folder: &Path, index: u32) -> PathBuf {
+    if index == 0 {
+        folder.join(FILE_NAME)
+    } else {
+        folder.join(format!("{FILE_NAME}.{index}"))
+    }
+}
+
+fn log_files(folder: &Path) -> io::Result<Vec<(u32, PathBuf)>> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let index = if name == FILE_NAME {
+            Some(0)
+        } else {
+            name.strip_prefix(FILE_NAME)
+                .and_then(|suffix| suffix.strip_prefix('.'))
+                .and_then(|suffix| suffix.parse::<u32>().ok())
+                .filter(|index| *index > 0)
+        };
+        if let Some(index) = index {
+            files.push((index, entry.path()));
+        }
+    }
+    files.sort_unstable_by_key(|(index, _)| std::cmp::Reverse(*index));
+    Ok(files)
+}
+
+fn remove_file(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        outcome => outcome,
+    }
+}
+
+fn delete_files(folder: &Path) -> io::Result<()> {
+    let mut result = Ok(());
+    for (_, path) in log_files(folder)? {
+        if let Err(error) = remove_file(&path) {
+            result = Err(error);
+        }
+    }
+    result
+}
+
+fn rotate(folder: &Path, keep: u32) -> io::Result<()> {
+    for (index, path) in log_files(folder)? {
+        if index >= keep - 1 {
+            remove_file(&path)?;
+        } else {
+            fs::rename(path, log_path(folder, index + 1))?;
+        }
+    }
+    Ok(())
+}
+
+fn append_batch(
+    folder: &Path,
+    records: &[Arc<Entry>],
+    max_bytes: u64,
+    keep: u32,
+) -> io::Result<()> {
+    let mut directory = fs::DirBuilder::new();
+    directory.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut directory, 0o700);
+    directory.create(folder)?;
+    for (index, path) in log_files(folder)? {
+        if index >= keep {
+            remove_file(&path)?;
+        }
+    }
+    let path = log_path(folder, 0);
+    let open = || {
+        let mut options = OpenOptions::new();
+        options.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&path)?;
+        let bytes = file.metadata()?.len();
+        Ok::<_, io::Error>((BufWriter::new(file), bytes))
+    };
+    let (mut output, mut bytes) = open()?;
+    let mut encoded = Vec::new();
+    for entry in records {
+        encoded.clear();
+        serde_json::to_writer(&mut encoded, entry.as_ref())?;
+        encoded.push(b'\n');
+        let next = encoded.len() as u64;
+        if bytes > 0 && bytes.saturating_add(next) > max_bytes {
+            output.flush()?;
+            drop(output);
+            rotate(folder, keep)?;
+            (output, bytes) = open()?;
+        }
+        output.write_all(&encoded)?;
+        bytes += next;
+    }
+    output.flush()
+}
+
+fn load_history(
+    folder: &Path,
+    since: Option<DateTime<Utc>>,
+) -> io::Result<HashMap<u64, Arc<Entry>>> {
+    let mut history = HashMap::new();
+    for (_, path) in log_files(folder)? {
+        let reader = match File::open(path) {
+            Ok(file) => BufReader::new(file),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        for line in reader.split(b'\n') {
+            let line = line?;
+            if let Ok(mut entry) = serde_json::from_slice::<Entry>(&line) {
+                if since.is_none_or(|since| entry.ts >= since) {
+                    redact_entry(&mut entry);
+                    history.insert(entry.id, Arc::new(entry));
+                }
+            }
+        }
+    }
+    Ok(history)
+}
+
+const REDACTED: &str = "[REDACTED]";
+
+fn secret_name(name: &str) -> bool {
+    let name = name
+        .trim_start_matches('-')
+        .to_ascii_lowercase()
+        .replace('-', "_");
+    [
+        "password",
+        "passwd",
+        "passphrase",
+        "token",
+        "api_key",
+        "apikey",
+        "secret",
+        "authorization",
+        "sshpass",
+        "sudopass",
+        "private_key",
+        "access_key",
+        "pgpassword",
+        "mysql_pwd",
+    ]
+    .iter()
+    .any(|key| {
+        name == *key
+            || name
+                .strip_suffix(*key)
+                .is_some_and(|prefix| prefix.ends_with('_'))
+    })
+}
+
+fn redact_args(executable: &str, args: &[String]) -> (Vec<String>, Vec<String>) {
+    let executable = Path::new(executable)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let sshpass = executable.eq_ignore_ascii_case("sshpass");
+    let curl = executable.eq_ignore_ascii_case("curl");
+    let mut next_secret = false;
+    let mut secrets = Vec::new();
+    let redacted = args
+        .iter()
+        .map(|arg| {
+            if std::mem::take(&mut next_secret) {
+                if !arg.is_empty() {
+                    secrets.push(arg.clone());
+                }
+                return REDACTED.to_owned();
+            }
+            if let Some((key, value)) = arg.split_once('=') {
+                if secret_name(key) {
+                    if !value.is_empty() {
+                        secrets.push(value.to_owned());
+                    }
+                    return format!("{key}={REDACTED}");
+                }
+            }
+            if sshpass {
+                if let Some(value) = arg.strip_prefix("-p").filter(|value| !value.is_empty()) {
+                    secrets.push(value.to_owned());
+                    return format!("-p{REDACTED}");
+                }
+            }
+            if arg.starts_with('-')
+                && (secret_name(arg)
+                    || (sshpass && arg == "-p")
+                    || (curl && matches!(arg.as_str(), "-u" | "--user" | "--proxy-user")))
+            {
+                next_secret = true;
+            }
+            for capture in secret_assignment_pattern().captures_iter(arg) {
+                let value = capture[2].trim_matches(['\'', '"']);
+                if !value.is_empty() && value != REDACTED {
+                    secrets.push(value.to_owned());
+                }
+            }
+            redact(arg)
+        })
+        .collect();
+    (redacted, secrets)
+}
+
+fn redact_known(text: &str, secrets: &[String]) -> String {
+    if secrets.is_empty() {
+        return text.to_owned();
+    }
+    let mut text = text.to_owned();
+    for secret in secrets {
+        if !secret.is_empty() && secret != REDACTED && text.contains(secret) {
+            text = text.replace(secret, REDACTED);
+        }
+    }
+    text
+}
+
+fn secret_assignment_pattern() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(concat!(
+            r#"(?i)((?:--|\b)(?:[\w-]+[_-])?(?:password|passwd|passphrase|token|api[-_ ]?key|client[-_ ]?secret|pgpassword|mysql_pwd|sshpass|private_key|access_key)\b["']?\s*(?:[=:]\s*|\s+))"#,
+            r#"("(?:\\.|[^"\\])*"|'[^']*'|[^\s&,;'"}]+)"#,
+        )).unwrap()
+    })
+}
+
+fn redact(text: &str) -> String {
+    static PATTERNS: OnceLock<[(Regex, &'static str); 3]> = OnceLock::new();
+    let patterns = PATTERNS.get_or_init(|| {
+        [
+            (
+                Regex::new(r#"(?i)(\b(?:proxy-)?authorization\s*["']?\s*[:=]\s*)[^\r\n]+"#)
+                    .unwrap(),
+                "${1}[REDACTED]",
+            ),
+            (
+                Regex::new(r#"(?i)(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{4,}"#).unwrap(),
+                "${1}[REDACTED]",
+            ),
+            (
+                Regex::new(r#"(?i)(\b[a-z][a-z0-9+.-]*://[^/:\s@]+:)[^/\s@]+@"#).unwrap(),
+                "${1}[REDACTED]@",
+            ),
+        ]
+    });
+    let secret_pattern = (secret_assignment_pattern(), "${1}[REDACTED]");
+    let mut result = std::borrow::Cow::Borrowed(text);
+    for (regex, replacement) in patterns
+        .iter()
+        .map(|(regex, replacement)| (regex, *replacement))
+        .chain(std::iter::once(secret_pattern))
+    {
+        let updated = regex.replace_all(&result, replacement);
+        if let std::borrow::Cow::Owned(updated) = updated {
+            result = std::borrow::Cow::Owned(updated);
+        }
+    }
+    result.into_owned()
+}
+
+fn redact_entry(entry: &mut Entry) {
+    entry.message = redact(&entry.message);
+    if let Some(server) = &mut entry.server {
+        *server = redact(server);
+    }
+    if let Some(command) = &mut entry.command {
+        command.cmd = redact(&command.cmd);
+        command.cwd = redact(&command.cwd);
+        command.args = redact_args(&command.cmd, &command.args).0;
+    }
+    if let Some(output) = &mut entry.output {
+        for line in output {
+            line.text = redact(&line.text);
+        }
+    }
+}
+
+mod timestamp {
+    use super::*;
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        time: &DateTime<Utc>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&time.to_rfc3339_opts(SecondsFormat::Millis, true))
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<DateTime<Utc>, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        parse(&raw)
+    }
+
+    fn parse<E: serde::de::Error>(raw: &str) -> Result<DateTime<Utc>, E> {
+        DateTime::parse_from_rfc3339(raw)
+            .map(|time| time.with_timezone(&Utc))
+            .map_err(E::custom)
+    }
+
+    pub(super) mod optional {
+        use super::*;
+
+        pub(crate) fn serialize<S: serde::Serializer>(
+            time: &Option<DateTime<Utc>>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            time.map(|time| time.to_rfc3339_opts(SecondsFormat::Millis, true))
+                .serialize(serializer)
+        }
+
+        pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<DateTime<Utc>>, D::Error> {
+            Option::<String>::deserialize(deserializer)?
+                .as_deref()
+                .map(parse)
+                .transpose()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: u64, message: &str) -> Arc<Entry> {
+        Arc::new(Entry {
+            id,
+            ts: Utc::now() - chrono::Duration::seconds(1),
+            level: Level::Info,
+            source: Source::Launcher,
+            server: None,
+            kind: Kind::Log,
+            message: message.into(),
+            command: None,
+            output: None,
+            run_id: None,
+        })
+    }
+
+    #[test]
+    fn redacts_format_and_known_command_secrets() {
+        for (raw, secret) in [
+            ("--password 'three secret words'", "three secret words"),
+            ("API_KEY=value", "value"),
+            ("PGPASSWORD=postgres-password", "postgres-password"),
+            ("https://server:key@localhost/", "key@"),
+            ("Authorization: Digest username=admin", "username=admin"),
+            ("Authorization: Bearer mytoken", "mytoken"),
+            (r#"{"access_token":"secret-value"}"#, "secret-value"),
+        ] {
+            assert!(!redact(raw).contains(secret), "{raw}");
+        }
+        let args = ["-p".into(), "secret".into(), "user@server".into()];
+        let (redacted, known) = redact_args("/usr/bin/sshpass", &args);
+        assert_eq!(redacted, ["-p", REDACTED, "user@server"]);
+        assert_eq!(redact_known("secret echoed", &known), "[REDACTED] echoed");
+        let args = ["-c".into(), "run --password 'nested secret'".into()];
+        let (redacted, known) = redact_args("sh", &args);
+        assert!(!redacted[1].contains("nested secret"));
+        assert_eq!(redact_known("nested secret", &known), REDACTED);
+    }
+
+    #[test]
+    fn rotates_and_skips_corrupt_records() {
+        let folder = tempfile::tempdir().unwrap();
+        for id in 0..5 {
+            append_batch(folder.path(), &[entry(id, "new record")], 1, 3).unwrap();
+        }
+        let files = log_files(folder.path()).unwrap();
+        assert_eq!(files.len(), 3);
+        OpenOptions::new()
+            .append(true)
+            .open(log_path(folder.path(), 0))
+            .unwrap()
+            .write_all(b"not JSON\n\xff\n")
+            .unwrap();
+        let history = load_history(folder.path(), None).unwrap();
+        assert!(history.contains_key(&2) && history.contains_key(&4));
+        assert_eq!(history.len(), 3);
+        assert!(load_history(folder.path(), Some(Utc::now()))
+            .unwrap()
+            .is_empty());
+        delete_files(folder.path()).unwrap();
+        assert!(log_files(folder.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn keeps_only_last_five_thousand_live_entries() {
+        let view = RwLock::new(View::default());
+        let mut entries = (0..=LIVE_LIMIT as u64).map(|id| entry(id, "")).collect();
+        publish(&view, &mut entries);
+        let view = view.read().unwrap();
+        assert_eq!(view.live.len(), LIVE_LIMIT);
+        assert_eq!(view.live.front().unwrap().id, 1);
+    }
+}

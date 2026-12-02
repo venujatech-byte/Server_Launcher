@@ -106,6 +106,8 @@ pub(crate) struct RdpProfile {
     pub audio: Audio,
     pub mic: bool,
     pub clipboard: Clipboard,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clipboard_x11_display: Option<u16>,
     pub drives: Vec<DriveShare>,
     pub wallpaper: bool,
     pub font_smoothing: bool,
@@ -146,6 +148,7 @@ impl Default for RdpProfile {
             audio: Audio::Local,
             mic: false,
             clipboard: Clipboard::Both,
+            clipboard_x11_display: None,
             drives: Vec::new(),
             wallpaper: false,
             font_smoothing: true,

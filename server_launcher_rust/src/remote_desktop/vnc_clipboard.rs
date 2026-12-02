@@ -31,16 +31,16 @@ pub(super) struct VncClipboard {
 impl VncClipboard {
     pub(super) fn start(
         host: SshRemoteHost,
-        port: u16,
+        display: u16,
+        xrdp: bool,
         receive_files: bool,
         receive_images: Arc<AtomicBool>,
         limit: usize,
         ctx: egui::Context,
     ) -> Result<Self, &'static str> {
-        let display = port
-            .checked_sub(5900)
-            .filter(|number| *number <= 99)
-            .ok_or("VNC image clipboard requires a display port between 5900 and 5999.")?;
+        if display > 999 {
+            return Err("Invalid X11 display for clipboard images.");
+        }
         let mailbox = Arc::new(Mutex::new(Mailbox::default()));
         let stopped = Arc::new(AtomicBool::new(false));
         let worker_mailbox = mailbox.clone();
@@ -51,9 +51,23 @@ impl VncClipboard {
             let mut last_files = Vec::new();
             let max_png = limit + 65536;
             let xclip = format!("xclip -display :{display} -selection clipboard");
-            let prefix = "command -v xclip >/dev/null 2>&1 || exit 127; ";
+            let prefix = format!(r#"command -v xclip >/dev/null 2>&1 || exit 127
+# Reuse the exact display's cookie when the desktop uses a non-default authority file.
+for pid in $(ps -u "$(id -u)" -o pid=,comm= | awk '$2 == "xfce4-session" {{ print $1 }}'); do
+    vars=$(tr '\000' '\n' </proc/"$pid"/environ 2>/dev/null | grep -e '^DISPLAY=' -e '^XAUTHORITY=') || continue
+    printf '%s\n' "$vars" | grep -qx -e 'DISPLAY=:{display}' -e 'DISPLAY=:{display}.0' || continue
+    auth=$(printf '%s\n' "$vars" | sed -n 's/^XAUTHORITY=//p' | head -n 1)
+    if [ -n "$auth" ] && [ -r "$auth" ]; then export XAUTHORITY="$auth"; fi
+    break
+done
+"#);
             // The selection owner survives the SSH command. Close its inherited output
             // descriptors so SSH can finish while xclip continues serving paste requests.
+            let prefix = if xrdp {
+                format!("{prefix}ps -u $(id -u) -o comm=,args= | grep -Eq '^Xorg .* :{display} .* -config xrdp/' || exit 125; ")
+            } else {
+                prefix
+            };
             let push = format!("{prefix}{xclip} -target image/png -silent -in >/dev/null 2>&1");
             // shortcut: polls over SSH once per second; use a persistent helper if connection setup dominates.
             while !worker_stopped.load(Ordering::Acquire) {
@@ -81,13 +95,13 @@ impl VncClipboard {
                         ctx.request_repaint();
                     }
                     Ok(())
-                } else if receive_files {
+                } else if receive_files || receive_images.load(Ordering::Acquire) {
                     let images = receive_images.load(Ordering::Acquire);
                     let previous_hash =
                         previous.map_or_else(String::new, |digest| format!("{digest:x}"));
                     let pull = format!(
                         "{prefix}{}",
-                        pull_command(&xclip, max_png + 1, &previous_hash, images),
+                        pull_command(&xclip, max_png + 1, &previous_hash, images, receive_files),
                     );
                     exchange(&host, &pull, None, max_png, &worker_stopped).and_then(|output| {
                         if !output.status.success() || String::from_utf8_lossy(&output.stderr).contains("Can't open display") {
@@ -175,7 +189,7 @@ impl Drop for VncClipboard {
     }
 }
 
-fn pull_command(xclip: &str, max_bytes: usize, previous_hash: &str, images: bool) -> String {
+fn pull_command(xclip: &str, max_bytes: usize, previous_hash: &str, images: bool, files: bool) -> String {
     let file_limit = super::vnc::CLIPBOARD_LIMIT + 1;
     format!(
         r#"targets=$({xclip} -target TARGETS -out)
@@ -184,17 +198,19 @@ case "$targets" in
     *x-special/gnome-copied-files*) file_target=x-special/gnome-copied-files ;;
     *) file_target= ;;
 esac
-if [ -n "$file_target" ]; then
+case "$targets" in
+    *image/png*) target=image/png ;;
+    *image/jpeg*) target=image/jpeg ;;
+    *image/bmp*) target=image/bmp ;;
+    *image/x-bmp*) target=image/x-bmp ;;
+    *) target= ;;
+esac
+if [ '{files}' = true ] && [ -n "$file_target" ] && {{ [ '{images}' != true ] || [ -z "$target" ]; }}; then
     printf 'files\n'
     {xclip} -target "$file_target" -out | head -c {file_limit}
     exit 0
 fi
-[ '{images}' = true ] || exit 0
-case "$targets" in
-    *image/png*) target=image/png ;;
-    *image/jpeg*) target=image/jpeg ;;
-    *) exit 0 ;;
-esac
+[ '{images}' = true ] && [ -n "$target" ] || exit 0
 if [ -n '{previous_hash}' ] && command -v sha256sum >/dev/null 2>&1; then
     hash=$({xclip} -target "$target" -out | head -c {max_bytes} | sha256sum)
     if [ "${{hash%% *}}" = '{previous_hash}' ]; then
@@ -222,13 +238,16 @@ fn exchange(
         limit,
     )
     .map_err(|error| format!("VNC image clipboard: {error}"))?;
+    if output.status.code() == Some(125) {
+        return Err("The configured xrdp X11 display is not owned by the SSH user.".into());
+    }
     if output.status.code() == Some(127) {
-        return Err("Install xclip on the remote PC to sync VNC clipboard images.".to_owned());
+        return Err("Install xclip on the remote PC to sync clipboard images over SSH.".to_owned());
     }
     Ok(output)
 }
 
-fn encode_png(image: &ClipboardImage, limit: usize, max_png: usize) -> Result<Vec<u8>, String> {
+pub(super) fn encode_png(image: &ClipboardImage, limit: usize, max_png: usize) -> Result<Vec<u8>, String> {
     validate_image(image.width, image.height, image.rgba.len(), limit)?;
     let mut png = Vec::new();
     image::codecs::png::PngEncoder::new(&mut png)
@@ -246,6 +265,10 @@ fn encode_png(image: &ClipboardImage, limit: usize, max_png: usize) -> Result<Ve
 }
 
 fn decode_clipboard_image(bytes: &[u8], limit: usize) -> Result<ClipboardImage, String> {
+    if bytes.starts_with(b"BM") {
+        let dib = bytes.get(14..).ok_or("The copied BMP header is incomplete.")?;
+        return super::clipboard_image::decode_dib_with_limit(dib, limit).map_err(str::to_owned);
+    }
     let format = if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
         image::ImageFormat::Jpeg
     } else {
@@ -271,6 +294,13 @@ fn read_remote_photo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefers_image_mime_when_files_are_also_offered() {
+        let script = pull_command("xclip", 4096, "", true, true);
+        assert!(script.contains("image/bmp"));
+        assert!(script.contains("[ -z \"$target\" ]"));
+    }
 
     #[test]
     fn decodes_jpeg_clipboard_payload() {

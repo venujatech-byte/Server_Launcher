@@ -724,6 +724,7 @@ fn run(
                         if let Some(clipboard) = channel.downcast_backend_mut::<super::rdp_clipboard::ClipboardBackend>() {
                             clipboard.set_local_image(image.clone());
                             if let Ok(offer) = channel.initiate_copy(&[
+                                super::rdp_clipboard::png_format(),
                                 ClipboardFormat::new(ClipboardFormatId::CF_DIB),
                                 ClipboardFormat::new(ClipboardFormatId::CF_DIBV5),
                             ]) {

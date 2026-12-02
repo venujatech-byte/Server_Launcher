@@ -112,14 +112,16 @@ impl ClipboardSync {
                                 }
                             }
                             PendingClipboard::Image(image) => {
-                                if clipboard
+                                let written = clipboard
                                     .set_image(arboard::ImageData {
                                         width: image.width,
                                         height: image.height,
                                         bytes: image.rgba.clone().into(),
                                     })
-                                    .is_ok()
-                                {
+                                    .is_ok();
+                                #[cfg(windows)]
+                                let written = written || write_windows_dib(image.clone()).is_ok();
+                                if written {
                                     last_image = Some(image_fingerprint(&image));
                                     last_clipboard = None;
                                     remote_write_failed = false;
@@ -157,6 +159,7 @@ impl ClipboardSync {
                                         queue_latest(&worker_pending_local, PendingClipboard::Image(image));
                                         ctx.request_repaint();
                                     }
+                                    last_clipboard = None;
                                     if !last_files.is_empty() {
                                         last_files.clear();
                                         *worker_files.lock().unwrap() = Some(Vec::new());
@@ -210,7 +213,7 @@ impl ClipboardSync {
                             continue;
                         }
                         if let Ok(text) = clipboard.get_text() {
-                            if should_forward(&text, &mut last_clipboard) {
+                            if !text.is_empty() && should_forward(&text, &mut last_clipboard) {
                                 last_image = None;
                                 queue_latest(&worker_pending_local, PendingClipboard::Text(text));
                                 ctx.request_repaint();
@@ -318,6 +321,11 @@ fn read_photo_file(path: &std::path::Path, limit: usize) -> Option<ClipboardImag
 fn read_image(clipboard: &mut arboard::Clipboard, limit: usize) -> Result<Option<ClipboardImage>, String> {
     let image = match clipboard.get_image() {
         Ok(image) => image,
+        #[cfg(windows)]
+        Err(arboard::Error::ContentNotAvailable | arboard::Error::ConversionFailure) => {
+            return read_windows_dib(limit);
+        }
+        #[cfg(not(windows))]
         Err(arboard::Error::ContentNotAvailable) => return Ok(None),
         Err(error) => return Err(format!("Could not read the copied image: {error}")),
     };
@@ -327,6 +335,87 @@ fn read_image(clipboard: &mut arboard::Clipboard, limit: usize) -> Result<Option
         height: image.height,
         rgba: image.bytes.into_owned(),
     }))
+}
+
+#[cfg(windows)]
+pub(super) fn write_windows_dib(image: ClipboardImage) -> Result<(), ()> {
+    use windows_sys::Win32::{
+        Foundation::GlobalFree,
+        System::{
+            DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
+            Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE},
+        },
+        UI::WindowsAndMessaging::GetForegroundWindow,
+    };
+
+    const CF_DIB: u32 = 8;
+    let dib = super::clipboard_image::encode_dib_with_limit(&image, super::clipboard_image::MAX_BYTES)
+        .map_err(|_| ())?;
+    if !super::windows_keyboard::viewer_has_foreground() {
+        return Err(());
+    }
+    // The system takes ownership of the global block only after SetClipboardData succeeds.
+    unsafe {
+        let owner = GetForegroundWindow();
+        let handle = GlobalAlloc(GMEM_MOVEABLE, dib.len());
+        if handle.is_null() {
+            return Err(());
+        }
+        let data = GlobalLock(handle).cast::<u8>();
+        if data.is_null() {
+            GlobalFree(handle);
+            return Err(());
+        }
+        std::ptr::copy_nonoverlapping(dib.as_ptr(), data, dib.len());
+        GlobalUnlock(handle);
+        let mut published = false;
+        if !owner.is_null() && OpenClipboard(owner) != 0 {
+            published = EmptyClipboard() != 0 && !SetClipboardData(CF_DIB, handle).is_null();
+            CloseClipboard();
+        }
+        if published {
+            Ok(())
+        } else {
+            GlobalFree(handle);
+            Err(())
+        }
+    }
+}
+
+#[cfg(windows)]
+fn read_windows_dib(limit: usize) -> Result<Option<ClipboardImage>, String> {
+    use windows_sys::Win32::System::{
+        DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard},
+        Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+    };
+
+    const CF_DIB: u32 = 8;
+    // The DIB handle and its storage are owned by Windows and valid while the clipboard is open.
+    unsafe {
+        if IsClipboardFormatAvailable(CF_DIB) == 0 || OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Ok(None);
+        }
+        let handle = GetClipboardData(CF_DIB);
+        let len = if handle.is_null() { 0 } else { GlobalSize(handle) };
+        let result = if len > limit.saturating_add(124) {
+            Err("The copied image exceeds the configured size limit.".into())
+        } else if len < 40 {
+            Ok(None)
+        } else {
+            let data = GlobalLock(handle).cast::<u8>();
+            if data.is_null() {
+                Ok(None)
+            } else {
+                let result = super::clipboard_image::decode_dib_with_limit(
+                    std::slice::from_raw_parts(data, len), limit,
+                ).map(Some).map_err(str::to_owned);
+                GlobalUnlock(handle);
+                result
+            }
+        };
+        CloseClipboard();
+        result
+    }
 }
 
 #[cfg(test)]

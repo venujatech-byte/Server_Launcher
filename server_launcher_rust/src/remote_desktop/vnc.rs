@@ -745,9 +745,9 @@ fn run(
                     let text: String = text.into_iter().map(char::from).collect();
                     let paths = remote_file_uri_paths(&text);
                     let mut state = state.lock().unwrap();
-                    state.clipboard_text = (paths.is_empty() || paths.iter().any(|path|
+                    state.clipboard_text = (!text.is_empty() && (paths.is_empty() || paths.iter().any(|path|
                         !super::clipboard_image::is_image_file(std::path::Path::new(path))
-                    )).then_some(text);
+                    ))).then_some(text);
                     state.set_remote_clipboard_paths(paths);
                     drop(state);
                     ctx.request_repaint();

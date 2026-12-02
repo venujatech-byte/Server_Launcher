@@ -458,6 +458,18 @@ pub(crate) fn rdp_input(
             },
         );
         profile.keyboard_layout = layout;
+        if profile.tunnel_via_ssh && profile.clipboard != Clipboard::Off {
+            ui.horizontal(|ui| {
+                let mut use_x11 = profile.clipboard_x11_display.is_some();
+                if ui.checkbox(&mut use_x11, "Use X11 over SSH for clipboard images").changed() {
+                    profile.clipboard_x11_display = use_x11.then_some(10);
+                }
+                if let Some(display) = &mut profile.clipboard_x11_display {
+                    ui.add(egui::DragValue::new(display).clamp_range(0..=999).prefix(":"))
+                        .on_hover_text("Use the display number from echo $DISPLAY inside this xrdp session. Requires xclip and the same SSH user.");
+                }
+            });
+        }
 
         ui.add_space(12.0);
         kit::two_fields(

@@ -61,6 +61,7 @@ impl Drop for RemoteDownload {
 #[derive(Default)]
 pub(super) struct ClipboardBackend {
     offered: VecDeque<ClipboardFormatId>,
+    remote_png: Option<ClipboardFormatId>,
     pub(super) receive_enabled: bool,
     share_files_enabled: bool,
     max_image_bytes: usize,
@@ -408,6 +409,12 @@ impl ClipboardBackend {
     }
 }
 
+const PNG_FORMAT: ClipboardFormatId = ClipboardFormatId(0xc102);
+
+pub(super) fn png_format() -> ClipboardFormat {
+    ClipboardFormat { id: PNG_FORMAT, name: Some(ClipboardFormatName::new_static("PNG")) }
+}
+
 impl CliprdrBackend for ClipboardBackend {
     fn temporary_directory(&self) -> &str {
         ""
@@ -435,7 +442,14 @@ impl CliprdrBackend for ClipboardBackend {
         self.remote_files.clear();
         self.remote_file_data_id = None;
         self.offered.clear();
+        self.remote_png = None;
         if self.receive_enabled {
+            if self.image_receive_enabled() {
+                self.remote_png = formats.iter().find(|format| {
+                    format.name().is_some_and(|name| name.value().eq_ignore_ascii_case("PNG"))
+                }).map(ClipboardFormat::id);
+                self.offered.extend(self.remote_png);
+            }
             if let Some(file_list) = formats.iter().find(|format| {
                 format.name() == Some(&ClipboardFormatName::FILE_LIST)
             }) {
@@ -458,6 +472,10 @@ impl CliprdrBackend for ClipboardBackend {
     }
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
         self.reply = Some(match (&self.local_text, &self.local_image) {
+            (_, Some(image)) if request.format == PNG_FORMAT => {
+                super::vnc_clipboard::encode_png(image, self.max_image_bytes, self.max_image_bytes)
+                    .map(FormatDataResponse::new_data).unwrap_or_else(|_| FormatDataResponse::new_error())
+            }
             (Some(text), _) if request.format == ClipboardFormatId::CF_UNICODETEXT => {
                 FormatDataResponse::new_unicode_string(text)
             }
@@ -477,6 +495,13 @@ impl CliprdrBackend for ClipboardBackend {
             return;
         };
         if self.superseded || response.is_error() {
+            return;
+        }
+        if Some(format) == self.remote_png && self.image_receive_enabled() {
+            self.received_image = decode_photo(response.data(), image::ImageFormat::Png, self.max_image_bytes).ok();
+            if self.received_image.is_some() {
+                self.offered.clear();
+            }
             return;
         }
         match format {

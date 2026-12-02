@@ -1116,17 +1116,26 @@ impl eframe::App for Viewer {
             self.clipboard_upload_offer.clear();
         }
         let incoming_gate = self.sync_incoming_images();
-        if self.protocol == DesktopProtocol::Vnc {
-            let active = connected && (self.receive_clipboard || self.send_clipboard_images);
+        let x11_display = self.session_host.as_ref().and_then(|host| match self.protocol {
+            DesktopProtocol::Vnc => host.vnc.as_ref()?.port.checked_sub(5900).filter(|display| *display <= 99),
+            DesktopProtocol::Rdp => {
+                let profile = host.rdp.as_ref()?;
+                (profile.tunnel_via_ssh && (profile.same_username_as_ssh || profile.username.trim() == host.user.trim()))
+                    .then_some(profile.clipboard_x11_display).flatten()
+            }
+        });
+        if self.protocol == DesktopProtocol::Vnc || x11_display.is_some() {
+            let rdp = self.protocol == DesktopProtocol::Rdp;
+            let active = connected && (self.send_clipboard_images || (!rdp && self.receive_clipboard));
             if !active || self.vnc_clipboard.as_ref().is_some_and(|(started, _)| Some(*started) != connected_since) {
                 self.vnc_clipboard = None;
                 self.vnc_photo_revision = None;
             }
             if active && self.vnc_clipboard.is_none() {
                 if let (Some(host), Some(started), Some(gate)) = (&self.session_host, connected_since, incoming_gate.as_ref()) {
-                    if let Some(port) = host.vnc.as_ref().map(|profile| profile.port) {
+                    if let Some(display) = x11_display {
                         match super::vnc_clipboard::VncClipboard::start(
-                            host.clone(), port, self.receive_clipboard, gate.clone(), self.clipboard_image_limit_bytes, ctx.clone(),
+                            host.clone(), display, rdp, !rdp && self.receive_clipboard, gate.clone(), self.clipboard_image_limit_bytes, ctx.clone(),
                         ) {
                             Ok(clipboard) => self.vnc_clipboard = Some((started, clipboard)),
                             Err(error) => {
@@ -1202,12 +1211,12 @@ impl eframe::App for Viewer {
                         let event = match pending {
                             super::clipboard_sync::PendingClipboard::Text(text) => Some(Input::ClipboardText(text)),
                             super::clipboard_sync::PendingClipboard::Image(image) if self.send_clipboard_images => {
-                                if self.protocol == DesktopProtocol::Rdp {
+                                if let Some((_, remote)) = &self.vnc_clipboard {
+                                    remote.send(image);
+                                    None
+                                } else if self.protocol == DesktopProtocol::Rdp {
                                     Some(Input::ClipboardImage(image))
                                 } else {
-                                    if let Some((_, remote)) = &self.vnc_clipboard {
-                                        remote.send(image);
-                                    }
                                     None
                                 }
                             }

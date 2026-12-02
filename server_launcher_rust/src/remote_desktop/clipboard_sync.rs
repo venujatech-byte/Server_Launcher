@@ -157,6 +157,7 @@ impl ClipboardSync {
                                         queue_latest(&worker_pending_local, PendingClipboard::Image(image));
                                         ctx.request_repaint();
                                     }
+                                    last_clipboard = None;
                                     if !last_files.is_empty() {
                                         last_files.clear();
                                         *worker_files.lock().unwrap() = Some(Vec::new());
@@ -210,7 +211,7 @@ impl ClipboardSync {
                             continue;
                         }
                         if let Ok(text) = clipboard.get_text() {
-                            if should_forward(&text, &mut last_clipboard) {
+                            if !text.is_empty() && should_forward(&text, &mut last_clipboard) {
                                 last_image = None;
                                 queue_latest(&worker_pending_local, PendingClipboard::Text(text));
                                 ctx.request_repaint();

@@ -489,3 +489,7 @@ On first launch after upgrading, old plaintext passwords are migrated before
 the config is replaced. If the credential store is unavailable, the old
 config stays intact. Fix or unlock the keyring and restart to retry migration.
 Backups made before migration may still contain passwords.
+
+### Image clipboard on older xrdp servers
+
+Enable **Use X11 over SSH for clipboard images** in the RDP profile when the remote Linux application cannot paste the native RDP bitmap format. On that remote desktop, run `echo $DISPLAY`, enter the display number in the profile, and reconnect. This option requires `xclip` and the same desktop and SSH account. Enable image synchronization in the viewer toolbar. The VNC image clipboard also uses `xclip` on the remote X11 display.

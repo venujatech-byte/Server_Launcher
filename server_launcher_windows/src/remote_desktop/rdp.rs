@@ -62,7 +62,7 @@ const AUDIO_INPUT_QUEUE: usize = 64;
 const MAX_RDP_DAMAGE_REGIONS: usize = 32;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum PlaybackStatus {
+enum PlaybackPhase {
     #[default]
     Off,
     WaitingForServer,
@@ -71,24 +71,49 @@ pub(crate) enum PlaybackStatus {
     ReceivingSamples,
 }
 
-impl PlaybackStatus {
-    pub(crate) fn label(self) -> &'static str {
+impl PlaybackPhase {
+    fn label(self) -> &'static str {
         match self {
             Self::Off => "Off",
             Self::WaitingForServer => "Waiting for the server to offer audio",
             Self::NoCompatibleFormat => "The server offered no compatible audio format",
-            Self::WaitingForSamples => "Format negotiated, waiting for the server to send samples",
-            Self::ReceivingSamples => "Audio data received. If silent, check the local output device and volume.",
+            Self::WaitingForSamples => "Format negotiated. Waiting for remote audio samples.",
+            Self::ReceivingSamples => "Remote audio samples received.",
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PlaybackStatus {
+    phase: PlaybackPhase,
+    default_output_detected: bool,
+}
+
+impl PlaybackStatus {
+    pub(crate) fn label(self) -> String {
+        if self.phase == PlaybackPhase::Off {
+            return self.phase.label().into();
+        }
+        let output = if self.default_output_detected {
+            "Default local output detected at connection. Playback is unverified."
+        } else {
+            "No default local output detected at connection. Check your sound settings."
+        };
+        format!("{}\n{output}", self.phase.label())
     }
 }
 
 #[test]
 fn playback_diagnostics_keep_received_samples_when_another_channel_negotiates() {
-    use PlaybackStatus::*;
+    use PlaybackPhase::*;
     assert!(NoCompatibleFormat > WaitingForServer);
     assert_eq!(NoCompatibleFormat.max(WaitingForSamples), WaitingForSamples);
     assert_eq!(ReceivingSamples.max(NoCompatibleFormat), ReceivingSamples);
+    let status = PlaybackStatus {
+        phase: ReceivingSamples,
+        default_output_detected: false,
+    };
+    assert!(status.label().contains("No default local output detected"));
 }
 
 #[derive(Debug, Clone)]
@@ -101,7 +126,14 @@ struct SharedPlayback {
 
 impl SharedPlayback {
     fn new(status: Arc<Mutex<PlaybackStatus>>, ctx: egui::Context) -> Self {
-        *status.lock().unwrap() = PlaybackStatus::WaitingForServer;
+        use ironrdp_rdpsnd_native::{Direction, list_devices};
+        let default_output_detected = list_devices(Direction::Output)
+            .iter()
+            .any(|device| device.is_default);
+        *status.lock().unwrap() = PlaybackStatus {
+            phase: PlaybackPhase::WaitingForServer,
+            default_output_detected,
+        };
         let backend = ironrdp_rdpsnd_native::cpal::RdpsndBackend::new();
         let formats = backend.get_formats().to_vec().into();
         Self {
@@ -112,10 +144,10 @@ impl SharedPlayback {
         }
     }
 
-    fn advance_status(&self, next: PlaybackStatus) {
+    fn advance_status(&self, next: PlaybackPhase) {
         let mut status = self.status.lock().unwrap();
-        if next > *status {
-            *status = next;
+        if next > status.phase {
+            status.phase = next;
             self.ctx.request_repaint();
         }
     }
@@ -140,16 +172,16 @@ impl RdpsndClientHandler for SharedPlayback {
     fn choose_formats(&self, formats: &[AudioFormat]) -> Vec<AudioFormat> {
         let selected = self.with_backend(|backend| backend.choose_formats(formats));
         self.advance_status(if selected.is_empty() {
-            PlaybackStatus::NoCompatibleFormat
+            PlaybackPhase::NoCompatibleFormat
         } else {
-            PlaybackStatus::WaitingForSamples
+            PlaybackPhase::WaitingForSamples
         });
         selected
     }
 
     fn wave(&mut self, format: &AudioFormat, timestamp: u32, data: Cow<'_, [u8]>) {
         if !data.is_empty() {
-            self.advance_status(PlaybackStatus::ReceivingSamples);
+            self.advance_status(PlaybackPhase::ReceivingSamples);
         }
         self.with_backend(|backend| backend.wave(format, timestamp, data));
     }

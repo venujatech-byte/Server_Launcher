@@ -1034,7 +1034,7 @@ impl eframe::App for Viewer {
                 (0, 0),
                 None,
                 None,
-                super::rdp::PlaybackStatus::Off,
+                super::rdp::PlaybackStatus::default(),
             )
         };
         if finished

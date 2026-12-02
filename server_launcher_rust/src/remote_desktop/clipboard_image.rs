@@ -191,6 +191,41 @@ pub(crate) fn decode_dib_with_limit(
     })
 }
 
+pub(super) fn is_image_file(path: &std::path::Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        matches!(ext.to_ascii_lowercase().as_str(),
+            "png" | "jpg" | "jpeg" | "jfif" | "gif" | "webp" | "bmp" | "dib" |
+            "tiff" | "tif" | "svg" | "svgz" | "ico" | "heic" | "heif" | "avif" |
+            "jxl" | "raw" | "dng" | "cr2" | "nef" | "arw" | "tga" | "qoi")
+    })
+}
+
+pub(super) fn photo_format(path: &std::path::Path) -> Option<image::ImageFormat> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    match extension.as_str() {
+        "png" => Some(image::ImageFormat::Png),
+        "jpg" | "jpeg" => Some(image::ImageFormat::Jpeg),
+        _ => None,
+    }
+}
+
+pub(super) fn decode_photo(
+    bytes: &[u8], format: image::ImageFormat, limit: usize,
+) -> Result<ClipboardImage, String> {
+    let make_reader = || image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+    let (width, height) = make_reader().into_dimensions().map_err(|error| error.to_string())?;
+    let (width, height) = (width as usize, height as usize);
+    let raw_len = width.checked_mul(height).and_then(|size| size.checked_mul(4))
+        .ok_or("The clipboard image dimensions exceed the limit.")?;
+    validate_image(width, height, raw_len, limit)?;
+    let mut reader = make_reader();
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some((limit * 2) as u64);
+    reader.limits(limits);
+    let rgba = reader.decode().map_err(|error| error.to_string())?.into_rgba8().into_raw();
+    Ok(ClipboardImage { width, height, rgba })
+}
+
 pub(crate) fn validate_image(
     width: usize,
     height: usize,

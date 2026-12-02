@@ -57,9 +57,9 @@ impl Capture {
         }
     }
 
-    pub(crate) fn events(
+    pub(crate) fn events<'a>(
         &mut self,
-        events: &[Event],
+        events: impl IntoIterator<Item = &'a Event>,
         modifiers: Modifiers,
         focused: bool,
         canvas: Rect,
@@ -290,6 +290,23 @@ impl Capture {
     }
 }
 
+pub(super) fn events_outside_overlay(
+    events: &[Event],
+    overlay: Option<Rect>,
+    hover: Option<Pos2>,
+) -> impl Iterator<Item = &Event> {
+    events.iter().filter(move |event| match event {
+        Event::PointerButton { pos, pressed: true, .. } => {
+            !overlay.is_some_and(|rect| rect.contains(*pos))
+        }
+        Event::MouseWheel { .. } => {
+            !overlay.zip(hover).is_some_and(|(rect, pos)| rect.contains(pos))
+        }
+        // A drag started on the remote desktop still needs its release event.
+        _ => true,
+    })
+}
+
 fn mouse_button(button: PointerButton, left_handed: bool) -> Option<u8> {
     match button {
         PointerButton::Primary => Some(if left_handed { 4 } else { 1 }),
@@ -320,6 +337,34 @@ fn remote_position(pos: Pos2, canvas: Rect, [width, height]: [usize; 2]) -> [u16
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn floating_overlay_only_consumes_local_pointer_input() {
+        let inside = Pos2::new(10.0, 10.0);
+        let outside = Pos2::new(80.0, 80.0);
+        let overlay = Rect::from_min_size(Pos2::ZERO, Vec2::splat(40.0));
+        let click = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let events = [
+            click(inside, true),
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                delta: Vec2::Y,
+                modifiers: Modifiers::NONE,
+            },
+            click(inside, false),
+            click(outside, true),
+            Event::Text("a".into()),
+        ];
+        assert_eq!(
+            events_outside_overlay(&events, Some(overlay), Some(inside)).collect::<Vec<_>>(),
+            events[2..].iter().collect::<Vec<_>>(),
+        );
+    }
 
     #[test]
     fn maps_host_shortcuts_without_case_sensitivity() {

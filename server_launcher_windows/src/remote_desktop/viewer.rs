@@ -247,6 +247,8 @@ pub(crate) fn run(
                 session_host: viewer_host,
                 transfer: None,
                 transfer_result: None,
+                transfer_hidden: false,
+                transfer_upload: false,
                 config_path,
                 screenshot_folder,
                 recording_folder,
@@ -301,6 +303,7 @@ pub(crate) fn run(
                 send_clipboard_images: false,
                 clipboard_image_limit_bytes,
                 vnc_clipboard: None,
+                vnc_photo_revision: None,
                 clipboard_upload_offer: Vec::new(),
                 clipboard_prompt_dismissed: false,
                 clipboard_remote_prompt_revision: 0,
@@ -390,6 +393,8 @@ struct Viewer {
     session_host: Option<crate::config::SshRemoteHost>,
     transfer: Option<crate::app::DesktopTransfer>,
     transfer_result: Option<Result<String, String>>,
+    transfer_hidden: bool,
+    transfer_upload: bool,
     config_path: PathBuf,
     screenshot_folder: Option<PathBuf>,
     recording_folder: Option<PathBuf>,
@@ -442,6 +447,7 @@ struct Viewer {
     clipboard_notice: Option<(Instant, String)>,
     send_clipboard_images: bool,
     clipboard_image_limit_bytes: usize,
+    vnc_photo_revision: Option<u64>,
     vnc_clipboard: Option<(Instant, super::vnc_clipboard::VncClipboard)>,
     clipboard_upload_offer: Vec<std::path::PathBuf>,
     clipboard_prompt_dismissed: bool,
@@ -471,6 +477,18 @@ struct Viewer {
 }
 
 impl Viewer {
+    fn sync_incoming_images(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        let enabled = self.receive_clipboard && self.send_clipboard_images && self.copy_screenshot;
+        if !enabled {
+            if let Some(clipboard) = &self.clipboard_sync {
+                clipboard.discard_remote_image();
+            }
+        }
+        let gate = self.connection.as_ref()?.lock().unwrap().clipboard_images_enabled.clone();
+        gate.store(enabled, Ordering::Release);
+        Some(gate)
+    }
+
     fn take_screenshot(&mut self, ctx: &egui::Context) {
         let frame = if let Some(connection) = &self.connection {
             let connection = connection.lock().unwrap();
@@ -704,6 +722,7 @@ impl Viewer {
         canvas: egui::Rect,
         clip: egui::Rect,
         size: [usize; 2],
+        transfer_overlay: Option<egui::Rect>,
     ) {
         let Some(connection) = &self.connection else {
             #[cfg(target_os = "linux")]
@@ -732,7 +751,11 @@ impl Viewer {
         let focused = viewer_has_focus(ctx);
         ctx.input(|input| {
             self.capture.events(
-                &input.events,
+                super::input::events_outside_overlay(
+                    &input.events,
+                    transfer_overlay,
+                    input.pointer.hover_pos(),
+                ),
                 input.modifiers,
                 focused,
                 canvas,
@@ -1045,7 +1068,7 @@ impl eframe::App for Viewer {
                     ctx.copy_text(text);
                 }
             }
-            if let Some(image) = connection.clipboard_image.take().filter(|_| self.send_clipboard_images) {
+            if let Some(image) = connection.clipboard_image.take().filter(|_| self.receive_clipboard && self.send_clipboard_images && self.copy_screenshot) {
                 if let Some(clipboard) = &self.clipboard_sync {
                     clipboard.set_remote_image(image);
                 }
@@ -1151,16 +1174,18 @@ impl eframe::App for Viewer {
         if !connected || self.view_only {
             self.clipboard_upload_offer.clear();
         }
+        let incoming_gate = self.sync_incoming_images();
         if self.protocol == DesktopProtocol::Vnc {
             let active = connected && self.send_clipboard_images;
             if !active || self.vnc_clipboard.as_ref().is_some_and(|(started, _)| Some(*started) != connected_since) {
                 self.vnc_clipboard = None;
+                self.vnc_photo_revision = None;
             }
             if active && self.vnc_clipboard.is_none() {
-                if let (Some(host), Some(started)) = (&self.session_host, connected_since) {
+                if let (Some(host), Some(started), Some(gate)) = (&self.session_host, connected_since, incoming_gate.as_ref()) {
                     if let Some(port) = host.vnc.as_ref().map(|profile| profile.port) {
                         match super::vnc_clipboard::VncClipboard::start(
-                            host.clone(), port, self.receive_clipboard, self.clipboard_image_limit_bytes, ctx.clone(),
+                            host.clone(), port, gate.clone(), self.clipboard_image_limit_bytes, ctx.clone(),
                         ) {
                             Ok(clipboard) => self.vnc_clipboard = Some((started, clipboard)),
                             Err(error) => {
@@ -1175,8 +1200,37 @@ impl eframe::App for Viewer {
                 }
             }
             if let Some((_, remote)) = &self.vnc_clipboard {
-                if let (Some(image), Some(clipboard)) = (remote.receive(), &self.clipboard_sync) {
-                    clipboard.set_remote_image(image);
+                let incoming = self.receive_clipboard && self.copy_screenshot && self.send_clipboard_images;
+                let image = remote.receive();
+                let result = remote.photo_result();
+                if incoming {
+                    let offer = self.connection.as_ref().and_then(|connection| {
+                        let connection = connection.lock().unwrap();
+                        let [path] = connection.remote_clipboard_paths.as_slice() else { return None };
+                        super::clipboard_image::photo_format(std::path::Path::new(path))?;
+                        Some((connection.remote_clipboard_offer.0, path.clone()))
+                    });
+                    if let Some((revision, path)) = &offer {
+                        if self.vnc_photo_revision != Some(*revision) {
+                            self.vnc_photo_revision = Some(*revision);
+                            remote.request_photo(*revision, path.clone());
+                        }
+                    }
+                    if let Some(clipboard) = &self.clipboard_sync {
+                        if let Some(image) = image {
+                            clipboard.set_remote_image(image);
+                        }
+                        if let Some((revision, result)) = result {
+                            if offer.is_some_and(|(current, _)| current == revision) {
+                                match result {
+                                    Ok(image) => clipboard.set_remote_image(image),
+                                    Err(error) => self.clipboard_notice = Some((Instant::now(), error)),
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    self.vnc_photo_revision = None;
                 }
                 if let Some(notice) = remote.notice() {
                     self.clipboard_notice = Some((Instant::now(), notice));
@@ -1746,39 +1800,48 @@ impl eframe::App for Viewer {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
                 }
                 toolbar_divider(ui);
-                let download_label = if compact {
-                    crate::lucide::DOWNLOAD.to_owned()
-                } else if remote_clipboard_file_count == 0 {
-                    format!("{} Download", crate::lucide::DOWNLOAD)
-                } else {
-                    format!("{} Download ({remote_clipboard_file_count})", crate::lucide::DOWNLOAD)
-                };
-                if toolbar_tip(ui.add_enabled(
-                    connected
-                        && !self.view_only
-                        && self.receive_clipboard
-                        && remote_clipboard_file_count > 0
-                        && self.transfer.is_none()
-                        && clipboard_file_download_progress.is_none(),
-                    egui::Button::new(egui::RichText::new(download_label).size(12.0).strong())
-                        .fill(egui::Color32::from_gray(23))
-                        .min_size(egui::vec2(if compact { 32.0 } else { 98.0 }, 30.0))
-                        .rounding(egui::Rounding::same(8.0)),
-                ), "Download copied remote files").clicked() {
-                    begin_clipboard_download = true;
-                }
-                if toolbar_tip(ui.add_enabled(
-                    connected
-                        && !self.view_only
-                        && self.send_clipboard
-                        && self.transfer.is_none()
-                        && clipboard_file_download_progress.is_none(),
-                    egui::Button::new(egui::RichText::new(if compact { crate::lucide::UPLOAD.to_owned() } else { format!("{} Upload", crate::lucide::UPLOAD) }).size(12.0).strong())
-                        .fill(egui::Color32::from_gray(23))
-                        .min_size(egui::vec2(if compact { 32.0 } else { 86.0 }, 30.0))
-                        .rounding(egui::Rounding::same(8.0)),
-                ), "Upload files to an SSH destination folder").clicked() {
-                    begin_clipboard_upload = true;
+                let transfer_in_toolbar = self.transfer.is_some()
+                    || clipboard_file_download_progress.is_some()
+                    || (self.transfer_hidden && self.transfer_result.is_some());
+                for (upload, icon, short_label, default_tip, can_start, start) in [
+                    (
+                        false,
+                        crate::lucide::DOWNLOAD,
+                        "Download",
+                        "Download copied remote files",
+                        self.receive_clipboard && remote_clipboard_file_count > 0,
+                        &mut begin_clipboard_download,
+                    ),
+                    (
+                        true,
+                        crate::lucide::UPLOAD,
+                        "Upload",
+                        "Upload files to an SSH destination folder",
+                        self.send_clipboard,
+                        &mut begin_clipboard_upload,
+                    ),
+                ] {
+                    let show_progress = transfer_in_toolbar && self.transfer_upload == upload;
+                    let label = if compact {
+                        icon.to_owned()
+                    } else if !upload && !show_progress && remote_clipboard_file_count > 0 {
+                        format!("{icon} {short_label} ({remote_clipboard_file_count})")
+                    } else {
+                        format!("{icon} {short_label}")
+                    };
+                    if toolbar_tip(ui.add_enabled(
+                        show_progress || (!transfer_in_toolbar && connected && !self.view_only && can_start),
+                        egui::Button::new(egui::RichText::new(label).size(12.0).strong())
+                            .fill(if show_progress { TRANSFER_ACCENT_BG } else { egui::Color32::from_gray(23) })
+                            .min_size(egui::vec2(if compact { 32.0 } else if upload { 86.0 } else { 98.0 }, 30.0))
+                            .rounding(8.0),
+                    ), if show_progress { "Show file transfer" } else { default_tip }).clicked() {
+                        if show_progress {
+                            self.transfer_hidden = false;
+                        } else {
+                            *start = true;
+                        }
+                    }
                 }
                 toolbar_divider(ui);
                 {
@@ -1802,10 +1865,7 @@ impl eframe::App for Viewer {
                         if let Some(clipboard) = &self.clipboard_sync {
                             clipboard.set_send_images(self.send_clipboard_images && send);
                         }
-                        if let Some(connection) = &self.connection {
-                            connection.lock().unwrap().clipboard_images_enabled
-                                .store(self.send_clipboard_images, Ordering::Release);
-                        }
+                        self.sync_incoming_images();
                         if !self.send_clipboard_images {
                             self.vnc_clipboard = None;
                         }
@@ -1926,13 +1986,14 @@ impl eframe::App for Viewer {
                 if toolbar_toggle_button(
                     ui,
                     crate::lucide::COPY,
-                    "Copy screenshots taken by this viewer to this PC’s clipboard",
+                    "Copy viewer screenshots and receive remote clipboard images when image sync is enabled",
                     self.copy_screenshot,
                     true,
                 )
                 .clicked()
                 {
                     self.copy_screenshot = !self.copy_screenshot;
+                    self.sync_incoming_images();
                 }
                 ui.add_enabled_ui(connected && !self.view_only, |ui| {
                     ui.spacing_mut().interact_size = egui::vec2(30.0, 28.0);
@@ -2140,65 +2201,125 @@ impl eframe::App for Viewer {
         let mut dismiss_prompt = false;
         let show_clipboard_prompt = !self.clipboard_prompt_dismissed
             && (show_remote_offer || show_local_offer);
-        if transfer_active || self.transfer_result.is_some() || show_clipboard_prompt {
-            egui::Area::new(egui::Id::new("clipboard_file_transfer"))
-                .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 56.0))
+        let mut transfer_overlay = None;
+        if !self.transfer_hidden && (transfer_active || self.transfer_result.is_some() || show_clipboard_prompt) {
+            let preferred_width = if transfer_active { 400.0 } else { 300.0 };
+            let width = (screen.width() - 48.0).clamp(180.0, preferred_width);
+            let window = egui::Area::new(egui::Id::new("clipboard_file_transfer"))
+                .default_pos(egui::pos2(screen.right() - width - 40.0, screen.top() + 56.0))
                 .order(egui::Order::Foreground)
-                .movable(false)
+                .movable(true)
                 .show(ctx, |ui| {
-                    ui.set_min_width((screen.width() - 32.0).clamp(180.0, 380.0));
                     egui::Frame::popup(ui.style())
-                        .inner_margin(egui::Margin::same(12.0))
+                        .fill(egui::Color32::from_rgb(22, 25, 34))
+                        .stroke(egui::Stroke::NONE)
+                        .rounding(16.0)
+                        .inner_margin(egui::Margin::same(16.0))
                         .show(ui, |ui| {
                             ui.vertical(|ui| {
-                                if transfer_active {
-                                    ui.label(egui::RichText::new("File transfer").strong());
-                                    if let Some(transfer) = &self.transfer {
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.spinner();
-                                            ui.label(&transfer.progress);
-                                            if ui.button("Cancel").clicked() {
+                                ui.set_width(width);
+                                ui.spacing_mut().item_spacing.y = 10.0;
+                                let upload = self.transfer_upload;
+                                let direction_icon = if upload { crate::lucide::UPLOAD } else { crate::lucide::DOWNLOAD };
+                                let is_offer = !transfer_active && self.transfer_result.is_none();
+                                let title = |ui: &mut egui::Ui| {
+                                    let icon = if is_offer { crate::lucide::CLIPBOARD } else { direction_icon };
+                                    transfer_icon(ui, icon, true, 25.0).on_hover_text("Drag to move");
+                                    let title = if is_offer { "Clipboard file transfer" } else { "File transfer" };
+                                    ui.label(egui::RichText::new(title).size(14.0).strong());
+                                };
+                                let mut actions = |ui: &mut egui::Ui| {
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        let cancel_label = if upload { "Cancel upload" } else { "Cancel download" };
+                                        let cancel = egui::Button::new(egui::RichText::new(cancel_label)
+                                            .color(egui::Color32::from_rgb(245, 138, 149)))
+                                            .fill(egui::Color32::from_rgb(42, 29, 39))
+                                            .rounding(8.0)
+                                            .min_size(egui::vec2(0.0, 26.0));
+                                        if ui.add(cancel).clicked() {
+                                            if let Some(transfer) = &self.transfer {
                                                 transfer.cancel();
-                                            }
-                                        });
-                                        if let Some(fraction) = transfer.fraction {
-                                            ui.add(egui::ProgressBar::new(fraction)
-                                                .desired_width(ui.available_width())
-                                                .show_percentage());
-                                        }
-                                        ui.horizontal_wrapped(|ui| {
-                                            if let Some(speed) = transfer.speed {
-                                                ui.label(format!("{} /s", crate::sensors::format_bytes(speed)));
-                                            } else {
-                                                ui.label("Measuring speed…");
-                                            }
-                                            if let Some(next) = &transfer.next {
-                                                ui.separator();
-                                                ui.label(format!("Next: {next}"));
-                                            }
-                                        });
-                                    } else if let Some(progress) = &clipboard_file_download_progress {
-                                        if ui.button("Cancel download").clicked() {
-                                            if let Some(connection) = &self.connection {
+                                            } else if let Some(connection) = &self.connection {
                                                 connection.lock().unwrap().send_input(Input::CancelClipboardDownload);
                                             }
                                         }
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.spinner();
-                                            ui.label(format!(
-                                                "Downloading {} · item {} of {} · {} / {}",
-                                                progress.name.escape_debug(),
-                                                progress.completed + 1,
-                                                progress.total,
-                                                crate::sensors::format_bytes(progress.bytes),
-                                                progress.size.map_or_else(|| "size unknown".into(), crate::sensors::format_bytes),
-                                            ));
-                                        });
-                                        if let Some(size) = progress.size.filter(|size| *size > 0) {
-                                            ui.add(egui::ProgressBar::new((progress.bytes as f32 / size as f32).clamp(0.0, 1.0))
-                                                .desired_width(ui.available_width())
-                                                .show_percentage());
+                                        let hide = egui::Button::new(format!("{} Hide", crate::lucide::EYE_OFF))
+                                            .fill(TRANSFER_ROW_BG)
+                                            .rounding(8.0)
+                                            .min_size(egui::vec2(0.0, 26.0));
+                                        if ui.add(hide).on_hover_text("Show progress again from the toolbar").clicked() {
+                                            self.transfer_hidden = true;
                                         }
+                                    });
+                                };
+                                ui.horizontal(|ui| {
+                                    title(ui);
+                                    if transfer_active && width >= 300.0 {
+                                        actions(ui);
+                                    }
+                                });
+                                if transfer_active && width < 300.0 {
+                                    actions(ui);
+                                }
+                                if transfer_active {
+                                    let details = if let Some(transfer) = &self.transfer {
+                                        transfer.progress.as_ref().map(|progress| (
+                                            progress.name.as_str(), progress.completed, progress.count,
+                                            progress.bytes, progress.total_bytes, progress.speed,
+                                            progress.next.as_deref(),
+                                        ))
+                                    } else {
+                                        clipboard_file_download_progress.as_ref().map(|progress| (
+                                            progress.name.as_str(), progress.completed, progress.total,
+                                            progress.bytes, progress.size, None, None,
+                                        ))
+                                    };
+                                    let status = if upload { "Uploading" } else { "Downloading" };
+                                    let (name, completed, count, bytes, total, speed, next) =
+                                        details.unwrap_or((if upload { "Preparing upload…" } else { "Preparing download…" }, 0, 0, 0, None, None, None));
+                                    let fraction = total.filter(|total| *total > 0)
+                                        .map(|total| (bytes as f32 / total as f32).clamp(0.0, 1.0));
+                                    ui.horizontal(|ui| {
+                                        transfer_icon(ui, crate::lucide::FILE_TEXT, false, 36.0);
+                                        let name_width = (ui.available_width() - 56.0).max(0.0);
+                                        ui.vertical(|ui| {
+                                            ui.set_width(name_width);
+                                            let name = name.escape_debug().to_string();
+                                            ui.add(egui::Label::new(egui::RichText::new(&name).size(15.0).strong()).truncate())
+                                                .on_hover_text(name);
+                                            if count > 0 {
+                                                ui.label(egui::RichText::new(format!("Item {} of {count}", completed + 1)).color(TRANSFER_MUTED));
+                                            }
+                                        });
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if let Some(fraction) = fraction {
+                                                ui.label(egui::RichText::new(format!("{:.0}%", fraction * 100.0)).size(23.0).strong());
+                                            } else {
+                                                ui.spinner();
+                                            }
+                                        });
+                                    });
+                                    ui.add(egui::ProgressBar::new(fraction.unwrap_or(0.0))
+                                        .desired_width(width)
+                                        .desired_height(6.0)
+                                        .fill(TRANSFER_BLUE));
+                                    ui.horizontal(|ui| {
+                                        if details.is_some() {
+                                            let bytes = crate::sensors::format_bytes(bytes);
+                                            let amount = total.map_or(bytes.clone(), |total| format!("{bytes} / {}", crate::sensors::format_bytes(total)));
+                                            ui.label(amount);
+                                        }
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.label(egui::RichText::new(status).color(TRANSFER_MUTED));
+                                            ui.label(egui::RichText::new("•").color(TRANSFER_BLUE));
+                                        });
+                                    });
+                                    if let Some(speed) = speed {
+                                        ui.weak(format!("{} /s", crate::sensors::format_bytes(speed)));
+                                    }
+                                    if let Some(next) = next {
+                                        ui.add(egui::Label::new(format!("Next: {}", next.escape_debug())).truncate())
+                                            .on_hover_text(next);
                                     }
                                 } else if let Some(result) = self.transfer_result.clone() {
                                     let (message, failed) = match result {
@@ -2217,17 +2338,13 @@ impl eframe::App for Viewer {
                                         }
                                     });
                                 } else {
-                                    ui.label(egui::RichText::new("Clipboard file transfer").strong());
                                     if show_remote_offer && !self.clipboard_prompt_dismissed {
                                         let label = if remote_clipboard_file_count == 1 {
                                             "Download 1 copied file".to_owned()
                                         } else {
                                             format!("Download {remote_clipboard_file_count} copied files")
                                         };
-                                        start_download = ui.add_enabled(
-                                            self.transfer.is_none() && clipboard_file_download_progress.is_none(),
-                                            egui::Button::new(label).min_size(egui::vec2(ui.available_width(), 38.0)),
-                                        ).clicked();
+                                        start_download |= transfer_offer_row(ui, crate::lucide::DOWNLOAD, &label).clicked();
                                     }
                                     if show_local_offer && !self.clipboard_prompt_dismissed {
                                         let count = self.clipboard_upload_offer.len();
@@ -2236,18 +2353,21 @@ impl eframe::App for Viewer {
                                         } else {
                                             format!("Upload {count} copied files")
                                         };
-                                        start_upload |= ui.add_enabled(
-                                            self.transfer.is_none() && clipboard_file_download_progress.is_none() && dropped.is_empty(),
-                                            egui::Button::new(label).min_size(egui::vec2(ui.available_width(), 38.0)),
-                                        ).on_hover_text(format!("Upload over SSH to {}", self.session_host.as_ref().map_or("remote host", |host| host.name.as_str()))).clicked();
+                                        start_upload |= ui.add_enabled_ui(dropped.is_empty(), |ui| {
+                                            transfer_offer_row(ui, crate::lucide::UPLOAD, &label)
+                                        }).inner.clicked();
                                     }
                                     if show_clipboard_prompt {
-                                        dismiss_prompt = ui.button("Cancel").clicked();
+                                        dismiss_prompt = ui.add(egui::Button::new(egui::RichText::new("Cancel").color(TRANSFER_MUTED))
+                                            .fill(egui::Color32::from_rgb(18, 21, 29))
+                                            .rounding(9.0)
+                                            .min_size(egui::vec2(width, 30.0))).clicked();
                                     }
                                 }
                             });
                         });
                 });
+            transfer_overlay = Some(window.response.rect);
         }
         if start_download {
             if let Some(directory) = rfd::FileDialog::new()
@@ -2257,6 +2377,8 @@ impl eframe::App for Viewer {
                 if let Some(connection) = &self.connection {
                     let connection = connection.lock().unwrap();
                     if connection.connected && connection.connected_since == connected_since {
+                        self.transfer_upload = false;
+                        self.transfer_hidden = false;
                         if self.protocol == DesktopProtocol::Rdp {
                             connection.send_input(Input::DownloadClipboardFiles {
                                 directory,
@@ -2267,7 +2389,9 @@ impl eframe::App for Viewer {
                             if let Some(host) = &self.session_host {
                                 self.transfer = Some(crate::app::DesktopTransfer::clipboard_download(
                                     host,
-                                    connection.remote_clipboard_paths.clone(),
+                                    connection.remote_clipboard_paths.iter()
+                                        .filter(|path| !super::clipboard_image::is_image_file(std::path::Path::new(path)))
+                                        .cloned().collect(),
                                     directory,
                                     ctx.clone(),
                                 ));
@@ -2306,6 +2430,8 @@ impl eframe::App for Viewer {
                 if let (Some(host), Some(paths)) =
                     (&self.session_host, self.pending_upload_paths.take())
                 {
+                    self.transfer_upload = true;
+                    self.transfer_hidden = false;
                     self.transfer = Some(crate::app::DesktopTransfer::upload_to(
                         host,
                         paths,
@@ -2468,7 +2594,7 @@ impl eframe::App for Viewer {
                     );
                 }
             }
-            self.send_input(ctx, screen, clip, pixels);
+            self.send_input(ctx, screen, clip, pixels, transfer_overlay);
         });
         #[cfg(target_os = "linux")]
         self.handle_native_shortcuts(ctx);
@@ -2503,6 +2629,45 @@ fn toolbar_focus_does_not_count_as_text_input() {
     egui::TextEdit::store_state(&ctx, edit, Default::default());
     ctx.memory_mut(|memory| memory.request_focus(edit));
     assert!(viewer_text_edit_focused(&ctx));
+}
+
+const TRANSFER_BLUE: egui::Color32 = egui::Color32::from_rgb(53, 132, 228);
+const TRANSFER_MUTED: egui::Color32 = egui::Color32::from_rgb(154, 160, 176);
+const TRANSFER_ACCENT_BG: egui::Color32 = egui::Color32::from_rgb(29, 47, 72);
+const TRANSFER_ROW_BG: egui::Color32 = egui::Color32::from_rgb(37, 40, 51);
+
+fn transfer_icon(ui: &mut egui::Ui, icon: &str, accent: bool, size: f32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+    paint_transfer_icon(ui, rect, icon, accent);
+    response
+}
+
+fn paint_transfer_icon(ui: &egui::Ui, rect: egui::Rect, icon: &str, accent: bool) {
+    let (fill, color) = if accent {
+        (TRANSFER_ACCENT_BG, TRANSFER_BLUE)
+    } else {
+        (TRANSFER_ROW_BG, ui.visuals().text_color())
+    };
+    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon,
+        egui::FontId::proportional(rect.height() * 0.58), color);
+}
+
+fn transfer_offer_row(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 44.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+    let fill = if response.hovered() { ui.visuals().widgets.hovered.weak_bg_fill } else { TRANSFER_ROW_BG };
+    ui.painter().rect_filled(rect, 10.0, fill);
+    paint_transfer_icon(ui, egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0, rect.center().y), egui::Vec2::splat(28.0)), icon, true);
+    let text_rect = egui::Rect::from_min_max(rect.min + egui::vec2(44.0, 0.0), rect.max - egui::vec2(25.0, 0.0));
+    ui.painter().with_clip_rect(text_rect).text(text_rect.left_center(), egui::Align2::LEFT_CENTER, label,
+        egui::FontId::proportional(13.0), ui.visuals().text_color());
+    ui.painter().text(egui::pos2(rect.right() - 14.0, rect.center().y),
+        egui::Align2::CENTER_CENTER, crate::lucide::CHEVRON_RIGHT, egui::FontId::proportional(14.0), TRANSFER_MUTED);
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect, 10.0, egui::Stroke::new(2.0_f32, TRANSFER_BLUE));
+    }
+    response
 }
 
 fn key_sequence(keys: &[u32]) -> impl Iterator<Item = (u32, bool)> + '_ {

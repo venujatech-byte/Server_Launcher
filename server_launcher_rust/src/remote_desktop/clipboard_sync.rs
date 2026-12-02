@@ -60,6 +60,7 @@ impl ClipboardSync {
             let mut last_image = None;
             let mut image_error_reported = false;
             let mut last_files = Vec::new();
+            let mut last_image_files = false;
             let mut init_notice_sent = false;
             let mut remote_write_failed = false;
             while !worker_stopped.load(Ordering::Acquire) {
@@ -147,13 +148,29 @@ impl ClipboardSync {
                     if read_local {
                         let files = clipboard.get().file_list().unwrap_or_default();
                         let files = bounded_file_list(files);
-                        if files != last_files {
+                        let image_files = worker_send_images.load(Ordering::Acquire);
+                        if files != last_files || image_files != last_image_files {
                             last_files.clone_from(&files);
+                            last_image_files = image_files;
                             if !files.is_empty() {
                                 last_clipboard = None;
                                 worker_pending_local.lock().unwrap().take();
                             }
-                            *worker_files.lock().unwrap() = Some(files);
+                            let photo = if image_files {
+                                match files.as_slice() {
+                                    [path] => read_photo_file(path, max_image_bytes),
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            };
+                            if let Some(photo) = photo {
+                                last_image = Some(image_fingerprint(&photo));
+                                queue_latest(&worker_pending_local, PendingClipboard::Image(photo));
+                            }
+                            *worker_files.lock().unwrap() = Some(files.into_iter()
+                                .filter(|path| !super::clipboard_image::is_image_file(path))
+                                .collect());
                             ctx.request_repaint();
                         }
                         if !last_files.is_empty() {
@@ -226,6 +243,13 @@ impl ClipboardSync {
         queue_latest(&self.remote, PendingClipboard::Image(image));
     }
 
+    pub(crate) fn discard_remote_image(&self) {
+        let mut pending = self.remote.lock().unwrap();
+        if matches!(*pending, Some(PendingClipboard::Image(_))) {
+            pending.take();
+        }
+    }
+
     pub(crate) fn take_pending_files(&self) -> Option<Vec<PathBuf>> {
         self.pending_files.lock().unwrap().take()
     }
@@ -282,6 +306,20 @@ fn image_fingerprint(image: &ClipboardImage) -> u64 {
     image.height.hash(&mut hasher);
     image.rgba.hash(&mut hasher);
     hasher.finish()
+}
+
+fn read_photo_file(path: &std::path::Path, limit: usize) -> Option<ClipboardImage> {
+    use std::io::Read;
+    let format = super::clipboard_image::photo_format(path)?;
+    if !path.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > limit {
+        return None;
+    }
+    super::clipboard_image::decode_photo(&bytes, format, limit).ok()
 }
 
 fn read_image(clipboard: &mut arboard::Clipboard, limit: usize) -> Result<Option<ClipboardImage>, String> {

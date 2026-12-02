@@ -1,5 +1,4 @@
 use std::{
-    io::Cursor,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -19,6 +18,8 @@ struct Mailbox {
     outgoing: Option<ClipboardImage>,
     incoming: Option<ClipboardImage>,
     notice: Option<String>,
+    remote_photo: Option<(u64, String)>,
+    photo_result: Option<(u64, Result<ClipboardImage, String>)>,
 }
 
 pub(super) struct VncClipboard {
@@ -30,7 +31,7 @@ impl VncClipboard {
     pub(super) fn start(
         host: SshRemoteHost,
         port: u16,
-        receive: bool,
+        receive: Arc<AtomicBool>,
         limit: usize,
         ctx: egui::Context,
     ) -> Result<Self, &'static str> {
@@ -51,7 +52,12 @@ impl VncClipboard {
             let push = format!("{prefix}{xclip} -in >/dev/null");
             // shortcut: polls over SSH once per second; use a persistent helper if connection setup dominates.
             while !worker_stopped.load(Ordering::Acquire) {
-                let outgoing = worker_mailbox.lock().unwrap().outgoing.take();
+                let (outgoing, remote_photo) = {
+                    let mut mailbox = worker_mailbox.lock().unwrap();
+                    let outgoing = mailbox.outgoing.take();
+                    let remote_photo = if outgoing.is_none() { mailbox.remote_photo.take() } else { None };
+                    (outgoing, remote_photo)
+                };
                 let result = if let Some(image) = outgoing {
                     encode_png(&image, limit, max_png).and_then(|png| {
                         let output = exchange(&host, &push, Some(&png), max_png, &worker_stopped)?;
@@ -63,7 +69,14 @@ impl VncClipboard {
                         previous = Some(Sha256::digest(&png));
                         Ok(())
                     })
-                } else if receive {
+                } else if let Some((revision, path)) = remote_photo {
+                    if receive.load(Ordering::Acquire) {
+                        let result = read_remote_photo(&host, &path, limit, &worker_stopped);
+                        worker_mailbox.lock().unwrap().photo_result = Some((revision, result));
+                        ctx.request_repaint();
+                    }
+                    Ok(())
+                } else if receive.load(Ordering::Acquire) {
                     let previous_hash =
                         previous.map_or_else(String::new, |digest| format!("{digest:x}"));
                     let pull = format!(
@@ -116,6 +129,14 @@ impl VncClipboard {
 
     pub(super) fn receive(&self) -> Option<ClipboardImage> {
         self.mailbox.lock().unwrap().incoming.take()
+    }
+
+    pub(super) fn request_photo(&self, revision: u64, path: String) {
+        self.mailbox.lock().unwrap().remote_photo = Some((revision, path));
+    }
+
+    pub(super) fn photo_result(&self) -> Option<(u64, Result<ClipboardImage, String>)> {
+        self.mailbox.lock().unwrap().photo_result.take()
     }
 
     pub(super) fn notice(&self) -> Option<String> {
@@ -182,31 +203,21 @@ fn encode_png(image: &ClipboardImage, limit: usize, max_png: usize) -> Result<Ve
 }
 
 fn decode_png(bytes: &[u8], limit: usize) -> Result<ClipboardImage, String> {
-    let make_reader =
-        || image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png);
-    let (width, height) = make_reader()
-        .into_dimensions()
-        .map_err(|error| error.to_string())?;
-    let (width, height) = (width as usize, height as usize);
-    let raw_len = width
-        .checked_mul(height)
-        .and_then(|size| size.checked_mul(4))
-        .ok_or("The clipboard image dimensions exceed the limit.")?;
-    validate_image(width, height, raw_len, limit)?;
-    let mut reader = make_reader();
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some((limit * 2) as u64);
-    reader.limits(limits);
-    let rgba = reader
-        .decode()
-        .map_err(|error| error.to_string())?
-        .into_rgba8()
-        .into_raw();
-    Ok(ClipboardImage {
-        width,
-        height,
-        rgba,
-    })
+    super::clipboard_image::decode_photo(bytes, image::ImageFormat::Png, limit)
+}
+
+fn read_remote_photo(
+    host: &SshRemoteHost, path: &str, limit: usize, stopped: &AtomicBool,
+) -> Result<ClipboardImage, String> {
+    let format = super::clipboard_image::photo_format(std::path::Path::new(path))
+        .ok_or("The copied file is not a PNG or JPEG.")?;
+    let path = crate::remote::shell_quote(path);
+    let script = format!("test -f {path} && head -c {} -- {path}", limit + 1);
+    let output = exchange(host, &script, None, limit, stopped)?;
+    if !output.status.success() {
+        return Err("Could not read the copied photo on the VNC host.".into());
+    }
+    super::clipboard_image::decode_photo(&output.stdout, format, limit)
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ use std::{
 };
 
 #[derive(Clone)]
-pub(super) struct Progress {
+pub(crate) struct Progress {
     pub direction: &'static str,
     pub name: String,
     pub next: Option<String>,

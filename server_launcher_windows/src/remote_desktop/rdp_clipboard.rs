@@ -1,3 +1,4 @@
+use super::clipboard_image::{decode_photo, is_image_file, photo_format};
 use ironrdp::cliprdr::{backend::CliprdrBackend, pdu::*};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -36,6 +37,7 @@ struct RemoteDownload {
     size: Option<u64>,
     position: u64,
     completed: bool,
+    photo: Option<(image::ImageFormat, Vec<u8>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -49,7 +51,7 @@ pub(crate) struct RemoteDownloadProgress {
 
 impl Drop for RemoteDownload {
     fn drop(&mut self) {
-        if !self.completed {
+        if !self.completed && self.photo.is_none() {
             drop(self.file.take());
             let _ = fs::remove_file(&self.path);
         }
@@ -115,6 +117,9 @@ impl ClipboardBackend {
 
     pub(super) fn remote_download_progress(&self) -> Option<RemoteDownloadProgress> {
         let active = self.active_remote_download.as_ref()?;
+        if active.photo.is_some() {
+            return None;
+        }
         let descriptor = usize::try_from(active.index)
             .ok()
             .and_then(|index| self.remote_files.get(index));
@@ -140,6 +145,7 @@ impl ClipboardBackend {
                 })
             })
             .filter_map(|file| safe_remote_filename(&file.name))
+            .filter(|name| !is_image_file(std::path::Path::new(name)))
             .filter(|name| names.insert(name.to_ascii_lowercase()))
             .count()
     }
@@ -158,14 +164,16 @@ impl ClipboardBackend {
     }
 
     pub(super) fn cancel_remote_download(&mut self, reason: &str) {
-        if self.active_remote_download.take().is_some() {
+        if let Some(active) = self.active_remote_download.take() {
             self.remote_download_queue.clear();
             self.remote_file_requests.clear();
             self.remote_file_deadline = None;
-            self.remote_download_result = Some(format!(
-                "{reason} {} completed file(s) kept.",
-                self.completed_remote_files,
-            ));
+            if active.photo.is_none() {
+                self.remote_download_result = Some(format!(
+                    "{reason} {} completed file(s) kept.",
+                    self.completed_remote_files,
+                ));
+            }
         }
     }
 
@@ -225,6 +233,9 @@ impl ClipboardBackend {
                 self.failed_remote_files += 1;
                 continue;
             };
+            if is_image_file(std::path::Path::new(&name)) {
+                continue;
+            }
             if !names.insert(name.to_ascii_lowercase()) {
                 self.failed_remote_files += 1;
                 continue;
@@ -258,6 +269,7 @@ impl ClipboardBackend {
                 size: None,
                 position: 0,
                 completed: false,
+                photo: None,
             });
             self.queue_remote_file_request(FileContentsFlags::SIZE, 0, 8);
             return;
@@ -292,6 +304,7 @@ impl ClipboardBackend {
     }
 
     fn handle_remote_file_response(&mut self, response: FileContentsResponse<'_>) {
+        let receive_image = self.image_receive_enabled();
         let Some(active) = self.active_remote_download.as_mut() else {
             return;
         };
@@ -299,7 +312,7 @@ impl ClipboardBackend {
             return;
         }
         self.remote_file_deadline = None;
-        if response.is_error() {
+        if response.is_error() || (active.photo.is_some() && !receive_image) {
             self.fail_active_remote_download();
             return;
         }
@@ -308,7 +321,12 @@ impl ClipboardBackend {
                 self.fail_active_remote_download();
                 return;
             };
-            if size > MAX_REMOTE_FILE_SIZE {
+            let limit = if active.photo.is_some() {
+                self.max_image_bytes as u64
+            } else {
+                MAX_REMOTE_FILE_SIZE
+            };
+            if size > limit || (size == 0 && active.photo.is_some()) {
                 self.fail_active_remote_download();
                 return;
             }
@@ -330,16 +348,23 @@ impl ClipboardBackend {
         if response.data().is_empty()
             || response.data().len() > MAX_FILE_CHUNK
             || response.data().len() as u64 > remaining
-            || active
-                .file
-                .as_mut()
-                .is_none_or(|file| file.write_all(response.data()).is_err())
         {
+            self.fail_active_remote_download();
+            return;
+        }
+        if let Some((_, bytes)) = &mut active.photo {
+            bytes.extend_from_slice(response.data());
+        } else if active.file.as_mut().is_none_or(|file| file.write_all(response.data()).is_err()) {
             self.fail_active_remote_download();
             return;
         }
         active.position += response.data().len() as u64;
         if active.position == size {
+            if let Some((format, bytes)) = active.photo.as_ref() {
+                self.received_image = decode_photo(bytes, *format, self.max_image_bytes).ok();
+                self.active_remote_download = None;
+                return;
+            }
             active.completed = true;
             self.active_remote_download = None;
             self.completed_remote_files += 1;
@@ -353,10 +378,19 @@ impl ClipboardBackend {
 
     fn fail_active_remote_download(&mut self) {
         if let Some(active) = self.active_remote_download.take() {
+            if active.photo.is_some() {
+                return;
+            }
             drop(active);
             self.failed_remote_files += 1;
         }
         self.advance_remote_download();
+    }
+
+    fn image_receive_enabled(&self) -> bool {
+        self.receive_enabled && self.image_gate.as_ref().is_none_or(|gate| {
+            gate.load(std::sync::atomic::Ordering::Acquire)
+        })
     }
 
     pub(super) fn cancel_request(&mut self) {
@@ -391,6 +425,9 @@ impl CliprdrBackend for ClipboardBackend {
     fn on_request_format_list(&mut self) {}
     fn on_process_negotiated_capabilities(&mut self, _: ClipboardGeneralCapabilityFlags) {}
     fn on_remote_copy(&mut self, formats: &[ClipboardFormat]) {
+        if self.active_remote_download.as_ref().is_some_and(|active| active.photo.is_some()) {
+            self.cancel_remote_download("");
+        }
         self.superseded = self.pending.is_some();
         self.received = None;
         self.received_image = None;
@@ -504,6 +541,29 @@ impl CliprdrBackend for ClipboardBackend {
         self.remote_file_data_id = clip_data_id;
         self.pending = None;
         self.offered.clear();
+        if self.image_receive_enabled() && self.active_remote_download.is_none() {
+            if let [file] = self.remote_files.as_slice() {
+                if file.attributes.is_some_and(|attributes| attributes.contains(ClipboardFileAttributes::DIRECTORY)) {
+                    return;
+                }
+                if let Some(format) = safe_remote_filename(&file.name)
+                    .and_then(|name| photo_format(std::path::Path::new(&name)))
+                {
+                    self.active_remote_download = Some(RemoteDownload {
+                        stream_id: 0,
+                        index: 0,
+                        data_id: clip_data_id,
+                        path: PathBuf::new(),
+                        file: None,
+                        size: None,
+                        position: 0,
+                        completed: false,
+                        photo: Some((format, Vec::new())),
+                    });
+                    self.queue_remote_file_request(FileContentsFlags::SIZE, 0, 8);
+                }
+            }
+        }
     }
 }
 
@@ -511,6 +571,9 @@ pub(super) fn shared_file_descriptors(paths: &[PathBuf]) -> (Vec<Arc<SharedFile>
     let mut shared_paths = Vec::new();
     let mut descriptors = Vec::new();
     for path in paths.iter().take(MAX_SHARED_FILES) {
+        if is_image_file(path) {
+            continue;
+        }
         if !fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
             continue;
         }
@@ -616,6 +679,23 @@ fn safe_remote_filename(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_photos_are_excluded_from_file_offers() {
+        let mut backend = ClipboardBackend::new(true, true, 1024);
+        backend.on_remote_file_list(&[
+            FileDescriptor::new("photo.PNG"),
+            FileDescriptor::new("picture.webp"),
+            FileDescriptor::new("notes.txt"),
+        ], None);
+        assert_eq!(backend.remote_file_offer().1, 1);
+        assert!(backend.take_remote_file_request().is_none());
+
+        backend.on_remote_file_list(&[FileDescriptor::new("photo.JPG")], None);
+        assert_eq!(backend.remote_file_offer().1, 0);
+        assert!(backend.remote_download_progress().is_none());
+        assert_eq!(backend.take_remote_file_request().unwrap().flags, FileContentsFlags::SIZE);
+    }
 
     #[test]
     fn remote_file_names_cannot_escape_the_selected_folder() {
@@ -847,6 +927,7 @@ mod tests {
                 size: Some(100),
                 position: 7,
                 completed: false,
+                photo: None,
             }),
             ..Default::default()
         };
@@ -872,6 +953,7 @@ mod tests {
                 size: Some(100),
                 position: 7,
                 completed: false,
+                photo: None,
             }),
             remote_download_total: 1,
             ..Default::default()

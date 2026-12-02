@@ -733,9 +733,16 @@ fn run(
                     let text: String = text.into_iter().map(char::from).collect();
                     let paths = remote_file_uri_paths(&text);
                     let mut state = state.lock().unwrap();
-                    state.remote_clipboard_offer = (state.remote_clipboard_offer.0.wrapping_add(1), paths.len());
+                    let count = paths.iter().filter(|path|
+                        !super::clipboard_image::is_image_file(std::path::Path::new(path))
+                    ).count();
+                    state.remote_clipboard_offer = (state.remote_clipboard_offer.0.wrapping_add(1), count);
+                    if paths.is_empty() || count != 0 {
+                        state.clipboard_text = Some(text);
+                    } else {
+                        state.clipboard_text = None;
+                    }
                     state.remote_clipboard_paths = paths;
-                    state.clipboard_text = Some(text);
                     drop(state);
                     ctx.request_repaint();
                 }

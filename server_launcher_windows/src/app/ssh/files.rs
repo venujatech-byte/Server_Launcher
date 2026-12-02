@@ -161,10 +161,7 @@ impl LauncherApp {
 
 pub(crate) struct DesktopTransfer {
     worker: Worker,
-    pub(crate) progress: String,
-    pub(crate) fraction: Option<f32>,
-    pub(crate) speed: Option<u64>,
-    pub(crate) next: Option<String>,
+    pub(crate) progress: Option<transfers::Progress>,
 }
 
 impl DesktopTransfer {
@@ -176,10 +173,7 @@ impl DesktopTransfer {
     ) -> Self {
         Self {
             worker: backend::start(host, Job::DesktopUploadTo(paths, directory), ctx),
-            progress: "Preparing upload…".into(),
-            fraction: None,
-            speed: None,
-            next: None,
+            progress: None,
         }
     }
 
@@ -191,10 +185,7 @@ impl DesktopTransfer {
     ) -> Self {
         Self {
             worker: backend::start(host, Job::DesktopClipboardDownload(paths, directory), ctx),
-            progress: "Preparing download…".into(),
-            fraction: None,
-            speed: None,
-            next: None,
+            progress: None,
         }
     }
 
@@ -203,26 +194,7 @@ impl DesktopTransfer {
         let events = self.worker.events.lock().unwrap();
         loop {
             match events.try_recv() {
-                Ok(Event::Progress(progress)) => {
-                    self.progress = format!(
-                        "{} {} · item {} of {} · {} / {}",
-                        progress.direction,
-                        progress.name,
-                        progress.completed + 1,
-                        progress.count,
-                        crate::sensors::format_bytes(progress.bytes),
-                        progress.total_bytes.map_or_else(
-                            || "size unknown".into(),
-                            crate::sensors::format_bytes,
-                        ),
-                    );
-                    self.fraction = progress
-                        .total_bytes
-                        .filter(|total| *total > 0)
-                        .map(|total| (progress.bytes as f32 / total as f32).clamp(0.0, 1.0));
-                    self.speed = progress.speed;
-                    self.next = progress.next;
-                }
+                Ok(Event::Progress(progress)) => self.progress = Some(progress),
                 Ok(Event::Finished(result)) => return Some(result.and_then(|outcome| match outcome {
                     Outcome::Changed { message, .. } => Ok(message),
                     _ => Err("Unexpected transfer result.".into()),

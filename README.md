@@ -157,6 +157,23 @@ Linux xrdp can offer a matching PipeWire or PulseAudio module from the
 configured APT repositories. Audio activates on a new xrdp desktop login.
 Classic VNC carries no audio. The app never changes firewall rules.
 
+#### Remote desktop release checks
+
+Repeat these checks from the Windows and Linux clients against a test host.
+
+- In RDP, copy text, then an image, then the same text again. Verify each
+  clipboard change arrives. Repeat in the other direction and check that a
+  one-way clipboard setting permits only its selected direction.
+- In RDP and VNC, verify Ctrl+Shift+C in a remote terminal. In VNC, also copy
+  Latin-1 text in each direction.
+- Cancel an SSH upload and download partway through, then retry to the same
+  destination. Verify an existing destination is preserved. Repeat with an
+  RDP clipboard download and confirm the desktop stays responsive.
+- In a fresh XRDP desktop login, play a known sound and confirm it is audible
+  on the client. For microphone redirection, enable it explicitly and verify
+  a short recording in the remote session. Check that an RDP read-only drive
+  permits opening files and rejects creating, renaming, or deleting them.
+
 The viewer shows **Upload copied file** for local clipboard file lists when
 clipboard sending is enabled. Clicking starts an SSH upload. **Download copied
 file** appears when the viewer receives a supported remote file offer. It opens

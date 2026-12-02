@@ -2,7 +2,7 @@ name: Remote Desktop Compile Check
 
 on:
   push:
-    branches: [vnc/rdp]
+    branches: [main, vnc/rdp]
     paths:
       - "server_launcher_rust/**"
       - "server_launcher_windows/**"

@@ -1046,6 +1046,7 @@ fn show_setup_inventory(
                 }
                 if protocol == DesktopProtocol::Rdp {
                     action_row(ui, "RDP audio", match report.xrdp_audio_installed {
+                        Some(true) if report.xrdp_audio_stack_mismatch() => "Module and SSH user sound server differ",
                         Some(true) if report.xrdp_audio_files_present == Some(true) => "Module installed · playback unverified",
                         Some(true) => "Package installed · module or startup files unconfirmed",
                         Some(false) if report.audio_stack.is_none() => "Module missing · sound server unknown",
@@ -3177,6 +3178,7 @@ HostDetails,
                 (DesktopProtocol::Vnc, _) if windows => "SSH audio playback requires a Linux desktop host.",
                 (DesktopProtocol::Vnc, _) => "Enable Play remote audio over SSH in the VNC profile. Use the same SSH and desktop account with PulseAudio or PipeWire.",
                 (DesktopProtocol::Rdp, _) if report.os_id.as_deref() == Some("windows") => "Windows Remote Desktop manages audio through Windows settings and policy.",
+                (_, Some(true)) if report.xrdp_audio_stack_mismatch() => "The installed module differs from the SSH user sound server. Check the XRDP desktop sound server or select SSH playback in the RDP profile.",
                 (_, Some(true)) if report.xrdp_audio_files_present == Some(true) => "Module and startup entry found. Audio routing in the XRDP desktop still needs verification.",
                 (_, Some(true)) => "Package installed. Module or startup files could not be confirmed. Check audio routing inside the XRDP desktop.",
                 (_, Some(false)) if report.audio_stack.is_none() => "Module missing. Sound server unknown. Check the intended XRDP session in Manual steps.",

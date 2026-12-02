@@ -127,7 +127,7 @@ non-ASCII IME text is forwarded on platforms that provide egui commit events,
 while Linux relies on its keyboard text events. Linux source builds
 need the ALSA development package
 (`libasound2-dev` on Ubuntu/Debian, `alsa-lib-devel` on Fedora/RHEL) for local
-RDP audio playback. RDP dual-display layout is best-effort: the server must
+RDP audio playback. If the Linux xrdp host has a missing or incompatible audio module, select **Play locally (SSH, Linux host)** under **RDP > Audio output** and reconnect. Use the same account for SSH and the remote desktop, with a working PulseAudio or PipeWire Pulse server and `pactl` and `parec`. RDP dual-display layout is best-effort: the server must
 support two monitors, and the viewer presents their combined desktop in one
 window. VNC username/password authentication supports VeNCrypt Plain only
 through an SSH tunnel; direct VNC connections do not send username/password

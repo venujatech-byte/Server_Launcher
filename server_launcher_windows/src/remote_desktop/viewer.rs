@@ -1506,12 +1506,14 @@ impl eframe::App for Viewer {
                         ui.set_min_width(360.0);
                         ui.label(self.protocol.label());
                         ui.label(&status);
-                        if self.protocol == DesktopProtocol::Rdp {
+                        let ssh_audio = self.connection.as_ref().and_then(|connection| {
+                            let connection = connection.lock().unwrap();
+                            connection.audio_status.as_ref().map(|status| *status.lock().unwrap())
+                        });
+                        if let Some(status) = ssh_audio {
+                            ui.label(format!("Audio  {status}"));
+                        } else if self.protocol == DesktopProtocol::Rdp {
                             ui.label(format!("Audio  {}", rdp_playback_status.label()));
-                        } else if let Some(connection) = &self.connection {
-                            if let Some(status) = &connection.lock().unwrap().audio_status {
-                                ui.label(format!("Audio  {}", *status.lock().unwrap()));
-                            }
                         }
                         if let Some(texture) = &self.texture {
                             let [width, height] = texture.size();

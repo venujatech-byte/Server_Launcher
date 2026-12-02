@@ -59,7 +59,7 @@ pub(super) fn start(
     };
     let mut output = pipe.0.stdout.take().expect("SSH stdout was piped");
     let worker_status = status.clone();
-    let worker = thread::Builder::new().name("vnc-audio".into()).spawn(move || {
+    let worker = thread::Builder::new().name("desktop-ssh-audio".into()).spawn(move || {
         let mut header = [0; b"SL_VNC_AUDIO_1\n".len()];
         let mut samples = [0; 3840]; // 20 ms, 48 kHz stereo signed 16-bit PCM.
         if output.read_exact(&mut header).is_err()

@@ -44,7 +44,7 @@ choices!(RdpColorProfile {
     HighColor15,
     Color256
 });
-choices!(Audio { Local, Off });
+choices!(Audio { Local, Off, Ssh });
 choices!(Clipboard {
     Both,
     RemoteToLocal,

@@ -468,7 +468,11 @@ pub(crate) fn rdp_input(
                     palette,
                     "Audio output",
                     &mut profile.audio,
-                    &[(Audio::Local, "Play locally"), (Audio::Off, "Off")],
+                    &[
+                        (Audio::Local, "Play locally (RDP)"),
+                        (Audio::Ssh, "Play locally (SSH, Linux host)"),
+                        (Audio::Off, "Off"),
+                    ],
                     None,
                 )
             },

@@ -541,7 +541,7 @@ fn run(
     })?;
     drop(password);
     let _audio = if profile.playback_over_ssh {
-        super::vnc_audio::start(host, state, ctx.clone())
+        super::ssh_audio::start(host, state, ctx.clone())
     } else {
         None
     };

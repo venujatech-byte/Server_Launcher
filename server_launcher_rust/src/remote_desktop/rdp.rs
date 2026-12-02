@@ -387,6 +387,7 @@ fn run(
             ),
         )));
     }
+    // An SSH audio stream is independent of the RDP sound channels.
     let playback = if profile.audio == Audio::Local {
         let audio_status = state.lock().unwrap().rdp_playback_status.clone();
         let playback = SharedPlayback::new(audio_status, ctx.clone());
@@ -536,6 +537,18 @@ fn run(
         }
         .into();
         shared.open_input()
+    };
+    let _ssh_audio = if profile.audio == Audio::Ssh {
+        if profile.username.trim().is_empty() || profile.username.trim() == host.user.trim() {
+            super::ssh_audio::start(host, state, ctx.clone())
+        } else {
+            state.lock().unwrap().audio_status = Some(Arc::new(Mutex::new(
+                "SSH audio requires the same SSH and RDP username.",
+            )));
+            None
+        }
+    } else {
+        None
     };
     ctx.request_repaint();
     let mut image = DecodedImage::new(PixelFormat::RgbA32, width, height);
@@ -1664,7 +1677,8 @@ fn config(
         autologon: true,
         enable_audio_playback: profile.audio == Audio::Local,
         enable_audio_capture: profile.mic,
-        audio_playback_mode: None,
+        audio_playback_mode: (profile.audio == Audio::Ssh)
+            .then_some(connector::AudioPlaybackMode::Server),
         compression_type: Some(CompressionType::Rdp61),
         pointer_software_rendering: false,
         multitransport_flags: None,
@@ -2001,6 +2015,10 @@ mod tests {
         };
         assert!(!config(&host, &profile, "test-password", None, None).enable_audio_playback);
         assert!(!config(&host, &profile, "test-password", None, None).enable_audio_capture);
+        let ssh_audio = RdpProfile { audio: Audio::Ssh, ..RdpProfile::default() };
+        let ssh_config = config(&host, &ssh_audio, "test-password", None, None);
+        assert!(!ssh_config.enable_audio_playback);
+        assert_eq!(ssh_config.audio_playback_mode(), connector::AudioPlaybackMode::Server);
         let profile = RdpProfile {
             mic: true,
             ..Default::default()

@@ -515,6 +515,11 @@ if [ "$package_manager" = apt ] && [ "$package_scan_complete" -eq 1 ]; then
             pulseaudio-module-xrdp) module=module-xrdp-sink.so; launcher=pulseaudio-xrdp.desktop ;;
         esac
         files=$(dpkg-query -L "$audio_package" 2>/dev/null)
+        if [ "$audio_package" = pipewire-module-xrdp ]; then
+            # Debian/Ubuntu ship the module separately from the autostart launcher.
+            library_files=$(dpkg-query -L libpipewire-0.3-modules-xrdp 2>/dev/null || true)
+            files=$(printf "%s\n%s\n" "$files" "$library_files")
+        fi
         module_path=$(printf '%s\n' "$files" | awk -F/ -v name="$module" '$NF == name && /^\// { print; exit }')
         launcher_path=$(printf '%s\n' "$files" | awk -F/ -v name="$launcher" '$NF == name && /^\// { print; exit }')
         if [ -f "$module_path" ] && [ -f "$launcher_path" ]; then

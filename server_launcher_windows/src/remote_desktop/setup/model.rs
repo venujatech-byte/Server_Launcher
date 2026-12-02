@@ -256,6 +256,14 @@ pub(crate) struct InstalledPackage {
 }
 
 impl ServiceInventoryReport {
+    pub(crate) fn xrdp_audio_stack_mismatch(&self) -> bool {
+        matches!(
+            (self.audio_stack.as_deref(), self.xrdp_audio_package.as_deref()),
+            (Some("PulseAudio"), Some("pipewire-module-xrdp"))
+                | (Some("PipeWire"), Some("pulseaudio-module-xrdp"))
+        )
+    }
+
     pub(crate) fn service(&self, protocol: DesktopProtocol) -> &ServiceInventory {
         match protocol {
             DesktopProtocol::Rdp => &self.rdp,

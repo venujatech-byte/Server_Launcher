@@ -1,9 +1,11 @@
 use std::collections::VecDeque;
+use super::install::Manager;
 
 #[derive(Clone)]
 pub(super) struct PackageJob {
     pub job_id: u64,
     pub package: String,
+    pub manager: Manager,
 }
 
 #[derive(Default)]
@@ -19,9 +21,9 @@ impl PackageJobs {
         self.active.iter().chain(&self.queued).any(|job| job.package == package)
     }
 
-    pub fn enqueue(&mut self, package: String) {
+    pub fn enqueue(&mut self, package: String, manager: Manager) {
         self.next_id += 1;
-        self.queued.push_back(PackageJob { job_id: self.next_id, package });
+        self.queued.push_back(PackageJob { job_id: self.next_id, package, manager });
     }
 
     pub fn finish(&mut self, job_id: u64, success: bool) -> bool {
@@ -43,8 +45,12 @@ mod tests {
     #[test]
     fn duplicate_completion_cannot_finish_the_next_package() {
         let mut jobs = PackageJobs::default();
-        jobs.enqueue("first".into());
-        jobs.enqueue("next".into());
+        #[cfg(windows)]
+        let manager = super::Manager::Winget;
+        #[cfg(target_os = "linux")]
+        let manager = super::Manager::Apt;
+        jobs.enqueue("first".into(), manager);
+        jobs.enqueue("next".into(), manager);
         jobs.active = jobs.queued.pop_front();
         assert!(jobs.finish(1, true));
         assert!(jobs.contains("next"));

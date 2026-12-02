@@ -244,7 +244,7 @@ fn render_top_bar(
                             true,
                         ).clicked()
                     {
-                        state.package_installer.open = true;
+                        state.package_installer.open();
                     }
                     let search_width = (ui.available_width() - 48.0).clamp(55.0, 210.0);
                     // Search box matching File Explorer's "Filter this folder"

@@ -7,6 +7,7 @@ use std::{process::{Command, Stdio}, sync::mpsc, thread};
 pub(super) struct PackageInstaller {
     pub(super) open: bool,
     query: String,
+    manager: Option<Manager>,
     show_downloads: bool,
     completed_tab: bool,
     paused: bool,
@@ -17,8 +18,8 @@ pub(super) struct PackageInstaller {
     search: Option<mpsc::Receiver<Result<Vec<Package>, String>>>,
 }
 
-#[derive(Clone, Copy)]
-enum Manager {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Manager {
     #[cfg(windows)]
     Winget,
     #[cfg(target_os = "linux")]
@@ -173,8 +174,9 @@ fn package_row(manager: Manager, line: &str, _columns: &[usize]) -> Option<Packa
         #[cfg(target_os = "linux")]
         Manager::Dnf => {
             let (qualified, summary) = line.split_once(':').or_else(|| line.split_once(char::is_whitespace))?;
-            let (id, _) = qualified.trim().rsplit_once('.')?;
-            (id, id, "", summary.trim())
+            let id = qualified.trim();
+            let (name, _) = id.rsplit_once('.')?;
+            (name, id, "", summary.trim())
         }
         #[cfg(target_os = "linux")]
         Manager::Pacman => {
@@ -232,6 +234,18 @@ fn search_packages(manager: Manager, query: &str) -> Result<Vec<Package>, String
 }
 
 impl PackageInstaller {
+    pub(super) fn open(&mut self) {
+        let manager = Manager::detect();
+        if self.manager != manager {
+            self.manager = manager;
+            self.results.clear();
+            self.selected.clear();
+            self.search = None;
+            self.message.clear();
+        }
+        self.open = true;
+    }
+
     pub(super) fn native_job_active(&self) -> bool {
         self.jobs.active.is_some()
     }
@@ -246,9 +260,8 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
     if installer.jobs.active.is_some() || installer.paused || state.task_running || state.loading || state.checking_updates {
         return;
     }
-    let Some(manager) = Manager::detect() else { return };
     let Some(job) = installer.jobs.queued.pop_front() else { return };
-    let PackageJob { job_id, package } = job.clone();
+    let PackageJob { job_id, package, manager } = job.clone();
     installer.jobs.active = Some(job);
     state.task_running = true;
     let tx = state.tx.clone();
@@ -476,7 +489,7 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                 download_panel(ui, installer, latest_output, results_height, palette);
                 return;
             }
-            let Some(manager) = Manager::detect() else {
+            let Some(manager) = installer.manager else {
                 ui.label("No supported package manager found. This menu supports APT, DNF, and Pacman.");
                 return;
             };
@@ -489,6 +502,12 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                 let width = (ui.available_width() - 130.0).max(90.0);
                 let search = ui.add(egui::TextEdit::singleline(&mut installer.query)
                     .desired_width(width).hint_text("Search by package name"));
+                if search.changed() {
+                    installer.results.clear();
+                    installer.selected.clear();
+                    installer.message.clear();
+                    installer.search = None;
+                }
                 let query = installer.query.trim();
                 let enabled = !query.is_empty() && !query.starts_with('-') && installer.search.is_none();
                 let submit = search.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -561,7 +580,7 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                 )).color(palette.accent_text)).fill(palette.accent).rounding(8.0);
                 if ui.add_enabled(!packages.is_empty(), button).clicked() {
                     for package in &packages {
-                        installer.jobs.enqueue(package.id.clone());
+                        installer.jobs.enqueue(package.id.clone(), manager);
                     }
                     installer.selected.clear();
                     installer.show_downloads = true;
@@ -600,7 +619,7 @@ mod tests {
     #[test]
     fn linux_rows_keep_the_installable_package_name() {
         assert_eq!(package_row(Manager::Apt, "curl - transfer data", &[]).unwrap().id, "curl");
-        assert_eq!(package_row(Manager::Dnf, "curl.x86_64 : transfer data", &[]).unwrap().id, "curl");
+        assert_eq!(package_row(Manager::Dnf, "curl.x86_64 : transfer data", &[]).unwrap().id, "curl.x86_64");
         assert_eq!(package_row(Manager::Pacman, "extra/curl 8.0-1", &[]).unwrap().id, "curl");
     }
 

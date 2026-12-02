@@ -1,6 +1,6 @@
 # 🚀 Server Launcher
 
-[![Rust](https://img.shields.io/badge/Rust-1.75+-orange.svg)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-stable-orange.svg)](https://www.rust-lang.org/)
 [![egui](https://img.shields.io/badge/GUI-egui%200.29-blue.svg)](https://github.com/emilk/egui)
 [![Python](https://img.shields.io/badge/Python-3.10+-yellow.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -8,7 +8,7 @@
 
 **Server Launcher** is a modern, high-performance developer dashboard and process control center for managing local microservices, web servers, background daemons, and remote SSH hosts.
 
-Available in a native GPU-accelerated **Rust Desktop application**, a lightweight zero-dependency **Python Desktop GUI**, and a terminal-based **Python TUI**.
+The native Rust desktop app ships in Windows and Linux editions. This repository also includes the Python desktop GUI and terminal UI.
 
 ---
 
@@ -174,18 +174,29 @@ Repeat these checks from the Windows and Linux clients against a test host.
   a short recording in the remote session. Check that an RDP read-only drive
   permits opening files and rejects creating, renaming, or deleting them.
 
-The viewer shows **Upload copied file** for local clipboard file lists when
-clipboard sending is enabled. Clicking starts an SSH upload. **Download copied
-file** appears when the viewer receives a supported remote file offer. It opens
-a destination picker. Both depend on the server and clipboard capabilities.
+Use **Upload** to choose an SSH destination for copied local files. You can also
+drop files into either viewer to open the destination picker. **Download** is
+enabled when the viewer receives a supported remote file offer. RDP retrieves
+clipboard file contents over its clipboard channel. VNC can use a file URI in
+clipboard text to download through SSH. RDP clipboard downloads can be cancelled
+and time out after 30 seconds without a response. SSH transfers stage output
+before publishing it at the destination.
 
 See [`docs/remote-desktop/SERVICE_MANAGER.md`](docs/remote-desktop/SERVICE_MANAGER.md)
 for the supported scope and verification limits.
 
 ### Local Apps & Packages
 
-Browse and filter the installed apps and packages on **This PC**. The list
-and details panel display installed app icons when artwork is available.
+Browse and filter installed apps and packages on **This PC**. Select **Install**
+beside the search field to search the package catalog. Select a result and click
+**Download and install**. Windows uses the WinGet community source. Linux
+detects APT, DNF, or Pacman and can prompt for administrator approval.
+
+Open the **Download manager** from the install dialog to see running, waiting,
+and completed jobs. You can pause or resume the queue and remove waiting
+packages. An active job runs through its native package manager and reports
+status in the Apps task log. Search results use matching installed app artwork
+when available.
 
 ### 📊 System Resource & Port Monitoring
 - **Live Performance Metrics**: Real-time per-process **CPU %** and **RAM (MB)** utilization tracking with cached lookup for near-zero CPU scroll overhead.
@@ -456,6 +467,9 @@ also publishes on `main` and `design`, using the run number as the patch
 version. Runs on `fix/ui-alignment` produce the `server_launcher-release-bundle`
 artifact for inspection, including the normalized packages and `latest.json`.
 Windows artifacts include the NSIS setup EXE, MSI, portable ZIP, and MSIX.
+The NSIS and MSI installers bundle the Windows hardware sensor service and
+PawnIO driver setup. The portable ZIP and MSIX do not install that service or
+driver.
 The upload job waits for the Linux and Windows artifacts before publishing
 `latest.json` alongside them.
 

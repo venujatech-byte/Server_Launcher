@@ -23,6 +23,13 @@ fn app_icon(ui: &mut Ui, icon: Option<&egui::TextureHandle>, size: f32) {
     if let Some(icon) = icon {
         ui.add(egui::Image::new(icon).fit_to_exact_size(size));
     } else {
+        #[cfg(windows)]
+        {
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, crate::lucide::PACKAGE,
+                egui::FontId::proportional(size.x * 0.85), ui.visuals().weak_text_color());
+        }
+        #[cfg(not(windows))]
         ui.allocate_space(size);
     }
 }

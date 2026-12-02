@@ -94,14 +94,18 @@ fn parse_win_install_date(raw: &str) -> (Option<String>, Option<i64>) {
     (None, None)
 }
 
-fn discover_registry_win32(start_apps: &[(String, String)]) -> Vec<AppEntry> {
-    let ps = r#"
+const APP_ICON_SCRIPT: &str = r#"
 Add-Type -AssemblyName System.Drawing
 function Read-AppIcon($value) {
   try {
     $path = [Environment]::ExpandEnvironmentVariables(($value -replace ',\s*-?\d+$','').Trim().Trim('"'))
-    if ($path -notmatch '^[A-Za-z]:[\\/].+\.exe$' -or -not [IO.File]::Exists($path)) { return }
-    $icon = [Drawing.Icon]::ExtractAssociatedIcon($path)
+    if ($path -notmatch '^[A-Za-z]:[\\/].+\.(exe|ico)$' -or -not [IO.File]::Exists($path)) { return }
+    if ($path.EndsWith('.ico', [StringComparison]::OrdinalIgnoreCase)) {
+      if (([IO.FileInfo]$path).Length -gt 4MB) { return }
+      $icon = [Drawing.Icon]::new($path, 48, 48)
+    } else {
+      $icon = [Drawing.Icon]::ExtractAssociatedIcon($path)
+    }
     if ($null -eq $icon) { return }
     try {
       $bitmap = $icon.ToBitmap()
@@ -113,6 +117,15 @@ function Read-AppIcon($value) {
     } finally { $icon.Dispose() }
   } catch {}
 }
+"#;
+
+fn decode_icon_png(item: &serde_json::Value) -> Option<egui::ColorImage> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(json_str(item, "IconPng")).ok()?;
+    super::actions::decode_app_icon(&bytes)
+}
+
+fn discover_registry_win32(start_apps: &[(String, String)]) -> Vec<AppEntry> {
+    let ps = r#"
 $paths = @(
   'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
   'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -123,7 +136,7 @@ Get-ItemProperty $paths -ErrorAction SilentlyContinue |
   Select-Object DisplayName, DisplayVersion, Publisher, InstallLocation, UninstallString, EstimatedSize, InstallDate, @{Name="IconPng";Expression={ Read-AppIcon $_.DisplayIcon }} |
   ConvertTo-Json -Compress
 "#;
-    let Some(val) = run_powershell_json(ps) else {
+    let Some(val) = run_powershell_json(&format!("{APP_ICON_SCRIPT}\n{ps}")) else {
         return Vec::new();
     };
     let mut apps = Vec::new();
@@ -194,10 +207,7 @@ Get-ItemProperty $paths -ErrorAction SilentlyContinue |
             exec_cmd,
             uninstall_cmd: uninstall_str,
             desktop_file: None,
-            icon: base64::engine::general_purpose::STANDARD
-                .decode(json_str(&item, "IconPng"))
-                .ok()
-                .and_then(|bytes| super::actions::decode_app_icon(&bytes)),
+            icon: decode_icon_png(&item),
             installed_date,
             installed_timestamp,
             update_available: None,
@@ -214,10 +224,18 @@ fn discover_appx(start_apps: &[(String, String)]) -> Vec<AppEntry> {
 Get-AppxPackage |
   Where-Object { -not $_.IsFramework -and -not $_.NonRemovable } |
   Select-Object Name, PackageFullName, PackageFamilyName, Version, Publisher, InstallLocation,
-    @{Name="Logo";Expression={
-      try { (Get-AppxPackageManifest -Package $_.PackageFullName -ErrorAction Stop).Package.Properties.Logo } catch {}
+    @{Name="ManifestIcons";Expression={
+      try {
+        $manifest = (Get-AppxPackageManifest -Package $_.PackageFullName -ErrorAction Stop).Package
+        @{
+          Logo = [string]$manifest.Properties.Logo
+          Apps = @($manifest.Applications.Application | ForEach-Object {
+            @{ Id = [string]$_.Id; Logo = [string]$_.VisualElements.Square44x44Logo }
+          })
+        }
+      } catch {}
     }} |
-  ConvertTo-Json -Compress
+  ConvertTo-Json -Compress -Depth 6
 "#;
     let Some(val) = run_powershell_json(ps) else {
         return Vec::new();
@@ -282,29 +300,34 @@ Get-AppxPackage |
             .unwrap_or((None, None));
 
         let icon = install_loc.as_deref().and_then(|location| {
-            let logo = json_str(&item, "Logo");
-            let relative = Path::new(&logo);
-            if logo.is_empty()
-                || !relative
-                    .components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_)))
-            {
-                return None;
-            }
-            let path = Path::new(location).join(relative);
-            std::iter::once(path.clone())
-                .chain([100, 125, 150, 200, 400].into_iter().filter_map(|scale| {
-                    let stem = path.file_stem()?.to_str()?;
-                    let ext = path.extension()?.to_str()?;
-                    Some(path.with_file_name(format!("{stem}.scale-{scale}.{ext}")))
-                }))
-                .find_map(|path| {
-                    let metadata = std::fs::metadata(&path).ok()?;
-                    if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
-                        return None;
-                    }
-                    super::actions::decode_app_icon(&std::fs::read(path).ok()?)
-                })
+            let icons = item.get("ManifestIcons")?;
+            let application_id = start_app.and_then(|(_, id)| id.split_once('!').map(|(_, app)| app));
+            let apps = icons.get("Apps").and_then(|apps| apps.as_array()).map(Vec::as_slice).unwrap_or_default();
+            let app_logo = apps.iter().find(|app| {
+                application_id.map_or(apps.len() == 1, |id| json_str(app, "Id").eq_ignore_ascii_case(id))
+            }).map(|app| json_str(app, "Logo")).unwrap_or_default();
+            [app_logo, json_str(icons, "Logo")].into_iter().find_map(|logo| {
+                let relative = Path::new(&logo);
+                if logo.is_empty() || !relative.components().all(|part| matches!(part, std::path::Component::Normal(_))) {
+                    return None;
+                }
+                let path = Path::new(location).join(relative);
+                let stem = path.file_stem()?.to_str()?;
+                let ext = path.extension()?.to_str()?;
+                [32, 24, 48].into_iter().flat_map(|size| {
+                        ["_altform-unplated", ""].map(move |form| format!("{stem}.targetsize-{size}{form}.{ext}"))
+                    })
+                    .chain(std::iter::once(format!("{stem}.{ext}")))
+                    .chain([100, 125, 150, 200, 400].map(|scale| format!("{stem}.scale-{scale}.{ext}")))
+                    .find_map(|filename| {
+                        let path = path.with_file_name(filename);
+                        let metadata = std::fs::metadata(&path).ok()?;
+                        if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
+                            return None;
+                        }
+                        super::actions::decode_app_icon(&std::fs::read(path).ok()?)
+                    })
+            })
         });
 
         apps.push(AppEntry {
@@ -504,6 +527,22 @@ fn discover_windows_pwas() -> Vec<AppEntry> {
         (start_menu.join("Chrome Apps"), "Chrome Web App"),
         (start_menu.join("Edge Apps"), "Edge Web App"),
     ];
+    let shortcuts = r#"
+$shell = New-Object -ComObject WScript.Shell
+$programs = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+$folders = (Join-Path $programs 'Chrome Apps'), (Join-Path $programs 'Edge Apps')
+Get-ChildItem -LiteralPath $folders -Filter '*.lnk' -File -ErrorAction SilentlyContinue |
+  ForEach-Object {
+    try {
+      $icon = Read-AppIcon ($shell.CreateShortcut($_.FullName).IconLocation)
+      if ($icon) { @{ Path = $_.FullName; IconPng = $icon } }
+    } catch {}
+  } | ConvertTo-Json -Compress
+"#;
+    let mut icons: HashMap<_, _> = run_powershell_json(&format!("{APP_ICON_SCRIPT}\n{shortcuts}"))
+        .into_iter().flat_map(json_items)
+        .filter_map(|item| Some((json_str(&item, "Path").to_lowercase(), decode_icon_png(&item)?)))
+        .collect();
     let mut apps = Vec::new();
 
     for (dir, origin) in dirs {
@@ -539,7 +578,7 @@ fn discover_windows_pwas() -> Vec<AppEntry> {
                 exec_cmd: Some(path_str.clone()),
                 uninstall_cmd: Some(path_str.clone()),
                 desktop_file: Some(path_str),
-                icon: None,
+                icon: icons.remove(&p.to_string_lossy().to_lowercase()),
                 installed_date,
                 installed_timestamp,
                 update_available: None,
@@ -593,6 +632,18 @@ pub fn discover_all(tx: Sender<AppsEvent>, ctx: egui::Context) {
         let mut batch = discover_windows_pwas();
         batch.extend(discover_registry_win32(&start_apps));
         batch.extend(discover_appx(&start_apps));
+        let mut installed_icons = HashMap::new();
+        for app in &batch {
+            if let Some(icon) = &app.icon {
+                installed_icons.entry(app.name.to_lowercase())
+                    .and_modify(|known: &mut Option<egui::ColorImage>| {
+                        if known.as_ref() != Some(icon) {
+                            *known = None;
+                        }
+                    })
+                    .or_insert_with(|| Some(icon.clone()));
+            }
+        }
         let _ = tx.send(AppsEvent::DiscoveryBatch {
             apps: batch,
             repos: Vec::new(),
@@ -603,6 +654,9 @@ pub fn discover_all(tx: Sender<AppsEvent>, ctx: egui::Context) {
 
         let mut batch2 = discover_winget();
         batch2.extend(discover_scoop_and_choco());
+        for app in &mut batch2 {
+            app.icon = installed_icons.get(&app.name.to_lowercase()).cloned().flatten();
+        }
         let _ = tx.send(AppsEvent::DiscoveryBatch {
             apps: batch2,
             repos: discover_repos(),

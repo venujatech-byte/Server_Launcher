@@ -553,6 +553,28 @@ fn linux_installer(key: &str) -> Option<&'static str> {
 }
 
 #[cfg(not(windows))]
+const INSTALL_LINUX_PACKAGE: &str = r#"
+    dir=$1
+    package=$2
+    launcher=$3
+    shift 3
+    # The old process owns the stdin writer until exit.
+    while IFS= read -r unused; do :; done
+    "$@" "$package" </dev/null
+    result=$?
+    rm -f -- "$package"
+    rmdir -- "$dir"
+    if [ "$result" -ne 0 ]; then
+        printf 'Server Launcher update failed: installer exited with %s\n' "$result" >&2
+        exit "$result"
+    fi
+    exec "$launcher"
+"#;
+
+#[cfg(not(windows))]
+static UPDATE_EXIT_SIGNAL: Mutex<Option<std::process::ChildStdin>> = Mutex::new(None);
+
+#[cfg(not(windows))]
 fn install(package: Package, folder: tempfile::TempDir, path: &Path) -> io::Result<()> {
     if package.key == "linux-x64-appimage" {
         if !replace_appimage(path)? {
@@ -567,20 +589,22 @@ fn install(package: Package, folder: tempfile::TempDir, path: &Path) -> io::Resu
     }
     let manager = linux_installer(package.key)
         .ok_or_else(|| io::Error::other("No supported package manager is installed"))?;
-    let installed_launcher = Path::new("/usr/bin/server_launcher");
-    let mut cmd = Command::new("/usr/bin/pkexec");
-    cmd.arg(manager);
+    use std::os::unix::process::CommandExt;
+
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", INSTALL_LINUX_PACKAGE, "server-launcher-update"])
+        .arg(folder.path())
+        .arg(path)
+        .args(["/usr/bin/server_launcher", "/usr/bin/pkexec", manager]);
     if manager.ends_with("/zypper") {
         cmd.args(["--non-interactive", "install"]);
     } else {
         cmd.args(["-y", "install"]);
     }
-    let status = cmd.arg(path).status()?;
-    drop(folder);
-    if !status.success() {
-        return Err(io::Error::other(format!("Installer exited with {status}")));
-    }
-    Command::new(installed_launcher).spawn()?;
+    let mut helper = cmd.stdin(Stdio::piped()).process_group(0).spawn()?;
+    // Release this descriptor at process exit, after the window and its event loop are gone.
+    *UPDATE_EXIT_SIGNAL.lock().unwrap() = helper.stdin.take();
+    let _ = folder.keep();
     Ok(())
 }
 

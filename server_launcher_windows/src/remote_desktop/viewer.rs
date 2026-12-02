@@ -772,11 +772,10 @@ impl Viewer {
             self.native_keyboard_attempted = false;
             self.keyboard_capture_feedback = None;
         } else if focused && self.native_keyboard.is_none() && !self.native_keyboard_attempted {
-            #[cfg(not(windows))]
-            self.native_keyboard_attempted = true;
             if let Some(connection) = &self.connection {
                 #[cfg(target_os = "linux")]
                 {
+                    self.native_keyboard_attempted = true;
                     self.native_keyboard = Some(super::x11_keyboard::NativeKeyboardCapture::start(
                         connection.clone(),
                         ctx.clone(),

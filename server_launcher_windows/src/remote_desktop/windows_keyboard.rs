@@ -103,6 +103,10 @@ impl NativeKeyboardCapture {
     }
 
     pub(crate) fn poll_ready(&mut self) -> Option<Result<(), String>> {
+        if self.active && self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+            self.active = false;
+            return Some(Err("Windows keyboard capture stopped unexpectedly.".into()));
+        }
         match self.ready.as_ref()?.try_recv() {
             Ok(result) => {
                 self.active = result.is_ok();
@@ -600,5 +604,16 @@ mod tests {
         assert_eq!(virtual_key_keysym(0x25, 0x4b, true), Some(0xff51));
         assert_eq!(virtual_key_keysym(0x10, 0x36, false), Some(0xffe2));
         assert_eq!(virtual_key_keysym(0x2c, 0x37, true), Some(0xff61));
+    }
+
+    #[test]
+    fn ctrl_shift_terminal_chords_use_shifted_vnc_letters() {
+        let event = KBDLLHOOKSTRUCT::default();
+        for (plain, shifted) in [(b'c', b'C'), (b'v', b'V')] {
+            assert_eq!(
+                shifted_keysym(u32::from(plain), &event, ptr::null_mut(), true),
+                u32::from(shifted),
+            );
+        }
     }
 }

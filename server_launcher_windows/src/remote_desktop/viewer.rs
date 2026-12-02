@@ -717,6 +717,9 @@ impl Viewer {
             self.capture.release(|event| connection.send_input(event));
             return;
         }
+        #[cfg(windows)]
+        let focused = self.windows_viewer_has_keyboard_focus(ctx);
+        #[cfg(not(windows))]
         let focused = viewer_has_focus(ctx);
         ctx.input(|input| {
             self.capture.events(
@@ -743,6 +746,15 @@ impl Viewer {
         });
     }
 
+    #[cfg(windows)]
+    fn windows_viewer_has_keyboard_focus(&self, ctx: &egui::Context) -> bool {
+        viewer_has_focus(ctx)
+            && !ctx.wants_keyboard_input()
+            && !ctx.memory(|memory| memory.any_popup_open())
+            && !self.show_send_keys
+            && self.remote_upload_picker.is_none()
+    }
+
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     fn sync_native_keyboard_capture(
         &mut self,
@@ -751,8 +763,7 @@ impl Viewer {
         connected: bool,
     ) {
         #[cfg(windows)]
-        let connected = connected && focused && self.windows_system_keys && !self.show_send_keys
-            && self.remote_upload_picker.is_none() && !ctx.wants_keyboard_input();
+        let connected = connected && focused && self.windows_system_keys;
         if !connected || self.view_only || !self.capture.keyboard_capture() {
             self.native_keyboard.take();
             self.native_keyboard_attempted = false;
@@ -814,6 +825,9 @@ impl Viewer {
         if !connection.connected || self.view_only {
             return;
         }
+        #[cfg(windows)]
+        let focused = self.windows_viewer_has_keyboard_focus(ctx);
+        #[cfg(not(windows))]
         let focused = viewer_has_focus(ctx);
         ctx.input(|input| {
             self.capture.events(
@@ -1079,7 +1093,9 @@ impl eframe::App for Viewer {
             self.last_connection_error = Some(status.clone());
             self.connection_error_notice = Some((Instant::now(), status.clone()));
         }
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        #[cfg(windows)]
+        self.sync_native_keyboard_capture(ctx, self.windows_viewer_has_keyboard_focus(ctx), connected);
+        #[cfg(target_os = "linux")]
         self.sync_native_keyboard_capture(ctx, viewer_has_focus(ctx), connected);
         if self.clipboard_remote_prompt_revision != remote_clipboard_revision {
             self.clipboard_remote_prompt_revision = remote_clipboard_revision;

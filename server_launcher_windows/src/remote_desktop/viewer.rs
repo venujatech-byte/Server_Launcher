@@ -1576,8 +1576,12 @@ impl eframe::App for Viewer {
                                             ui.checkbox(&mut resize_to_fit, "Resize to fit window");
                                             toolbar_divider(ui);
                                             for size in [
-                                                [1024, 768],
+                                                [426, 240],
+                                                [640, 360],
+                                                [854, 480],
+                                                [960, 540],
                                                 [1280, 720],
+                                                [1024, 768],
                                                 [1366, 768],
                                                 [1600, 900],
                                                 [1920, 1080],
@@ -1628,8 +1632,12 @@ impl eframe::App for Viewer {
                                         ui.spacing_mut().button_padding = egui::vec2(6.0, 5.0);
                                         ui.menu_button(toolbar_icon_text(crate::lucide::MONITOR), |ui| {
                                         for size in [
-                                            [1024, 768],
+                                            [426, 240],
+                                            [640, 360],
+                                            [854, 480],
+                                            [960, 540],
                                             [1280, 720],
+                                            [1024, 768],
                                             [1366, 768],
                                             [1600, 900],
                                             [1920, 1080],

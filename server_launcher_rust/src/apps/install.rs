@@ -302,7 +302,7 @@ fn result_columns(
             if index == 0 {
                 if row {
                     let (check, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                    let stroke = egui::Stroke::new(1.0, if selected { palette.accent } else { palette.text_muted });
+                    let stroke = egui::Stroke::new(1.0_f32, if selected { palette.accent } else { palette.text_muted });
                     ui.painter().rect_stroke(check, 3.0, stroke);
                     if selected {
                         ui.painter().line_segment([check.left_center() + egui::vec2(3.0, 0.0), check.center_bottom() - egui::vec2(1.0, 3.0)], stroke);
@@ -574,7 +574,7 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                     ui.set_width(manager_width);
                     ui.set_max_width(manager_width);
                     egui::Frame::none().fill(palette.bg_input)
-                        .stroke(egui::Stroke::new(1.0, palette.border))
+                        .stroke(egui::Stroke::new(1.0_f32, palette.border))
                         .rounding(10.0).inner_margin(10.0)
                         .show(ui, |ui| download_panel(ui, installer, latest_output, results_height, palette));
                 });

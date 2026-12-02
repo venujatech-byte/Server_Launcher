@@ -518,6 +518,8 @@ fn setup_install_missing(
             DesktopProtocol::Vnc => report.vnc_session_file == Some(false),
         },
         Intent::InstallAudio => report.xrdp_audio_installed == Some(false),
+        Intent::InstallVncClipboard => report.package_scan_complete == Some(true)
+            && !report.installed_packages.iter().any(|package| package.name == "xclip"),
         _ => false,
     }
 }
@@ -1360,6 +1362,12 @@ fn show_service_footer(
         super::setup::plan::build_plan(report, protocol, Intent::InstallAudio).is_ok()
     }) {
         maintenance.insert(0, ("Install audio", Intent::InstallAudio, palette.accent, 16.0));
+    }
+
+    if report.is_some_and(|report| {
+        super::setup::plan::build_plan(report, protocol, Intent::InstallVncClipboard).is_ok()
+    }) {
+        maintenance.push(("Install clipboard support", Intent::InstallVncClipboard, palette.accent, 16.0));
     }
 
     ui.horizontal_wrapped(|ui| {
@@ -4095,6 +4103,12 @@ HostDetails,
                                 ));
                                 ctx.request_repaint();
                             }
+                        } else if intent == Intent::InstallVncClipboard {
+                            let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
+                                .map_err(|error| format!("Could not verify xclip installation: {error}"))?;
+                            if !report.installed_packages.iter().any(|package| package.name == "xclip") {
+                                return Err("The scan could not confirm that xclip was installed.".into());
+                            }
                         } else if intent == Intent::InstallAudio {
                             let report = super::setup::detect::scan(&host, super::setup::detect::SERVICE_SCAN_TIMEOUT)
                                 .map_err(|error| format!("Could not verify xrdp audio installation: {error}"))?;
@@ -4253,7 +4267,7 @@ HostDetails,
                     if !completed_steps.is_empty() {
                         let action_completed =
                             result.is_ok()
-                                || (!verify_xrdp_start && !verify_vnc_start && !verify_service_stop && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::UninstallReset | Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::RemoveDesktop | Intent::RemoveDesktopData | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
+                                || (!verify_xrdp_start && !verify_vnc_start && !verify_service_stop && !matches!(intent, Intent::InstallAndStart | Intent::Uninstall | Intent::UninstallReset | Intent::ConfigureSession | Intent::RemoveSession | Intent::SetVncPassword | Intent::InstallDesktop | Intent::RemoveDesktop | Intent::RemoveDesktopData | Intent::InstallVncClipboard | Intent::InstallAudio | Intent::RemoveAudio | Intent::DisableWindowsRdp | Intent::EnableBuilderRepository | Intent::InstallEpelRelease | Intent::GrantXrdpKeyAccess)
                                     && completed_steps.len() == plan.steps.len());
                         if let Err(warning) = super::setup::history::record_action(
                             &host,
@@ -4808,7 +4822,11 @@ fn show_service_inventory(
         action = show_exposure_warning(ui, report, protocol, busy, p);
     }
     if report.os_id.as_deref() != Some("windows") {
-        let packages = super::setup::registry::status_packages(report, protocol);
+        let mut packages = super::setup::registry::status_packages(report, protocol);
+        if protocol == DesktopProtocol::Vnc {
+            packages.retain(|package| *package != "pulseaudio-utils");
+            packages.push("xclip");
+        }
         if !packages.is_empty() {
             status_card(ui, p, crate::lucide::LAYERS, "Setup prerequisites", |ui| {
                 ui.add_space(3.0);
@@ -4850,7 +4868,8 @@ fn show_service_inventory(
                         None if report.package_scan_complete == Some(true) => ("Not installed".into(), Some(false)),
                         None => ("Unknown".into(), None),
                     };
-                    prerequisite(package, &status, present, true);
+                    let label = if package == "xclip" { "xclip · VNC clipboard image sharing" } else { package };
+                    prerequisite(label, &status, present, true);
                 }
             });
         }

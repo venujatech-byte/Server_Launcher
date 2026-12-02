@@ -255,7 +255,13 @@ the viewer's **Send keys** menu.
    non-Latin-1 character into a remote text field and confirm keyboard Unicode
    input works independently of the Latin-1 clipboard limit.
 5. Test clipboard text in both directions, including non-Latin-1 content and
-   data above the limit. Classic RFB does not support image clipboard here.
+   data above the limit. For VNC image sync, install `xclip` on the remote
+   X11 host and use the VNC desktop account for SSH. On a standard VNC port
+   (for example, 5901 for display :1), enable the viewer's clipboard toggle
+   and copy a small image locally. Paste it into an image-capable app in
+   VNC. Copy a screenshot to the clipboard inside VNC, then paste it on the
+   client. Disable the toggle and verify that image sync stops and classic
+   RFB text sync still works.
 6. Test direct public-address confirmation and SSH tunneling. Use Test
    Connection through the tunnel and confirm the RFB banner/security offer is
    reported. On Windows, verify a key- or agent-authenticated SSH profile

@@ -384,6 +384,14 @@ pub(crate) fn instructions(
     {
         instructions.note.push_str(" For audio, sign in as the intended desktop user over RDP and run pactl info in that desktop. In Server Name, look for PulseAudio on PipeWire or native PulseAudio. Choose the corresponding xrdp module from your release's repositories only after confirming the sound server. If pactl cannot connect, check the desktop sound service first. After installation, sign out and reconnect to test playback. Setup scans the SSH account's sound server, which can differ from the RDP desktop.");
     }
+    if protocol == DesktopProtocol::Vnc && report.os_id.as_deref() != Some("windows")
+        && !unsupported_enterprise_linux(report)
+    {
+        if let Some(command) = super::plan::vnc_clipboard_package_command(report) {
+            instructions.install.push(command.into());
+        }
+        instructions.note.push_str(" For VNC image clipboard sharing, install xclip on the remote X11 host, connect over SSH as the VNC desktop user, and enable the clipboard button in the viewer. Screenshots copied to the remote clipboard can then be pasted on this PC.");
+    }
     Some(instructions)
 }
 
@@ -895,7 +903,7 @@ mod tests {
             instructions(&arch, DesktopProtocol::Vnc, 5901)
                 .unwrap()
                 .install,
-            ["sudo pacman -S tigervnc"]
+            ["sudo pacman -S tigervnc", "sudo pacman -S --needed --noconfirm xclip"]
         );
     }
 

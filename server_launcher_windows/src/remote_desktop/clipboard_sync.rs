@@ -1,8 +1,9 @@
 use std::{
+    hash::{Hash, Hasher},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex,
+        Arc, Mutex,
     },
     thread,
     time::Duration,
@@ -10,10 +11,8 @@ use std::{
 
 use super::clipboard_image::{validate_image, ClipboardImage};
 
-type ImageReply = mpsc::Sender<Result<Option<ClipboardImage>, String>>;
-
 pub(crate) struct ClipboardSync {
-    image_request: Arc<Mutex<Option<ImageReply>>>,
+    send_images: Arc<AtomicBool>,
     focused: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     remote: Arc<Mutex<Option<PendingClipboard>>>,
@@ -52,12 +51,14 @@ impl ClipboardSync {
         let (worker_remote, worker_pending_local, worker_notice) =
             (remote.clone(), pending_local.clone(), notice.clone());
 
-        let image_request = Arc::new(Mutex::new(None::<ImageReply>));
-        let worker_image_request = image_request.clone();
+        let send_images = Arc::new(AtomicBool::new(false));
+        let worker_send_images = send_images.clone();
 
         thread::spawn(move || {
             let mut clipboard = None;
             let mut last_clipboard = None;
+            let mut last_image = None;
+            let mut image_error_reported = false;
             let mut last_files = Vec::new();
             let mut init_notice_sent = false;
             let mut remote_write_failed = false;
@@ -65,10 +66,6 @@ impl ClipboardSync {
                 if clipboard.is_none() {
                     clipboard = arboard::Clipboard::new().ok();
                     if clipboard.is_none() {
-                        if let Some(reply) = worker_image_request.lock().unwrap().take() {
-                            let _ = reply.send(Err("This device's clipboard is unavailable.".into()));
-                            ctx.request_repaint();
-                        }
                         if !init_notice_sent {
                             report_notice(
                                 &worker_notice,
@@ -81,19 +78,6 @@ impl ClipboardSync {
                         continue;
                     }
                     init_notice_sent = false;
-                }
-                if let Some(reply) = worker_image_request.lock().unwrap().take() {
-                    let result = read_image(clipboard.as_mut().unwrap(), max_image_bytes);
-                    if result.as_ref().is_ok_and(|image| image.is_some()) {
-                        // A clipboard owner may offer both an image and text. Keep its text
-                        // fallback from automatically replacing the explicitly shared image.
-                        if let Ok(text) = clipboard.as_mut().unwrap().get_text() {
-                            last_clipboard = Some(text);
-                        }
-                        worker_pending_local.lock().unwrap().take();
-                    }
-                    let _ = reply.send(result);
-                    ctx.request_repaint();
                 }
                 if worker_focus.load(Ordering::Acquire) {
                     let Some(clipboard) = clipboard.as_mut() else {
@@ -135,6 +119,7 @@ impl ClipboardSync {
                                     })
                                     .is_ok()
                                 {
+                                    last_image = Some(image_fingerprint(&image));
                                     last_clipboard = None;
                                     remote_write_failed = false;
                                     report_notice(
@@ -175,8 +160,35 @@ impl ClipboardSync {
                             thread::sleep(Duration::from_millis(200));
                             continue;
                         }
+                        if worker_send_images.load(Ordering::Acquire) {
+                            match read_image(clipboard, max_image_bytes) {
+                                Ok(Some(image)) => {
+                                    image_error_reported = false;
+                                    let fingerprint = image_fingerprint(&image);
+                                    if last_image != Some(fingerprint) {
+                                        last_image = Some(fingerprint);
+                                        queue_latest(&worker_pending_local, PendingClipboard::Image(image));
+                                        ctx.request_repaint();
+                                    }
+                                    thread::sleep(Duration::from_millis(200));
+                                    continue;
+                                }
+                                Ok(None) => {
+                                    image_error_reported = false;
+                                    last_image = None;
+                                }
+                                Err(_) => {
+                                    if !image_error_reported {
+                                        report_notice(&worker_notice, "Could not share the copied image. Check the clipboard image size limit.");
+                                        ctx.request_repaint();
+                                        image_error_reported = true;
+                                    }
+                                }
+                            }
+                        }
                         if let Ok(text) = clipboard.get_text() {
                             if should_forward(&text, &mut last_clipboard) {
+                                last_image = None;
                                 queue_latest(&worker_pending_local, PendingClipboard::Text(text));
                                 ctx.request_repaint();
                             }
@@ -188,7 +200,7 @@ impl ClipboardSync {
         });
 
         Self {
-            image_request,
+            send_images,
             focused,
             stopped,
             remote,
@@ -198,10 +210,8 @@ impl ClipboardSync {
         }
     }
 
-    pub(crate) fn request_image(&self) -> mpsc::Receiver<Result<Option<ClipboardImage>, String>> {
-        let (reply, receiver) = mpsc::channel();
-        *self.image_request.lock().unwrap() = Some(reply);
-        receiver
+    pub(crate) fn set_send_images(&self, enabled: bool) {
+        self.send_images.store(enabled, Ordering::Release);
     }
 
     pub(crate) fn set_focused(&self, focused: bool) {
@@ -251,6 +261,14 @@ fn should_forward(text: &str, last_clipboard: &mut Option<String>) -> bool {
     }
     *last_clipboard = Some(text.to_owned());
     true
+}
+
+fn image_fingerprint(image: &ClipboardImage) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    image.width.hash(&mut hasher);
+    image.height.hash(&mut hasher);
+    image.rgba.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn read_image(clipboard: &mut arboard::Clipboard, limit: usize) -> Result<Option<ClipboardImage>, String> {

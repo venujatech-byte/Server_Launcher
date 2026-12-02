@@ -384,13 +384,14 @@ fn run(
                 matches!(profile.clipboard, Clipboard::Both | Clipboard::RemoteToLocal),
                 matches!(profile.clipboard, Clipboard::Both | Clipboard::LocalToRemote),
                 max_clipboard_image_bytes,
-            ),
+            ).with_image_gate(image_gate),
         )));
     }
     let playback = if profile.audio == Audio::Local {
         let audio_status = state.lock().unwrap().rdp_playback_status.clone();
         let playback = SharedPlayback::new(audio_status, ctx.clone());
         connector.attach_static_channel(ironrdp::rdpsnd::client::Rdpsnd::new(Box::new(
+        let image_gate = state.lock().unwrap().clipboard_images_enabled.clone();
             playback.clone(),
         )));
         if !drives_attached {

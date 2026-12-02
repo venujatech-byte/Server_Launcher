@@ -169,7 +169,7 @@ pub(crate) fn ssh_probe_output_cancellable(
     timeout: std::time::Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, cancel, None, None)
+    ssh_probe_output_inner(command, timeout, cancel, None, None, 4 * 1024 * 1024)
 }
 
 pub(crate) fn ssh_probe_output_with_diagnostics(
@@ -178,7 +178,17 @@ pub(crate) fn ssh_probe_output_with_diagnostics(
     input: Option<&[u8]>,
     partial: &mut (Vec<u8>, Vec<u8>),
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, None, input, Some(partial))
+    ssh_probe_output_inner(command, timeout, None, input, Some(partial), 4 * 1024 * 1024)
+}
+
+pub(crate) fn ssh_clipboard_output(
+    command: Command,
+    timeout: std::time::Duration,
+    cancel: &std::sync::atomic::AtomicBool,
+    input: Option<&[u8]>,
+    max_output: usize,
+) -> std::io::Result<std::process::Output> {
+    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64)
 }
 
 fn ssh_probe_output_inner(
@@ -187,6 +197,7 @@ fn ssh_probe_output_inner(
     cancel: Option<&std::sync::atomic::AtomicBool>,
     input: Option<&[u8]>,
     partial: Option<&mut (Vec<u8>, Vec<u8>)>,
+    max_output: u64,
 ) -> std::io::Result<std::process::Output> {
     use std::io::{Read, Seek, SeekFrom, Write};
     use std::process::Stdio;
@@ -242,13 +253,12 @@ fn ssh_probe_output_inner(
         }
     };
 
-    const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
     let read_output = |file: &mut std::fs::File| -> std::io::Result<Vec<u8>> {
         file.seek(SeekFrom::Start(0))?;
         let mut bytes = Vec::new();
-        file.take(MAX_OUTPUT + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_OUTPUT {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "SSH probe output exceeded 4 MiB"));
+        file.take(max_output + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > max_output {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "SSH command output exceeded the configured limit"));
         }
         Ok(bytes)
     };

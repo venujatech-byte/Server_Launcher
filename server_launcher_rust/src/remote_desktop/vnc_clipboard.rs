@@ -1,0 +1,227 @@
+use std::{
+    io::Cursor,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread,
+    time::Duration,
+};
+
+use image::ImageEncoder;
+use sha2::{Digest, Sha256};
+
+use super::clipboard_image::{validate_image, ClipboardImage};
+use crate::config::SshRemoteHost;
+
+#[derive(Default)]
+struct Mailbox {
+    outgoing: Option<ClipboardImage>,
+    incoming: Option<ClipboardImage>,
+    notice: Option<String>,
+}
+
+pub(super) struct VncClipboard {
+    mailbox: Arc<Mutex<Mailbox>>,
+    stopped: Arc<AtomicBool>,
+}
+
+impl VncClipboard {
+    pub(super) fn start(
+        host: SshRemoteHost,
+        port: u16,
+        receive: bool,
+        limit: usize,
+        ctx: egui::Context,
+    ) -> Result<Self, &'static str> {
+        let display = port
+            .checked_sub(5900)
+            .filter(|number| *number <= 99)
+            .ok_or("VNC image clipboard requires a display port between 5900 and 5999.")?;
+        let mailbox = Arc::new(Mutex::new(Mailbox::default()));
+        let stopped = Arc::new(AtomicBool::new(false));
+        let worker_mailbox = mailbox.clone();
+        let worker_stopped = stopped.clone();
+        thread::spawn(move || {
+            let mut previous = None;
+            let mut last_error = None;
+            let max_png = limit + 65536;
+            let xclip = format!("xclip -display :{display} -selection clipboard -target image/png");
+            let prefix = "command -v xclip >/dev/null 2>&1 || exit 127; ";
+            let push = format!("{prefix}{xclip} -in >/dev/null");
+            // shortcut: polls over SSH once per second; use a persistent helper if connection setup dominates.
+            while !worker_stopped.load(Ordering::Acquire) {
+                let outgoing = worker_mailbox.lock().unwrap().outgoing.take();
+                let result = if let Some(image) = outgoing {
+                    encode_png(&image, limit, max_png).and_then(|png| {
+                        let output = exchange(&host, &push, Some(&png), max_png, &worker_stopped)?;
+                        if !output.status.success() {
+                            return Err(
+                                "Could not write the remote X11 image clipboard.".to_owned()
+                            );
+                        }
+                        previous = Some(Sha256::digest(&png));
+                        Ok(())
+                    })
+                } else if receive {
+                    let previous_hash =
+                        previous.map_or_else(String::new, |digest| format!("{digest:x}"));
+                    let pull = format!(
+                        "{prefix}{}",
+                        pull_command(&xclip, max_png + 1, &previous_hash),
+                    );
+                    exchange(&host, &pull, None, max_png, &worker_stopped).and_then(|output| {
+                        if !output.status.success() || String::from_utf8_lossy(&output.stderr).contains("Can't open display") {
+                            return Err("Could not access the VNC X11 clipboard. SSH must use the VNC desktop user.".to_owned());
+                        }
+                        if output.stdout == b"unchanged\n" {
+                            return Ok(());
+                        }
+                        if output.stdout.is_empty() {
+                            previous = None;
+                            return Ok(());
+                        }
+                        let digest = Sha256::digest(&output.stdout);
+                        if previous != Some(digest) {
+                            let image = decode_png(&output.stdout, limit)?;
+                            previous = Some(digest);
+                            worker_mailbox.lock().unwrap().incoming = Some(image);
+                            ctx.request_repaint();
+                        }
+                        Ok(())
+                    })
+                } else {
+                    Ok(())
+                };
+                if let Err(error) = result {
+                    if !worker_stopped.load(Ordering::Acquire)
+                        && last_error.as_ref() != Some(&error)
+                    {
+                        last_error = Some(error.clone());
+                        worker_mailbox.lock().unwrap().notice = Some(error);
+                        ctx.request_repaint();
+                    }
+                } else {
+                    last_error = None;
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
+        });
+        Ok(Self { mailbox, stopped })
+    }
+
+    pub(super) fn send(&self, image: ClipboardImage) {
+        self.mailbox.lock().unwrap().outgoing = Some(image);
+    }
+
+    pub(super) fn receive(&self) -> Option<ClipboardImage> {
+        self.mailbox.lock().unwrap().incoming.take()
+    }
+
+    pub(super) fn notice(&self) -> Option<String> {
+        self.mailbox.lock().unwrap().notice.take()
+    }
+}
+
+impl Drop for VncClipboard {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+}
+
+fn pull_command(xclip: &str, max_bytes: usize, previous_hash: &str) -> String {
+    format!(
+        r#"if [ -n '{previous_hash}' ] && command -v sha256sum >/dev/null 2>&1; then
+    hash=$({xclip} -out | head -c {max_bytes} | sha256sum)
+    if [ "${{hash%% *}}" = '{previous_hash}' ]; then
+        printf 'unchanged\n'
+        exit 0
+    fi
+fi
+{xclip} -out | head -c {max_bytes}"#
+    )
+}
+
+fn exchange(
+    host: &SshRemoteHost,
+    script: &str,
+    input: Option<&[u8]>,
+    limit: usize,
+    stopped: &AtomicBool,
+) -> Result<std::process::Output, String> {
+    let script = format!("sh -c {}", crate::remote::shell_quote(script));
+    let output = crate::remote::ssh_clipboard_output(
+        crate::remote::build_ssh_command(host, &script),
+        Duration::from_secs(8),
+        stopped,
+        input,
+        limit,
+    )
+    .map_err(|error| format!("VNC image clipboard: {error}"))?;
+    if output.status.code() == Some(127) {
+        return Err("Install xclip on the remote PC to sync VNC clipboard images.".to_owned());
+    }
+    Ok(output)
+}
+
+fn encode_png(image: &ClipboardImage, limit: usize, max_png: usize) -> Result<Vec<u8>, String> {
+    validate_image(image.width, image.height, image.rgba.len(), limit)?;
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(
+            &image.rgba,
+            image.width as u32,
+            image.height as u32,
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|error| error.to_string())?;
+    if png.len() > max_png {
+        return Err("The copied image exceeds the configured size limit.".to_owned());
+    }
+    Ok(png)
+}
+
+fn decode_png(bytes: &[u8], limit: usize) -> Result<ClipboardImage, String> {
+    let make_reader =
+        || image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png);
+    let (width, height) = make_reader()
+        .into_dimensions()
+        .map_err(|error| error.to_string())?;
+    let (width, height) = (width as usize, height as usize);
+    let raw_len = width
+        .checked_mul(height)
+        .and_then(|size| size.checked_mul(4))
+        .ok_or("The clipboard image dimensions exceed the limit.")?;
+    validate_image(width, height, raw_len, limit)?;
+    let mut reader = make_reader();
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some((limit * 2) as u64);
+    reader.limits(limits);
+    let rgba = reader
+        .decode()
+        .map_err(|error| error.to_string())?
+        .into_rgba8()
+        .into_raw();
+    Ok(ClipboardImage {
+        width,
+        height,
+        rgba,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn png_roundtrip_and_decoded_size_limit() {
+        let image = ClipboardImage {
+            width: 8,
+            height: 8,
+            rgba: vec![127; 256],
+        };
+        let png = encode_png(&image, 1024, 1024).unwrap();
+        assert_eq!(decode_png(&png, 1024).unwrap(), image);
+        assert!(decode_png(&png, 128).is_err());
+    }
+}

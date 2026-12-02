@@ -22,6 +22,7 @@ pub(crate) mod ui_kit;
 pub(crate) mod viewer;
 pub(crate) mod vnc;
 mod ssh_audio;
+mod vnc_clipboard;
 #[cfg(target_os = "linux")]
 mod x11_keyboard;
 #[cfg(target_os = "windows")]

@@ -184,7 +184,7 @@ package_rows=$(
         manager == "apt" && $2 != "installed" { next }
         manager == "apk" && match($1, /-[0-9]/) { $2=substr($1, RSTART+1); $1=substr($1, 1, RSTART-1) }
         $1 == "tigervnc" && manager != "pacman" && manager != "apk" { next }
-        $1 ~ /^(epel-release|epel-next-release|oracle-epel-release-el[89]|xrdp|xrdp-openrc|xorgxrdp|xrdp-selinux|pipewire-module-xrdp|pulseaudio-module-xrdp|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-server-minimal|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|xfce4-meta|xfce4-session|xfce4-panel|xfce4-settings|xfdesktop4|xfdesktop|xfwm4|xfce4-appfinder|kali-desktop-xfce)$/ {
+        $1 ~ /^(epel-release|epel-next-release|oracle-epel-release-el[89]|xrdp|xrdp-openrc|xorgxrdp|xrdp-selinux|pipewire-module-xrdp|pulseaudio-module-xrdp|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-server-minimal|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xclip|xfce4|xfce4-meta|xfce4-session|xfce4-panel|xfce4-settings|xfdesktop4|xfdesktop|xfwm4|xfce4-appfinder|kali-desktop-xfce)$/ {
             version = manager == "apt" ? $3 : $2
             if (version != "") print $1, version
         }
@@ -196,7 +196,7 @@ field host package_scan_complete "$package_scan_complete"
 if [ "$package_scan_complete" -eq 1 ]; then
     printf '%s\n' "$package_rows" | awk '
         $1 == "audio-state" && $3 == "installed" { print $2 "@" $4; next }
-        $1 ~ /^(xrdp|xrdp-openrc|xorgxrdp|xrdp-selinux|pipewire-module-xrdp|pulseaudio-module-xrdp|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-server-minimal|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xfce4|xfce4-meta|xfce4-session|xfce4-panel|xfce4-settings|xfdesktop4|xfdesktop|xfwm4|xfce4-appfinder|kali-desktop-xfce)$/ && $2 != "" { print $1 "@" $2 }
+        $1 ~ /^(xrdp|xrdp-openrc|xorgxrdp|xrdp-selinux|pipewire-module-xrdp|pulseaudio-module-xrdp|tigervnc|tigervnc-standalone-server|tigervnc-tools|tigervnc-server|tigervnc-server-minimal|tigervnc-x11-server|tigervnc-openrc|xorg-x11-Xvnc|dbus-x11|xclip|xfce4|xfce4-meta|xfce4-session|xfce4-panel|xfce4-settings|xfdesktop4|xfdesktop|xfwm4|xfce4-appfinder|kali-desktop-xfce)$/ && $2 != "" { print $1 "@" $2 }
     ' |
     while IFS= read -r package; do field host installed_package "$package"; done
 fi

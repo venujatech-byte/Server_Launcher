@@ -294,7 +294,9 @@ pub(crate) fn run(
                 protocol,
                 confirm_unencrypted_vnc,
                 clipboard_notice: None,
-                clipboard_image_request: None,
+                send_clipboard_images: false,
+                clipboard_image_limit_bytes,
+                vnc_clipboard: None,
                 clipboard_upload_offer: Vec::new(),
                 clipboard_prompt_dismissed: false,
                 clipboard_remote_prompt_revision: 0,
@@ -430,10 +432,9 @@ struct Viewer {
     protocol: DesktopProtocol,
     confirm_unencrypted_vnc: bool,
     clipboard_notice: Option<(Instant, String)>,
-    clipboard_image_request: Option<(
-        Instant,
-        mpsc::Receiver<Result<Option<super::clipboard_image::ClipboardImage>, String>>,
-    )>,
+    send_clipboard_images: bool,
+    clipboard_image_limit_bytes: usize,
+    vnc_clipboard: Option<(Instant, super::vnc_clipboard::VncClipboard)>,
     clipboard_upload_offer: Vec<std::path::PathBuf>,
     clipboard_prompt_dismissed: bool,
     clipboard_remote_prompt_revision: u64,
@@ -987,7 +988,7 @@ impl eframe::App for Viewer {
                     ctx.copy_text(text);
                 }
             }
-            if let Some(image) = connection.clipboard_image.take() {
+            if let Some(image) = connection.clipboard_image.take().filter(|_| self.send_clipboard_images) {
                 if let Some(clipboard) = &self.clipboard_sync {
                     clipboard.set_remote_image(image);
                 }
@@ -1091,6 +1092,38 @@ impl eframe::App for Viewer {
         if !connected || self.view_only {
             self.clipboard_upload_offer.clear();
         }
+        if self.protocol == DesktopProtocol::Vnc {
+            let active = connected && self.send_clipboard_images;
+            if !active || self.vnc_clipboard.as_ref().is_some_and(|(started, _)| Some(*started) != connected_since) {
+                self.vnc_clipboard = None;
+            }
+            if active && self.vnc_clipboard.is_none() {
+                if let (Some(host), Some(started)) = (&self.session_host, connected_since) {
+                    if let Some(port) = host.vnc.as_ref().map(|profile| profile.port) {
+                        match super::vnc_clipboard::VncClipboard::start(
+                            host.clone(), port, self.receive_clipboard, self.clipboard_image_limit_bytes, ctx.clone(),
+                        ) {
+                            Ok(clipboard) => self.vnc_clipboard = Some((started, clipboard)),
+                            Err(error) => {
+                                self.send_clipboard_images = false;
+                                if let Some(clipboard) = &self.clipboard_sync {
+                                    clipboard.set_send_images(false);
+                                }
+                                self.clipboard_notice = Some((Instant::now(), error.into()));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((_, remote)) = &self.vnc_clipboard {
+                if let (Some(image), Some(clipboard)) = (remote.receive(), &self.clipboard_sync) {
+                    clipboard.set_remote_image(image);
+                }
+                if let Some(notice) = remote.notice() {
+                    self.clipboard_notice = Some((Instant::now(), notice));
+                }
+            }
+        }
         if let Some(clipboard) = &self.clipboard_sync {
             if let Some(paths) = clipboard.take_pending_files() {
                 if connected && self.send_clipboard && !self.view_only {
@@ -1108,56 +1141,23 @@ impl eframe::App for Viewer {
                 if let Some(connection) = &self.connection {
                     if let Some(pending) = clipboard.take_pending() {
                         let event = match pending {
-                            super::clipboard_sync::PendingClipboard::Text(text) => {
-                                Input::ClipboardText(text)
+                            super::clipboard_sync::PendingClipboard::Text(text) => Some(Input::ClipboardText(text)),
+                            super::clipboard_sync::PendingClipboard::Image(image) if self.send_clipboard_images => {
+                                if self.protocol == DesktopProtocol::Rdp {
+                                    Some(Input::ClipboardImage(image))
+                                } else {
+                                    if let Some((_, remote)) = &self.vnc_clipboard {
+                                        remote.send(image);
+                                    }
+                                    None
+                                }
                             }
-                            super::clipboard_sync::PendingClipboard::Image(image) => {
-                                Input::ClipboardImage(image)
-                            }
+                            _ => None,
                         };
-                        connection.lock().unwrap().send_input(event);
-                    }
-                }
-            }
-        }
-        if let Some((started, receiver)) = &self.clipboard_image_request {
-            if !connected || Some(*started) != connected_since {
-                self.clipboard_image_request = None;
-            } else {
-                match receiver.try_recv() {
-                    Ok(result) => {
-                        self.clipboard_image_request = None;
-                        match result {
-                            Ok(Some(image)) => {
-                                if let Some(connection) = &self.connection {
-                                    let connection = connection.lock().unwrap();
-                                    if connection.connected && connection.connected_since == connected_since {
-                                        connection.send_input(Input::ClipboardImage(image));
-                                    }
-                                }
-                            }
-                            Ok(None) => {
-                                if let Some(paths) = rfd::FileDialog::new()
-                                    .set_title("Share files with the remote PC")
-                                    .pick_files()
-                                {
-                                    if let Some(connection) = &self.connection {
-                                        let connection = connection.lock().unwrap();
-                                        if connection.connected && connection.connected_since == connected_since {
-                                            connection.send_input(Input::ClipboardFiles(paths));
-                                            self.clipboard_notice = Some((Instant::now(), "Files offered to the remote clipboard".into()));
-                                        }
-                                    }
-                                }
-                            }
-                            Err(error) => self.clipboard_notice = Some((Instant::now(), error)),
+                        if let Some(event) = event {
+                            connection.lock().unwrap().send_input(event);
                         }
                     }
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        self.clipboard_image_request = None;
-                        self.clipboard_notice = Some((Instant::now(), "Could not read the copied image.".into()));
-                    }
-                    Err(mpsc::TryRecvError::Empty) => {}
                 }
             }
         }
@@ -1676,19 +1676,57 @@ impl eframe::App for Viewer {
                     begin_clipboard_upload = true;
                 }
                 toolbar_divider(ui);
-                if self.protocol == DesktopProtocol::Rdp {
-                    let response = ui.add_enabled(
-                        connected && !self.view_only && self.send_clipboard
-                            && self.clipboard_image_request.is_none(),
-                        egui::Button::new(toolbar_icon_text(crate::lucide::CLIPBOARD))
-                            .min_size(egui::vec2(30.0, 28.0)),
+                {
+                    let rdp = self.protocol == DesktopProtocol::Rdp;
+                    let send = self.send_clipboard && !self.view_only;
+                    let enabled = connected && (send || self.receive_clipboard);
+                    let response = toolbar_toggle_button(
+                        ui,
+                        crate::lucide::CLIPBOARD,
+                        match (rdp, self.send_clipboard_images) {
+                            (true, true) => "Stop syncing copied images. Right-click to share files.",
+                            (true, false) => "Sync copied images. Right-click to share files.",
+                            (false, true) => "Stop syncing clipboard images over SSH.",
+                            (false, false) => "Sync clipboard images over SSH. Requires xclip on the VNC host.",
+                        },
+                        self.send_clipboard_images,
+                        enabled,
                     );
-                    if response
-                        .hover_tip("Share a copied image with the remote clipboard, or choose files")
-                        .clicked()
-                    {
-                        if let (Some(clipboard), Some(started)) = (&self.clipboard_sync, connected_since) {
-                            self.clipboard_image_request = Some((started, clipboard.request_image()));
+                    if response.clicked() {
+                        self.send_clipboard_images = !self.send_clipboard_images;
+                        if let Some(clipboard) = &self.clipboard_sync {
+                            clipboard.set_send_images(self.send_clipboard_images && send);
+                        }
+                        if let Some(connection) = &self.connection {
+                            connection.lock().unwrap().clipboard_images_enabled
+                                .store(self.send_clipboard_images, Ordering::Release);
+                        }
+                        if !self.send_clipboard_images {
+                            self.vnc_clipboard = None;
+                        }
+                        ctx.request_repaint();
+                    }
+                    if rdp && connected && send {
+                        let mut choose_files = false;
+                        response.context_menu(|ui| {
+                            if ui.button("Share files with the remote PC…").clicked() {
+                                choose_files = true;
+                                ui.close_menu();
+                            }
+                        });
+                        if choose_files {
+                            if let Some(paths) = rfd::FileDialog::new()
+                                .set_title("Share files with the remote PC")
+                                .pick_files()
+                            {
+                                if let Some(connection) = &self.connection {
+                                    let connection = connection.lock().unwrap();
+                                    if connection.connected && connection.connected_since == connected_since {
+                                        connection.send_input(Input::ClipboardFiles(paths));
+                                        self.clipboard_notice = Some((Instant::now(), "Files offered to the remote clipboard".into()));
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1783,7 +1821,7 @@ impl eframe::App for Viewer {
                 if toolbar_toggle_button(
                     ui,
                     crate::lucide::COPY,
-                    "Copy screenshots to the clipboard",
+                    "Copy screenshots taken by this viewer to this PC’s clipboard",
                     self.copy_screenshot,
                     true,
                 )

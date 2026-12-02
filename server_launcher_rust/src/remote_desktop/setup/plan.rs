@@ -13,6 +13,7 @@ pub(crate) enum Intent {
     RestrictXrdp,
     InstallAndStart,
     InstallAudio,
+    InstallVncClipboard,
     RemoveAudio,
     DisableWindowsRdp,
     InstallDesktop,
@@ -36,6 +37,7 @@ impl Intent {
             self,
             Self::InstallAndStart
                 | Self::InstallAudio
+                | Self::InstallVncClipboard
                 | Self::RemoveAudio
                 | Self::InstallDesktop
                 | Self::RemoveDesktop
@@ -93,6 +95,18 @@ pub(crate) struct ActionPlan {
     pub warnings: Vec<String>,
 }
 
+pub(super) fn vnc_clipboard_package_command(report: &ServiceInventoryReport) -> Option<&'static str> {
+    match report.package_manager.as_deref()? {
+        "apt" => Some("sudo apt-get --no-remove install -y xclip"),
+        "dnf" => Some("sudo dnf -y install xclip"),
+        "yum" => Some("sudo yum -y install xclip"),
+        "zypper" => Some("sudo zypper --non-interactive install --no-recommends --no-force-resolution xclip"),
+        "pacman" => Some("sudo pacman -S --needed --noconfirm xclip"),
+        "apk" => Some("sudo apk add xclip"),
+        _ => None,
+    }
+}
+
 pub(crate) fn build_plan(
     report: &ServiceInventoryReport,
     protocol: DesktopProtocol,
@@ -103,6 +117,29 @@ pub(crate) fn build_plan(
     }
     if intent == Intent::UninstallReset {
         return reset_uninstall_plan(report, protocol);
+    }
+    if intent == Intent::InstallVncClipboard {
+        if protocol != DesktopProtocol::Vnc
+            || report.os_id.as_deref() == Some("windows")
+            || super::registry::resolve(report) != super::registry::Release::Listed
+            || report.package_scan_complete != Some(true)
+            || report.installed_packages.iter().any(|package| package.name == "xclip")
+        {
+            return Err("Scan a supported VNC host with xclip missing to install clipboard image support.");
+        }
+        let command = vnc_clipboard_package_command(report).ok_or("Use the manual steps to install xclip.")?;
+        return Ok(ActionPlan {
+            summary: "Install VNC clipboard image support",
+            steps: vec![ActionStep {
+                id: "install",
+                title: "Install xclip",
+                command: Cow::Borrowed(command),
+                effect: "Installs the X11 clipboard tool used to share images over SSH.",
+                needs_root: true,
+                undo_note: "The tool can be removed separately with the package manager.",
+            }],
+            warnings: vec![],
+        });
     }
     let registered_xrdp_removal = protocol == DesktopProtocol::Rdp
         && intent == Intent::Uninstall
@@ -696,7 +733,8 @@ pub(crate) fn build_plan(
     let apt_install = if intent == Intent::InstallAndStart {
         let packages = super::registry::apt_server_packages(report, protocol)
             .ok_or("No APT server recipe matches this release.")?;
-        format!("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y {}", packages.join(" "))
+        let clipboard = if protocol == DesktopProtocol::Vnc { " xclip" } else { "" };
+        format!("sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 --no-remove install -y {}{clipboard}", packages.join(" "))
     } else {
         String::new()
     };
@@ -719,7 +757,7 @@ pub(crate) fn build_plan(
                     id: "install",
                     title: "Install TigerVNC",
                     command: Cow::Owned(apt_install),
-                    effect: "Installs TigerVNC and the SSH audio tools. Set the VNC password and start the session separately.",
+                    effect: "Installs TigerVNC, SSH audio tools, and xclip for clipboard image sharing. Set the VNC password and start the session separately.",
                     needs_root: true,
                     undo_note: "Package removal is not part of automatic undo.",
                 },
@@ -880,6 +918,7 @@ pub(crate) fn build_plan(
         Intent::RestrictXrdp => return Err("Use the XRDP listener planner."),
         Intent::RestoreState => return Err("Use the reviewed restore-state planner."),
         Intent::InstallAudio | Intent::RemoveAudio => return Err("Use the xrdp audio planner."),
+        Intent::InstallVncClipboard => return Err("Use the VNC clipboard planner."),
         Intent::ConfigureSession | Intent::RemoveSession => return Err("Use the session planner."),
         Intent::SetVncPassword => return Err("Use the TigerVNC password planner."),
         Intent::EnableBuilderRepository | Intent::InstallEpelRelease => return Err("Use the repository planner."),
@@ -1679,7 +1718,7 @@ fn linux_package_plan(
                         ActionStep {
                             id: "package-preview",
                             title: "Preview the Xvnc package transaction",
-                            command: format!("sudo zypper --non-interactive install --no-recommends --no-force-resolution --dry-run {package} pulseaudio-utils").into(),
+                            command: format!("sudo zypper --non-interactive install --no-recommends --no-force-resolution --dry-run {package} pulseaudio-utils xclip").into(),
                             effect: "Checks the configured repository and dependency solution without installing packages.",
                             needs_root: true,
                             undo_note: "The dry run does not change installed packages.",
@@ -1687,8 +1726,8 @@ fn linux_package_plan(
                         ActionStep {
                             id: "install",
                             title: "Install the Xvnc server package",
-                            command: format!("sudo zypper --non-interactive install --no-recommends --no-force-resolution {package} pulseaudio-utils").into(),
-                            effect: "Installs Xvnc and the SSH audio tools with required dependencies.",
+                            command: format!("sudo zypper --non-interactive install --no-recommends --no-force-resolution {package} pulseaudio-utils xclip").into(),
+                            effect: "Installs Xvnc, SSH audio tools, and xclip for clipboard image sharing.",
                             needs_root: true,
                             undo_note: "Review the package transaction before using the explicit Uninstall action.",
                         },
@@ -1744,7 +1783,7 @@ fn linux_package_plan(
             .ok_or("The registry has no pinned stable Alpine package recipe for this component.")?
             .join(" ");
         if protocol == DesktopProtocol::Vnc {
-            packages.push_str(" pulseaudio-utils");
+            packages.push_str(" pulseaudio-utils xclip");
         }
         return Ok(alpine_install_plan(
             match protocol {
@@ -1872,7 +1911,7 @@ fn linux_package_plan(
     };
     let packages = if protocol == DesktopProtocol::Vnc && intent == Intent::InstallAndStart {
         let audio = if report.package_manager.as_deref() == Some("pacman") { "libpulse" } else { "pulseaudio-utils" };
-        format!("{packages} {audio}")
+        format!("{packages} {audio} xclip")
     } else { packages };
     steps.push(ActionStep {
         id,
@@ -2041,6 +2080,23 @@ mod tests {
             xrdp_sesman_unit_enabled: Some(false),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn xclip_can_be_added_to_an_existing_vnc_install() {
+        let mut report = ServiceInventoryReport {
+            os_id: Some("ubuntu".into()),
+            os_version: Some("24.04".into()),
+            package_manager: Some("apt".into()),
+            package_scan_complete: Some(true),
+            ..Default::default()
+        };
+        report.vnc.installed = Some(true);
+        let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallVncClipboard).unwrap();
+        assert_eq!(plan.steps[0].command, "sudo apt-get --no-remove install -y xclip");
+        assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallVncClipboard).is_err());
+        report.package_scan_complete = Some(false);
+        assert!(build_plan(&report, DesktopProtocol::Vnc, Intent::InstallVncClipboard).is_err());
     }
 
     #[test]
@@ -2403,7 +2459,7 @@ mod tests {
         report.os_version = None;
         report.vnc.installed = Some(false);
         let plan = build_plan(&report, DesktopProtocol::Vnc, Intent::InstallAndStart).unwrap();
-        assert!(plan.steps[1].command.ends_with("tigervnc-standalone-server tigervnc-tools dbus-x11 pulseaudio-utils"));
+        assert!(plan.steps[1].command.ends_with("tigervnc-standalone-server tigervnc-tools dbus-x11 pulseaudio-utils xclip"));
         report.rdp.configured_loopback = None;
         assert!(build_plan(&report, DesktopProtocol::Rdp, Intent::InstallAndStart).is_err());
         report.rdp.configured_loopback = Some(true);
@@ -3240,14 +3296,14 @@ mod tests {
 
         for (distro, manager, protocol, install, remove) in [
             ("fedora", "dnf", Rdp, "sudo dnf -y install xrdp xorgxrdp xrdp-selinux", Some("sudo rpm -e xrdp")),
-            ("fedora", "dnf", Vnc, "sudo dnf -y install tigervnc-x11-server pulseaudio-utils", Some("sudo rpm -e tigervnc-x11-server")),
-            ("amzn", "dnf", Vnc, "sudo dnf -y install tigervnc-server pulseaudio-utils", Some("sudo rpm -e tigervnc-server")),
+            ("fedora", "dnf", Vnc, "sudo dnf -y install tigervnc-x11-server pulseaudio-utils xclip", Some("sudo rpm -e tigervnc-x11-server")),
+            ("amzn", "dnf", Vnc, "sudo dnf -y install tigervnc-server pulseaudio-utils xclip", Some("sudo rpm -e tigervnc-server")),
             ("ol", "dnf", Rdp, "sudo dnf -y install xrdp xorgxrdp xrdp-selinux", Some("sudo rpm -e xrdp")),
-            ("ol", "dnf", Vnc, "sudo dnf -y install tigervnc-server pulseaudio-utils", Some("sudo rpm -e tigervnc-server")),
-            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server pulseaudio-utils", Some("sudo rpm -e tigervnc-server")),
+            ("ol", "dnf", Vnc, "sudo dnf -y install tigervnc-server pulseaudio-utils xclip", Some("sudo rpm -e tigervnc-server")),
+            ("rocky", "dnf", Vnc, "sudo dnf -y install tigervnc-server pulseaudio-utils xclip", Some("sudo rpm -e tigervnc-server")),
             ("rocky", "yum", Rdp, "sudo yum -y install xrdp xorgxrdp xrdp-selinux", Some("sudo rpm -e xrdp")),
-            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install --no-recommends --no-force-resolution xorg-x11-Xvnc pulseaudio-utils", Some("sudo rpm -e xorg-x11-Xvnc")),
-            ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc libpulse", Some("sudo pacman -R --noconfirm tigervnc")),
+            ("opensuse-leap", "zypper", Vnc, "sudo zypper --non-interactive install --no-recommends --no-force-resolution xorg-x11-Xvnc pulseaudio-utils xclip", Some("sudo rpm -e xorg-x11-Xvnc")),
+            ("arch", "pacman", Vnc, "sudo pacman -S --needed --noconfirm tigervnc libpulse xclip", Some("sudo pacman -R --noconfirm tigervnc")),
         ] {
             let mut report = ServiceInventoryReport {
                 os_id: Some(distro.into()),

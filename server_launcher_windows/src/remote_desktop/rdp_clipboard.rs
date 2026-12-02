@@ -62,6 +62,7 @@ pub(super) struct ClipboardBackend {
     pub(super) receive_enabled: bool,
     share_files_enabled: bool,
     max_image_bytes: usize,
+    image_gate: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(super) local_text: Option<String>,
     pub(super) local_image: Option<super::clipboard_image::ClipboardImage>,
     pub(super) reply: Option<OwnedFormatDataResponse>,
@@ -170,6 +171,11 @@ impl ClipboardBackend {
 
     pub(super) fn take_remote_download_result(&mut self) -> Option<String> {
         self.remote_download_result.take()
+    }
+
+    pub(super) fn with_image_gate(mut self, gate: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        self.image_gate = Some(gate);
+        self
     }
 
     pub(super) fn set_local_text(&mut self, text: String) {
@@ -405,7 +411,11 @@ impl CliprdrBackend for ClipboardBackend {
                     ClipboardFormatId::CF_UNICODETEXT,
                 ]
                 .into_iter()
-                .filter(|preferred| formats.iter().any(|format| format.id() == *preferred)),
+                .filter(|preferred| {
+                    (*preferred == ClipboardFormatId::CF_UNICODETEXT || self.image_gate.as_ref().is_none_or(|gate| {
+                        gate.load(std::sync::atomic::Ordering::Acquire)
+                    })) && formats.iter().any(|format| format.id() == *preferred)
+                }),
             );
         }
     }

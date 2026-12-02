@@ -3207,6 +3207,7 @@ fn read_proc_cmd_and_cwd(pid: u32) -> (Option<String>, Option<String>) {
 
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.apps_manager.poll_events(ctx);
         let refresh_hosts = ctx.data_mut(|data| {
             data.remove_temp::<BTreeSet<String>>(egui::Id::new(REMOTE_LISTENER_REFRESH))
         });

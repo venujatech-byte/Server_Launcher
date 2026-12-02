@@ -2837,6 +2837,7 @@ impl eframe::App for LauncherApp {
 
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.apps_manager.poll_events(ctx);
         let refresh_hosts = ctx.data_mut(|data| data.remove_temp::<BTreeSet<String>>(egui::Id::new(REMOTE_LISTENER_REFRESH)));
         if let Some(refresh_hosts) = refresh_hosts {
             for host in self.ssh_hosts.iter().filter(|host| refresh_hosts.contains(&host.id)) {

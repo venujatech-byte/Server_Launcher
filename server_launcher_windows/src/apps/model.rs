@@ -225,6 +225,11 @@ pub enum AppsEvent {
         title: String,
     },
     TaskOutput(String),
+    PackageFinished {
+        job_id: u64,
+        success: bool,
+        summary: String,
+    },
     TaskFinished {
         success: bool,
         summary: String,

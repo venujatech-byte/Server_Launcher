@@ -1,5 +1,6 @@
 pub mod actions;
 mod install;
+mod package_jobs;
 pub mod model;
 mod remote;
 pub mod ui;
@@ -274,16 +275,26 @@ impl AppsManagerState {
                     }
                 }
                 AppsEvent::TaskFinished {
-                    success,
+                    success: _,
                     summary,
                     refresh_needed,
                 } => {
-                    self.package_installer.finish(success);
+                    if self.package_installer.native_job_active() {
+                        continue;
+                    }
                     self.task_running = false;
                     self.status_text = summary.clone();
                     self.task_logs.push(format!("==> {}", summary));
                     if refresh_needed {
                         refresh_after = true;
+                    }
+                }
+                AppsEvent::PackageFinished { job_id, success, summary } => {
+                    if self.package_installer.finish(job_id, success) {
+                        self.task_running = false;
+                        self.status_text = summary.clone();
+                        self.task_logs.push(format!("==> {summary}"));
+                        refresh_after |= success;
                     }
                 }
             }

@@ -1,4 +1,4 @@
-use super::{actions::stream_command_output, model::AppsEvent, AppsManagerState};
+use super::{actions::stream_command_output, model::AppsEvent, package_jobs::{PackageJob, PackageJobs}, AppsManagerState};
 use eframe::egui;
 use std::{process::{Command, Stdio}, sync::mpsc, thread};
 
@@ -9,9 +9,7 @@ pub(super) struct PackageInstaller {
     show_downloads: bool,
     completed_tab: bool,
     paused: bool,
-    queued: std::collections::VecDeque<String>,
-    active: Option<String>,
-    completed: Vec<(String, bool)>,
+    jobs: PackageJobs,
     selected: Option<usize>,
     results: Vec<Package>,
     message: String,
@@ -233,22 +231,24 @@ fn search_packages(manager: Manager, query: &str) -> Result<Vec<Package>, String
 }
 
 impl PackageInstaller {
-    pub(super) fn finish(&mut self, success: bool) {
-        if let Some(package) = self.active.take() {
-            self.completed.insert(0, (package, success));
-            self.completed.truncate(50);
-        }
+    pub(super) fn native_job_active(&self) -> bool {
+        self.jobs.active.is_some()
+    }
+
+    pub(super) fn finish(&mut self, job_id: u64, success: bool) -> bool {
+        self.jobs.finish(job_id, success)
     }
 }
 
 pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
     let installer = &mut state.package_installer;
-    if installer.queued.is_empty() || installer.paused || state.task_running || state.loading || state.checking_updates {
+    if installer.jobs.active.is_some() || installer.paused || state.task_running || state.loading || state.checking_updates {
         return;
     }
     let Some(manager) = Manager::detect() else { return };
-    let Some(package) = installer.queued.pop_front() else { return };
-    installer.active = Some(package.clone());
+    let Some(job) = installer.jobs.queued.pop_front() else { return };
+    let PackageJob { job_id, package } = job.clone();
+    installer.jobs.active = Some(job);
     state.task_running = true;
     let tx = state.tx.clone();
     let ctx = ctx.clone();
@@ -264,7 +264,7 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
             Ok(false) => format!("Installation failed for {package}. See the task log."),
             Err(error) => error,
         };
-        let _ = tx.send(AppsEvent::TaskFinished { success, summary, refresh_needed: success });
+        let _ = tx.send(AppsEvent::PackageFinished { job_id, success, summary });
         ctx.request_repaint();
     });
 }
@@ -334,18 +334,20 @@ fn download_panel(
     });
     ui.separator();
     ui.horizontal(|ui| {
-        let active = installer.queued.len() + usize::from(installer.active.is_some());
+        let active = installer.jobs.queued.len() + usize::from(installer.jobs.active.is_some());
         ui.selectable_value(&mut installer.completed_tab, false, format!("Active ({active})"));
-        ui.selectable_value(&mut installer.completed_tab, true, format!("Completed ({})", installer.completed.len()));
+        ui.selectable_value(&mut installer.completed_tab, true, format!("Completed ({})", installer.jobs.completed.len()));
     });
     egui::ScrollArea::vertical().id_salt("package_download_queue").max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
         if installer.completed_tab {
-            if installer.completed.is_empty() { ui.label("No completed installations."); }
-            for (package, success) in &installer.completed {
+            if installer.jobs.completed.is_empty() { ui.label("No completed installations."); }
+            for (job, success) in &installer.jobs.completed {
+                let package = &job.package;
                 ui.label(format!("{}  {package}", if *success { "Installed" } else { "Failed" }));
             }
         } else {
-            if let Some(package) = &installer.active {
+            if let Some(job) = &installer.jobs.active {
+                let package = &job.package;
                 egui::Frame::none()
                     .fill(palette.bg_card)
                     .rounding(8.0)
@@ -365,9 +367,10 @@ fn download_panel(
                         ui.label(egui::RichText::new("Queue controls apply to waiting packages.").small().color(palette.text_muted));
                     });
             }
-            if installer.active.is_none() && installer.queued.is_empty() { ui.label("No packages in the queue."); }
+            if installer.jobs.active.is_none() && installer.jobs.queued.is_empty() { ui.label("No packages in the queue."); }
             let mut remove = None;
-            for (index, package) in installer.queued.iter().enumerate() {
+            for (index, job) in installer.jobs.queued.iter().enumerate() {
+                let package = &job.package;
                 ui.horizontal(|ui| {
                     ui.label(format!("{}  {package}", if installer.paused { "Paused" } else { "Queued" }));
                     if ui.button(crate::lucide::X).on_hover_text("Remove from queue").clicked() {
@@ -376,7 +379,7 @@ fn download_panel(
                 });
             }
             if let Some(index) = remove {
-                installer.queued.remove(index);
+                installer.jobs.queued.remove(index);
             }
         }
     });
@@ -387,11 +390,11 @@ fn download_panel(
         } else {
             (crate::lucide::PAUSE, "Pause queue")
         };
-        if ui.add_enabled(installer.paused || !installer.queued.is_empty(), egui::Button::new(format!("{icon} {control}"))).clicked() {
+        if ui.add_enabled(installer.paused || !installer.jobs.queued.is_empty(), egui::Button::new(format!("{icon} {control}"))).clicked() {
             installer.paused = !installer.paused;
         }
-        if ui.add_enabled(!installer.queued.is_empty(), egui::Button::new(format!("{} Clear queue", crate::lucide::X))).clicked() {
-            installer.queued.clear();
+        if ui.add_enabled(!installer.jobs.queued.is_empty(), egui::Button::new(format!("{} Clear queue", crate::lucide::X))).clicked() {
+            installer.jobs.queued.clear();
         }
     });
 }
@@ -528,12 +531,12 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                 ui.add_sized([caption_width, 24.0], egui::Label::new(
                     egui::RichText::new(caption).color(palette.text_secondary),
                 ).truncate()).on_hover_text(caption);
-                let ready = selected.is_some_and(|package| !installer.queued.contains(&package.id) && installer.active.as_ref() != Some(&package.id));
+                let ready = selected.is_some_and(|package| !installer.jobs.contains(&package.id));
                 let button = egui::Button::new(egui::RichText::new(format!(
                     "{}  Download and install", crate::lucide::DOWNLOAD
                 )).color(palette.accent_text)).fill(palette.accent).rounding(8.0);
                 if ui.add_enabled(ready, button).clicked() {
-                    installer.queued.push_back(selected.unwrap().id.clone());
+                    installer.jobs.enqueue(selected.unwrap().id.clone());
                     installer.show_downloads = true;
                     installer.completed_tab = false;
                 }
@@ -575,19 +578,6 @@ mod tests {
         assert_eq!(package_row(Manager::Apt, "curl - transfer data", &[]).unwrap().id, "curl");
         assert_eq!(package_row(Manager::Dnf, "curl.x86_64 : transfer data", &[]).unwrap().id, "curl");
         assert_eq!(package_row(Manager::Pacman, "extra/curl 8.0-1", &[]).unwrap().id, "curl");
-    }
-
-    #[test]
-    fn finishing_an_install_preserves_waiting_packages() {
-        let mut installer = PackageInstaller {
-            queued: ["next".to_owned()].into(),
-            active: Some("current".into()),
-            ..Default::default()
-        };
-        installer.finish(false);
-        assert!(installer.active.is_none());
-        assert_eq!(installer.completed, [("current".to_owned(), false)]);
-        assert_eq!(installer.queued.front().map(String::as_str), Some("next"));
     }
 
     #[test]

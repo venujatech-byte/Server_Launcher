@@ -42,7 +42,9 @@ pub fn render_apps_page(
             state.trigger_discovery(&ctx);
         }
     }
-    state.poll_events(&ctx);
+    if remote.is_some() {
+        state.poll_events(&ctx);
+    }
 
     let mut pending_action: Option<AppAction> = None;
 

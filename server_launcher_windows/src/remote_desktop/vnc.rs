@@ -185,6 +185,7 @@ impl InputHandle {
 }
 
 pub(crate) struct Connection {
+    pub(crate) incoming_audio_muted: Arc<AtomicBool>,
     pub(crate) audio_status: Option<Arc<Mutex<&'static str>>>,
     pub framebuffer: Framebuffer,
     pub status: String,
@@ -246,6 +247,7 @@ impl Connection {
         run: impl Fn(&Arc<Mutex<Self>>, &egui::Context) -> io::Result<()> + Send + 'static,
     ) -> Arc<Mutex<Self>> {
         let state = Arc::new(Mutex::new(Self {
+            incoming_audio_muted: Arc::default(),
             audio_status: None,
             framebuffer: Framebuffer::default(),
             status: initial_status.into(),

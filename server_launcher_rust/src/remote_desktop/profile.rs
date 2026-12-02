@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub(crate) const DEFAULT_VNC_PORT: u16 = 5901;
+
 macro_rules! choices {
     ($name:ident { $first:ident $(, $other:ident)* $(,)? }) => {
         #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,7 +192,7 @@ impl Default for VncProfile {
     fn default() -> Self {
         Self {
             enabled: false,
-            port: 5900,
+            port: DEFAULT_VNC_PORT,
             port_auto: false,
             port_manual: Some(false),
             username: String::new(),
@@ -295,7 +297,7 @@ mod tests {
         assert!(!host.rdp.as_ref().unwrap().port_auto);
         assert_eq!(host.rdp.as_ref().unwrap().port_manual, None);
         let vnc = host.vnc.as_ref().unwrap();
-        assert_eq!(vnc.port, 5900);
+        assert_eq!(vnc.port, 5901);
         assert!(!vnc.port_auto);
         assert_eq!(vnc.port_manual, None);
         assert!(vnc.show_remote_cursor);

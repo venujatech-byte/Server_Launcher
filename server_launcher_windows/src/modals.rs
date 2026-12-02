@@ -1,3 +1,4 @@
+use crate::remote_desktop::profile::DEFAULT_VNC_PORT;
 use crate::commands::CommandModalState;
 use crate::config::{
     CustomAction, CustomLink, CustomScript, SavedCommand, ServerConfig, SshRemoteHost,
@@ -1655,6 +1656,7 @@ pub struct SshHostModalState {
     rdp_password: crate::remote_desktop::editor::PasswordDraft,
     vnc_password: crate::remote_desktop::editor::PasswordDraft,
     pending_save: Option<std::sync::mpsc::Receiver<RemotePcSaveResult>>,
+    saved_host: Option<crate::config::SshRemoteHost>,
     pub open: bool,
     pub is_edit: bool,
     pub editing_id: Option<String>,
@@ -1712,6 +1714,32 @@ impl SshHostModalState {
         }
     }
 
+    fn host_for_save(&self) -> crate::config::SshRemoteHost {
+        let mut host = self.remote_detection_host();
+        host.host = self.host.trim().to_owned();
+        host.name = if self.name.trim().is_empty() {
+            host.host.clone()
+        } else {
+            self.name.trim().to_owned()
+        };
+        host.port = self.port_str.trim().parse().unwrap_or(22);
+        host.user = if self.user.trim().is_empty() {
+            "ubuntu".to_owned()
+        } else {
+            self.user.trim().to_owned()
+        };
+        host.key_path = self.key_path.trim().to_owned();
+        host.password = self.password.trim().to_owned();
+        host.remote_cwd = self.remote_cwd.trim().to_owned();
+        host
+    }
+
+    fn has_changes(&self, draft: &crate::config::SshRemoteHost) -> bool {
+        self.saved_host.as_ref() != Some(draft)
+            || !self.rdp_password.value.is_empty()
+            || !self.vnc_password.value.is_empty()
+    }
+
     fn open_saved_desktop(
         &self,
         protocol: crate::remote_desktop::credentials::DesktopProtocol,
@@ -1730,6 +1758,9 @@ impl SshHostModalState {
         self.rdp.clone_from(&host.rdp);
         self.vnc.clone_from(&host.vnc);
         self.ssh_credential_ref.clone_from(&host.credential_ref);
+        if self.is_edit && self.editing_id.as_deref() == Some(host.id.as_str()) {
+            self.saved_host = Some(host.clone());
+        }
     }
 
     pub(crate) fn clear_desktop_passwords(&mut self) {
@@ -1772,6 +1803,7 @@ impl SshHostModalState {
         self.clear_desktop_passwords();
         self.open = true;
         self.is_edit = false;
+        self.saved_host = None;
         self.editing_id = None;
         self.name = String::new();
         self.host = String::new();
@@ -1788,7 +1820,7 @@ impl SshHostModalState {
         self.ssh_credential_ref = None;
         self.rdp = None;
         self.vnc = None;
-        self.vnc_port_text = "5900".into();
+        self.vnc_port_text = DEFAULT_VNC_PORT.to_string();
     }
 
     pub(crate) fn open_desktop(
@@ -1835,8 +1867,9 @@ impl SshHostModalState {
         self.vnc_port_text = h
             .vnc
             .as_ref()
-            .map_or(5900, |profile| profile.port)
+            .map_or(DEFAULT_VNC_PORT, |profile| profile.port)
             .to_string();
+        self.saved_host = Some(self.host_for_save());
     }
 }
 
@@ -2695,7 +2728,7 @@ pub fn render_ssh_host_modal(
                                         });
                                     }
                                     let configured_port =
-                                        state.vnc.as_ref().map_or(5900, |profile| profile.port);
+                                        state.vnc.as_ref().map_or(DEFAULT_VNC_PORT, |profile| profile.port);
                                     let displays =
                                         state.server_detection.vnc_displays(&detection_host);
                                     if displays.len() > 1 {
@@ -3022,50 +3055,18 @@ pub fn render_ssh_host_modal(
                         .rounding(Rounding::same(8.0))
                         .min_size(egui::vec2(95.0, 28.0));
 
+                        let mut host_obj = state.host_for_save();
                         let save_response = ui.add_enabled(
-                            !testing && !saving && !parent_locked && validation_error.is_none(),
+                            !testing && !saving && !parent_locked && validation_error.is_none()
+                                && state.has_changes(&host_obj),
                             save_btn,
                         );
                         kit::focus_ring(ui, palette, &save_response, save_response.rect, 8.0);
                         if save_response.clicked() {
-                            let port = state.port_str.trim().parse::<u16>().unwrap_or(22);
-                            let name = if state.name.trim().is_empty() {
-                                state.host.trim().to_string()
-                            } else {
-                                state.name.trim().to_string()
-                            };
-                            let id = state
-                                .editing_id
-                                .clone()
-                                .unwrap_or_else(|| format!("ssh_{}", uuid_short()));
-
-                            let host_obj = crate::config::SshRemoteHost {
-                                id,
-                                name,
-                                host: state.host.trim().to_string(),
-                                port,
-                                user: if state.user.trim().is_empty() {
-                                    "ubuntu".to_string()
-                                } else {
-                                    state.user.trim().to_string()
-                                },
-                                key_path: state.key_path.trim().to_string(),
-                                password: state.password.trim().to_string(),
-                                credential_ref: None,
-                                remote_cwd: state.remote_cwd.trim().to_string(),
-                                use_agent: state.use_agent,
-                                strict_host_key: state.strict_host_key,
-                                rdp: state.rdp.clone(),
-                                vnc: state.vnc.clone().map(|mut profile| {
-                                    if let Some(port) = crate::remote_desktop::editor::vnc_port(
-                                        &state.vnc_port_text,
-                                        &state.host,
-                                    ) {
-                                        profile.port = port;
-                                    }
-                                    profile
-                                }),
-                            };
+                            if state.editing_id.is_none() {
+                                host_obj.id = format!("ssh_{}", uuid_short());
+                            }
+                            host_obj.credential_ref = None;
 
                             if state.rdp_password.value.is_empty()
                                 && state.vnc_password.value.is_empty()
@@ -5055,6 +5056,29 @@ mod tests {
             Some("https://stitch.googleapis.com/mcp")
         );
         assert_eq!(cfg.group, "MCP");
+    }
+
+    #[test]
+    fn editing_remote_pc_requires_a_change_to_save() {
+        let host = serde_json::from_str(r#"{"id":"test","host":"example.test","name":"Test","vnc":{"enabled":true,"port":5900}}"#).unwrap();
+        let mut state = SshHostModalState::default();
+        state.open_edit(&host);
+        assert!(!state.has_changes(&state.host_for_save()));
+
+        state.vnc_port_text = "5901".into();
+        assert!(state.has_changes(&state.host_for_save()));
+        state.vnc_port_text = "5900".into();
+        assert!(!state.has_changes(&state.host_for_save()));
+
+        state.name = "Renamed".into();
+        let saved = state.host_for_save();
+        state.refresh_saved_profiles(&saved);
+        assert!(!state.has_changes(&state.host_for_save()));
+
+        state.rdp_password.value.push_str("changed");
+        assert!(state.has_changes(&state.host_for_save()));
+        state.clear_desktop_passwords();
+        assert!(!state.has_changes(&state.host_for_save()));
     }
 
     #[test]

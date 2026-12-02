@@ -1171,12 +1171,12 @@ fn capture_confirmation_backdrop(ctx: &egui::Context) -> Option<egui::TextureHan
         return None;
     }
     // Blur a downsampled copy of the window in memory and discard it when the prompt closes.
-    let step = 4;
+    let step = 2;
     let reduced = image::RgbImage::from_fn(width.div_ceil(step) as u32, height.div_ceil(step) as u32, |x, y| {
         let pixel = screenshot.pixels[y as usize * step * width + x as usize * step];
         image::Rgb([pixel.r(), pixel.g(), pixel.b()])
     });
-    let blurred = image::imageops::blur(&reduced, 2.5);
+    let blurred = image::imageops::blur(&reduced, 1.25);
     let image = egui::ColorImage::from_rgb([blurred.width() as usize, blurred.height() as usize], blurred.as_raw());
     Some(ctx.load_texture("package_confirmation_blur", image, egui::TextureOptions::LINEAR))
 }
@@ -1348,9 +1348,12 @@ pub(super) fn render(state: &mut AppsManagerState, ctx: &egui::Context, palette:
                     let response = password_ui.add_sized([password_ui.available_width(), 26.0],
                         egui::TextEdit::singleline(&mut installer.sudo_password).font(egui::TextStyle::Body).password(true).char_limit(256)
                             .frame(false).margin(egui::Margin::ZERO).vertical_align(egui::Align::Center)
-                            .hint_text("Remote sudo password"))
+                            .hint_text(minor_text(&password_ui, "Remote sudo password", palette)))
                         .on_hover_text("Optional for root or passwordless sudo. Used only for this SSH host.");
-                    focus_ring(ui, &response, 9.0);
+                    if response.has_focus() {
+                        ui.painter().rect_stroke(password_rect.shrink(1.0), 9.0,
+                            egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(53, 132, 228)));
+                    }
                 }
 
                 ui.painter().rect_filled(layout.results, 14.0, palette.bg_subtle);

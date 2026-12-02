@@ -2,7 +2,7 @@ use std::{
     borrow::Cow,
     io::Read,
     process::{Child, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering},
     thread,
 };
 
@@ -43,7 +43,11 @@ pub(super) fn start(
     ctx: egui::Context,
 ) -> Option<AudioPipe> {
     let status = Arc::new(Mutex::new("Opening SSH audio stream..."));
-    state.lock().unwrap().audio_status = Some(status.clone());
+    let muted = {
+        let mut connection = state.lock().unwrap();
+        connection.audio_status = Some(status.clone());
+        connection.incoming_audio_muted.clone()
+    };
     let command = format!("sh -c {}", crate::remote::shell_quote(CAPTURE));
     let mut pipe = match crate::remote::build_ssh_command(host, &command)
         .stdin(Stdio::null())
@@ -86,7 +90,11 @@ pub(super) fn start(
         ctx.request_repaint();
         let mut timestamp = 0u32;
         loop {
-            playback.wave(&format, timestamp, Cow::Borrowed(&samples));
+            if muted.load(Ordering::Relaxed) {
+                playback.close();
+            } else {
+                playback.wave(&format, timestamp, Cow::Borrowed(&samples));
+            }
             timestamp = timestamp.wrapping_add(20);
             if output.read_exact(&mut samples).is_err() {
                 break;

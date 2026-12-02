@@ -1,5 +1,5 @@
 use super::{
-    credentials::DesktopProtocol, profile::RdpSecurity, setup::plan::Intent, ui_kit as kit,
+    credentials::DesktopProtocol, profile::{RdpSecurity, DEFAULT_VNC_PORT}, setup::plan::Intent, ui_kit as kit,
 };
 use egui::{Align2, Color32, Order, Rounding, Stroke};
 use std::{
@@ -84,6 +84,10 @@ fn icon_button(
 }
 
 const VNC_RESOLUTIONS: &[(&str, &str)] = &[
+    ("426 × 240", "426x240"),
+    ("640 × 360", "640x360"),
+    ("854 × 480", "854x480"),
+    ("960 × 540", "960x540"),
     ("1280 × 720", "1280x720"),
     ("1366 × 768", "1366x768"),
     ("1600 × 900", "1600x900"),
@@ -277,7 +281,7 @@ fn valid_vnc_geometry(value: &str) -> bool {
     matches!(
         (width.parse::<u16>(), height.parse::<u16>()),
         (Ok(width), Ok(height))
-            if (640..=8192).contains(&width) && (480..=8192).contains(&height)
+            if (320..=8192).contains(&width) && (240..=8192).contains(&height)
     )
 }
 
@@ -1691,7 +1695,6 @@ pub(crate) struct ServerDetection {
     scan_window_open: bool,
     show_manual_instructions: bool,
     vnc_display: u8,
-    vnc_resolution_idx: usize,
     vnc_depth_idx: usize,
     vnc_custom_res: Option<String>,
     vnc_session_dialog: Option<VncSessionDialog>,
@@ -2415,7 +2418,10 @@ HostDetails,
                         timeout,
                         restart,
                         display,
-                        resolution_idx: self.vnc_resolution_idx,
+                        resolution_idx: VNC_RESOLUTIONS
+                            .iter()
+                            .position(|&(_, resolution)| resolution == "1280x720")
+                            .unwrap_or_default(),
                         depth_idx: self.vnc_depth_idx,
                         custom_res: self.vnc_custom_res.clone(),
                         prefill_note: restart,
@@ -2660,7 +2666,7 @@ HostDetails,
             if let Some(command) = &command {
                 modal_code_block(ui, &format!("$ {command}"), id.with("preview"), palette, &mut dialog.copied);
             } else {
-                ui.colored_label(palette.danger, "Use a display from :1 to :99 and a resolution from 640×480 to 8192×8192.");
+                ui.colored_label(palette.danger, "Use a display from :1 to :99 and a resolution from 320×240 to 8192×8192.");
             }
             let owner = dialog.owner.clone();
             ui.label(egui::RichText::new(format!("Runs as {owner}")).small().color(palette.text_muted));
@@ -2786,7 +2792,9 @@ HostDetails,
                 ui.label(egui::RichText::new("VNC password").size(12.0).strong());
                 let enter_pressed = ui.add_enabled_ui(!pending, |ui| {
                     ui.horizontal(|ui| {
-                        let field_width = (ui.available_width() - 28.0 - ui.spacing().item_spacing.x).max(0.0);
+                        ui.spacing_mut().interact_size.y = 26.0;
+                        let eye_width = 30.0;
+                        let field_width = (ui.available_width() - eye_width - ui.spacing().item_spacing.x).max(0.0);
                         let password = ui.add_sized(
                             [field_width, 26.0],
                             egui::TextEdit::singleline(&mut *dialog.password)
@@ -2799,8 +2807,10 @@ HostDetails,
                         } else {
                             (crate::lucide::EYE, "Show password")
                         };
-                        if ui.add_sized([28.0, 26.0], compact_tonal_button(icon, palette.bg_button, palette.text_secondary))
-                            .on_hover_text(hint).clicked()
+                        if ui.add(
+                            compact_tonal_button(icon, palette.bg_input, palette.text_secondary)
+                                .min_size(egui::vec2(eye_width, password.rect.height())),
+                        ).on_hover_text(hint).clicked()
                         {
                             dialog.visible = !dialog.visible;
                         }
@@ -4439,7 +4449,7 @@ HostDetails,
         let port = verified.map(|port| (port, true)).or_else(|| report.and_then(|report| {
             let configured = match protocol {
                 DesktopProtocol::Rdp => host.rdp.as_ref().map_or(3389, |profile| profile.port),
-                DesktopProtocol::Vnc => host.vnc.as_ref().map_or(5900, |profile| profile.port),
+                DesktopProtocol::Vnc => host.vnc.as_ref().map_or(DEFAULT_VNC_PORT, |profile| profile.port),
             };
             find_port_suggestion(report.service(protocol), protocol, configured).map(|port| (port, false))
         }));
@@ -5358,7 +5368,7 @@ fn show_exposure_warning(
             .map(|d| d.port)
             .chain(report.vnc.listeners.iter().map(|l| l.port))
             .max()
-            .unwrap_or(5900),
+            .unwrap_or(DEFAULT_VNC_PORT),
     };
 
     let fix = (protocol == DesktopProtocol::Rdp)
@@ -6361,6 +6371,16 @@ mod tests {
         assert!(!valid_vnc_geometry("0x1080"));
         assert!(!valid_vnc_geometry("1920x99999"));
         assert!(valid_vnc_geometry("1920x1080"));
+        assert!(!valid_vnc_geometry("426x239"));
+        for &(_, resolution) in &VNC_RESOLUTIONS[..VNC_RESOLUTIONS.len() - 1] {
+            assert!(valid_vnc_geometry(resolution));
+        }
+        dialog.resolution_idx = 0;
+        assert_eq!(
+            vnc_session_command(&dialog).as_deref(),
+            Some("vncserver :1 -localhost yes -geometry 426x240 -depth 24")
+        );
+        dialog.resolution_idx = VNC_RESOLUTIONS.len() - 1;
 
         dialog.custom_res = Some("1280x720".into());
         assert_eq!(

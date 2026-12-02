@@ -47,7 +47,7 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender},
         Arc, Mutex, PoisonError,
     },
@@ -90,6 +90,10 @@ pub(crate) struct PlaybackStatus {
 }
 
 impl PlaybackStatus {
+    pub(crate) fn enabled(self) -> bool {
+        self.phase != PlaybackPhase::Off
+    }
+
     pub(crate) fn label(self) -> String {
         if self.phase == PlaybackPhase::Off {
             return self.phase.label().into();
@@ -120,12 +124,13 @@ fn playback_diagnostics_keep_received_samples_when_another_channel_negotiates() 
 struct SharedPlayback {
     backend: Arc<Mutex<ironrdp_rdpsnd_native::cpal::RdpsndBackend>>,
     formats: Arc<[AudioFormat]>,
+    muted: Arc<AtomicBool>,
     status: Arc<Mutex<PlaybackStatus>>,
     ctx: egui::Context,
 }
 
 impl SharedPlayback {
-    fn new(status: Arc<Mutex<PlaybackStatus>>, ctx: egui::Context) -> Self {
+    fn new(status: Arc<Mutex<PlaybackStatus>>, muted: Arc<AtomicBool>, ctx: egui::Context) -> Self {
         use ironrdp_rdpsnd_native::{Direction, list_devices};
         let default_output_detected = list_devices(Direction::Output)
             .iter()
@@ -139,6 +144,7 @@ impl SharedPlayback {
         Self {
             backend: Arc::new(Mutex::new(backend)),
             formats,
+            muted,
             status,
             ctx,
         }
@@ -183,7 +189,13 @@ impl RdpsndClientHandler for SharedPlayback {
         if !data.is_empty() {
             self.advance_status(PlaybackPhase::ReceivingSamples);
         }
-        self.with_backend(|backend| backend.wave(format, timestamp, data));
+        self.with_backend(|backend| {
+            if self.muted.load(Ordering::Relaxed) {
+                backend.close();
+            } else {
+                backend.wave(format, timestamp, data);
+            }
+        });
     }
 
     fn playback_latency(&self) -> Duration {
@@ -379,6 +391,7 @@ fn run(
     }
     let drives_attached = super::rdp_drives::attach(&mut connector, profile)?;
     if profile.clipboard != Clipboard::Off {
+        let image_gate = state.lock().unwrap().clipboard_images_enabled.clone();
         connector.attach_static_channel(CliprdrClient::new(Box::new(
             super::rdp_clipboard::ClipboardBackend::new(
                 matches!(profile.clipboard, Clipboard::Both | Clipboard::RemoteToLocal),
@@ -389,9 +402,11 @@ fn run(
     }
     // An SSH audio stream is independent of the RDP sound channels.
     let playback = if profile.audio == Audio::Local {
-        let audio_status = state.lock().unwrap().rdp_playback_status.clone();
-        let playback = SharedPlayback::new(audio_status, ctx.clone());
-        let image_gate = state.lock().unwrap().clipboard_images_enabled.clone();
+        let (status, muted) = {
+            let connection = state.lock().unwrap();
+            (connection.rdp_playback_status.clone(), connection.incoming_audio_muted.clone())
+        };
+        let playback = SharedPlayback::new(status, muted, ctx.clone());
         connector.attach_static_channel(ironrdp::rdpsnd::client::Rdpsnd::new(Box::new(
             playback.clone(),
         )));

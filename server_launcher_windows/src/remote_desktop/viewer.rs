@@ -1607,6 +1607,24 @@ impl eframe::App for Viewer {
                     }).inner;
                     toolbar_tip(stats.response, "Connection statistics");
                 });
+                let incoming_audio = self.connection.as_ref().and_then(|connection| {
+                    let connection = connection.lock().unwrap();
+                    (connection.audio_status.is_some() || rdp_playback_status.enabled())
+                        .then(|| connection.incoming_audio_muted.clone())
+                });
+                let audio_enabled = incoming_audio.as_ref().is_some_and(|muted| !muted.load(Ordering::Relaxed));
+                let (audio_icon, audio_tip) = match (connected && incoming_audio.is_some(), audio_enabled) {
+                    (false, _) => (crate::lucide::VOLUME_X, "Incoming audio is unavailable. Enable playback in the connection settings and reconnect."),
+                    (true, true) => (crate::lucide::VOLUME_2, "Mute incoming audio"),
+                    (true, false) => (crate::lucide::VOLUME_X, "Unmute incoming audio"),
+                };
+                if toolbar_toggle_button(ui, audio_icon, audio_tip, connected && audio_enabled,
+                    connected && incoming_audio.is_some()).clicked()
+                {
+                    if let Some(muted) = incoming_audio {
+                        muted.store(audio_enabled, Ordering::Relaxed);
+                    }
+                }
                 if self.protocol == DesktopProtocol::Rdp {
                     if let Some(connection) = &self.connection {
                         let mut connection = connection.lock().unwrap();

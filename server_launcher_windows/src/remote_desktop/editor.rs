@@ -628,7 +628,7 @@ pub(crate) fn vnc_connection(
             ui,
             |ui| {
                 kit::field_label(ui, "Port or display", true, palette);
-                if kit::text_field(ui, port_text, "5900", false, palette).changed() {
+                if kit::text_field(ui, port_text, &DEFAULT_VNC_PORT.to_string(), false, palette).changed() {
                     profile.port_auto = false;
                     profile.port_manual = Some(true);
                 }

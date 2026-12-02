@@ -1528,6 +1528,24 @@ impl eframe::App for Viewer {
                     }).inner;
                     toolbar_tip(stats.response, "Connection statistics");
                 });
+                let incoming_audio = self.connection.as_ref().and_then(|connection| {
+                    let connection = connection.lock().unwrap();
+                    (connection.audio_status.is_some() || rdp_playback_status.enabled())
+                        .then(|| connection.incoming_audio_muted.clone())
+                });
+                let audio_enabled = incoming_audio.as_ref().is_some_and(|muted| !muted.load(Ordering::Relaxed));
+                let (audio_icon, audio_tip) = match (connected && incoming_audio.is_some(), audio_enabled) {
+                    (false, _) => (crate::lucide::VOLUME_X, "Incoming audio is unavailable. Enable playback in the connection settings and reconnect."),
+                    (true, true) => (crate::lucide::VOLUME_2, "Mute incoming audio"),
+                    (true, false) => (crate::lucide::VOLUME_X, "Unmute incoming audio"),
+                };
+                if toolbar_toggle_button(ui, audio_icon, audio_tip, connected && audio_enabled,
+                    connected && incoming_audio.is_some()).clicked()
+                {
+                    if let Some(muted) = incoming_audio {
+                        muted.store(audio_enabled, Ordering::Relaxed);
+                    }
+                }
                 if self.protocol == DesktopProtocol::Rdp {
                     if let Some(connection) = &self.connection {
                         let mut connection = connection.lock().unwrap();
@@ -1543,8 +1561,12 @@ impl eframe::App for Viewer {
                                             ui.checkbox(&mut resize_to_fit, "Resize to fit window");
                                             toolbar_divider(ui);
                                             for size in [
-                                                [1024, 768],
+                                                [426, 240],
+                                                [640, 360],
+                                                [854, 480],
+                                                [960, 540],
                                                 [1280, 720],
+                                                [1024, 768],
                                                 [1366, 768],
                                                 [1600, 900],
                                                 [1920, 1080],
@@ -1595,8 +1617,12 @@ impl eframe::App for Viewer {
                                         ui.spacing_mut().button_padding = egui::vec2(6.0, 5.0);
                                         ui.menu_button(toolbar_icon_text(crate::lucide::MONITOR), |ui| {
                                         for size in [
-                                            [1024, 768],
+                                            [426, 240],
+                                            [640, 360],
+                                            [854, 480],
+                                            [960, 540],
                                             [1280, 720],
+                                            [1024, 768],
                                             [1366, 768],
                                             [1600, 900],
                                             [1920, 1080],

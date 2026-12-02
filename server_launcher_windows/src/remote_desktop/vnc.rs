@@ -33,6 +33,12 @@ const X_CURSOR: i32 = -240;
 const POINTER_POS: [i32; 2] = [-225, -232];
 const DESKTOP_SIZE: i32 = -223;
 const EXTENDED_DESKTOP_SIZE: i32 = -308;
+const FENCE_ENCODING: i32 = -312;
+const CONTINUOUS_UPDATES_ENCODING: i32 = -313;
+const CONTINUOUS_UPDATES_MESSAGE: u8 = 150;
+const FENCE_MESSAGE: u8 = 248;
+const FENCE_REQUEST: u32 = 1 << 31;
+const FENCE_BLOCK_FLAGS: u32 = 3;
 const COMPRESS_LEVEL_0: i32 = -256;
 const QUALITY_LEVEL_0: i32 = -32;
 const MAX_ZRLE_COMPRESSED: usize = 64 * 1024 * 1024;
@@ -190,7 +196,6 @@ pub(crate) struct Connection {
     pub framebuffer: Framebuffer,
     pub status: String,
     pub connected: bool,
-    pub(crate) display_updates: u64,
     pub(crate) rdp_playback_status: Arc<Mutex<super::rdp::PlaybackStatus>>,
     pub(crate) received_bytes: Arc<AtomicU64>,
     pub(crate) sent_bytes: Arc<AtomicU64>,
@@ -252,7 +257,6 @@ impl Connection {
             framebuffer: Framebuffer::default(),
             status: initial_status.into(),
             connected: false,
-            display_updates: 0,
             rdp_playback_status: Arc::default(),
             received_bytes: Arc::new(AtomicU64::new(0)),
             sent_bytes: Arc::new(AtomicU64::new(0)),
@@ -613,7 +617,7 @@ fn run(
     for encoding in cursor_encodings
         .iter()
         .copied()
-        .chain([EXTENDED_DESKTOP_SIZE, DESKTOP_SIZE])
+        .chain([EXTENDED_DESKTOP_SIZE, DESKTOP_SIZE, FENCE_ENCODING, CONTINUOUS_UPDATES_ENCODING])
     {
         if !enabled_encodings.contains(&encoding) {
             enabled_encodings.push(encoding);
@@ -675,6 +679,9 @@ fn run(
     let mut pixels = Vec::new();
     let mut zrle = ZrleDecoder::default();
     let mut tight = TightDecoder::default();
+    let mut continuous_supported = false;
+    let mut continuous_active = false;
+    let mut initial_update_received = false;
     loop {
         let mut kind = [0];
         match stream.read_exact(&mut kind) {
@@ -697,11 +704,7 @@ fn run(
                 if count > 4096 {
                     return Err(error("The VNC update contains too many rectangles."));
                 }
-                let revision = {
-                    let mut state = state.lock().unwrap();
-                    state.receiving_frame = true;
-                    state.framebuffer.revision
-                };
+                state.lock().unwrap().receiving_frame = true;
                 let mut resized = false;
                 for index in 0..count {
                     if let Some(new_size) = read_rectangle(
@@ -718,14 +721,46 @@ fn run(
                         resized = true;
                     }
                 }
-                let mut state = state.lock().unwrap();
-                state.receiving_frame = false;
-                if state.framebuffer.revision != revision {
-                    state.display_updates = state.display_updates.wrapping_add(1);
+                state.lock().unwrap().receiving_frame = false;
+                initial_update_received = true;
+                if !continuous_active || resized {
+                    let mut writer = writer.lock().unwrap();
+                    if continuous_supported {
+                        enable_continuous_updates(&mut *writer, size)?;
+                        continuous_active = true;
+                    }
+                    if !continuous_active || resized {
+                        request(&mut *writer, size, !resized)?;
+                    }
                 }
-                drop(state);
                 ctx.request_repaint();
-                request(&mut *writer.lock().unwrap(), size, !resized)?;
+            }
+            CONTINUOUS_UPDATES_MESSAGE => {
+                if continuous_active {
+                    continuous_active = false;
+                    continuous_supported = false;
+                    request(&mut *writer.lock().unwrap(), size, true)?;
+                } else {
+                    continuous_supported = true;
+                    // Enabling on TigerVNC clears pending framebuffer requests.
+                    if initial_update_received {
+                        enable_continuous_updates(&mut *writer.lock().unwrap(), size)?;
+                        continuous_active = true;
+                    }
+                }
+            }
+            FENCE_MESSAGE => {
+                let mut header = [0; 8];
+                stream.read_exact(&mut header)?;
+                let length = usize::from(header[7]);
+                if length > 64 {
+                    return Err(error("The VNC server sent an oversized fence."));
+                }
+                let mut payload = [0; 64];
+                stream.read_exact(&mut payload[..length])?;
+                if let Some((response, length)) = fence_response(header, &payload[..length]) {
+                    writer.lock().unwrap().write_all(&response[..length])?;
+                }
             }
             2 => {}
             3 => {
@@ -888,7 +923,7 @@ fn open_direct(host: &SshRemoteHost, port: u16, user_timeout_secs: u32) -> io::R
             };
             error(&format!("Could not reach VNC on TCP port {port}. {hint}"))
         })?;
-    stream.set_nodelay(true)?;
+    super::tunnel::configure_direct_socket(&stream)?;
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     set_tcp_user_timeout(&stream, user_timeout_secs)?;
@@ -1164,6 +1199,28 @@ fn request(
     let [w0, w1] = (width as u16).to_be_bytes();
     let [h0, h1] = (height as u16).to_be_bytes();
     stream.write_all(&[3, u8::from(incremental), 0, 0, 0, 0, w0, w1, h0, h1])
+}
+
+fn enable_continuous_updates(
+    stream: &mut impl Write,
+    [width, height]: [usize; 2],
+) -> io::Result<()> {
+    let [w0, w1] = (width as u16).to_be_bytes();
+    let [h0, h1] = (height as u16).to_be_bytes();
+    stream.write_all(&[CONTINUOUS_UPDATES_MESSAGE, 1, 0, 0, 0, 0, w0, w1, h0, h1])
+}
+
+fn fence_response(header: [u8; 8], payload: &[u8]) -> Option<([u8; 73], usize)> {
+    let flags = u32::from_be_bytes(header[3..7].try_into().unwrap());
+    if flags & FENCE_REQUEST == 0 {
+        return None;
+    }
+    let mut reply = [0; 73];
+    reply[0] = FENCE_MESSAGE;
+    reply[4..8].copy_from_slice(&(flags & FENCE_BLOCK_FLAGS).to_be_bytes());
+    reply[8] = payload.len() as u8;
+    reply[9..9 + payload.len()].copy_from_slice(payload);
+    Some((reply, 9 + payload.len()))
 }
 
 fn read_rectangle(
@@ -1880,6 +1937,17 @@ fn expand_rgb565(pixels: &mut [u8]) {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn continuous_updates_and_fence_reply_wire_format() {
+        let mut request = Vec::new();
+        enable_continuous_updates(&mut request, [1920, 1080]).unwrap();
+        assert_eq!(request, [150, 1, 0, 0, 0, 0, 7, 128, 4, 56]);
+
+        let (reply, length) = fence_response([0, 0, 0, 128, 0, 0, 5, 1], &[42]).unwrap();
+        assert_eq!(&reply[..length], &[248, 0, 0, 0, 0, 0, 0, 1, 1, 42]);
+        assert!(fence_response([0; 8], &[]).is_none());
+    }
 
     #[test]
     fn expands_packed_vnc_pixels_in_place() {

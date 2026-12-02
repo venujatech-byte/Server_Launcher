@@ -590,6 +590,7 @@ fn run(
     let mut dirty_regions = Vec::with_capacity(8);
     let mut converted_damage = Vec::new();
     let mut merged_damage = Vec::with_capacity(8);
+    let mut damage_batch_started = None;
     let mut proposed_resize = None;
     let received_bytes = state.lock().unwrap().received_bytes.clone();
     loop {
@@ -981,6 +982,18 @@ fn run(
                 _ => {}
             }
         }
+        // Bundle damage from PDUs already buffered, without waiting for the network
+        // or delaying updates through a burst beyond the presentation budget.
+        if !dirty_regions.is_empty() {
+            let started = damage_batch_started.get_or_insert_with(Instant::now);
+            if started.elapsed() < Duration::from_millis(4)
+                && ironrdp::pdu::find_size(framed.peek())
+                    .is_ok_and(|next| next.is_some_and(|pdu| pdu.length <= framed.peek().len()))
+            {
+                continue;
+            }
+        }
+        damage_batch_started = None;
         publish_damage(
             &mut dirty_regions,
             &image,
@@ -1303,7 +1316,6 @@ fn publish_damage(
             .map_err(error)?;
     }
     regions.clear();
-    shared.display_updates = shared.display_updates.wrapping_add(1);
     drop(shared);
     ctx.request_repaint();
     Ok(())
@@ -1566,7 +1578,7 @@ fn open_direct(hostname: &str, port: u16) -> io::Result<TcpStream> {
         let remaining = deadline.saturating_duration_since(Instant::now());
         (!remaining.is_zero()).then(|| TcpStream::connect_timeout(&address, remaining.min(Duration::from_secs(3))).ok()).flatten()
     }).ok_or_else(|| error("Could not connect to the RDP port. Check that Remote Desktop is enabled on the host."))?;
-    socket.set_nodelay(true)?;
+    super::tunnel::configure_direct_socket(&socket)?;
     socket.set_read_timeout(Some(CONNECT_TIMEOUT))?;
     socket.set_write_timeout(Some(CONNECT_TIMEOUT))?;
     Ok(socket)

@@ -73,7 +73,16 @@ impl Capture {
             return;
         }
         let visible = canvas.intersect(clip);
-        for event in events {
+        let mut events = events.into_iter().peekable();
+        while let Some(event) = events.next() {
+            // Avoid filling the wire queue with hover positions that are already obsolete.
+            if self.buttons == 0
+                && self.extra_buttons == 0
+                && matches!(event, Event::PointerMoved(_))
+                && matches!(events.peek(), Some(Event::PointerMoved(_)))
+            {
+                continue;
+            }
             if self.active || self.keyboard_capture {
                 match event {
                     Event::Text(text) | Event::Ime(egui::ImeEvent::Commit(text)) => {
@@ -337,6 +346,40 @@ fn remote_position(pos: Pos2, canvas: Rect, [width, height]: [usize; 2]) -> [u16
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coalesces_hover_without_dropping_drag_positions() {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0));
+        let mut capture = Capture::default();
+        let mut packets = Vec::new();
+        capture.events(
+            &[
+                Event::PointerMoved(Pos2::new(10.0, 10.0)),
+                Event::PointerMoved(Pos2::new(20.0, 20.0)),
+                Event::PointerButton {
+                    pos: Pos2::new(20.0, 20.0),
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Modifiers::NONE,
+                },
+                Event::PointerMoved(Pos2::new(30.0, 30.0)),
+                Event::PointerMoved(Pos2::new(40.0, 40.0)),
+            ],
+            Modifiers::NONE,
+            true,
+            rect,
+            rect,
+            [100, 100],
+            None,
+            |event| packets.push(event),
+        );
+        assert!(matches!(packets.as_slice(), [
+            Input::PointerMove { x: 20, .. },
+            Input::Pointer { buttons: 1, .. },
+            Input::PointerMove { x: 30, .. },
+            Input::PointerMove { x: 40, .. },
+        ]));
+    }
 
     #[test]
     fn floating_overlay_only_consumes_local_pointer_input() {

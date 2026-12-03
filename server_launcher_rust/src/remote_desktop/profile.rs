@@ -185,10 +185,20 @@ pub(crate) struct VncProfile {
     pub tcp_user_timeout_secs: u32,
     pub shared: bool,
     pub clipboard: Clipboard,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clipboard_x11_display: Option<u16>,
     pub scaling: Scaling,
     pub tunnel_via_ssh: bool,
     pub auto_reconnect: bool,
     pub close_on_failure: bool,
+}
+
+impl VncProfile {
+    pub(super) fn clipboard_display(&self) -> Option<u16> {
+        self.clipboard_x11_display
+            .or_else(|| self.port.checked_sub(5900).filter(|display| *display <= 99))
+            .filter(|display| *display <= 999)
+    }
 }
 
 impl Default for VncProfile {
@@ -215,6 +225,7 @@ impl Default for VncProfile {
             tcp_user_timeout_secs: 0,
             shared: true,
             clipboard: Clipboard::Both,
+            clipboard_x11_display: None,
             scaling: Scaling::Fit,
             tunnel_via_ssh: true,
             auto_reconnect: true,

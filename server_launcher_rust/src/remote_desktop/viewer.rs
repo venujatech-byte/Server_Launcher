@@ -1122,7 +1122,7 @@ impl eframe::App for Viewer {
         }
         let incoming_gate = self.sync_incoming_images();
         let x11_display = self.session_host.as_ref().and_then(|host| match self.protocol {
-            DesktopProtocol::Vnc => host.vnc.as_ref()?.port.checked_sub(5900).filter(|display| *display <= 99),
+            DesktopProtocol::Vnc => host.vnc.as_ref()?.clipboard_display(),
             DesktopProtocol::Rdp => {
                 let profile = host.rdp.as_ref()?;
                 (profile.tunnel_via_ssh && (profile.same_username_as_ssh || profile.username.trim() == host.user.trim()))

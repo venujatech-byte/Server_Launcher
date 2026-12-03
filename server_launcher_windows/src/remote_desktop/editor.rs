@@ -776,6 +776,18 @@ pub(crate) fn vnc_display(
                 )
             },
         );
+        if profile.clipboard != Clipboard::Off {
+            ui.horizontal(|ui| {
+                let mut custom = profile.clipboard_x11_display.is_some();
+                if ui.checkbox(&mut custom, "Custom X11 display for clipboard").changed() {
+                    profile.clipboard_x11_display = custom.then(|| profile.clipboard_display().unwrap_or(0));
+                }
+                if let Some(display) = &mut profile.clipboard_x11_display {
+                    ui.add(egui::DragValue::new(display).range(0..=999).prefix(":"))
+                        .on_hover_text("Use the display number from echo $DISPLAY in the VNC desktop. Requires xclip and SSH access as the desktop user.");
+                }
+            });
+        }
     });
     if draft.is_some() || profile.enabled {
         *draft = Some(profile);

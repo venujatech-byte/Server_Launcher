@@ -1181,7 +1181,7 @@ impl eframe::App for Viewer {
         }
         let incoming_gate = self.sync_incoming_images();
         let x11_display = self.session_host.as_ref().and_then(|host| match self.protocol {
-            DesktopProtocol::Vnc => host.vnc.as_ref()?.port.checked_sub(5900).filter(|display| *display <= 99),
+            DesktopProtocol::Vnc => host.vnc.as_ref()?.clipboard_display(),
             DesktopProtocol::Rdp => {
                 let profile = host.rdp.as_ref()?;
                 (profile.tunnel_via_ssh && (profile.same_username_as_ssh || profile.username.trim() == host.user.trim()))
@@ -1873,7 +1873,7 @@ impl eframe::App for Viewer {
                         match (rdp, self.send_clipboard_images) {
                             (true, true) => "Stop syncing copied images. Right-click to share files.",
                             (true, false) => "Sync copied images. Right-click to share files.",
-                            (false, _) if x11_display.is_none() => "Image sharing requires a VNC port between 5900 and 5999.",
+                            (false, _) if x11_display.is_none() => "Set a custom X11 clipboard display in the VNC profile for this port.",
                             (false, true) => "Stop syncing clipboard images over SSH.",
                             (false, false) => "Sync clipboard images over SSH. Requires xclip on the VNC host.",
                         },

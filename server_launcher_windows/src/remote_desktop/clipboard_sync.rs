@@ -353,19 +353,27 @@ pub(super) fn write_windows_image(
     use std::{io, ptr};
 
     const CF_DIB: u32 = 8;
+    const CF_DIBV5: u32 = 17;
     const CF_HDROP: u32 = 15;
     let limit = super::clipboard_image::MAX_BYTES;
     let dib = super::clipboard_image::encode_dib_with_limit(image, limit)?;
-    let png = match saved_path {
-        Some(path) => std::fs::read(path).map_err(|error| error.to_string())?,
-        None => super::vnc_clipboard::encode_png(image, limit, limit + 1024 * 1024)?,
-    };
     let file = saved_path.map(screenshot_file_drop).transpose().map_err(|error| error.to_string())?;
     let png_format = unsafe { RegisterClipboardFormatW(windows_sys::w!("PNG")) };
-    let mut formats = vec![(CF_DIB, dib)];
+    let mut formats = Vec::with_capacity(4);
     if png_format != 0 {
-        formats.push((png_format, png));
+        let png = match saved_path {
+            Some(path) => std::fs::read(path).ok(),
+            None => super::vnc_clipboard::encode_png(image, limit, limit + 1024 * 1024).ok(),
+        };
+        if let Some(png) = png {
+            formats.push((png_format, png));
+        }
     }
+    if image.rgba.chunks_exact(4).any(|pixel| pixel[3] != 255) {
+        let dibv5 = super::clipboard_image::encode_dibv5_with_limit(image, limit)?;
+        formats.push((CF_DIBV5, dibv5));
+    }
+    formats.push((CF_DIB, dib));
     if let Some(file) = file {
         formats.push((CF_HDROP, file));
     }

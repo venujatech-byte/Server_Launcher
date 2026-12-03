@@ -189,9 +189,13 @@ impl ClipboardSync {
                                     image_error_reported = false;
                                     last_image = None;
                                 }
+                                Err(error) if error == "The Windows clipboard is busy." => {
+                                    thread::sleep(Duration::from_millis(200));
+                                    continue;
+                                }
                                 Err(_) => {
                                     if !image_error_reported {
-                                        report_notice(&worker_notice, "Could not share the copied image. Check the clipboard image size limit.");
+                                        report_notice(&worker_notice, "Could not read the copied image. Check its format and the clipboard image size limit.");
                                         ctx.request_repaint();
                                         image_error_reported = true;
                                     }
@@ -466,34 +470,42 @@ fn read_windows_dib(limit: usize) -> Result<Option<ClipboardImage>, String> {
     };
 
     const CF_DIB: u32 = 8;
-    // The DIB handle and its storage are owned by Windows and valid while the clipboard is open.
+    const CF_DIBV5: u32 = 17;
+    // Windows owns the handles and their storage while the clipboard is open.
     unsafe {
-        if IsClipboardFormatAvailable(CF_DIB) == 0 || OpenClipboard(std::ptr::null_mut()) == 0 {
-            return Ok(None);
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return Err("The Windows clipboard is busy.".into());
         }
-        let handle = GetClipboardData(CF_DIB);
-        let len = if handle.is_null() { 0 } else { GlobalSize(handle) };
-        let result = if len > limit.saturating_add(124) {
-            Err("The copied image exceeds the configured size limit.".into())
-        } else if len < 40 {
-            Ok(None)
-        } else {
+        let mut result = Ok(None);
+        for format in [CF_DIBV5, CF_DIB] {
+            if IsClipboardFormatAvailable(format) == 0 {
+                continue;
+            }
+            let handle = GetClipboardData(format);
+            if handle.is_null() {
+                continue;
+            }
+            let len = GlobalSize(handle);
+            if len > limit {
+                result = Err("The copied image exceeds the configured size limit.".into());
+                continue;
+            }
             let data = GlobalLock(handle).cast::<u8>();
             if data.is_null() {
-                Ok(None)
-            } else {
-                let result = super::clipboard_image::decode_dib_with_limit(
-                    std::slice::from_raw_parts(data, len), limit,
-                ).map(Some).map_err(str::to_owned);
-                GlobalUnlock(handle);
-                result
+                continue;
             }
-        };
+            result = super::clipboard_image::decode_dib_with_limit(
+                std::slice::from_raw_parts(data, len), limit,
+            ).map(Some).map_err(str::to_owned);
+            GlobalUnlock(handle);
+            if result.is_ok() {
+                break;
+            }
+        }
         CloseClipboard();
         result
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::{queue_latest, report_notice, should_forward, take_notice, PendingClipboard};

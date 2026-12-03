@@ -562,7 +562,7 @@ impl CliprdrBackend for ClipboardBackend {
         self.remote_files = files.iter().take(MAX_SHARED_FILES).cloned().collect();
         self.remote_file_data_id = clip_data_id;
         self.pending = None;
-        self.offered.clear();
+        // A file offer can coexist with a bitmap or text from the same clipboard revision.
         if self.image_receive_enabled() && self.active_remote_download.is_none() {
             if let [file] = self.remote_files.as_slice() {
                 if file.attributes.is_some_and(|attributes| attributes.contains(ClipboardFileAttributes::DIRECTORY)) {

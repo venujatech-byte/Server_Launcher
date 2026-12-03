@@ -1494,7 +1494,10 @@ impl eframe::App for Viewer {
                     #[cfg(windows)]
                     {
                         let active = self.native_keyboard.as_ref().is_some_and(|hook| hook.is_active());
-                        let tip = if active {
+                        let failed = self.windows_system_keys && self.keyboard_capture_feedback.is_some();
+                        let tip = if failed {
+                            "Retry Windows system-key capture".to_owned()
+                        } else if active {
                             format!("Windows system keys are sent to the remote session. Release with Ctrl+Alt+Shift+F{}.", self.windows_capture_release_key)
                         } else if self.windows_system_keys {
                             "Windows system-key capture is armed. Click to turn it off.".to_owned()
@@ -1502,7 +1505,7 @@ impl eframe::App for Viewer {
                             "Send Windows system keys to remote session".to_owned()
                         };
                         if toolbar_toggle_button(ui, crate::lucide::KEYBOARD, &tip, active, true).clicked() {
-                            self.windows_system_keys = !self.windows_system_keys;
+                            self.windows_system_keys = failed || !self.windows_system_keys;
                             self.native_keyboard.take();
                             self.native_keyboard_attempted = false;
                             self.keyboard_capture_feedback = None;

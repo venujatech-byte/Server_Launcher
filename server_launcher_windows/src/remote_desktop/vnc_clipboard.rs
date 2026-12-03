@@ -74,7 +74,13 @@ done
             } else {
                 prefix
             };
-            let push = format!("{prefix}{xclip} -target image/png -silent -in >/dev/null 2>&1");
+            let push = format!(
+                "{prefix}{xclip} -target image/png -silent -in >/dev/null 2>&1 || exit 1; \
+                 if command -v sha256sum >/dev/null 2>&1; then \
+                     {xclip} -target image/png -out | head -c {} | sha256sum; \
+                 fi",
+                max_png + 1,
+            );
             // shortcut: polls over SSH once per second; use a persistent helper if connection setup dominates.
             while !worker_stopped.load(Ordering::Acquire) {
                 let (outgoing, remote_photo) = {
@@ -95,7 +101,18 @@ done
                                 "Could not write the remote X11 image clipboard.".to_owned()
                             );
                         }
-                        previous = Some(Sha256::digest(&png));
+                        let digest = Sha256::digest(&png);
+                        if !output.stdout.is_empty() {
+                            let reported = std::str::from_utf8(&output.stdout)
+                                .ok().and_then(|line| line.split_whitespace().next());
+                            if reported != Some(format!("{digest:x}").as_str()) {
+                                return Err("The remote clipboard changed before the image could be verified. Retrying.".to_owned());
+                            }
+                        }
+                        previous = Some(digest);
+                        worker_mailbox.lock().unwrap().notice =
+                            Some("Image available on the remote clipboard.".into());
+                        ctx.request_repaint();
                         Ok(())
                     })
                 } else if let Some((revision, path)) = remote_photo {

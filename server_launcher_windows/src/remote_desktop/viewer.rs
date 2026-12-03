@@ -1866,13 +1866,14 @@ impl eframe::App for Viewer {
                 {
                     let rdp = self.protocol == DesktopProtocol::Rdp;
                     let send = self.send_clipboard && !self.view_only;
-                    let enabled = connected && (send || self.receive_clipboard);
+                    let enabled = connected && (send || self.receive_clipboard) && (rdp || x11_display.is_some());
                     let response = toolbar_toggle_button(
                         ui,
                         crate::lucide::CLIPBOARD,
                         match (rdp, self.send_clipboard_images) {
                             (true, true) => "Stop syncing copied images. Right-click to share files.",
                             (true, false) => "Sync copied images. Right-click to share files.",
+                            (false, _) if x11_display.is_none() => "Image sharing requires a VNC port between 5900 and 5999.",
                             (false, true) => "Stop syncing clipboard images over SSH.",
                             (false, false) => "Sync clipboard images over SSH. Requires xclip on the VNC host.",
                         },

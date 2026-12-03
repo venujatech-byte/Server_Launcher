@@ -688,6 +688,8 @@ impl Viewer {
                     ("Escape", &[0xff1b][..]),
                     ("Ctrl+C", &[0xffe3, b'c' as u32][..]),
                     ("Ctrl+V", &[0xffe3, b'v' as u32][..]),
+                    ("Ctrl+Shift+C", &[0xffe3, 0xffe1, b'c' as u32][..]),
+                    ("Ctrl+Shift+V", &[0xffe3, 0xffe1, b'v' as u32][..]),
                 ] {
                     if ui.button(label).clicked() {
                         selected = Some(keys.to_vec());
@@ -1743,11 +1745,10 @@ impl eframe::App for Viewer {
                 let transfer_in_toolbar = self.transfer.is_some()
                     || clipboard_file_download_progress.is_some()
                     || (self.transfer_hidden && self.transfer_result.is_some());
-                for (upload, icon, short_label, default_tip, can_start, start) in [
+                for (upload, icon, default_tip, can_start, start) in [
                     (
                         false,
                         crate::lucide::DOWNLOAD,
-                        "Download",
                         "Download copied remote files",
                         self.receive_clipboard && remote_clipboard_file_count > 0,
                         &mut begin_clipboard_download,
@@ -1755,25 +1756,17 @@ impl eframe::App for Viewer {
                     (
                         true,
                         crate::lucide::UPLOAD,
-                        "Upload",
                         "Upload files to an SSH destination folder",
                         self.send_clipboard,
                         &mut begin_clipboard_upload,
                     ),
                 ] {
                     let show_progress = transfer_in_toolbar && self.transfer_upload == upload;
-                    let label = if compact {
-                        icon.to_owned()
-                    } else if !upload && !show_progress && remote_clipboard_file_count > 0 {
-                        format!("{icon} {short_label} ({remote_clipboard_file_count})")
-                    } else {
-                        format!("{icon} {short_label}")
-                    };
                     if toolbar_tip(ui.add_enabled(
                         show_progress || (!transfer_in_toolbar && connected && !self.view_only && can_start),
-                        egui::Button::new(egui::RichText::new(label).size(12.0).strong())
+                        egui::Button::new(toolbar_icon_text(icon))
                             .fill(if show_progress { TRANSFER_ACCENT_BG } else { egui::Color32::from_gray(23) })
-                            .min_size(egui::vec2(if compact { 32.0 } else if upload { 86.0 } else { 98.0 }, 30.0))
+                            .min_size(egui::vec2(32.0, 30.0))
                             .rounding(8.0),
                     ), if show_progress { "Show file transfer" } else { default_tip }).clicked() {
                         if show_progress {
@@ -1906,22 +1899,6 @@ impl eframe::App for Viewer {
                 ).clicked() {
                     self.toggle_recording(ctx);
                 }
-                if let Some(result) = &self.recording_result {
-                    let (title, detail, color) = match result {
-                        Ok(path) => (
-                            recording_result_label(self.recording_format, path.is_dir()).trim_end_matches(" to"),
-                            path.to_string_lossy(),
-                            egui::Color32::LIGHT_GREEN,
-                        ),
-                        Err(error) => ("Recording failed", std::borrow::Cow::Borrowed(error.as_str()), egui::Color32::LIGHT_RED),
-                    };
-                    let notice = egui::Button::new(egui::RichText::new(format!("{title}  {}", crate::lucide::X))
-                        .size(11.0).color(color))
-                        .fill(egui::Color32::from_rgb(27, 34, 46)).rounding(egui::Rounding::same(7.0));
-                    if toolbar_tip(ui.add(notice), &format!("{detail}\nClick to dismiss")).clicked() {
-                        self.recording_result = None;
-                    }
-                }
                 if toolbar_toggle_button(
                     ui,
                     crate::lucide::COPY,
@@ -1950,6 +1927,8 @@ impl eframe::App for Viewer {
                             ("Escape", &[0xff1b]),
                             ("Ctrl+C", &[0xffe3, b'c' as u32]),
                             ("Ctrl+V", &[0xffe3, b'v' as u32]),
+                            ("Ctrl+Shift+C", &[0xffe3, 0xffe1, b'c' as u32]),
+                            ("Ctrl+Shift+V", &[0xffe3, 0xffe1, b'v' as u32]),
                         ];
                         for &(label, keys) in shortcuts {
                             if ui.button(label).clicked() {
@@ -2398,6 +2377,29 @@ impl eframe::App for Viewer {
                 self.pending_upload_paths = Some(dropped);
                 self.remote_upload_picker = Some(crate::app::DesktopDirectoryPicker::default());
                 self.transfer_result = None;
+            }
+        }
+        if let Some(result) = &self.recording_result {
+            let mut open = true;
+            let title = match result {
+                Ok(path) => recording_result_label(self.recording_format, path.is_dir()),
+                Err(_) => "Recording failed",
+            };
+            egui::Window::new(title)
+                .id(egui::Id::new("remote_recording_result"))
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.set_max_width(420.0);
+                    match result {
+                        Ok(path) => ui.add(egui::Label::new(path.to_string_lossy()).wrap().selectable(true)),
+                        Err(error) => ui.label(error),
+                    };
+                });
+            if !open {
+                self.recording_result = None;
             }
         }
         self.screenshot_notification(ctx);

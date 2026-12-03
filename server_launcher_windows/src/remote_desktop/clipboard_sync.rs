@@ -84,7 +84,18 @@ impl ClipboardSync {
                     let Some(clipboard) = clipboard.as_mut() else {
                         continue;
                     };
-                    let remote = worker_remote.lock().unwrap().take();
+                    let image_files = worker_send_images.load(Ordering::Acquire);
+                    let mut remote = worker_remote.lock().unwrap().take();
+                    // A copy made on the host takes priority over a queued remote update.
+                    let local_image = if read_local && image_files && remote.is_some() {
+                        let result = read_image(clipboard, max_image_bytes);
+                        if matches!(&result, Ok(Some(image)) if last_image != Some(image_fingerprint(image))) {
+                            remote = None;
+                        }
+                        remote.is_none().then_some(result)
+                    } else {
+                        None
+                    };
                     if let Some(remote) = remote {
                         match remote {
                             PendingClipboard::Text(text) => {
@@ -149,9 +160,9 @@ impl ClipboardSync {
                         }
                     }
                     if read_local {
-                        let image_files = worker_send_images.load(Ordering::Acquire);
+
                         if image_files {
-                            match read_image(clipboard, max_image_bytes) {
+                            match local_image.unwrap_or_else(|| read_image(clipboard, max_image_bytes)) {
                                 Ok(Some(image)) => {
                                     image_error_reported = false;
                                     let fingerprint = image_fingerprint(&image);

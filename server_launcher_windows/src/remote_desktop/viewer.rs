@@ -823,7 +823,6 @@ impl Viewer {
                     let input = connection.lock().unwrap().input_handle();
                     if let Some(input) = input {
                         self.native_keyboard_attempted = true;
-                        self.capture.set_native_modifiers(true, |event| input.send(event));
                         self.native_keyboard = Some(super::windows_keyboard::NativeKeyboardCapture::start(
                             input,
                             self.protocol,
@@ -850,7 +849,8 @@ impl Viewer {
         #[cfg(windows)]
         {
             if let Some(connection) = &self.connection {
-                self.capture.set_native_modifiers(self.native_keyboard.is_some(), |event| connection.lock().unwrap().send_input(event));
+                let hook_active = self.native_keyboard.as_ref().is_some_and(|capture| capture.is_active());
+                self.capture.set_native_modifiers(hook_active, |event| connection.lock().unwrap().send_input(event));
             }
             if self.native_keyboard.is_some() {
                 // Poll the hook's shortcut queue without calling egui from the hook callback.

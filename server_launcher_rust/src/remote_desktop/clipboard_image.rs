@@ -89,7 +89,7 @@ pub(crate) fn decode_dib_with_limit(
     }
     let bit_count = read_u16(dib, 14)?;
     let compression = read_u32(dib, 16)?;
-    if !matches!(bit_count, 24 | 32) || !matches!(compression, 0 | 3) {
+    if read_u16(dib, 12)? != 1 || !matches!(bit_count, 16 | 24 | 32) || !matches!(compression, 0 | 3) {
         return Err("The remote clipboard image format is unsupported.");
     }
     let area = width
@@ -99,7 +99,8 @@ pub(crate) fn decode_dib_with_limit(
     let byte_count = area
         .checked_mul(4)
         .ok_or("The remote clipboard image is too large.")?;
-    let mut masks = [0; 4];
+    // Uncompressed 16-bit Windows DIBs use RGB555.
+    let mut masks = if bit_count == 16 { [0x7c00, 0x03e0, 0x001f, 0] } else { [0; 4] };
     let mut data_offset = header;
     if compression == 3 {
         if header >= 52 {
@@ -121,11 +122,7 @@ pub(crate) fn decode_dib_with_limit(
         if masks[..3].contains(&0) {
             return Err("The remote clipboard image color masks are invalid.");
         }
-        let valid_bits = if bit_count == 32 {
-            u32::MAX
-        } else {
-            0x00ff_ffff
-        };
+        let valid_bits = u32::MAX >> (32 - bit_count);
         if masks.iter().any(|mask| mask & !valid_bits != 0)
             || masks[0] & masks[1] != 0
             || masks[0] & masks[2] != 0
@@ -159,14 +156,16 @@ pub(crate) fn decode_dib_with_limit(
         let source_row = data_offset + source_y * row_bytes;
         for x in 0..width {
             let source = source_row + x * (bits_per_pixel / 8);
-            let pixel = if bit_count == 24 {
+            let pixel = if bit_count == 16 {
+                u32::from(read_u16(dib, source)?)
+            } else if bit_count == 24 {
                 u32::from(dib[source])
                     | (u32::from(dib[source + 1]) << 8)
                     | (u32::from(dib[source + 2]) << 16)
             } else {
                 u32::from_le_bytes(dib[source..source + 4].try_into().unwrap())
             };
-            let channels = if compression == 3 {
+            let channels = if compression == 3 || bit_count == 16 {
                 [
                     extract_channel(pixel, masks[0])?,
                     extract_channel(pixel, masks[1])?,
@@ -274,6 +273,18 @@ fn read_i32(bytes: &[u8], offset: usize) -> Result<i32, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_uncompressed_rgb555_with_aligned_rows() {
+        let mut dib = vec![0; 44];
+        dib[0..4].copy_from_slice(&40_u32.to_le_bytes());
+        dib[4..8].copy_from_slice(&1_i32.to_le_bytes());
+        dib[8..12].copy_from_slice(&1_i32.to_le_bytes());
+        dib[12..14].copy_from_slice(&1_u16.to_le_bytes());
+        dib[14..16].copy_from_slice(&16_u16.to_le_bytes());
+        dib[40..42].copy_from_slice(&0x03e0_u16.to_le_bytes());
+        assert_eq!(decode_dib_with_limit(&dib, MAX_BYTES).unwrap().rgba, [0, 255, 0, 255]);
+    }
 
     #[test]
     fn v5_round_trip_preserves_rgba_pixels() {

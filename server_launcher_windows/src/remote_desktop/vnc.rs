@@ -367,9 +367,7 @@ impl Connection {
         if self.remote_clipboard_paths == paths {
             return false;
         }
-        let count = paths.iter()
-            .filter(|path| !super::clipboard_image::is_image_file(std::path::Path::new(path)))
-            .count();
+        let count = paths.len();
         self.remote_clipboard_offer = (self.remote_clipboard_offer.0.wrapping_add(1), count);
         self.remote_clipboard_paths = paths;
         true
@@ -748,9 +746,7 @@ fn run(
                     let text: String = text.into_iter().map(char::from).collect();
                     let paths = remote_file_uri_paths(&text);
                     let mut state = state.lock().unwrap();
-                    state.clipboard_text = (!text.is_empty() && (paths.is_empty() || paths.iter().any(|path|
-                        !super::clipboard_image::is_image_file(std::path::Path::new(path))
-                    ))).then_some(text);
+                    state.clipboard_text = (!text.is_empty() && paths.is_empty()).then_some(text);
                     state.set_remote_clipboard_paths(paths);
                     drop(state);
                     ctx.request_repaint();

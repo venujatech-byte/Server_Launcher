@@ -231,6 +231,9 @@ pub(crate) fn run(
                 write_test_pattern(&mut framebuffer).map_err(std::io::Error::other)?;
             }
 
+            let share_images = clipboard_enabled && ctx.data_mut(|data| {
+                data.get_persisted::<bool>(egui::Id::new("clipboard_images")).unwrap_or(false)
+            });
             Ok(Box::new(Viewer {
                 focus,
                 closed,
@@ -238,11 +241,13 @@ pub(crate) fn run(
                 framebuffer,
                 connection: None,
                 clipboard_sync: clipboard_enabled.then(|| {
-                    super::clipboard_sync::ClipboardSync::start(
+                    let sync = super::clipboard_sync::ClipboardSync::start(
                         ctx.clone(),
                         send_clipboard,
                         clipboard_image_limit_bytes,
-                    )
+                    );
+                    sync.set_send_images(share_images && send_clipboard && !view_only);
+                    sync
                 }),
                 session_host: viewer_host,
                 transfer: None,
@@ -296,7 +301,7 @@ pub(crate) fn run(
                 protocol,
                 confirm_unencrypted_vnc,
                 clipboard_notice: None,
-                send_clipboard_images: false,
+                send_clipboard_images: share_images,
                 clipboard_image_limit_bytes,
                 vnc_clipboard: None,
                 vnc_photo_revision: None,
@@ -1797,6 +1802,7 @@ impl eframe::App for Viewer {
                     );
                     if response.clicked() {
                         self.send_clipboard_images = !self.send_clipboard_images;
+                        ctx.data_mut(|data| data.insert_persisted(egui::Id::new("clipboard_images"), self.send_clipboard_images));
                         if let Some(clipboard) = &self.clipboard_sync {
                             clipboard.set_send_images(self.send_clipboard_images && send);
                         }

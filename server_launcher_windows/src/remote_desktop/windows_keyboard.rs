@@ -273,8 +273,8 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         }
         return 1;
     }
-    let extended = key.flags & LLKHF_EXTENDED != 0;
-    let identity = (key.scanCode & 0xff) | if extended { 0x100 } else { 0 };
+    let (scan_code, extended) = physical_key(key.vkCode, key.scanCode, key.flags & LLKHF_EXTENDED != 0);
+    let identity = scan_code | if extended { 0x100 } else { 0 };
     let ctrl = state.held.contains_key(&0x1d) || state.held.contains_key(&0x11d) || state.host_key.is_some();
     let shift = state.held.contains_key(&0x2a) || state.held.contains_key(&0x36);
     let alt = state.held.contains_key(&0x38) || state.held.contains_key(&0x138);
@@ -334,7 +334,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
             drop(state);
             return 1;
         }
-        let Some(mut event) = remote_key(state.protocol, key.vkCode, key.scanCode, extended, true)
+        let Some(mut event) = remote_key(state.protocol, key.vkCode, scan_code, extended, true)
         else {
             drop(state);
             return CallNextHookEx(ptr::null_mut(), code, message, data);
@@ -386,6 +386,18 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     1
 }
 
+fn physical_key(vk: u32, scan: u32, extended: bool) -> (u32, bool) {
+    match vk {
+        0xa0 => (0x2a, false), // Left Shift
+        0xa1 => (0x36, false), // Right Shift
+        0xa2 => (0x1d, false), // Left Ctrl
+        0xa3 => (0x1d, true),  // Right Ctrl
+        0xa4 => (0x38, false), // Left Alt
+        0xa5 => (0x38, true),  // Right Alt
+        0x5b | 0x5c => (vk, true),
+        _ => (scan & 0xff, extended),
+    }
+}
 fn captures_key(protocol: DesktopProtocol, vk: u32, chord_active: bool) -> bool {
     protocol == DesktopProtocol::Rdp || chord_active
         || matches!(vk, 0x10..=0x12 | 0x14 | 0x5b | 0x5c | 0x79 | 0xa0..=0xa5)
@@ -581,6 +593,13 @@ fn virtual_key_keysym(vk: u32, scan_code: u32, extended: bool) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modifier_identity_is_consistent_for_press_and_release() {
+        assert_eq!(physical_key(0xa1, 0x236, true), (0x36, false));
+        assert_eq!(physical_key(0xa3, 0, false), (0x1d, true));
+        assert_eq!(physical_key(0x5b, 0, false), (0x5b, true));
+    }
 
     #[test]
     fn ordinary_typing_only_uses_the_hook_during_a_native_chord() {

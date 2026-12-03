@@ -61,6 +61,7 @@ impl Drop for RemoteDownload {
 #[derive(Default)]
 pub(super) struct ClipboardBackend {
     initial_format_list_requested: bool,
+    pub(super) ready: bool,
     offered: VecDeque<ClipboardFormatId>,
     remote_png: Option<ClipboardFormatId>,
     pub(super) receive_enabled: bool,
@@ -432,7 +433,9 @@ impl CliprdrBackend for ClipboardBackend {
                 ClipboardGeneralCapabilityFlags::empty()
             }
     }
-    fn on_ready(&mut self) {}
+    fn on_ready(&mut self) {
+        self.ready = true;
+    }
     fn on_request_format_list(&mut self) {
         self.initial_format_list_requested = true;
     }

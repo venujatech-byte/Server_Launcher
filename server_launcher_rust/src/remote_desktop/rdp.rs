@@ -776,7 +776,11 @@ fn run(
                 let reply = clipboard.reply.take();
                 let file_response = clipboard.take_file_response();
                 let remote_file_request = clipboard.take_remote_file_request();
-                let request_format = clipboard.request_format();
+                let request_format = if clipboard.ready {
+                    clipboard.request_format()
+                } else {
+                    None
+                };
                 (
                     received,
                     received_image,

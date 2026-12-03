@@ -1446,10 +1446,8 @@ impl eframe::App for Viewer {
                                 ui.horizontal(|ui| {
                 let status_text = if self.test_pattern {
                     "Test pattern"
-                } else if connected && compact {
-                    "Connected"
                 } else if connected {
-                    &status
+                    "Connected"
                 } else {
                     "Disconnected"
                 };
@@ -1563,25 +1561,6 @@ impl eframe::App for Viewer {
                         ui.label(feedback);
                     }
                 });
-                if let Some(deadline) = reconnect_at {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    ui.label(format!(
-                        "Reconnecting in {}s",
-                        remaining.as_secs_f64().ceil() as u64
-                    ));
-                    ctx.request_repaint_after(
-                        remaining.clamp(Duration::from_millis(50), Duration::from_secs(1)),
-                    );
-                    if ui.button("Cancel retry").clicked() {
-                        if let Some(connection) = &self.connection {
-                            let mut connection = connection.lock().unwrap();
-                            if connection.reconnect_at.take().is_some() {
-                                connection.finished = true;
-                                ctx.request_repaint();
-                            }
-                        }
-                    }
-                }
                 if finished {
                     if let Some(host) = &self.session_host {
                         if ui.button("Edit settings").clicked() {
@@ -2517,6 +2496,54 @@ impl eframe::App for Viewer {
                 });
             if !open {
                 self.recording_result = None;
+            }
+        }
+        if !connected && !finished && !password_retry && self.connection.is_some() {
+            let mut cancel = false;
+            egui::Area::new(egui::Id::new("remote_connection_overlay"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .movable(false)
+                .show(ctx, |ui| {
+                    ui.painter().with_clip_rect(ctx.screen_rect()).rect_filled(
+                        ctx.screen_rect(), 0.0, egui::Color32::from_black_alpha(175),
+                    );
+                    egui::Frame::popup(ui.style()).rounding(14.0).show(ui, |ui| {
+                ui.set_width((ctx.screen_rect().width() - 64.0).clamp(230.0, 390.0));
+                ui.vertical_centered(|ui| {
+                    ui.add_space(14.0);
+                    ui.add(egui::Spinner::new().size(40.0).color(TOOLBAR_BLUE));
+                    ui.add_space(12.0);
+                    if let Some(deadline) = reconnect_at {
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        ui.heading(format!("Reconnecting in {}s", remaining.as_secs_f64().ceil() as u64));
+                        ui.label("Connection lost. Trying again automatically.");
+                        ctx.request_repaint_after(Duration::from_millis(100));
+                    } else {
+                        ui.heading(if self.texture.is_some() { "Reconnecting" } else { "Connecting" });
+                        ui.label(&status);
+                    }
+                    ui.add_space(12.0);
+                    ui.add(egui::ProgressBar::new(1.0).animate(true).fill(TOOLBAR_BLUE));
+                    ui.add_space(8.0);
+                    cancel = ui.button(if reconnect_at.is_some() { "Cancel retry" } else { "Cancel" }).clicked();
+                    ui.add_space(10.0);
+                });
+            });
+                });
+            if cancel {
+                let mut close = true;
+                if let Some(connection) = &self.connection {
+                    let mut connection = connection.lock().unwrap();
+                    if connection.reconnect_at.take().is_some() {
+                        connection.finished = true;
+                        close = false;
+                        ctx.request_repaint();
+                    }
+                }
+                if close {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
         }
         self.screenshot_notification(ctx);

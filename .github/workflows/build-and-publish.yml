@@ -175,6 +175,7 @@ jobs:
             sc.exe delete $service
           }
           Copy-Item sensor-service/THIRD-PARTY-NOTICES.md $dir
+          Copy-Item ../LICENSE "$dir/Server-Launcher-LICENSE.txt"
           $runtimeConfig = Get-ChildItem sensor-service/bin/Release -Recurse -Filter ServerLauncherSensors.runtimeconfig.json |
             Select-Object -First 1
           $framework = (Get-Content $runtimeConfig.FullName -Raw | ConvertFrom-Json).runtimeOptions.includedFrameworks |
@@ -252,7 +253,7 @@ jobs:
           if (Test-Path -LiteralPath $loader) { $files += $loader }
           Compress-Archive -LiteralPath $files -DestinationPath server_launcher-windows-x86_64-update.zip
           $sensorPayload = 'server_launcher_windows/target/sensor-service'
-          foreach ($required in @('PawnIO_setup.exe', 'ServerLauncherSensors.exe', 'THIRD-PARTY-NOTICES.md')) {
+          foreach ($required in @('PawnIO_setup.exe', 'ServerLauncherSensors.exe', 'THIRD-PARTY-NOTICES.md', 'Server-Launcher-LICENSE.txt')) {
             if (!(Test-Path -LiteralPath "$sensorPayload/$required" -PathType Leaf)) {
               throw "Missing portable sensor component: $required"
             }
@@ -365,6 +366,9 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.release_info.outputs.tag_name }}
         run: python3 shared/release_manifest.py release-assets "$RELEASE_TAG"
+
+      - name: Include project license in release downloads
+        run: cp LICENSE release-assets/Server-Launcher-LICENSE.txt
 
       - name: Upload release bundle for inspection
         if: ${{ !(github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'design') }}

@@ -23,6 +23,7 @@ Expand-Archive $zip.FullName -DestinationPath $stage
 if (!(Test-Path -LiteralPath (Join-Path $stage 'server_launcher_windows.exe') -PathType Leaf)) {
     throw 'Windows portable executable is missing'
 }
+Copy-Item -LiteralPath LICENSE -Destination (Join-Path $stage 'Server-Launcher-LICENSE.txt')
 $logos = New-Item -ItemType Directory -Path (Join-Path $stage 'Assets')
 Add-Type -AssemblyName System.Drawing
 $icon = [Drawing.Image]::FromFile((Resolve-Path 'assets/icon.png').Path)
@@ -74,7 +75,7 @@ if ($packedManifest.Package.Identity.Version -ne "$version.0" -or
     $packedManifest.Package.Identity.ProcessorArchitecture -ne 'x64') {
     throw 'MSIX identity version or architecture does not match this release'
 }
-foreach ($file in @('server_launcher_windows.exe', 'Assets/Logo44.png', 'Assets/Logo50.png', 'Assets/Logo150.png')) {
+foreach ($file in @('server_launcher_windows.exe', 'Server-Launcher-LICENSE.txt', 'Assets/Logo44.png', 'Assets/Logo50.png', 'Assets/Logo150.png')) {
     $source = (Get-FileHash (Join-Path $stage $file) -Algorithm SHA256).Hash
     $packed = (Get-FileHash (Join-Path $unpacked $file) -Algorithm SHA256).Hash
     if ($source -ne $packed) { throw "MSIX payload changed: $file" }

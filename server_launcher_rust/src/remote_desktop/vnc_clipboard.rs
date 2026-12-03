@@ -48,6 +48,7 @@ impl VncClipboard {
         thread::spawn(move || {
             let mut previous = None;
             let mut last_error = None;
+            let mut poll_before_retry = false;
             let mut last_files = Vec::new();
             let max_png = limit + 65536;
             let xclip = format!("xclip -display :{display} -selection clipboard");
@@ -73,12 +74,16 @@ done
             while !worker_stopped.load(Ordering::Acquire) {
                 let (outgoing, remote_photo) = {
                     let mut mailbox = worker_mailbox.lock().unwrap();
-                    let outgoing = mailbox.outgoing.take();
+                    let outgoing = if std::mem::take(&mut poll_before_retry) {
+                        None
+                    } else {
+                        mailbox.outgoing.take()
+                    };
                     let remote_photo = if outgoing.is_none() { mailbox.remote_photo.take() } else { None };
                     (outgoing, remote_photo)
                 };
-                let result = if let Some(image) = outgoing {
-                    encode_png(&image, limit, max_png).and_then(|png| {
+                let result = if let Some(ref image) = outgoing {
+                    encode_png(image, limit, max_png).and_then(|png| {
                         let output = exchange(&host, &push, Some(&png), max_png, &worker_stopped)?;
                         if !output.status.success() {
                             return Err(
@@ -101,13 +106,22 @@ done
                         previous.map_or_else(String::new, |digest| format!("{digest:x}"));
                     let pull = format!(
                         "{prefix}{}",
-                        pull_command(&xclip, max_png + 1, &previous_hash, images, receive_files),
+                        pull_command(&xclip, max_png + 1, &previous_hash, images, receive_files && !images),
                     );
                     exchange(&host, &pull, None, max_png, &worker_stopped).and_then(|output| {
                         if !output.status.success() || String::from_utf8_lossy(&output.stderr).contains("Can't open display") {
                             return Err("Could not access the VNC X11 clipboard. SSH must use the VNC desktop user.".to_owned());
                         }
-                        let files = output.stdout.strip_prefix(b"files\n");
+                        let file_output = if images && receive_files {
+                            let command = format!(
+                                "{prefix}{}",
+                                pull_command(&xclip, max_png + 1, "", false, true),
+                            );
+                            Some(exchange(&host, &command, None, max_png, &worker_stopped)?)
+                        } else {
+                            None
+                        };
+                        let files = file_output.as_ref().unwrap_or(&output).stdout.strip_prefix(b"files\n");
                         let paths = files
                             .filter(|bytes| bytes.len() <= super::vnc::CLIPBOARD_LIMIT)
                             .and_then(|bytes| std::str::from_utf8(bytes).ok())
@@ -118,7 +132,7 @@ done
                             worker_mailbox.lock().unwrap().files = Some(paths);
                             ctx.request_repaint();
                         }
-                        if files.is_some() {
+                        if !images && files.is_some() {
                             previous = None;
                             return Ok(());
                         }
@@ -142,6 +156,10 @@ done
                     Ok(())
                 };
                 if let Err(error) = result {
+                    if let Some(image) = outgoing {
+                        poll_before_retry = true;
+                        worker_mailbox.lock().unwrap().outgoing.get_or_insert(image);
+                    }
                     if !worker_stopped.load(Ordering::Acquire)
                         && last_error.as_ref() != Some(&error)
                     {

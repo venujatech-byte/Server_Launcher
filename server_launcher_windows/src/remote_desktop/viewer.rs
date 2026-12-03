@@ -261,6 +261,7 @@ pub(crate) fn run(
                 recording_fps,
                 recording_format,
                 texture: None,
+                connection_backdrop: None,
                 vnc_cursor_texture: None,
                 vnc_cursor_revision: 0,
                 show_vnc_cursor,
@@ -407,6 +408,7 @@ struct Viewer {
     recording_fps: u32,
     recording_format: crate::config::RemoteRecordingFormat,
     texture: Option<egui::TextureHandle>,
+    connection_backdrop: Option<egui::TextureHandle>,
     vnc_cursor_texture: Option<egui::TextureHandle>,
     vnc_cursor_revision: u64,
     show_vnc_cursor: bool,
@@ -2504,41 +2506,57 @@ impl eframe::App for Viewer {
             })
         });
         if resizing || (!connected && !finished && !password_retry && self.connection.is_some()) {
+            if self.connection_backdrop.is_none() && self.texture.is_some() {
+                if let Some(frame) = self.connection.as_ref()
+                    .and_then(|connection| connection.lock().unwrap().framebuffer.snapshot())
+                {
+                    self.connection_backdrop = Some(ctx.load_texture(
+                        "remote-connection-backdrop", blurred_backdrop(&frame), egui::TextureOptions::LINEAR,
+                    ));
+                }
+            }
             let mut cancel = false;
             egui::Area::new(egui::Id::new("remote_connection_overlay"))
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .movable(false)
                 .show(ctx, |ui| {
-                    ui.painter().with_clip_rect(ctx.screen_rect()).rect_filled(
-                        ctx.screen_rect(), 0.0, egui::Color32::from_black_alpha(175),
-                    );
-                    egui::Frame::popup(ui.style()).rounding(14.0).show(ui, |ui| {
-                ui.set_width((ctx.screen_rect().width() - 64.0).clamp(230.0, 390.0));
-                ui.vertical_centered(|ui| {
-                    ui.add_space(14.0);
-                    ui.add(egui::Spinner::new().size(40.0).color(TOOLBAR_BLUE));
-                    ui.add_space(12.0);
-                    if resizing {
-                        ui.heading("Reconnecting");
-                        ui.label("Applying the new display resolution.");
-                        ctx.request_repaint_after(Duration::from_millis(100));
-                    } else if let Some(deadline) = reconnect_at {
-                        let remaining = deadline.saturating_duration_since(Instant::now());
-                        ui.heading(format!("Reconnecting in {}s", remaining.as_secs_f64().ceil() as u64));
-                        ui.label("Connection lost. Trying again automatically.");
-                        ctx.request_repaint_after(Duration::from_millis(100));
-                    } else {
-                        ui.heading(if self.texture.is_some() { "Reconnecting" } else { "Connecting" });
-                        ui.label(&status);
+                    let screen = ctx.screen_rect();
+                    let background = ui.painter().with_clip_rect(screen);
+                    if let Some(texture) = &self.connection_backdrop {
+                        background.image(
+                            texture.id(), screen,
+                            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                            egui::Color32::WHITE,
+                        );
                     }
-                    ui.add_space(12.0);
-                    ui.add(egui::ProgressBar::new(1.0).animate(true).fill(TOOLBAR_BLUE));
-                    ui.add_space(8.0);
-                    cancel = ui.button(if reconnect_at.is_some() { "Cancel retry" } else { "Cancel" }).clicked();
-                    ui.add_space(10.0);
-                });
-            });
+                    background.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(175));
+                    egui::Frame::popup(ui.style()).rounding(14.0).show(ui, |ui| {
+                        ui.set_width((ctx.screen_rect().width() - 64.0).clamp(230.0, 390.0));
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(14.0);
+                            ui.add(egui::Spinner::new().size(40.0).color(TOOLBAR_BLUE));
+                            ui.add_space(12.0);
+                            if resizing {
+                                ui.heading("Reconnecting");
+                                ui.label("Applying the new display resolution.");
+                                ctx.request_repaint_after(Duration::from_millis(100));
+                            } else if let Some(deadline) = reconnect_at {
+                                let remaining = deadline.saturating_duration_since(Instant::now());
+                                ui.heading(format!("Reconnecting in {}s", remaining.as_secs_f64().ceil() as u64));
+                                ui.label("Connection lost. Trying again automatically.");
+                                ctx.request_repaint_after(Duration::from_millis(100));
+                            } else {
+                                ui.heading(if self.texture.is_some() { "Reconnecting" } else { "Connecting" });
+                                ui.label(&status);
+                            }
+                            ui.add_space(12.0);
+                            ui.add(egui::ProgressBar::new(1.0).animate(true).fill(TOOLBAR_BLUE));
+                            ui.add_space(8.0);
+                            cancel = ui.button(if reconnect_at.is_some() { "Cancel retry" } else { "Cancel" }).clicked();
+                            ui.add_space(10.0);
+                        });
+                    });
                 });
             if cancel {
                 let mut close = true;
@@ -2554,6 +2572,8 @@ impl eframe::App for Viewer {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
+        } else {
+            self.connection_backdrop = None;
         }
         self.screenshot_notification(ctx);
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -2873,6 +2893,18 @@ fn receive_kilobits_per_second(previous: u64, current: u64, elapsed: Duration) -
     } else {
         current.saturating_sub(previous) as f64 * 8.0 / elapsed.as_secs_f64() / 1000.0
     }
+}
+
+fn blurred_backdrop(frame: &egui::ColorImage) -> egui::ColorImage {
+    let [source_w, source_h] = frame.size;
+    let width = source_w.min(160);
+    let height = (source_h * width / source_w).clamp(1, 160);
+    let thumbnail = image::RgbaImage::from_fn(width as u32, height as u32, |x, y| {
+        let index = y as usize * source_h / height * source_w + x as usize * source_w / width;
+        image::Rgba(frame.pixels[index].to_array())
+    });
+    let blurred = image::imageops::blur(&thumbnail, 3.5);
+    egui::ColorImage::from_rgba_unmultiplied([width, height], blurred.as_raw())
 }
 
 fn paint_full_frame(framebuffer: &Framebuffer, updates: &mut Vec<Update>) {

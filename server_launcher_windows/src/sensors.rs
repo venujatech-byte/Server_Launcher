@@ -585,6 +585,8 @@ pub struct SystemSensorsCollector {
     #[cfg(windows)]
     cached_windows_hardware: Option<Result<serde_json::Value, String>>,
     #[cfg(windows)]
+    windows_hardware_pending: Option<std::sync::mpsc::Receiver<(bool, Result<serde_json::Value, String>)>>,
+    #[cfg(windows)]
     windows_native_metrics: SystemSensorsSnapshot,
     #[cfg(windows)]
     windows_native_pending: Option<std::sync::mpsc::Receiver<Result<serde_json::Value, String>>>,
@@ -644,6 +646,8 @@ impl SystemSensorsCollector {
             last_windows_hardware_query: now - WINDOWS_HARDWARE_QUERY_INTERVAL,
             #[cfg(windows)]
             cached_windows_hardware: None,
+            #[cfg(windows)]
+            windows_hardware_pending: None,
             #[cfg(windows)]
             windows_native_metrics: SystemSensorsSnapshot::default(),
             #[cfg(windows)]
@@ -6132,10 +6136,16 @@ impl SystemSensorsCollector {
         let inventory_due = windows_inventory_scan_due(self.last_hardware_scan, now);
         self.disks.refresh(inventory_due);
         self.networks.refresh(inventory_due);
-        let hardware_query_due = self.cached_windows_hardware.is_none()
-            || windows_hardware_query_due(self.last_windows_hardware_query, now);
-        if hardware_query_due {
-            let sample = collect_windows_hardware(inventory_due);
+        let completed_hardware = self.windows_hardware_pending.as_ref().and_then(|receiver| {
+            match receiver.try_recv() {
+                Ok(sample) => Some(sample),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) =>
+                    Some((false, Err("Windows hardware worker stopped".into()))),
+            }
+        });
+        if let Some((inventory_due, sample)) = completed_hardware {
+            self.windows_hardware_pending = None;
             let sampled_at = Instant::now();
             self.last_windows_hardware_query = sampled_at;
             self.windows_hardware.windows_hardware_attempted_at = Some(sampled_at);
@@ -6168,6 +6178,17 @@ impl SystemSensorsCollector {
                 }
             }
             self.cached_windows_hardware = Some(sample);
+        }
+        if self.windows_hardware_pending.is_none()
+            && windows_hardware_query_due(self.last_windows_hardware_query, now)
+        {
+            let inventory_due = windows_inventory_scan_due(self.last_hardware_scan, Instant::now());
+            let (sender, receiver) = std::sync::mpsc::channel();
+            self.windows_hardware_pending = Some(receiver);
+            self.last_windows_hardware_query = now;
+            std::thread::spawn(move || {
+                let _ = sender.send((inventory_due, collect_windows_hardware(inventory_due)));
+            });
         }
         let sample = self
             .cached_windows_hardware
@@ -6247,7 +6268,7 @@ impl SystemSensorsCollector {
             snap.storage_temp = hottest_temperature(snap.storage_temp, temperature);
         }
         snap.windows_system_gpu_memory_mb = self.windows_native_metrics.windows_system_gpu_memory_mb;
-        snap.windows_native_sample_pending = self.windows_native_pending.is_some();
+        snap.windows_native_sample_pending = self.windows_native_pending.is_some() || self.windows_hardware_pending.is_some();
         snap.power.ac_online = windows_ac_online();
         snap.cpu_brand = self
             .sys
@@ -6257,8 +6278,9 @@ impl SystemSensorsCollector {
             .unwrap_or_default();
         snap.cpu_cores_physical = System::physical_core_count().unwrap_or(0);
         snap.cpu_cores_logical = self.sys.cpus().len();
-        let cpu_usage =
-            normalize_total_cpu_percent(self.sys.global_cpu_usage(), snap.cpu_cores_logical);
+        let usage = self.sys.global_cpu_usage();
+        // sysinfo's Windows global counter is already a percentage across the machine.
+        let cpu_usage = (snap.cpu_cores_logical != 0 && (0.0..=100.0).contains(&usage)).then_some(usage);
         snap.cpu_global_usage = cpu_usage.unwrap_or(0.0);
         snap.cpu_usage_available = cpu_usage.is_some();
         snap.cpu_core_usages = self

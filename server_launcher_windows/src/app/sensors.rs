@@ -578,6 +578,10 @@ impl LauncherApp {
                 self.trigger_local_sensors_query(include_top, Some(ui.ctx().clone()));
                 self.last_sensors_refresh = Instant::now();
             }
+            if self.sensors_refresh_interval > 0 {
+                let interval = Duration::from_secs(self.sensors_refresh_interval as u64);
+                ui.ctx().request_repaint_after(interval.saturating_sub(self.last_sensors_refresh.elapsed()));
+            }
             Arc::clone(&self.sensors_snapshot)
         };
         if let Some(hid) = host_id {

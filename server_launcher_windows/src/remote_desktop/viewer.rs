@@ -1885,6 +1885,22 @@ impl eframe::App for Viewer {
                         self.send_clipboard_images,
                         enabled,
                     );
+                    if connected && self.connection.as_ref().is_some_and(|connection| {
+                        connection.lock().unwrap().receiving_clipboard_image
+                    }) {
+                        egui::Area::new(egui::Id::new("clipboard_image_progress"))
+                            .order(egui::Order::Foreground)
+                            .interactable(false)
+                            .fixed_pos(response.rect.left_bottom() + egui::vec2(0.0, 5.0))
+                            .show(ctx, |ui| {
+                                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spinner();
+                                        ui.label("Receiving clipboard image");
+                                    });
+                                });
+                            });
+                    }
                     if response.clicked() {
                         self.send_clipboard_images = !self.send_clipboard_images;
                         ctx.data_mut(|data| data.insert_persisted(egui::Id::new("clipboard_images"), self.send_clipboard_images));

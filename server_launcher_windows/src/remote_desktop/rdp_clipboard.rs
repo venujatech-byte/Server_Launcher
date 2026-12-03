@@ -400,6 +400,13 @@ impl ClipboardBackend {
         std::mem::take(&mut self.initial_format_list_requested)
     }
 
+    pub(super) fn receiving_image(&self) -> bool {
+        self.image_receive_enabled() && (self.pending.is_some_and(|format| {
+            Some(format) == self.remote_png
+                || matches!(format, ClipboardFormatId::CF_DIB | ClipboardFormatId::CF_DIBV5)
+        }) || self.active_remote_download.as_ref().is_some_and(|download| download.photo.is_some()))
+    }
+
     pub(super) fn request_format(&mut self) -> Option<ClipboardFormatId> {
         if self.pending.is_some() {
             return None;

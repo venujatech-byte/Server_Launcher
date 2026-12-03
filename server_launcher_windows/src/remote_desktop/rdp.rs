@@ -801,6 +801,7 @@ fn run(
                     file_response,
                     remote_file_request,
                     request_format,
+                    clipboard.receiving_image(),
                     clipboard.remote_file_offer(),
                     clipboard.remote_download_progress(),
                     clipboard.take_remote_download_result(),
@@ -813,6 +814,7 @@ fn run(
             file_response,
             remote_file_request,
             request_format,
+            receiving_image,
             remote_file_offer,
             download_progress,
             download_result,
@@ -886,6 +888,10 @@ fn run(
                 }
             }
             let mut state = state.lock().unwrap();
+            if state.receiving_clipboard_image != receiving_image {
+                state.receiving_clipboard_image = receiving_image;
+                ctx.request_repaint();
+            }
             if state.remote_clipboard_offer != remote_file_offer {
                 state.remote_clipboard_offer = remote_file_offer;
                 ctx.request_repaint();

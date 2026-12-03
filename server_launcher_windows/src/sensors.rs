@@ -421,6 +421,7 @@ fn process_rate_available(has_previous_sample: bool, elapsed_secs: f64) -> bool 
     has_previous_sample && elapsed_secs.is_finite() && elapsed_secs > 0.0
 }
 
+#[cfg(any(not(windows), test))]
 fn normalize_total_cpu_percent(total_usage: f32, logical_cpus: usize) -> Option<f32> {
     if logical_cpus == 0 || !total_usage.is_finite() || total_usage < 0.0 {
         return None;
@@ -6959,6 +6960,7 @@ fn apply_windows_gpu_engine_counters(gpus: &mut [GpuSensorInfo], counters: &serd
     let Some(counters) = counters.as_array() else {
         return;
     };
+    let mut reported_adapter = None;
     let mut engines = std::collections::BTreeMap::<(String, String), f32>::new();
     for counter in counters {
         let Some(name) = counter["Name"].as_str() else {
@@ -6982,8 +6984,13 @@ fn apply_windows_gpu_engine_counters(gpus: &mut [GpuSensorInfo], counters: &serd
         else {
             continue;
         };
+        // A single inventory entry is insufficient when counters span several adapters.
+        if reported_adapter.is_some_and(|previous| previous != adapter) {
+            return;
+        }
+        reported_adapter = Some(adapter);
         let load = engines
-            .entry((format!("{adapter}_eng_{engine}"), kind.to_owned()))
+            .entry((engine.to_owned(), kind.to_owned()))
             .or_default();
         *load = (*load + value as f32).min(100.0);
     }
@@ -7807,6 +7814,14 @@ mod windows_sensor_tests {
                 ("Copy busiest engine".into(), 100.0)
             ]
         );
+        assert_eq!(gpus[0].load_pct, Some(90.0));
+
+        let ambiguous = serde_json::json!([
+            {"Name":"pid_1_luid_0x1_phys_0_eng_0_engtype_3D", "UtilizationPercentage":20.0},
+            {"Name":"pid_2_luid_0x2_phys_0_eng_0_engtype_3D", "UtilizationPercentage":80.0}
+        ]);
+        apply_windows_gpu_engine_counters(&mut gpus, &ambiguous);
+        assert!(gpus[0].engine_loads.is_empty());
         assert_eq!(gpus[0].load_pct, Some(90.0));
 
         gpus.push(GpuSensorInfo {

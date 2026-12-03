@@ -477,8 +477,11 @@ For Microsoft Store submission, set the repository variables
 `WINDOWS_STORE_IDENTITY`, `WINDOWS_STORE_PUBLISHER`, and
 `WINDOWS_STORE_PUBLISHER_NAME` to the values in Partner Center, then download
 the `server_launcher-windows-store` artifact. Without those values the
-workflow uses a placeholder identity. The MSIX is unsigned for Store
-submission, so Windows requires a trusted signature for local sideloading.
+workflow uses a placeholder identity. The unsigned MSIX stays in the workflow
+artifact for Partner Center submission. Install from the Microsoft Store after
+publication, or use the MSI or setup executable from GitHub Releases. Direct
+MSIX distribution requires a trusted signature whose certificate subject matches
+the package publisher.
 
 
 ### Saved SSH credentials

@@ -450,17 +450,18 @@ impl CliprdrBackend for ClipboardBackend {
         self.offered.clear();
         self.remote_png = None;
         if self.receive_enabled {
+            // Keep file actions available even if the server also offers a usable bitmap.
+            if let Some(file_list) = formats.iter().find(|format| {
+                format.name() == Some(&ClipboardFormatName::FILE_LIST)
+            }) {
+                self.offered.push_back(file_list.id());
+            }
             if self.image_receive_enabled() {
                 self.remote_png = formats.iter().find(|format| {
                     format.id().0 >= 0xc000
                         && format.name().is_some_and(|name| name.value().eq_ignore_ascii_case("PNG"))
                 }).map(ClipboardFormat::id);
                 self.offered.extend(self.remote_png);
-            }
-            if let Some(file_list) = formats.iter().find(|format| {
-                format.name() == Some(&ClipboardFormatName::FILE_LIST)
-            }) {
-                self.offered.push_back(file_list.id());
             }
             self.offered.extend(
                 [
@@ -820,6 +821,20 @@ mod tests {
         backend.on_format_data_response(FormatDataResponse::new_unicode_string("fallback ✓"));
         assert_eq!(backend.received.as_deref(), Some("fallback ✓"));
         assert_eq!(backend.request_format(), None);
+    }
+
+    #[test]
+    fn mixed_png_and_file_offer_keeps_both_available() {
+        let mut backend = ClipboardBackend::new(true, true, 4096);
+        let files = ClipboardFormat {
+            id: ClipboardFormatId(0xc401),
+            name: Some(ClipboardFormatName::FILE_LIST),
+        };
+        backend.on_remote_copy(&[png_format(), files]);
+        assert_eq!(backend.request_format(), Some(ClipboardFormatId(0xc401)));
+        backend.on_remote_file_list(&[FileDescriptor::new("notes.txt")], None);
+        assert_eq!(backend.remote_file_offer().1, 1);
+        assert_eq!(backend.request_format(), Some(PNG_FORMAT));
     }
 
     #[test]

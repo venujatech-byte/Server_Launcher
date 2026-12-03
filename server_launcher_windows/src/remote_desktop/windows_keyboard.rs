@@ -249,13 +249,13 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         }
     };
     let key = &*(data as *const KBDLLHOOKSTRUCT);
-    if key.flags & LLKHF_INJECTED != 0 {
-        return CallNextHookEx(ptr::null_mut(), code, message, data);
-    }
     // Windows may report a synthetic left Ctrl before the physical AltGr event.
     if key.scanCode == 0x21d && matches!(key.vkCode, 0x11 | 0xa2) {
         state.altgr = pressed;
         return 1;
+    }
+    if key.flags & LLKHF_INJECTED != 0 {
+        return CallNextHookEx(ptr::null_mut(), code, message, data);
     }
     const PRINT_SCREEN: u32 = 0x2c;
     if key.vkCode == PRINT_SCREEN {

@@ -204,9 +204,7 @@ impl ClipboardSync {
                                 last_image = Some(image_fingerprint(&photo));
                                 queue_latest(&worker_pending_local, PendingClipboard::Image(photo));
                             }
-                            *worker_files.lock().unwrap() = Some(files.into_iter()
-                                .filter(|path| !super::clipboard_image::is_image_file(path))
-                                .collect());
+                            *worker_files.lock().unwrap() = Some(files);
                             ctx.request_repaint();
                         }
                         if !last_files.is_empty() {

@@ -1,4 +1,4 @@
-use super::clipboard_image::{decode_photo, is_image_file, photo_format};
+use super::clipboard_image::{decode_photo, photo_format};
 use ironrdp::cliprdr::{backend::CliprdrBackend, pdu::*};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -146,7 +146,6 @@ impl ClipboardBackend {
                 })
             })
             .filter_map(|file| safe_remote_filename(&file.name))
-            .filter(|name| !is_image_file(std::path::Path::new(name)))
             .filter(|name| names.insert(name.to_ascii_lowercase()))
             .count()
     }
@@ -234,9 +233,6 @@ impl ClipboardBackend {
                 self.failed_remote_files += 1;
                 continue;
             };
-            if is_image_file(std::path::Path::new(&name)) {
-                continue;
-            }
             if !names.insert(name.to_ascii_lowercase()) {
                 self.failed_remote_files += 1;
                 continue;
@@ -597,9 +593,6 @@ pub(super) fn shared_file_descriptors(paths: &[PathBuf]) -> (Vec<Arc<SharedFile>
     let mut shared_paths = Vec::new();
     let mut descriptors = Vec::new();
     for path in paths.iter().take(MAX_SHARED_FILES) {
-        if is_image_file(path) {
-            continue;
-        }
         if !fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
             continue;
         }
@@ -1010,9 +1003,9 @@ mod tests {
     }
 
     #[test]
-    fn shared_file_list_skips_directories_and_oversized_chunks_fail() {
+    fn shared_file_list_includes_images_and_skips_directories() {
         let directory = tempfile::tempdir().unwrap();
-        let file = directory.path().join("source.txt");
+        let file = directory.path().join("source.png");
         std::fs::write(&file, b"data").unwrap();
         let (paths, descriptors) = shared_file_descriptors(&[
             directory.path().to_path_buf(),

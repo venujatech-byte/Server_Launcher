@@ -46,6 +46,7 @@ struct HookState {
     suppressed: HashSet<u32>,
     released: bool,
     altgr: bool,
+    needs_modifier_sync: bool,
     toggles: u8,
 }
 
@@ -84,6 +85,7 @@ impl NativeKeyboardCapture {
                 suppressed: HashSet::new(),
                 released: false,
                 altgr: false,
+                needs_modifier_sync: false,
                 toggles: keyboard_toggles(),
             }))
         });
@@ -233,6 +235,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     let foreground = GetForegroundWindow();
     if foreground.is_null() || foreground as usize != state.window {
         release_held(&mut state);
+        state.needs_modifier_sync = true;
         drop(state);
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     }
@@ -261,6 +264,10 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     if key.vkCode == 0xff {
         drop(state);
         return CallNextHookEx(ptr::null_mut(), code, message, data);
+    }
+    // The hook can see a focus round trip between two viewer frames.
+    if std::mem::take(&mut state.needs_modifier_sync) {
+        sync_held_modifiers(&mut state);
     }
     const PRINT_SCREEN: u32 = 0x2c;
     if key.vkCode == PRINT_SCREEN {

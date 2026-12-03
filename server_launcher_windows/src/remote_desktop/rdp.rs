@@ -589,6 +589,7 @@ fn run(
     let mut dirty_regions = Vec::with_capacity(8);
     let mut converted_damage = Vec::new();
     let mut merged_damage = Vec::with_capacity(8);
+    let mut waiting_for_resized_frame = false;
     let mut proposed_resize = None;
     let mut pending_clipboard_offer = None;
     let received_bytes = state.lock().unwrap().received_bytes.clone();
@@ -627,6 +628,8 @@ fn run(
                             let bytes = packet
                                 .map_err(|_| error("Could not encode RDP desktop resize."))?;
                             framed.write_all(&bytes)?;
+                            state.lock().unwrap().rdp_resize_started = Some(Instant::now());
+                            ctx.request_repaint();
                             proposed_resize = None;
                         }
                     } else {
@@ -941,6 +944,8 @@ fn run(
                     return Err(error("The RDP server ended the session."))
                 }
                 ActiveStageOutput::DeactivateAll => {
+                    state.lock().unwrap().rdp_resize_started = Some(Instant::now());
+                    ctx.request_repaint();
                     publish_damage(
                         &mut dirty_regions,
                         &image,
@@ -978,6 +983,7 @@ fn run(
                                 .reset([width.into(), height.into()])
                                 .map_err(error)?;
                             image = DecodedImage::new(PixelFormat::RgbA32, width, height);
+                            waiting_for_resized_frame = true;
                             if !stage.reactivate(
                                 activation.io_channel_id(),
                                 activation.user_channel_id(),
@@ -1019,6 +1025,7 @@ fn run(
                 _ => {}
             }
         }
+        let has_new_frame = !dirty_regions.is_empty();
         publish_damage(
             &mut dirty_regions,
             &image,
@@ -1029,6 +1036,11 @@ fn run(
             &mut converted_damage,
             &mut merged_damage,
         )?;
+        if waiting_for_resized_frame && has_new_frame {
+            waiting_for_resized_frame = false;
+            state.lock().unwrap().rdp_resize_started = None;
+            ctx.request_repaint();
+        }
     }
 }
 

@@ -2390,7 +2390,12 @@ impl eframe::App for Viewer {
                 self.recording_result = None;
             }
         }
-        if !connected && !finished && !password_retry && self.connection.is_some() {
+        let resizing = connected && self.connection.as_ref().is_some_and(|connection| {
+            connection.lock().unwrap().rdp_resize_started.is_some_and(|started| {
+                started.elapsed() < Duration::from_secs(8)
+            })
+        });
+        if resizing || (!connected && !finished && !password_retry && self.connection.is_some()) {
             let mut cancel = false;
             egui::Area::new(egui::Id::new("remote_connection_overlay"))
                 .order(egui::Order::Foreground)
@@ -2406,7 +2411,11 @@ impl eframe::App for Viewer {
                     ui.add_space(14.0);
                     ui.add(egui::Spinner::new().size(40.0).color(TOOLBAR_BLUE));
                     ui.add_space(12.0);
-                    if let Some(deadline) = reconnect_at {
+                    if resizing {
+                        ui.heading("Reconnecting");
+                        ui.label("Applying the new display resolution.");
+                        ctx.request_repaint_after(Duration::from_millis(100));
+                    } else if let Some(deadline) = reconnect_at {
                         let remaining = deadline.saturating_duration_since(Instant::now());
                         ui.heading(format!("Reconnecting in {}s", remaining.as_secs_f64().ceil() as u64));
                         ui.label("Connection lost. Trying again automatically.");
@@ -2455,6 +2464,10 @@ impl eframe::App for Viewer {
                         ctx.request_repaint();
                     }
                 }
+            }
+            if resizing {
+                ui.painter().rect_filled(ui.max_rect(), 0.0, egui::Color32::BLACK);
+                return;
             }
             let Some(texture) = &self.texture else {
                 self.send_loading_keyboard(ctx);

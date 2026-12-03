@@ -590,6 +590,7 @@ fn run(
     let mut converted_damage = Vec::new();
     let mut merged_damage = Vec::with_capacity(8);
     let mut proposed_resize = None;
+    let mut pending_clipboard_offer = None;
     let received_bytes = state.lock().unwrap().received_bytes.clone();
     loop {
         for (channel_id, messages) in audio_input_rx.try_iter().take(8) {
@@ -638,10 +639,12 @@ fn run(
         }
         events.clear();
         // The server needs an initial format list even when the host clipboard is empty.
-        let request_initial_list = stage
+        let (request_initial_list, clipboard_ready) = stage
             .get_svc_processor_mut::<CliprdrClient>()
             .and_then(|channel| channel.downcast_backend_mut::<super::rdp_clipboard::ClipboardBackend>())
-            .is_some_and(|clipboard| clipboard.take_empty_initial_format_list());
+            .map_or((false, None), |clipboard| {
+                (clipboard.take_initial_format_list(), Some(clipboard.ready))
+            });
         if request_initial_list {
             if let Some(channel) = stage.get_svc_processor_mut::<CliprdrClient>() {
                 if let Ok(offer) = channel.initiate_copy(&[]) {
@@ -652,7 +655,18 @@ fn run(
             }
         }
 
-        for event in input.try_iter().take(32) {
+        let initial_offer = if clipboard_ready == Some(true) {
+            pending_clipboard_offer.take()
+        } else {
+            None
+        };
+        for event in initial_offer.into_iter().chain(input.try_iter().take(32)) {
+            if clipboard_ready == Some(false)
+                && matches!(&event, Input::ClipboardText(_) | Input::ClipboardImage(_) | Input::ClipboardFiles(_))
+            {
+                pending_clipboard_offer = Some(event);
+                continue;
+            }
             if let Input::DownloadClipboardFiles { directory, revision } = &event {
                 if matches!(profile.clipboard, Clipboard::Both | Clipboard::RemoteToLocal) {
                     if let Some(clipboard) = stage

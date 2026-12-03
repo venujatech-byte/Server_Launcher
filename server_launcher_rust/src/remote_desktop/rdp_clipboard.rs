@@ -396,11 +396,8 @@ impl ClipboardBackend {
         self.pending = None;
     }
 
-    pub(super) fn take_empty_initial_format_list(&mut self) -> bool {
+    pub(super) fn take_initial_format_list(&mut self) -> bool {
         std::mem::take(&mut self.initial_format_list_requested)
-            && self.local_text.is_none()
-            && self.local_image.is_none()
-            && self.local_files.is_empty()
     }
 
     pub(super) fn request_format(&mut self) -> Option<ClipboardFormatId> {

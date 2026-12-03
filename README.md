@@ -466,10 +466,11 @@ Actions. For an official version, push a tag in the form `v1.2.3`. The workflow
 also publishes on `main` and `design`, using the run number as the patch
 version. Runs on `fix/ui-alignment` produce the `server_launcher-release-bundle`
 artifact for inspection, including the normalized packages and `latest.json`.
-Windows artifacts include the NSIS setup EXE, MSI, portable ZIP, and MSIX.
-The NSIS and MSI installers bundle the Windows hardware sensor service and
-PawnIO driver setup. The portable ZIP and MSIX do not install that service or
-driver.
+GitHub Releases provides the Windows NSIS setup EXE, MSI, and portable ZIP.
+Choose the MSI or NSIS setup EXE to install the Windows sensor service and
+PawnIO together. Windows MSIX deployment cannot install kernel drivers. An app
+installed from MSIX can read the sensor service after an administrator has
+deployed the service and PawnIO separately.
 The upload job waits for the Linux and Windows artifacts before publishing
 `latest.json` alongside them.
 

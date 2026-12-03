@@ -202,7 +202,7 @@ pub(crate) fn ssh_probe_output_cancellable(
     timeout: std::time::Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, cancel, None, None, 4 * 1024 * 1024, false)
+    ssh_probe_output_inner(command, timeout, cancel, None, None, 4 * 1024 * 1024, false, None)
 }
 
 pub(crate) fn ssh_probe_output_with_diagnostics(
@@ -211,7 +211,7 @@ pub(crate) fn ssh_probe_output_with_diagnostics(
     input: Option<&[u8]>,
     partial: &mut (Vec<u8>, Vec<u8>),
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, None, input, Some(partial), 4 * 1024 * 1024, false)
+    ssh_probe_output_inner(command, timeout, None, input, Some(partial), 4 * 1024 * 1024, false, None)
 }
 
 pub(crate) fn ssh_clipboard_output(
@@ -220,8 +220,9 @@ pub(crate) fn ssh_clipboard_output(
     cancel: &std::sync::atomic::AtomicBool,
     input: Option<&[u8]>,
     max_output: usize,
+    progress: Option<&dyn Fn(u64)>,
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false)
+    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false, progress)
 }
 
 fn ssh_probe_output_inner(
@@ -232,6 +233,7 @@ fn ssh_probe_output_inner(
     partial: Option<&mut (Vec<u8>, Vec<u8>)>,
     max_output: u64,
     open_ssh_auth_prompt: bool,
+    progress: Option<&dyn Fn(u64)>,
 ) -> std::io::Result<std::process::Output> {
     use std::io::{Read, Seek, SeekFrom, Write};
     use std::process::Stdio;
@@ -272,6 +274,11 @@ fn ssh_probe_output_inner(
     let mut child = command.spawn()?;
     let mut deadline = Instant::now() + timeout;
     let status = loop {
+        if let Some(report) = progress {
+            if let Ok(metadata) = stdout.metadata() {
+                report(metadata.len());
+            }
+        }
         if !cancelled() {
             if let Some(monitor) = &mut auth_prompt {
                 let _ = monitor.read(&mut [0; 4096]);
@@ -376,6 +383,7 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
         None,
         4 * 1024 * 1024,
         true,
+        None,
     ) {
         Ok(out) => {
             if out.status.success() {

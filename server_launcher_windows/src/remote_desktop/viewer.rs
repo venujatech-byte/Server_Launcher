@@ -1885,9 +1885,10 @@ impl eframe::App for Viewer {
                         self.send_clipboard_images,
                         enabled,
                     );
-                    if connected && self.connection.as_ref().is_some_and(|connection| {
+                    let ssh_image_bytes = self.vnc_clipboard.as_ref().map_or(0, |(_, bridge)| bridge.received_image_bytes());
+                    if connected && (ssh_image_bytes > 0 || self.connection.as_ref().is_some_and(|connection| {
                         connection.lock().unwrap().receiving_clipboard_image
-                    }) {
+                    })) {
                         egui::Area::new(egui::Id::new("clipboard_image_progress"))
                             .order(egui::Order::Foreground)
                             .interactable(false)
@@ -1897,6 +1898,9 @@ impl eframe::App for Viewer {
                                     ui.horizontal(|ui| {
                                         ui.spinner();
                                         ui.label("Receiving clipboard image");
+                                        if ssh_image_bytes > 0 {
+                                            ui.label(crate::sensors::format_bytes(ssh_image_bytes));
+                                        }
                                     });
                                 });
                             });

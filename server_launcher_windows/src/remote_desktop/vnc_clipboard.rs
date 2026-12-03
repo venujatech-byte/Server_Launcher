@@ -20,6 +20,7 @@ struct Mailbox {
     notice: Option<String>,
     files: Option<Vec<String>>,
     remote_photo: Option<(u64, String)>,
+    received_image_bytes: u64,
     photo_result: Option<(u64, Result<ClipboardImage, String>)>,
 }
 
@@ -88,7 +89,7 @@ done
                 };
                 let result = if let Some(ref image) = outgoing {
                     encode_png(image, limit, max_png).and_then(|png| {
-                        let output = exchange(&host, &push, Some(&png), max_png, &worker_stopped)?;
+                        let output = exchange(&host, &push, Some(&png), max_png, &worker_stopped, None)?;
                         if !output.status.success() {
                             return Err(
                                 "Could not write the remote X11 image clipboard.".to_owned()
@@ -112,7 +113,22 @@ done
                         "{prefix}{}",
                         pull_command(&xclip, max_png + 1, &previous_hash, images, receive_files && !images),
                     );
-                    exchange(&host, &pull, None, max_png, &worker_stopped).and_then(|output| {
+                    let report = |bytes| {
+                        // The unchanged marker is ten bytes, and file offers use a separate request.
+                        if bytes > 10 {
+                            let mut mailbox = worker_mailbox.lock().unwrap();
+                            if mailbox.received_image_bytes != bytes {
+                                mailbox.received_image_bytes = bytes;
+                                ctx.request_repaint();
+                            }
+                        }
+                    };
+                    let progress = images.then_some(&report as &dyn Fn(u64));
+                    let output = exchange(&host, &pull, None, max_png, &worker_stopped, progress);
+                    if std::mem::take(&mut worker_mailbox.lock().unwrap().received_image_bytes) != 0 {
+                        ctx.request_repaint();
+                    }
+                    output.and_then(|output| {
                         if !output.status.success() || String::from_utf8_lossy(&output.stderr).contains("Can't open display") {
                             return Err("Could not access the VNC X11 clipboard. SSH must use the VNC desktop user.".to_owned());
                         }
@@ -121,7 +137,7 @@ done
                                 "{prefix}{}",
                                 pull_command(&xclip, max_png + 1, "", false, true),
                             );
-                            Some(exchange(&host, &command, None, max_png, &worker_stopped)?)
+                            Some(exchange(&host, &command, None, max_png, &worker_stopped, None)?)
                         } else {
                             None
                         };
@@ -182,6 +198,10 @@ done
 
     pub(super) fn send(&self, image: ClipboardImage) {
         self.mailbox.lock().unwrap().outgoing = Some(image);
+    }
+
+    pub(super) fn received_image_bytes(&self) -> u64 {
+        self.mailbox.lock().unwrap().received_image_bytes
     }
 
     pub(super) fn receive(&self) -> Option<ClipboardImage> {
@@ -250,14 +270,16 @@ fn exchange(
     input: Option<&[u8]>,
     limit: usize,
     stopped: &AtomicBool,
+    progress: Option<&dyn Fn(u64)>,
 ) -> Result<std::process::Output, String> {
     let script = format!("sh -c {}", crate::remote::shell_quote(script));
     let output = crate::remote::ssh_clipboard_output(
         crate::remote::build_ssh_command(host, &script),
-        Duration::from_secs(8),
+        Duration::from_secs(if input.is_some() || progress.is_some() { 60 } else { 8 }),
         stopped,
         input,
         limit,
+        progress,
     )
     .map_err(|error| format!("VNC image clipboard: {error}"))?;
     if output.status.code() == Some(125) {
@@ -306,7 +328,7 @@ fn read_remote_photo(
         .ok_or("The copied file is not a PNG or JPEG.")?;
     let path = crate::remote::shell_quote(path);
     let script = format!("test -f {path} && head -c {} -- {path}", limit + 1);
-    let output = exchange(host, &script, None, limit, stopped)?;
+    let output = exchange(host, &script, None, limit, stopped, None)?;
     if !output.status.success() {
         return Err("Could not read the copied photo on the VNC host.".into());
     }

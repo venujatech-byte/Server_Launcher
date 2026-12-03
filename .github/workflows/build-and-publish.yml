@@ -250,6 +250,14 @@ jobs:
           $files = @("$release/server_launcher_windows.exe")
           $loader = "$release/WebView2Loader.dll"
           if (Test-Path -LiteralPath $loader) { $files += $loader }
+          Compress-Archive -LiteralPath $files -DestinationPath server_launcher-windows-x86_64-update.zip
+          $sensorPayload = 'server_launcher_windows/target/sensor-service'
+          foreach ($required in @('PawnIO_setup.exe', 'ServerLauncherSensors.exe', 'THIRD-PARTY-NOTICES.md')) {
+            if (!(Test-Path -LiteralPath "$sensorPayload/$required" -PathType Leaf)) {
+              throw "Missing portable sensor component: $required"
+            }
+          }
+          $files += @($sensorPayload, 'server_launcher_windows/INSTALL-WINDOWS.txt')
           Compress-Archive -LiteralPath $files -DestinationPath server_launcher-windows-x86_64.zip
           foreach ($pattern in @("$release/bundle/nsis/*-setup.exe", "$release/bundle/msi/*.msi")) {
             if (-not (Test-Path $pattern)) { throw "Missing Windows package: $pattern" }
@@ -261,6 +269,7 @@ jobs:
           name: server_launcher-windows-x86_64-packages
           path: |
             server_launcher-windows-x86_64.zip
+            server_launcher-windows-x86_64-update.zip
             server_launcher_windows/target/release/bundle/nsis/*-setup.exe
             server_launcher_windows/target/release/bundle/msi/*.msi
           if-no-files-found: error

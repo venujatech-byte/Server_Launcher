@@ -1,0 +1,39 @@
+Server Launcher for Windows
+===========================
+
+1. Extract the entire ZIP. Keep WebView2Loader.dll alongside the executable
+   when it is present. Run server_launcher_windows.exe.
+
+2. Optional hardware readings (PawnIO and the sensor service)
+
+   For automatic setup, use the Server Launcher MSI or setup.exe from the
+   same GitHub release. For manual setup, extract a fresh copy of the ZIP
+   into a new folder under C:\Program Files using administrator permissions.
+   The Windows service must run from a folder that standard users cannot
+   modify. Keep the entire sensor-service folder there.
+
+   From an elevated PowerShell opened in that extracted folder, run:
+
+   $helper = (Resolve-Path '.\sensor-service\ServerLauncherSensors.exe').Path
+   $install = Start-Process -FilePath $helper -ArgumentList '--install-pawnio' -Wait -PassThru
+   if ($install.ExitCode -ne 0) { throw "PawnIO setup failed ($($install.ExitCode))." }
+   New-Service -Name ServerLauncherSensors -DisplayName 'Server Launcher Sensors' -BinaryPathName ('"{0}"' -f $helper) -StartupType Automatic
+   Start-Service ServerLauncherSensors
+
+   If ServerLauncherSensors is already installed, keep using it and skip
+   the manual setup. Restart Windows if the driver installer requests it.
+   Licenses and notices are in the sensor-service folder.
+
+3. Optional Android support (ADB)
+
+   Install Android SDK Platform-Tools with WinGet:
+
+   winget install --id Google.PlatformTools --exact --source winget
+
+   Or download Platform-Tools for Windows from:
+   https://developer.android.com/tools/releases/platform-tools
+
+   If installed manually, extract the tools and add the platform-tools
+   folder to your user PATH. Restart Server Launcher, enable USB debugging
+   on the Android device, and approve the device authorization prompt.
+   To check the installation from a new terminal, run adb devices.

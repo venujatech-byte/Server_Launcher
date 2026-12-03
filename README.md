@@ -468,7 +468,9 @@ version. Runs on `fix/ui-alignment` produce the `server_launcher-release-bundle`
 artifact for inspection, including the normalized packages and `latest.json`.
 GitHub Releases provides the Windows NSIS setup EXE, MSI, and portable ZIP.
 Choose the MSI or NSIS setup EXE to install the Windows sensor service and
-PawnIO together. Windows MSIX deployment cannot install kernel drivers. An app
+PawnIO automatically. The portable ZIP includes both for optional manual setup
+and has an `INSTALL-WINDOWS.txt` guide for hardware telemetry and ADB.
+Windows MSIX deployment cannot install kernel drivers. An app
 installed from MSIX can read the sensor service after an administrator has
 deployed the service and PawnIO separately.
 The upload job waits for the Linux and Windows artifacts before publishing

@@ -17,7 +17,7 @@ $publisher = [Security.SecurityElement]::Escape($publisher)
 $identity = [Security.SecurityElement]::Escape($identity)
 $publisherName = [Security.SecurityElement]::Escape($publisherName)
 $stage = Join-Path $env:RUNNER_TEMP 'server-launcher-msix'
-$zip = Get-ChildItem windows-packages -Filter 'server_launcher-windows-x86_64.zip' -Recurse | Select-Object -First 1
+$zip = Get-ChildItem windows-packages -Filter 'server_launcher-windows-x86_64-update.zip' -Recurse | Select-Object -First 1
 if (!$zip) { throw 'Windows portable binary artifact is missing' }
 Expand-Archive $zip.FullName -DestinationPath $stage
 if (!(Test-Path -LiteralPath (Join-Path $stage 'server_launcher_windows.exe') -PathType Leaf)) {

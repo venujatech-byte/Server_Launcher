@@ -204,6 +204,7 @@ pub(crate) struct Connection {
     pub(crate) clipboard_images_enabled: Arc<AtomicBool>,
     pub(crate) clipboard_image: Option<super::clipboard_image::ClipboardImage>,
     pub(crate) remote_clipboard_paths: Vec<String>,
+    pub(crate) remote_offer_has_non_image: bool,
     pub(crate) remote_clipboard_offer: (u64, usize),
     pub(crate) clipboard_file_download: Option<String>,
     pub(crate) clipboard_file_download_progress: Option<super::rdp_clipboard::RemoteDownloadProgress>,
@@ -219,6 +220,7 @@ pub(crate) struct Connection {
     pub(crate) trust_prompt: Option<super::trust::Prompt>,
     input: Option<mpsc::SyncSender<Input>>,
     input_overflow: Arc<AtomicBool>,
+    stopping: bool,
 }
 
 impl Connection {
@@ -267,6 +269,7 @@ impl Connection {
             clipboard_images_enabled: Arc::default(),
             clipboard_image: None,
             remote_clipboard_paths: Vec::new(),
+            remote_offer_has_non_image: false,
             remote_clipboard_offer: (0, 0),
             clipboard_file_download: None,
             clipboard_file_download_progress: None,
@@ -282,6 +285,7 @@ impl Connection {
             trust_prompt: None,
             input: None,
             input_overflow: Arc::new(AtomicBool::new(false)),
+            stopping: false,
         }));
         let worker = state.clone();
         std::thread::spawn(move || {
@@ -302,7 +306,7 @@ impl Connection {
                     .err()
                     .is_some_and(|error| error.kind() == io::ErrorKind::PermissionDenied);
                 let should_retry = should_retry_after(
-                    auto_reconnect,
+                    auto_reconnect && !state.stopping,
                     retries,
                     result.as_ref().err().map(io::Error::kind),
                 );
@@ -357,6 +361,13 @@ impl Connection {
         state
     }
 
+    pub(crate) fn stop(&mut self) {
+        self.stopping = true;
+        self.reconnect_at = None;
+        self.input.take();
+        self.input_overflow.store(true, Ordering::Release);
+    }
+
     pub(crate) fn open_input(&mut self) -> (mpsc::Receiver<Input>, Arc<AtomicBool>) {
         let (sender, receiver) = mpsc::sync_channel(256);
         self.input = Some(sender);
@@ -368,6 +379,9 @@ impl Connection {
             return false;
         }
         let count = paths.len();
+        self.remote_offer_has_non_image = self.remote_clipboard_paths.iter().any(|path| {
+            !super::clipboard_image::is_image_file(std::path::Path::new(path))
+        });
         self.remote_clipboard_offer = (self.remote_clipboard_offer.0.wrapping_add(1), count);
         self.remote_clipboard_paths = paths;
         true

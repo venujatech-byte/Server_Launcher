@@ -114,6 +114,11 @@ impl ClipboardBackend {
         }
     }
 
+    pub(super) fn remote_offer_has_non_image(&self) -> bool {
+        self.remote_files.iter().filter_map(|file| safe_remote_filename(&file.name))
+            .any(|name| !super::clipboard_image::is_image_file(std::path::Path::new(&name)))
+    }
+
     pub(super) fn remote_file_offer(&self) -> (u64, usize) {
         (self.remote_offer_revision, self.remote_file_count())
     }

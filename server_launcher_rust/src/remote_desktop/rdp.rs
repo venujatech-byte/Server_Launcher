@@ -806,6 +806,7 @@ fn run(
                     remote_file_request,
                     request_format,
                     clipboard.remote_file_offer(),
+                    clipboard.remote_offer_has_non_image(),
                     clipboard.remote_download_progress(),
                     clipboard.take_remote_download_result(),
                 )
@@ -818,6 +819,7 @@ fn run(
             remote_file_request,
             request_format,
             remote_file_offer,
+            remote_offer_has_non_image,
             download_progress,
             download_result,
         )) = clipboard_messages
@@ -892,6 +894,7 @@ fn run(
             let mut state = state.lock().unwrap();
             if state.remote_clipboard_offer != remote_file_offer {
                 state.remote_clipboard_offer = remote_file_offer;
+                state.remote_offer_has_non_image = remote_offer_has_non_image;
                 ctx.request_repaint();
             }
             state.clipboard_file_download_progress = download_progress;
@@ -1622,6 +1625,9 @@ fn initial_dimensions(
     monitor_size: Option<[u32; 2]>,
     fit_window_size: Option<[u32; 2]>,
 ) -> [u16; 2] {
+    if let Some(size) = fit_window_size {
+        return size.map(|side| side.clamp(1, 4096) as u16);
+    }
     match profile.resolution {
         Resolution::Fixed => [profile.width.clamp(1, 4096), profile.height.clamp(1, 4096)],
         Resolution::MatchLocalScreen => monitor_size.unwrap_or([1280, 720]).map(|size| size as u16),

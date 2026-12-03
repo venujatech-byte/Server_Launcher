@@ -347,3 +347,17 @@ mod tests {
         assert!(decode_dib_with_limit(&dib, MAX_BYTES).is_err());
     }
 }
+
+pub(super) fn is_image_file(path: &std::path::Path) -> bool {
+    path.extension().and_then(std::ffi::OsStr::to_str).is_some_and(|extension| {
+        matches!(extension.to_ascii_lowercase().as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tiff" | "tif" | "ico" | "avif" | "svg" | "heic")
+    })
+}
+
+#[test]
+fn image_only_offers_are_recognized_without_opening_files() {
+    use std::path::Path;
+    assert!(is_image_file(Path::new("Screenshot.PNG")));
+    assert!(!is_image_file(Path::new("Screenshot.png.zip")));
+}

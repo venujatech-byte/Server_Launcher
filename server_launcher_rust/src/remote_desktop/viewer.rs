@@ -276,6 +276,7 @@ pub(crate) fn run(
                 toolbar_rect: egui::Rect::NOTHING,
                 dynamic_resize,
                 last_window_size: None,
+                resize_deadline: None,
                 test_pattern,
                 view_only,
                 close_on_failure,
@@ -421,6 +422,7 @@ struct Viewer {
     toolbar_rect: egui::Rect,
     dynamic_resize: bool,
     last_window_size: Option<[u32; 2]>,
+    resize_deadline: Option<Instant>,
     view_only: bool,
     close_on_failure: bool,
     send_clipboard: bool,
@@ -671,6 +673,32 @@ impl Viewer {
         }
     }
 
+    fn reconnect(&mut self, ctx: &egui::Context) {
+        let Some(host) = self.session_host.clone() else { return };
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            self.native_keyboard.take();
+            self.native_keyboard_attempted = false;
+        }
+        if let Some(connection) = &self.connection {
+            connection.lock().unwrap().stop();
+        }
+        self.resize_deadline = None;
+        if let Some(frame) = self.connection.as_ref()
+            .and_then(|connection| connection.lock().unwrap().framebuffer.snapshot())
+        {
+            self.connection_backdrop = Some(ctx.load_texture(
+                "remote-connection-backdrop", blurred_backdrop(&frame), egui::TextureOptions::LINEAR,
+            ));
+        }
+        self.texture = None;
+        self.framebuffer = Framebuffer::default();
+        self.connection = Some(start_connection(
+            host, &self.config_path, self.protocol, self.last_window_size, None, ctx,
+        ));
+        ctx.request_repaint();
+    }
+
     fn send_keys_window(&mut self, ctx: &egui::Context) {
         if !self.show_send_keys {
             return;
@@ -862,10 +890,11 @@ impl Viewer {
 
 impl Drop for Viewer {
     fn drop(&mut self) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(windows, target_os = "linux"))]
         self.native_keyboard.take();
-        #[cfg(target_os = "windows")]
-        self.native_keyboard.take();
+        if let Some(connection) = &self.connection {
+            connection.lock().unwrap().stop();
+        }
     }
 }
 
@@ -1346,6 +1375,7 @@ impl eframe::App for Viewer {
                 self.recording_result = Some(result);
             }
         }
+        let mut reload = false;
         let mut begin_clipboard_download = false;
         let mut begin_clipboard_upload = false;
         let toolbar = |ui: &mut egui::Ui| {
@@ -1612,13 +1642,12 @@ impl eframe::App for Viewer {
                     }
                 }
                 if self.protocol == DesktopProtocol::Rdp {
-                    if let Some(connection) = &self.connection {
-                        let mut connection = connection.lock().unwrap();
+                    if self.connection.is_some() {
                         let mut resize_to_fit = self.dynamic_resize;
                         let mut requested_size = None;
-                        let response = ui
+                        ui
                             .add_enabled_ui(
-                                connected && !self.view_only && connection.rdp_resize_supported,
+                                connected && !self.view_only,
                                 |ui| {
                                     ui.menu_button(
                                         toolbar_icon_text(crate::lucide::MONITOR),
@@ -1653,20 +1682,12 @@ impl eframe::App for Viewer {
                             .hover_tip("Change remote display resolution");
                         if resize_to_fit != self.dynamic_resize {
                             self.dynamic_resize = resize_to_fit;
-                            connection.rdp_resize_enabled = resize_to_fit;
-                            connection.resize_request = None;
                             self.last_window_size = None;
                         }
                         if let Some(size) = requested_size {
                             self.dynamic_resize = false;
-                            connection.rdp_resize_enabled = true;
-                            connection.resize_request = Some(size);
+                            reload = true;
                             self.last_window_size = Some(size);
-                        }
-                        if !connection.rdp_resize_supported {
-                            response.disabled_hover_tip(
-                                "Waiting for RDP Display Control support from the server.",
-                            );
                         }
                     }
                 }
@@ -1990,6 +2011,11 @@ impl eframe::App for Viewer {
                         ctx.request_repaint();
                     }
                 }
+                if toolbar_toggle_button(ui, crate::lucide::REFRESH_CW, "Reload remote desktop",
+                    false, connected || finished).clicked()
+                {
+                    reload = true;
+                }
                 if toolbar_tip(ui.add(
                     egui::Button::new(toolbar_icon_text(crate::lucide::LOG_OUT)
                         .color(egui::Color32::from_rgb(248, 103, 102)))
@@ -2107,7 +2133,10 @@ impl eframe::App for Viewer {
         let mut start_upload = begin_clipboard_upload;
         let mut dismiss_prompt = false;
         let show_clipboard_prompt = !self.clipboard_prompt_dismissed
-            && (show_remote_offer || show_local_offer);
+            && ((show_remote_offer && self.connection.as_ref().is_some_and(|connection| {
+                connection.lock().unwrap().remote_offer_has_non_image
+            })) || (show_local_offer && self.clipboard_upload_offer.iter()
+                .any(|path| !super::clipboard_image::is_image_file(path))));
         let mut transfer_overlay = None;
         if !self.transfer_hidden && (transfer_active || self.transfer_result.is_some() || show_clipboard_prompt) {
             let preferred_width = if transfer_active { 400.0 } else { 300.0 };
@@ -2375,28 +2404,36 @@ impl eframe::App for Viewer {
                 Ok(path) => recording_result_label(self.recording_format, path.is_dir()),
                 Err(_) => "Recording failed",
             };
-            egui::Window::new(title)
-                .id(egui::Id::new("remote_recording_result"))
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .collapsible(false)
-                .resizable(false)
-                .open(&mut open)
+            egui::Area::new(egui::Id::new("remote_recording_result"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-16.0, 48.0))
+                .movable(false)
                 .show(ctx, |ui| {
-                    ui.set_max_width(420.0);
-                    match result {
-                        Ok(path) => ui.add(egui::Label::new(path.to_string_lossy()).wrap().selectable(true)),
-                        Err(error) => ui.label(error),
-                    };
+                    egui::Frame::popup(ui.style()).rounding(12.0)
+                        .inner_margin(egui::Margin::same(12.0)).show(ui, |ui| {
+                        ui.set_width((ctx.screen_rect().width() - 48.0).clamp(160.0, 360.0));
+                        ui.horizontal(|ui| {
+                            ui.strong(title);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                open = !ui.button(crate::lucide::X).on_hover_text("Dismiss").clicked();
+                            });
+                        });
+                        ui.add_space(6.0);
+                        match result {
+                            Ok(path) => ui.add(egui::Label::new(path.to_string_lossy()).wrap().selectable(true)),
+                            Err(error) => ui.label(error),
+                        };
+                    });
                 });
             if !open {
                 self.recording_result = None;
             }
         }
-        let resizing = connected && self.connection.as_ref().is_some_and(|connection| {
-            connection.lock().unwrap().rdp_resize_started.is_some_and(|started| {
-                started.elapsed() < Duration::from_secs(8)
-            })
-        });
+        if reload {
+            self.reconnect(ctx);
+            return;
+        }
+        let resizing = self.resize_deadline.is_some();
         if resizing || (!connected && !finished && !password_retry && self.connection.is_some()) {
             if self.connection_backdrop.is_none() && self.texture.is_some() {
                 if let Some(frame) = self.connection.as_ref()
@@ -2423,8 +2460,12 @@ impl eframe::App for Viewer {
                         );
                     }
                     background.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(175));
-                    egui::Frame::popup(ui.style()).rounding(14.0).show(ui, |ui| {
-                        ui.set_width((ctx.screen_rect().width() - 64.0).clamp(230.0, 390.0));
+                    egui::Frame::popup(ui.style())
+                        .stroke(egui::Stroke::NONE)
+                        .inner_margin(egui::Margin::same(20.0))
+                        .rounding(16.0)
+                        .show(ui, |ui| {
+                        ui.set_width((ctx.screen_rect().width() - 64.0).clamp(200.0, 320.0));
                         ui.vertical_centered(|ui| {
                             ui.add_space(14.0);
                             ui.add(egui::Spinner::new().size(40.0).color(TOOLBAR_BLUE));
@@ -2439,12 +2480,10 @@ impl eframe::App for Viewer {
                                 ui.label("Connection lost. Trying again automatically.");
                                 ctx.request_repaint_after(Duration::from_millis(100));
                             } else {
-                                ui.heading(if self.texture.is_some() { "Reconnecting" } else { "Connecting" });
+                                ui.heading(if self.connection_backdrop.is_some() { "Reconnecting" } else { "Connecting" });
                                 ui.label(&status);
                             }
                             ui.add_space(12.0);
-                            ui.add(egui::ProgressBar::new(1.0).animate(true).fill(TOOLBAR_BLUE));
-                            ui.add_space(8.0);
                             cancel = ui.button(if reconnect_at.is_some() { "Cancel retry" } else { "Cancel" }).clicked();
                             ui.add_space(10.0);
                         });
@@ -2470,20 +2509,24 @@ impl eframe::App for Viewer {
         self.screenshot_notification(ctx);
         egui::CentralPanel::default().show(ctx, |ui| {
             if self.dynamic_resize {
-                let size = ui.available_size() * ctx.pixels_per_point();
+                let size = ctx.screen_rect().size() * ctx.pixels_per_point();
                 let dimensions = super::rdp::display_dimensions(size.x as u32, size.y as u32);
                 if self.last_window_size != Some(dimensions) {
                     self.last_window_size = Some(dimensions);
                     if connected {
-                        if let Some(connection) = &self.connection {
-                            let mut connection = connection.lock().unwrap();
-                            connection.rdp_resize_enabled = true;
-                            connection.resize_request = Some(dimensions);
-                        }
+                        self.resize_deadline = Some(Instant::now() + Duration::from_millis(300));
                     } else if self.connection.is_none() {
                         ctx.request_repaint();
                     }
                 }
+            }
+            if let Some(deadline) = self.resize_deadline {
+                if Instant::now() >= deadline {
+                    self.resize_deadline = None;
+                    self.reconnect(ctx);
+                    return;
+                }
+                ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
             }
             if resizing {
                 ui.painter().rect_filled(ui.max_rect(), 0.0, egui::Color32::BLACK);

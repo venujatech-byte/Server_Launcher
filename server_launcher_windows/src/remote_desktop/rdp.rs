@@ -637,6 +637,21 @@ fn run(
             proposed_resize = None;
         }
         events.clear();
+        // The server needs an initial format list even when the host clipboard is empty.
+        let request_initial_list = stage
+            .get_svc_processor_mut::<CliprdrClient>()
+            .and_then(|channel| channel.downcast_backend_mut::<super::rdp_clipboard::ClipboardBackend>())
+            .is_some_and(|clipboard| clipboard.take_empty_initial_format_list());
+        if request_initial_list {
+            if let Some(channel) = stage.get_svc_processor_mut::<CliprdrClient>() {
+                if let Ok(offer) = channel.initiate_copy(&[]) {
+                    if let Ok(packet) = stage.process_svc_processor_messages(offer) {
+                        framed.write_all(&packet)?;
+                    }
+                }
+            }
+        }
+
         for event in input.try_iter().take(32) {
             if let Input::DownloadClipboardFiles { directory, revision } = &event {
                 if matches!(profile.clipboard, Clipboard::Both | Clipboard::RemoteToLocal) {

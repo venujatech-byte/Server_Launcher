@@ -60,6 +60,7 @@ impl Drop for RemoteDownload {
 
 #[derive(Default)]
 pub(super) struct ClipboardBackend {
+    initial_format_list_requested: bool,
     offered: VecDeque<ClipboardFormatId>,
     remote_png: Option<ClipboardFormatId>,
     pub(super) receive_enabled: bool,
@@ -394,6 +395,13 @@ impl ClipboardBackend {
         self.pending = None;
     }
 
+    pub(super) fn take_empty_initial_format_list(&mut self) -> bool {
+        std::mem::take(&mut self.initial_format_list_requested)
+            && self.local_text.is_none()
+            && self.local_image.is_none()
+            && self.local_files.is_empty()
+    }
+
     pub(super) fn request_format(&mut self) -> Option<ClipboardFormatId> {
         if self.pending.is_some() {
             return None;
@@ -425,7 +433,9 @@ impl CliprdrBackend for ClipboardBackend {
             }
     }
     fn on_ready(&mut self) {}
-    fn on_request_format_list(&mut self) {}
+    fn on_request_format_list(&mut self) {
+        self.initial_format_list_requested = true;
+    }
     fn on_process_negotiated_capabilities(&mut self, _: ClipboardGeneralCapabilityFlags) {}
     fn on_remote_copy(&mut self, formats: &[ClipboardFormat]) {
         if self.active_remote_download.as_ref().is_some_and(|active| active.photo.is_some()) {

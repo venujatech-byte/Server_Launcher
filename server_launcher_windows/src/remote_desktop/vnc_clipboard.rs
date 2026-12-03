@@ -27,6 +27,7 @@ struct Mailbox {
 pub(super) struct VncClipboard {
     mailbox: Arc<Mutex<Mailbox>>,
     stopped: Arc<AtomicBool>,
+    worker: thread::Thread,
 }
 
 impl VncClipboard {
@@ -46,7 +47,7 @@ impl VncClipboard {
         let stopped = Arc::new(AtomicBool::new(false));
         let worker_mailbox = mailbox.clone();
         let worker_stopped = stopped.clone();
-        thread::spawn(move || {
+        let worker = thread::spawn(move || {
             let mut previous = None;
             let mut last_error = None;
             let mut poll_before_retry = false;
@@ -207,14 +208,15 @@ done
                 } else {
                     last_error = None;
                 }
-                thread::sleep(Duration::from_secs(1));
+                thread::park_timeout(Duration::from_secs(1));
             }
         });
-        Ok(Self { mailbox, stopped })
+        Ok(Self { mailbox, stopped, worker: worker.thread().clone() })
     }
 
     pub(super) fn send(&self, image: ClipboardImage) {
         self.mailbox.lock().unwrap().outgoing = Some(image);
+        self.worker.unpark();
     }
 
     pub(super) fn received_image_bytes(&self) -> u64 {
@@ -231,6 +233,7 @@ done
 
     pub(super) fn request_photo(&self, revision: u64, path: String) {
         self.mailbox.lock().unwrap().remote_photo = Some((revision, path));
+        self.worker.unpark();
     }
 
     pub(super) fn photo_result(&self) -> Option<(u64, Result<ClipboardImage, String>)> {
@@ -245,6 +248,7 @@ done
 impl Drop for VncClipboard {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
+        self.worker.unpark();
     }
 }
 

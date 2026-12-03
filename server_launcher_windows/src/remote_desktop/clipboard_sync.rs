@@ -16,6 +16,7 @@ pub(crate) struct ClipboardSync {
     resend_image: Arc<AtomicBool>,
     focused: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
+    worker: thread::Thread,
     remote: Arc<Mutex<Option<PendingClipboard>>>,
     pending_local: Arc<Mutex<Option<PendingClipboard>>>,
     pending_files: Arc<Mutex<Option<Vec<PathBuf>>>>,
@@ -57,7 +58,7 @@ impl ClipboardSync {
         let resend_image = Arc::new(AtomicBool::new(false));
         let worker_resend_image = resend_image.clone();
 
-        thread::spawn(move || {
+        let worker = thread::spawn(move || {
             let mut clipboard = None;
             let mut last_clipboard = None;
             let mut last_image = None;
@@ -78,7 +79,7 @@ impl ClipboardSync {
                             ctx.request_repaint();
                             init_notice_sent = true;
                         }
-                        thread::sleep(Duration::from_secs(1));
+                        thread::park_timeout(Duration::from_secs(1));
                         continue;
                     }
                     init_notice_sent = false;
@@ -182,7 +183,7 @@ impl ClipboardSync {
                                         *worker_files.lock().unwrap() = Some(Vec::new());
                                         ctx.request_repaint();
                                     }
-                                    thread::sleep(Duration::from_millis(200));
+                                    thread::park_timeout(Duration::from_millis(200));
                                     continue;
                                 }
                                 Ok(None) => {
@@ -190,7 +191,7 @@ impl ClipboardSync {
                                     last_image = None;
                                 }
                                 Err(error) if error == "The Windows clipboard is busy." => {
-                                    thread::sleep(Duration::from_millis(200));
+                                    thread::park_timeout(Duration::from_millis(200));
                                     continue;
                                 }
                                 Err(_) => {
@@ -228,7 +229,7 @@ impl ClipboardSync {
                             ctx.request_repaint();
                         }
                         if !last_files.is_empty() {
-                            thread::sleep(Duration::from_millis(200));
+                            thread::park_timeout(Duration::from_millis(200));
                             continue;
                         }
                         if let Ok(text) = clipboard.get_text() {
@@ -240,7 +241,7 @@ impl ClipboardSync {
                         }
                     }
                 }
-                thread::sleep(Duration::from_millis(200));
+                thread::park_timeout(Duration::from_millis(200));
             }
         });
 
@@ -249,6 +250,7 @@ impl ClipboardSync {
             resend_image,
             focused,
             stopped,
+            worker: worker.thread().clone(),
             remote,
             pending_local,
             pending_files,
@@ -258,14 +260,19 @@ impl ClipboardSync {
 
     pub(crate) fn resend_local_image(&self) {
         self.resend_image.store(true, Ordering::Release);
+        self.worker.unpark();
     }
 
     pub(crate) fn set_send_images(&self, enabled: bool) {
-        self.send_images.store(enabled, Ordering::Release);
+        if self.send_images.swap(enabled, Ordering::AcqRel) != enabled && enabled {
+            self.worker.unpark();
+        }
     }
 
     pub(crate) fn set_focused(&self, focused: bool) {
-        self.focused.store(focused, Ordering::Release);
+        if self.focused.swap(focused, Ordering::AcqRel) != focused && focused {
+            self.worker.unpark();
+        }
     }
 
     pub(crate) fn set_remote_text(&self, text: String) {
@@ -307,6 +314,7 @@ fn bounded_file_list(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
 impl Drop for ClipboardSync {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Release);
+        self.worker.unpark();
     }
 }
 

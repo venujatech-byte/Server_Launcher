@@ -54,11 +54,15 @@ impl VncClipboard {
             let xclip = format!("xclip -display :{display} -selection clipboard");
             let prefix = format!(r#"command -v xclip >/dev/null 2>&1 || exit 127
 # Reuse the exact display's cookie when the desktop uses a non-default authority file.
-for pid in $(ps -u "$(id -u)" -o pid=,comm= | awk '$2 == "xfce4-session" {{ print $1 }}'); do
-    vars=$(tr '\000' '\n' </proc/"$pid"/environ 2>/dev/null | grep -e '^DISPLAY=' -e '^XAUTHORITY=') || continue
+for pid in $(ps -u "$(id -u)" -o pid=); do
+    vars=$(tr '\000' '\n' 2>/dev/null </proc/"$pid"/environ | grep -e '^DISPLAY=' -e '^XAUTHORITY=') || continue
     printf '%s\n' "$vars" | grep -qx -e 'DISPLAY=:{display}' -e 'DISPLAY=:{display}.0' || continue
     auth=$(printf '%s\n' "$vars" | sed -n 's/^XAUTHORITY=//p' | head -n 1)
-    if [ -n "$auth" ] && [ -r "$auth" ]; then export XAUTHORITY="$auth"; fi
+    case "$auth" in
+        /*) [ -r "$auth" ] || continue ;;
+        *) continue ;;
+    esac
+    export XAUTHORITY="$auth"
     break
 done
 "#);

@@ -826,7 +826,7 @@ impl Viewer {
                         self.native_keyboard = Some(super::windows_keyboard::NativeKeyboardCapture::start(
                             input,
                             self.protocol,
-                            self.host_key_enabled,
+                            false,
                             self.native_shortcut_tx.clone(),
                             self.windows_capture_release_key,
                         ));
@@ -2405,9 +2405,7 @@ impl eframe::App for Viewer {
                             if let Some(host) = &self.session_host {
                                 self.transfer = Some(crate::app::DesktopTransfer::clipboard_download(
                                     host,
-                                    connection.remote_clipboard_paths.iter()
-                                        .filter(|path| !super::clipboard_image::is_image_file(std::path::Path::new(path)))
-                                        .cloned().collect(),
+                                    connection.remote_clipboard_paths.clone(),
                                     directory,
                                     ctx.clone(),
                                 ));

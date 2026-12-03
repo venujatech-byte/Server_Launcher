@@ -443,7 +443,12 @@ All configurations are human-readable and automatically persisted to `servers.js
 
 ## 🛡️ License
 
-This project is licensed under the MIT License - feel free to use, modify, and distribute for personal and commercial projects.
+Server Launcher's own code is distributed under the [MIT License](LICENSE).
+Bundled third-party components retain their upstream licenses. The PawnIO
+driver uses [GPL v2](https://github.com/namazso/PawnIO/blob/2.2.0/COPYING).
+See the [Windows sensor helper notices](server_launcher_windows/sensor-service/THIRD-PARTY-NOTICES.md)
+for the PawnIO installer and other bundled components.
+
 ## Desktop updates and release packages
 
 In either Rust app, open **Settings → About → Check for updates**. GitHub builds

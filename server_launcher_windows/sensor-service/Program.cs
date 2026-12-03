@@ -105,7 +105,7 @@ sealed class SensorService : ServiceBase
         computer.Open();
         try
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             do
             {
                 var hardware = new List<object>();

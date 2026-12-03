@@ -257,10 +257,15 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     if key.flags & LLKHF_INJECTED != 0 {
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     }
+    // Windows emits fake modifier events around some navigation and system keys.
+    if key.vkCode == 0xff {
+        drop(state);
+        return CallNextHookEx(ptr::null_mut(), code, message, data);
+    }
     const PRINT_SCREEN: u32 = 0x2c;
     if key.vkCode == PRINT_SCREEN {
         // Windows can report Print Screen as a release without a preceding press.
-        if let Some(event) = remote_key(state.protocol, PRINT_SCREEN, 0x37, true, true) {
+        if let Some(event) = print_screen_event(state.protocol, key.scanCode) {
             if pressed {
                 state.input.send(event.clone());
                 state.held.insert(0x137, event);
@@ -386,6 +391,18 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     1
 }
 
+fn print_screen_event(protocol: DesktopProtocol, scan: u32) -> Option<Input> {
+    let sysrq = scan & 0xff == 0x54;
+    if sysrq && protocol == DesktopProtocol::Vnc {
+        return Some(Input::Key {
+            keysym: 0xff15,
+            physical_key: None,
+            pressed: true,
+        });
+    }
+    remote_key(protocol, 0x2c, if sysrq { 0x54 } else { 0x37 }, !sysrq, true)
+}
+
 fn physical_key(vk: u32, scan: u32, extended: bool) -> (u32, bool) {
     match vk {
         0xa0 => (0x2a, false), // Left Shift
@@ -395,6 +412,7 @@ fn physical_key(vk: u32, scan: u32, extended: bool) -> (u32, bool) {
         0xa4 => (0x38, false), // Left Alt
         0xa5 => (0x38, true),  // Right Alt
         0x5b | 0x5c => (vk, true),
+        0x90 => (0x45, false), // Num Lock
         _ => (scan & 0xff, extended),
     }
 }
@@ -593,6 +611,16 @@ fn virtual_key_keysym(vk: u32, scan_code: u32, extended: bool) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn print_screen_preserves_the_sysrq_variant() {
+        assert!(matches!(print_screen_event(DesktopProtocol::Rdp, 0x54),
+            Some(Input::RdpKey { scan_code: 0x54, extended: false, pressed: true })));
+        assert!(matches!(print_screen_event(DesktopProtocol::Rdp, 0x37),
+            Some(Input::RdpKey { scan_code: 0x37, extended: true, pressed: true })));
+        assert!(matches!(print_screen_event(DesktopProtocol::Vnc, 0x54),
+            Some(Input::Key { keysym: 0xff15, .. })));
+    }
 
     #[test]
     fn modifier_identity_is_consistent_for_press_and_release() {

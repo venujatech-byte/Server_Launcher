@@ -1914,10 +1914,16 @@ impl eframe::App for Viewer {
                         self.sync_incoming_images();
                         ctx.request_repaint();
                     }
-                    if rdp && connected && send {
+                    if enabled && send {
                         let mut choose_files = false;
                         response.context_menu(|ui| {
-                            if ui.button("Share files with the remote PC…").clicked() {
+                            if self.send_clipboard_images && ui.button("Resend copied image").clicked() {
+                                if let Some(clipboard) = &self.clipboard_sync {
+                                    clipboard.resend_local_image();
+                                }
+                                ui.close_menu();
+                            }
+                            if rdp && ui.button("Share files with the remote PC…").clicked() {
                                 choose_files = true;
                                 ui.close_menu();
                             }

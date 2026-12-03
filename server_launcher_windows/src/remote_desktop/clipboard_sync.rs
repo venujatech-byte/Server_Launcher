@@ -13,6 +13,7 @@ use super::clipboard_image::{validate_image, ClipboardImage};
 
 pub(crate) struct ClipboardSync {
     send_images: Arc<AtomicBool>,
+    resend_image: Arc<AtomicBool>,
     focused: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     remote: Arc<Mutex<Option<PendingClipboard>>>,
@@ -53,6 +54,8 @@ impl ClipboardSync {
 
         let send_images = Arc::new(AtomicBool::new(false));
         let worker_send_images = send_images.clone();
+        let resend_image = Arc::new(AtomicBool::new(false));
+        let worker_resend_image = resend_image.clone();
 
         thread::spawn(move || {
             let mut clipboard = None;
@@ -85,6 +88,8 @@ impl ClipboardSync {
                         continue;
                     };
                     let image_files = worker_send_images.load(Ordering::Acquire);
+                    let resend = image_files && worker_resend_image.swap(false, Ordering::AcqRel);
+                    if resend { last_image = None; last_image_files = false; }
                     let mut remote = worker_remote.lock().unwrap().take();
                     // A copy made on the host takes priority over a queued remote update.
                     let local_image = if read_local && image_files && remote.is_some() {
@@ -237,6 +242,7 @@ impl ClipboardSync {
 
         Self {
             send_images,
+            resend_image,
             focused,
             stopped,
             remote,
@@ -244,6 +250,10 @@ impl ClipboardSync {
             pending_files,
             notice,
         }
+    }
+
+    pub(crate) fn resend_local_image(&self) {
+        self.resend_image.store(true, Ordering::Release);
     }
 
     pub(crate) fn set_send_images(&self, enabled: bool) {

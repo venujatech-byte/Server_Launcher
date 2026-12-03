@@ -194,6 +194,7 @@ pub(crate) fn run(
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(&title)
+            .with_decorations(false)
             .with_inner_size([1024.0, 700.0])
             .with_active(true)
             .with_min_inner_size([420.0, 260.0]),
@@ -201,6 +202,7 @@ pub(crate) fn run(
         persistence_path: Some(session_persistence_path(path, host_id, protocol)),
         ..Default::default()
     };
+    let window_title = title.clone();
     eframe::run_native(
         &title,
         options,
@@ -298,6 +300,8 @@ pub(crate) fn run(
                 left_handed_mouse,
                 disable_smooth_scrolling,
                 host_name,
+                window_title,
+                titlebar_palette: palette.clone(),
                 protocol,
                 confirm_unencrypted_vnc,
                 clipboard_notice: None,
@@ -439,6 +443,8 @@ struct Viewer {
     left_handed_mouse: bool,
     disable_smooth_scrolling: bool,
     host_name: String,
+    window_title: String,
+    titlebar_palette: crate::theme::ThemePalette,
     protocol: DesktopProtocol,
     confirm_unencrypted_vnc: bool,
     clipboard_notice: Option<(Instant, String)>,
@@ -870,6 +876,9 @@ impl eframe::App for Viewer {
         if self.focus.swap(false, Ordering::AcqRel) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        if !self.fullscreen {
+            crate::app::render_titlebar(ctx, &self.window_title, &self.titlebar_palette);
         }
         if self.dynamic_resize && self.last_window_size.is_none() {
             ctx.request_repaint();
@@ -1313,7 +1322,7 @@ impl eframe::App for Viewer {
         self.fullscreen = fullscreen;
         let pinned = self.toolbar_pinned || !connected;
         let now = Instant::now();
-        let screen = ctx.screen_rect();
+        let screen = ctx.available_rect();
         let visible = self.toolbar_until.is_some_and(|until| until > now);
         let hovered = ctx.pointer_hover_pos().is_some_and(|pos| {
             pos.y <= screen.top() + 5.0 || (visible && self.toolbar_rect.contains(pos))

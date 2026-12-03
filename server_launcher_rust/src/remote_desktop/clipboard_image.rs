@@ -191,15 +191,6 @@ pub(crate) fn decode_dib_with_limit(
     })
 }
 
-pub(super) fn is_image_file(path: &std::path::Path) -> bool {
-    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
-        matches!(ext.to_ascii_lowercase().as_str(),
-            "png" | "jpg" | "jpeg" | "jfif" | "gif" | "webp" | "bmp" | "dib" |
-            "tiff" | "tif" | "svg" | "svgz" | "ico" | "heic" | "heif" | "avif" |
-            "jxl" | "raw" | "dng" | "cr2" | "nef" | "arw" | "tga" | "qoi")
-    })
-}
-
 pub(super) fn photo_format(path: &std::path::Path) -> Option<image::ImageFormat> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     match extension.as_str() {

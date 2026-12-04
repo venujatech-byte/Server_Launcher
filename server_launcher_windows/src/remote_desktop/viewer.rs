@@ -250,6 +250,8 @@ pub(crate) fn run(
                     sync
                 }),
                 session_host: viewer_host,
+                rdp_clipboard_display: None,
+                rdp_clipboard_display_entry: String::new(),
                 transfer: None,
                 transfer_result: None,
                 transfer_hidden: false,
@@ -399,6 +401,8 @@ struct Viewer {
     connection: Option<Arc<Mutex<Connection>>>,
     clipboard_sync: Option<super::clipboard_sync::ClipboardSync>,
     session_host: Option<crate::config::SshRemoteHost>,
+    rdp_clipboard_display: Option<u16>,
+    rdp_clipboard_display_entry: String,
     transfer: Option<crate::app::DesktopTransfer>,
     transfer_result: Option<Result<String, String>>,
     transfer_hidden: bool,
@@ -790,6 +794,16 @@ impl Viewer {
             return;
         }
         #[cfg(windows)]
+        if ctx.input(|input| input.pointer.primary_pressed() && input.pointer.interact_pos()
+            .is_some_and(|pos| canvas.intersect(clip).contains(pos)
+                && !transfer_overlay.is_some_and(|overlay| overlay.contains(pos))))
+            && !ctx.memory(|memory| memory.any_popup_open())
+        {
+            if let Some(id) = ctx.memory(|memory| memory.focused()) {
+                ctx.memory_mut(|memory| memory.surrender_focus(id));
+            }
+        }
+        #[cfg(windows)]
         let focused = self.windows_viewer_has_keyboard_focus(ctx);
         #[cfg(not(windows))]
         let focused = viewer_has_focus(ctx);
@@ -861,6 +875,7 @@ impl Viewer {
                 {
                     let input = connection.lock().unwrap().input_handle();
                     if let Some(input) = input {
+                        self.capture.set_native_modifiers(true, |event| input.send(event));
                         self.native_keyboard_attempted = true;
                         self.native_keyboard = Some(super::windows_keyboard::NativeKeyboardCapture::start(
                             input,
@@ -888,7 +903,7 @@ impl Viewer {
         #[cfg(windows)]
         {
             if let Some(connection) = &self.connection {
-                let hook_owns_modifiers = self.native_keyboard.as_ref().is_some_and(|hook| hook.is_active());
+                let hook_owns_modifiers = self.native_keyboard.is_some();
                 self.capture.set_native_modifiers(hook_owns_modifiers, |event| connection.lock().unwrap().send_input(event));
             }
             if self.native_keyboard.is_some() {
@@ -1225,7 +1240,7 @@ impl eframe::App for Viewer {
             DesktopProtocol::Rdp => {
                 let profile = host.rdp.as_ref()?;
                 (profile.tunnel_via_ssh && (profile.same_username_as_ssh || profile.username.trim() == host.user.trim()))
-                    .then_some(profile.clipboard_x11_display).flatten()
+                    .then(|| self.rdp_clipboard_display.or(profile.clipboard_x11_display)).flatten()
             }
         });
         if self.protocol == DesktopProtocol::Vnc || x11_display.is_some() {
@@ -1937,6 +1952,29 @@ impl eframe::App for Viewer {
                     if enabled && send {
                         let mut choose_files = false;
                         response.context_menu(|ui| {
+                            if rdp && self.session_host.as_ref().is_some_and(|host| {
+                                host.rdp.as_ref().is_some_and(|profile| {
+                                    profile.tunnel_via_ssh && (profile.same_username_as_ssh
+                                        || profile.username.trim() == host.user.trim())
+                                })
+                            }) {
+                                ui.label("X11 clipboard display");
+                                ui.label("Run echo $DISPLAY inside this RDP desktop.");
+                                ui.text_edit_singleline(&mut self.rdp_clipboard_display_entry);
+                                let display = parse_clipboard_display(&self.rdp_clipboard_display_entry);
+                                if ui.add_enabled(display.is_some(), egui::Button::new("Use X11 for this session")).clicked() {
+                                    self.rdp_clipboard_display = display;
+                                    self.vnc_clipboard = None;
+                                    self.send_clipboard_images = true;
+                                    if let Some(clipboard) = &self.clipboard_sync {
+                                        clipboard.set_send_images(true);
+                                        clipboard.resend_local_image();
+                                    }
+                                    ui.close_menu();
+                                    ctx.request_repaint();
+                                }
+                                ui.separator();
+                            }
                             if self.send_clipboard_images && ui.button("Resend copied image").clicked() {
                                 if let Some(clipboard) = &self.clipboard_sync {
                                     clipboard.resend_local_image();
@@ -2778,6 +2816,20 @@ impl eframe::App for Viewer {
         self.handle_native_shortcuts(ctx);
         self.send_keys_window(ctx);
     }
+}
+
+fn parse_clipboard_display(value: &str) -> Option<u16> {
+    let value = value.trim();
+    let display = value.strip_prefix(':').unwrap_or(value);
+    let number = display.strip_suffix(".0").unwrap_or(display);
+    number.parse::<u16>().ok().filter(|number| *number <= 999)
+}
+
+#[test]
+fn clipboard_display_accepts_a_local_x11_display() {
+    assert_eq!(parse_clipboard_display(" :12.0 "), Some(12));
+    assert_eq!(parse_clipboard_display("other-host:12"), None);
+    assert_eq!(parse_clipboard_display(":1000"), None);
 }
 
 fn viewer_has_focus(_ctx: &egui::Context) -> bool {

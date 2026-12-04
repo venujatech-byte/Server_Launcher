@@ -252,6 +252,8 @@ pub(crate) fn run(
                     sync
                 }),
                 session_host: viewer_host,
+                rdp_clipboard_display: None,
+                rdp_clipboard_display_entry: String::new(),
                 transfer: None,
                 transfer_result: None,
                 transfer_hidden: false,
@@ -399,6 +401,8 @@ struct Viewer {
     connection: Option<Arc<Mutex<Connection>>>,
     clipboard_sync: Option<super::clipboard_sync::ClipboardSync>,
     session_host: Option<crate::config::SshRemoteHost>,
+    rdp_clipboard_display: Option<u16>,
+    rdp_clipboard_display_entry: String,
     transfer: Option<crate::app::DesktopTransfer>,
     transfer_result: Option<Result<String, String>>,
     transfer_hidden: bool,
@@ -1175,7 +1179,7 @@ impl eframe::App for Viewer {
             DesktopProtocol::Rdp => {
                 let profile = host.rdp.as_ref()?;
                 (profile.tunnel_via_ssh && (profile.same_username_as_ssh || profile.username.trim() == host.user.trim()))
-                    .then_some(profile.clipboard_x11_display).flatten()
+                    .then(|| self.rdp_clipboard_display.or(profile.clipboard_x11_display)).flatten()
             }
         });
         if self.protocol == DesktopProtocol::Vnc || x11_display.is_some() {
@@ -1824,6 +1828,28 @@ impl eframe::App for Viewer {
                     if rdp && connected && send {
                         let mut choose_files = false;
                         response.context_menu(|ui| {
+                            if rdp && self.session_host.as_ref().is_some_and(|host| {
+                                host.rdp.as_ref().is_some_and(|profile| {
+                                    profile.tunnel_via_ssh && (profile.same_username_as_ssh
+                                        || profile.username.trim() == host.user.trim())
+                                })
+                            }) {
+                                ui.label("X11 clipboard display");
+                                ui.label("Run echo $DISPLAY inside this RDP desktop.");
+                                ui.text_edit_singleline(&mut self.rdp_clipboard_display_entry);
+                                let display = parse_clipboard_display(&self.rdp_clipboard_display_entry);
+                                if ui.add_enabled(display.is_some(), egui::Button::new("Use X11 for this session")).clicked() {
+                                    self.rdp_clipboard_display = display;
+                                    self.vnc_clipboard = None;
+                                    self.send_clipboard_images = true;
+                                    if let Some(clipboard) = &self.clipboard_sync {
+                                        clipboard.set_send_images(true);
+                                    }
+                                    ui.close_menu();
+                                    ctx.request_repaint();
+                                }
+                                ui.separator();
+                            }
                             if ui.button("Share files with the remote PC…").clicked() {
                                 choose_files = true;
                                 ui.close_menu();
@@ -2906,4 +2932,18 @@ fn write_test_pattern(framebuffer: &mut Framebuffer) -> Result<(), &'static str>
         },
         &rgba,
     )
+}
+
+fn parse_clipboard_display(value: &str) -> Option<u16> {
+    let value = value.trim();
+    let display = value.strip_prefix(':').unwrap_or(value);
+    let number = display.strip_suffix(".0").unwrap_or(display);
+    number.parse::<u16>().ok().filter(|number| *number <= 999)
+}
+
+#[test]
+fn clipboard_display_accepts_a_local_x11_display() {
+    assert_eq!(parse_clipboard_display(" :12.0 "), Some(12));
+    assert_eq!(parse_clipboard_display("other-host:12"), None);
+    assert_eq!(parse_clipboard_display(":1000"), None);
 }

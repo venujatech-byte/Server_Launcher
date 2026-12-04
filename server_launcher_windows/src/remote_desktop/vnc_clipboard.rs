@@ -21,6 +21,7 @@ struct Mailbox {
     files: Option<Vec<String>>,
     remote_photo: Option<(u64, String)>,
     received_image_bytes: u64,
+    sending_image: bool,
     photo_result: Option<(u64, Result<ClipboardImage, String>)>,
 }
 
@@ -95,7 +96,9 @@ done
                     (outgoing, remote_photo)
                 };
                 let result = if let Some(ref image) = outgoing {
-                    encode_png(image, limit, max_png).and_then(|png| {
+                    worker_mailbox.lock().unwrap().sending_image = true;
+                    ctx.request_repaint();
+                    let result = encode_png(image, limit, max_png).and_then(|png| {
                         let output = exchange(&host, &push, Some(&png), max_png, &worker_stopped, None)?;
                         if !output.status.success() {
                             return Err(
@@ -115,7 +118,10 @@ done
                             Some("Image available on the remote clipboard.".into());
                         ctx.request_repaint();
                         Ok(())
-                    })
+                    });
+                    worker_mailbox.lock().unwrap().sending_image = false;
+                    ctx.request_repaint();
+                    result
                 } else if let Some((revision, path)) = remote_photo {
                     if receive_images.load(Ordering::Acquire) {
                         let result = read_remote_photo(&host, &path, limit, &worker_stopped);
@@ -219,8 +225,9 @@ done
         self.worker.unpark();
     }
 
-    pub(super) fn received_image_bytes(&self) -> u64 {
-        self.mailbox.lock().unwrap().received_image_bytes
+    pub(super) fn image_progress(&self) -> (bool, u64) {
+        let mailbox = self.mailbox.lock().unwrap();
+        (mailbox.sending_image, mailbox.received_image_bytes)
     }
 
     pub(super) fn receive(&self) -> Option<ClipboardImage> {

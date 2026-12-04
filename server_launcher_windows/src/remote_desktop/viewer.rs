@@ -1878,7 +1878,8 @@ impl eframe::App for Viewer {
                         self.send_clipboard_images,
                         enabled,
                     );
-                    let ssh_image_bytes = self.vnc_clipboard.as_ref().map_or(0, |(_, bridge)| bridge.received_image_bytes());
+                    let (sending_image, ssh_image_bytes) = self.vnc_clipboard.as_ref()
+                        .map_or((false, 0), |(_, bridge)| bridge.image_progress());
                     let image_notice = self.clipboard_notice.as_ref().and_then(|(time, text)| {
                         if time.elapsed() >= Duration::from_secs(3) { return None; }
                         match text.as_str() {
@@ -1887,7 +1888,7 @@ impl eframe::App for Viewer {
                             _ => None,
                         }
                     });
-                    if connected && (image_notice.is_some() || ssh_image_bytes > 0 || self.connection.as_ref().is_some_and(|connection| {
+                    if connected && (sending_image || image_notice.is_some() || ssh_image_bytes > 0 || self.connection.as_ref().is_some_and(|connection| {
                         connection.lock().unwrap().receiving_clipboard_image
                     })) {
                         egui::Area::new(egui::Id::new("clipboard_image_progress"))
@@ -1901,7 +1902,10 @@ impl eframe::App for Viewer {
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             transfer_icon(ui, crate::lucide::CLIPBOARD, true, 22.0);
-                                            if let Some(notice) = image_notice.filter(|_| ssh_image_bytes == 0) {
+                                            if sending_image {
+                                                ui.spinner();
+                                                ui.label("Sending clipboard image");
+                                            } else if let Some(notice) = image_notice.filter(|_| ssh_image_bytes == 0) {
                                                 ui.label(notice);
                                             } else {
                                                 ui.spinner();

@@ -271,14 +271,12 @@ pub(crate) fn warning() -> Option<String> {
     LOGGER.get()?.view.try_read().ok()?.warning.clone()
 }
 
-pub(crate) fn revision(machine: &Machine) -> u64 {
-    LOGGER
-        .get()
-        .and_then(|logger| {
-            let view = logger.view.try_read().ok()?;
-            Some(view.machines.get(machine)?.revision)
-        })
-        .unwrap_or_default()
+pub(crate) fn revision(machine: &Machine) -> Option<u64> {
+    let Some(logger) = LOGGER.get() else {
+        return Some(0);
+    };
+    let view = logger.view.try_read().ok()?;
+    Some(view.machines.get(machine).map_or(0, |scope| scope.revision))
 }
 
 pub(crate) fn snapshot(machine: &Machine) -> (u64, Vec<Arc<Entry>>) {
@@ -299,7 +297,10 @@ pub(crate) fn snapshot(machine: &Machine) -> (u64, Vec<Arc<Entry>>) {
             .cloned(),
     );
     entries.extend(recent.into_values());
-    (view.revision, entries)
+    let revision = view.revision;
+    drop(guard);
+    entries.sort_unstable_by_key(|entry| (entry.ts, entry.id));
+    (revision, entries)
 }
 
 pub(crate) fn request_history(machine: &Machine, since: Option<DateTime<Utc>>) {

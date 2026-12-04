@@ -320,6 +320,9 @@ fn main() -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport,
+        // A Wayland frame callback for either viewport can stall the shared UI event loop.
+        #[cfg(target_os = "linux")]
+        vsync: std::env::var_os("WAYLAND_DISPLAY").is_none(),
         ..Default::default()
     };
 

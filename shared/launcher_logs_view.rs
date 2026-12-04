@@ -9,7 +9,6 @@ use egui::{Color32, Context, FontFamily, FontId, RichText, Ui, Vec2};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet, HashMap},
-    fs::File,
     io::{self, BufWriter, Write},
     sync::{mpsc, Arc, Mutex, OnceLock},
     time::{Duration, Instant},
@@ -29,6 +28,7 @@ const CMD_TEXT: Color32 = Color32::from_rgb(201, 176, 255);
 const DANGER: Color32 = Color32::from_rgb(42, 26, 30);
 const ROW_HEIGHT: f32 = 29.0;
 const LIVE_REFRESH: Duration = Duration::from_millis(350);
+const SCROLL_IDLE: Duration = Duration::from_millis(150);
 const LINE_LIMIT: usize = 10_000;
 
 #[derive(Default)]
@@ -340,7 +340,6 @@ struct Results {
     total: usize,
     indices_by_id: HashMap<u64, usize>,
     output: HashMap<u64, Vec<Arc<Entry>>>,
-    commands: HashMap<u64, Arc<Entry>>,
 }
 
 fn server_name(entry: &Entry) -> &str {
@@ -365,6 +364,8 @@ fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, Stri
         ..Default::default()
     };
     let mut matching_output = BTreeSet::new();
+    // The logger snapshot already resolves command updates by entry ID.
+    let mut statuses = HashMap::new();
     let has_query = !matches!(search, Search::Empty);
     for entry in all {
         if let Some(id) = run_id(entry) {
@@ -380,30 +381,22 @@ fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, Stri
                     }
                 }
                 Kind::Command => {
-                    let current = results.commands.entry(id).or_insert_with(|| entry.clone());
-                    if (entry.ts, entry.id) >= (current.ts, current.id) {
-                        *current = entry.clone();
+                    if let Some(run) = &entry.command {
+                        statuses.insert(
+                            id,
+                            match run.status {
+                                Status::Killed => Status::Failed,
+                                status => status,
+                            },
+                        );
                     }
                 }
                 Kind::Log => {}
             }
         }
     }
-    for lines in results.output.values_mut() {
-        lines.sort_unstable_by_key(|line| (line.ts, line.id));
-    }
     for entry in all {
         let id = run_id(entry);
-        let command = id
-            .and_then(|id| results.commands.get(&id))
-            .and_then(|entry| entry.command.as_ref());
-        if entry.kind == Kind::Command
-            && id
-                .and_then(|id| results.commands.get(&id))
-                .is_some_and(|latest| latest.id != entry.id)
-        {
-            continue;
-        }
         if since.is_some_and(|since| entry.ts < since)
             || until.is_some_and(|until| entry.ts > until)
             || !(search.matches(&entry.message)
@@ -412,10 +405,7 @@ fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, Stri
         {
             continue;
         }
-        let status = command.map(|run| match run.status {
-            Status::Killed => Status::Failed,
-            status => status,
-        });
+        let status = id.and_then(|id| statuses.get(&id)).copied();
         let chip_matches = filters.chip.includes(entry);
         let source_matches = !filters.sources.contains(&entry.source);
         let server_matches = filters.servers.is_empty()
@@ -441,29 +431,45 @@ fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, Stri
         if !(source_matches && server_matches && status_matches) {
             continue;
         }
-        for (index, (chip, _)) in CHIPS.iter().enumerate() {
-            results.levels[index] += usize::from(chip.includes(entry));
+        results.levels[0] += 1;
+        match entry.kind {
+            Kind::Command => results.levels[1] += 1,
+            Kind::Output => results.levels[2] += 1,
+            Kind::Log => {}
         }
+        results.levels[match entry.level {
+            Level::Info => 3,
+            Level::Warn => 4,
+            Level::Error => 5,
+            Level::Debug => 6,
+        }] += 1;
         if chip_matches {
             results.entries.push(entry.clone());
         }
     }
-    results.entries.sort_unstable_by(|left, right| {
-        let grouped = match filters.group {
-            Group::None => Ordering::Equal,
-            Group::Server => server_name(left).cmp(server_name(right)),
-            Group::Command => run_id(left).cmp(&run_id(right)),
-            Group::Level => left.level.cmp(&right.level),
-        };
-        grouped.then_with(|| {
-            let order = compare_entries(left, right, filters.sort);
-            if filters.oldest {
-                order
-            } else {
-                order.reverse()
-            }
-        })
-    });
+    // Snapshots are chronological, including the output grouped above.
+    if filters.group == Group::None && filters.sort == Sort::Time {
+        if !filters.oldest {
+            results.entries.reverse();
+        }
+    } else {
+        results.entries.sort_unstable_by(|left, right| {
+            let grouped = match filters.group {
+                Group::None => Ordering::Equal,
+                Group::Server => server_name(left).cmp(server_name(right)),
+                Group::Command => run_id(left).cmp(&run_id(right)),
+                Group::Level => left.level.cmp(&right.level),
+            };
+            grouped.then_with(|| {
+                let order = compare_entries(left, right, filters.sort);
+                if filters.oldest {
+                    order
+                } else {
+                    order.reverse()
+                }
+            })
+        });
+    }
     results.indices_by_id = results
         .entries
         .iter()
@@ -617,7 +623,8 @@ struct Viewer {
     applied: Option<Filters>,
     task: Option<mpsc::Receiver<FilterReply>>,
     next_poll: Instant,
-    last_filter: Instant,
+    last_scroll: Option<Instant>,
+    last_filter: DateTime<Local>,
     new_logs: bool,
     export_task: Option<mpsc::Receiver<String>>,
     copy_task: Option<mpsc::Receiver<String>>,
@@ -656,7 +663,8 @@ impl Default for Viewer {
             applied: None,
             task: None,
             next_poll: Instant::now(),
-            last_filter: Instant::now(),
+            last_scroll: None,
+            last_filter: Local::now(),
             new_logs: true,
             export_task: None,
             copy_task: None,
@@ -764,13 +772,20 @@ impl Viewer {
         let scope_revision = if refresh_due {
             launcher_logs::revision(&self.machine)
         } else {
-            self.revision
+            Some(self.revision)
         };
-        // Time ranges expire even when there is no new output.
-        let refilter = filter_changed
-            || (refresh_due
-                && (scope_revision != self.revision
-                    || now.duration_since(self.last_filter) >= Duration::from_secs(5)));
+        let changed = scope_revision.is_some_and(|revision| revision != self.revision);
+        let wall_now = if refresh_due || filter_changed {
+            Local::now()
+        } else {
+            self.last_filter
+        };
+        let expired = match self.filters.range {
+            Range::Today => wall_now.date_naive() != self.last_filter.date_naive(),
+            Range::Custom => false,
+            _ => wall_now.signed_duration_since(self.last_filter) >= ChronoDuration::seconds(5),
+        };
+        let refilter = filter_changed || (refresh_due && (changed || expired));
         if !refilter && (!layout_changed || self.error.is_some()) {
             return;
         }
@@ -784,11 +799,11 @@ impl Viewer {
         let ctx = ctx.clone();
         self.task = Some(receive);
         if refilter {
-            self.last_filter = now;
+            self.last_filter = wall_now;
         }
         std::thread::spawn(move || {
             let (revision, entries) =
-                if refilter && !paused && launcher_logs::revision(&machine) != revision {
+                if refilter && !paused && launcher_logs::revision(&machine) != Some(revision) {
                     let (revision, entries) = launcher_logs::snapshot(&machine);
                     (revision, Arc::new(entries))
                 } else {
@@ -815,7 +830,19 @@ impl Viewer {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        self.poll(ctx);
+        if ctx.input(|input| input.raw_scroll_delta != Vec2::ZERO) {
+            self.last_scroll = Some(Instant::now());
+        }
+        let scroll_idle = self
+            .last_scroll
+            .map(|scroll| SCROLL_IDLE.saturating_sub(scroll.elapsed()))
+            .unwrap_or_default();
+        if scroll_idle.is_zero() {
+            self.poll(ctx);
+        } else {
+            // Keep the visible rows stable until a burst of wheel input ends.
+            ctx.request_repaint_after(scroll_idle);
+        }
 
         egui::TopBottomPanel::top("logs-toolbar")
             .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin {
@@ -934,23 +961,29 @@ impl Viewer {
                 self.detail = None;
             }
         }
-        if self.task.is_some() {
-            ctx.request_repaint_after(LIVE_REFRESH);
-        } else if !self.paused {
+        if scroll_idle.is_zero() {
+            if self.task.is_some() {
+                ctx.request_repaint_after(LIVE_REFRESH);
+            } else if !self.paused {
+                ctx.request_repaint_after(
+                    self.next_poll
+                        .saturating_duration_since(Instant::now())
+                        .max(Duration::from_millis(16)),
+                );
+            }
+            if self.task.is_none()
+                && (self.applied.as_ref() != Some(&self.filters)
+                    || (self.error.is_none() && self.laid_out.as_ref() != Some(&self.layout_key())))
+            {
+                ctx.request_repaint();
+            }
+        }
+        if let Some(edited) = self.edited.filter(|_| self.task.is_none()) {
             ctx.request_repaint_after(
-                self.next_poll
-                    .saturating_duration_since(Instant::now())
-                    .max(Duration::from_millis(16)),
+                Duration::from_millis(150)
+                    .saturating_sub(edited.elapsed())
+                    .max(scroll_idle),
             );
-        }
-        if self.task.is_none()
-            && (self.applied.as_ref() != Some(&self.filters)
-                || (self.error.is_none() && self.laid_out.as_ref() != Some(&self.layout_key())))
-        {
-            ctx.request_repaint();
-        }
-        if let Some(edited) = self.edited {
-            ctx.request_repaint_after(Duration::from_millis(150).saturating_sub(edited.elapsed()));
         }
     }
 
@@ -1971,11 +2004,16 @@ fn status_text(run: &launcher_logs::CommandRun) -> (String, Color32, Color32) {
 }
 
 fn export(path: &std::path::Path, format: &str, entries: &[Arc<Entry>]) -> io::Result<()> {
-    let mut file = BufWriter::new(File::create(path)?);
+    let directory = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+    let mut file = BufWriter::new(temp.as_file_mut());
     match format {
         "json" => {
-            let entries = entries.iter().map(AsRef::as_ref).collect::<Vec<_>>();
-            serde_json::to_writer_pretty(&mut file, &entries)?;
+            let mut serializer = serde_json::Serializer::pretty(&mut file);
+            serde::Serializer::collect_seq(&mut serializer, entries.iter().map(AsRef::as_ref))?;
         }
         "csv" => {
             writeln!(file, "time,level,source,server,type,run_id,message")?;
@@ -2018,7 +2056,10 @@ fn export(path: &std::path::Path, format: &str, entries: &[Arc<Entry>]) -> io::R
             }
         }
     }
-    file.flush()
+    file.flush()?;
+    drop(file);
+    temp.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -2082,7 +2123,7 @@ mod tests {
             entry(4, "API", Level::Warn, "unrelated"),
             entry(5, "API", Level::Warn, "request expired"),
         ];
-        let filters = Filters {
+        let mut filters = Filters {
             query: "REQUEST".into(),
             servers: BTreeSet::from(["Worker".into()]),
             chip: Chip::Level(Level::Warn),
@@ -2099,6 +2140,16 @@ mod tests {
             [5, 1]
         );
         assert_eq!(results.levels[0], 3);
+        filters.oldest = true;
+        let results = filter_entries(&entries, &filters).unwrap();
+        assert_eq!(
+            results
+                .entries
+                .iter()
+                .map(|entry| entry.id)
+                .collect::<Vec<_>>(),
+            [1, 5]
+        );
     }
 
     #[test]

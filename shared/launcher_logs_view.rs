@@ -725,8 +725,9 @@ impl Viewer {
                 card(PANEL)
                     .inner_margin(egui::Margin::same(16.0))
                     .show(ui, |ui| {
-                        ui.set_min_size(ui.available_size());
-                        egui::ScrollArea::vertical().show(ui, |ui| self.sidebar(ui));
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| self.sidebar(ui));
                     });
             });
         egui::CentralPanel::default()
@@ -819,7 +820,10 @@ impl Viewer {
             let search = ui.add_sized(
                 [search_width, 36.0],
                 egui::TextEdit::singleline(&mut self.draft)
-                    .hint_text("Search messages, commands and output…"),
+                    .hint_text(RichText::new("Search messages, commands and output…").color(MUTED))
+                    .margin(egui::Margin::symmetric(12.0, 4.0))
+                    .min_size(Vec2::new(search_width, 36.0))
+                    .vertical_align(egui::Align::Center),
             );
             search.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, "Search logs")
@@ -930,7 +934,6 @@ impl Viewer {
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
-        ui.set_min_width(172.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Filters").strong().size(14.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -951,14 +954,9 @@ impl Viewer {
         if names.is_empty() {
             ui.label(RichText::new("No servers yet").small().color(MUTED));
         }
-        egui::ScrollArea::vertical()
-            .id_salt("server-names")
-            .max_height(144.0)
-            .show(ui, |ui| {
-                for (name, count) in names {
-                    filter_checkbox(ui, &mut self.filters.servers, name.clone(), &name, count);
-                }
-            });
+        for (name, count) in names {
+            filter_checkbox(ui, &mut self.filters.servers, name.clone(), &name, count);
+        }
         ui.add_space(13.0);
         filter_heading(ui, "SOURCE");
         for source in Source::ALL {
@@ -1310,80 +1308,101 @@ impl Viewer {
         let filters_ready = self.applied.as_ref() == Some(&self.filters)
             && self.edited.is_none()
             && self.error.is_none();
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(format!(
-                    "Showing {} of {} entries · {} filters active",
-                    self.results.entries.len(),
-                    self.results.total,
-                    self.filters.active()
-                ))
-                .color(MUTED),
+        let summary = RichText::new(format!(
+            "Showing {} of {} entries · {} filters active",
+            self.results.entries.len(),
+            self.results.total,
+            self.filters.active()
+        ))
+        .color(MUTED);
+        if ui.available_width() >= 960.0 {
+            ui.horizontal(|ui| {
+                ui.label(summary);
+                ui.add_space((ui.available_width() - 650.0).max(0.0));
+                self.footer_controls(ui, filters_ready);
+            });
+        } else {
+            ui.label(summary);
+            ui.horizontal(|ui| self.footer_controls(ui, filters_ready));
+        }
+    }
+
+    fn footer_controls(&mut self, ui: &mut Ui, filters_ready: bool) {
+        self.footer_toggles(ui);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.allocate_ui_with_layout(
+                Vec2::new(345.0, 30.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| self.footer_actions(ui, filters_ready),
             );
-            ui.add_space((ui.available_width() - 670.0).max(0.0));
-            ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
-            if ui.checkbox(&mut self.wrap, "Wrap lines").changed() {
-                self.size_rows();
+        });
+    }
+
+    fn footer_toggles(&mut self, ui: &mut Ui) {
+        logs_checkbox(ui, &mut self.auto_scroll, "Auto-scroll");
+        if logs_checkbox(ui, &mut self.wrap, "Wrap lines").changed() {
+            self.size_rows();
+        }
+        logs_checkbox(ui, &mut self.timestamps, "Timestamps");
+    }
+
+    fn footer_actions(&mut self, ui: &mut Ui, filters_ready: bool) {
+        let selected = self
+            .selected
+            .and_then(|id| self.results.entries.iter().find(|entry| entry.id == id));
+        if ui
+            .add_enabled(
+                filters_ready && selected.is_some(),
+                regular_button("Copy", [0.0, 30.0]),
+            )
+            .clicked()
+        {
+            if let Some(entry) = selected {
+                let mut text = entry.message.clone();
+                if let Some(command) = &entry.command {
+                    let output = self.output_text(command.run_id);
+                    if !output.is_empty() {
+                        text.push('\n');
+                        text.push_str(&output);
+                    }
+                }
+                ui.ctx().copy_text(text);
             }
-            ui.checkbox(&mut self.timestamps, "Timestamps");
-            ui.add_space((ui.available_width() - 340.0).max(0.0));
-            let selected = self
-                .selected
-                .and_then(|id| self.results.entries.iter().find(|entry| entry.id == id));
+        }
+        for (format, label) in [("log", "Export .log"), ("json", ".json"), ("csv", ".csv")] {
             if ui
                 .add_enabled(
-                    filters_ready && selected.is_some(),
-                    regular_button("Copy", [0.0, 30.0]),
+                    filters_ready && self.export_task.is_none(),
+                    regular_button(label, [0.0, 30.0]),
                 )
                 .clicked()
             {
-                if let Some(entry) = selected {
-                    let mut text = entry.message.clone();
-                    if let Some(command) = &entry.command {
-                        let output = self.output_text(command.run_id);
-                        if !output.is_empty() {
-                            text.push('\n');
-                            text.push_str(&output);
-                        }
+                let entries = self.results.entries.clone();
+                let (sender, receiver) = mpsc::channel();
+                self.export_task = Some(receiver);
+                let ctx = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_file_name(format!("launcher-logs.{format}"))
+                        .add_filter(format, &[format])
+                        .save_file()
+                    {
+                        let notice = match export(&path, format, &entries) {
+                            Ok(()) => "Logs exported.".into(),
+                            Err(error) => format!("Could not export logs: {error}"),
+                        };
+                        let _ = sender.send(notice);
                     }
-                    ui.ctx().copy_text(text);
-                }
+                    ctx.request_repaint_of(viewport_id());
+                });
             }
-            for (format, label) in [("log", "Export .log"), ("json", ".json"), ("csv", ".csv")] {
-                if ui
-                    .add_enabled(
-                        filters_ready && self.export_task.is_none(),
-                        regular_button(label, [0.0, 30.0]),
-                    )
-                    .clicked()
-                {
-                    let entries = self.results.entries.clone();
-                    let (sender, receiver) = mpsc::channel();
-                    self.export_task = Some(receiver);
-                    let ctx = ui.ctx().clone();
-                    std::thread::spawn(move || {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .set_file_name(format!("launcher-logs.{format}"))
-                            .add_filter(format, &[format])
-                            .save_file()
-                        {
-                            let notice = match export(&path, format, &entries) {
-                                Ok(()) => "Logs exported.".into(),
-                                Err(error) => format!("Could not export logs: {error}"),
-                            };
-                            let _ = sender.send(notice);
-                        }
-                        ctx.request_repaint_of(viewport_id());
-                    });
-                }
-            }
-            if ui
-                .add(danger_button("Clear logs").min_size([0.0, 30.0].into()))
-                .clicked()
-            {
-                self.confirm_clear = true;
-            }
-        });
+        }
+        if ui
+            .add(danger_button("Clear logs").min_size([0.0, 30.0].into()))
+            .clicked()
+        {
+            self.confirm_clear = true;
+        }
     }
 }
 
@@ -1400,10 +1419,11 @@ fn group_label(entry: &Entry, group: Group) -> String {
 }
 
 fn columns(ui: &mut Ui, timestamps: bool, mut cell: impl FnMut(&mut Ui, &str)) {
+    let height = ui.available_height();
     for (name, width) in [("Time", 96.0), ("Level", 66.0), ("Server", 100.0)] {
         if timestamps || name != "Time" {
             ui.allocate_ui_with_layout(
-                Vec2::new(width, 0.0),
+                Vec2::new(width, height),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.set_width(width);
@@ -1506,9 +1526,11 @@ fn style(ui: &mut Ui) {
     visuals.override_text_color = Some(TEXT);
     visuals.panel_fill = PANEL;
     visuals.extreme_bg_color = PANEL;
+    visuals.clip_rect_margin = 0.0;
     visuals.window_fill = PANEL;
     visuals.window_stroke = egui::Stroke::NONE;
     visuals.widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
+    visuals.widgets.noninteractive.weak_bg_fill = BACKGROUND;
     visuals.selection.bg_fill = ACCENT;
     visuals.selection.stroke = egui::Stroke::new(1.0_f32, Color32::WHITE);
     for widget in [
@@ -1571,18 +1593,19 @@ fn control(ui: &mut Ui, label: &str, selected: bool, size: [f32; 2]) -> egui::Re
 }
 
 fn badge(ui: &mut Ui, label: &str, color: Color32, fill: Color32, pill: bool) {
-    egui::Frame::none()
-        .fill(fill)
-        .rounding(egui::Rounding::same(if pill { 10.0 } else { 5.0 }))
-        .inner_margin(egui::Margin::symmetric(if pill { 9.0 } else { 7.0 }, 1.0))
-        .show(ui, |ui| {
-            ui.label(
-                RichText::new(label)
-                    .size(if pill { 11.0 } else { 10.0 })
-                    .strong()
-                    .color(color),
-            )
-        });
+    let font = FontId::new(if pill { 11.0 } else { 10.0 }, ui_family());
+    let text = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+    let height = if pill { 19.0 } else { 17.0 };
+    let (rect, _) = ui.allocate_exact_size(
+        Vec2::new(text.size().x + if pill { 18.0 } else { 14.0 }, height),
+        egui::Sense::hover(),
+    );
+    if ui.is_rect_visible(rect) {
+        ui.painter()
+            .rect_filled(rect, if pill { 10.0 } else { 5.0 }, fill);
+        ui.painter()
+            .galley(rect.center() - text.size() * 0.5, text, color);
+    }
 }
 
 fn danger_button(label: &str) -> egui::Button<'_> {
@@ -1595,6 +1618,27 @@ fn filter_heading(ui: &mut Ui, label: &str) {
     ui.label(RichText::new(label).strong().color(MUTED));
 }
 
+fn logs_checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> egui::Response {
+    ui.scope(|ui| {
+        let style = ui.style_mut();
+        style.spacing.icon_width = 13.0;
+        style.spacing.icon_width_inner = 9.0;
+        let fill = if *checked { ACCENT } else { RAISED };
+        for widget in [
+            &mut style.visuals.widgets.inactive,
+            &mut style.visuals.widgets.hovered,
+            &mut style.visuals.widgets.active,
+        ] {
+            widget.bg_fill = fill;
+            widget.rounding = egui::Rounding::same(3.0);
+            widget.expansion = 0.0;
+            widget.fg_stroke.color = Color32::WHITE;
+        }
+        ui.checkbox(checked, label)
+    })
+    .inner
+}
+
 fn filter_checkbox<T: Ord>(
     ui: &mut Ui,
     excluded: &mut BTreeSet<T>,
@@ -1604,7 +1648,21 @@ fn filter_checkbox<T: Ord>(
 ) {
     ui.horizontal(|ui| {
         let mut enabled = !excluded.contains(&key);
-        if ui.checkbox(&mut enabled, label).changed() {
+        let label_width = (ui.available_width() - 36.0).max(0.0);
+        let changed = ui
+            .allocate_ui_with_layout(
+                Vec2::new(label_width, 0.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(label_width);
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                    logs_checkbox(ui, &mut enabled, label)
+                        .on_hover_text(label)
+                        .changed()
+                },
+            )
+            .inner;
+        if changed {
             if enabled {
                 excluded.remove(&key);
             } else {

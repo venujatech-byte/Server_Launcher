@@ -105,11 +105,17 @@ impl LogsWindow {
                         if let Some((draw, palette)) = &titlebar {
                             if draw(ctx, palette, &format!("Logs / {}", state.caption)) {
                                 state.open = false;
-                                return;
+                            } else {
+                                resize_viewport(ctx);
                             }
-                            resize_viewport(ctx);
                         }
-                        state.render(ctx);
+                        if state.open {
+                            state.render(ctx);
+                        }
+                        if !state.open {
+                            // The parent owns this viewport and must stop declaring it.
+                            ctx.request_repaint_of(egui::ViewportId::ROOT);
+                        }
                     }
                 }
             },

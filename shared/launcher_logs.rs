@@ -195,7 +195,7 @@ struct MachineView {
     revision: u64,
     live: VecDeque<Arc<Entry>>,
     running: HashMap<u64, Arc<Entry>>,
-    history: HashMap<u64, Arc<Entry>>,
+    history: Arc<Vec<Arc<Entry>>>,
 }
 
 enum Operation {
@@ -205,7 +205,7 @@ enum Operation {
     HistoryLoaded {
         machine: Machine,
         generation: u64,
-        result: io::Result<HashMap<u64, Arc<Entry>>>,
+        result: io::Result<Vec<Arc<Entry>>>,
     },
     Clear {
         saved_only: bool,
@@ -287,20 +287,37 @@ pub(crate) fn snapshot(machine: &Machine) -> (u64, Vec<Arc<Entry>>) {
     let Some(view) = guard.machines.get(machine) else {
         return (0, Vec::new());
     };
-    let mut recent = view.running.clone();
-    recent.extend(view.live.iter().map(|entry| (entry.id, entry.clone())));
-    let mut entries = Vec::with_capacity(view.history.len() + recent.len());
-    entries.extend(
-        view.history
-            .values()
-            .filter(|entry| !recent.contains_key(&entry.id))
-            .cloned(),
-    );
-    entries.extend(recent.into_values());
+    let history = view.history.clone();
+    let mut recent = Vec::with_capacity(view.running.len() + view.live.len());
+    recent.extend(view.running.values().cloned());
+    recent.extend(view.live.iter().cloned());
     let revision = view.revision;
     drop(guard);
-    entries.sort_unstable_by_key(|entry| (entry.ts, entry.id));
-    (revision, entries)
+    (revision, merge_snapshot(&history, recent))
+}
+
+fn entry_key(entry: &Entry) -> (DateTime<Utc>, u64) {
+    (entry.ts, entry.id)
+}
+
+fn merge_snapshot(mut history: &[Arc<Entry>], mut recent: Vec<Arc<Entry>>) -> Vec<Arc<Entry>> {
+    recent.sort_unstable_by_key(|entry| entry_key(entry));
+    // Running commands can already be present in the live ring.
+    recent.dedup_by_key(|entry| entry_key(entry));
+    let mut entries = Vec::with_capacity(history.len() + recent.len());
+    for entry in recent {
+        let key = entry_key(&entry);
+        let before = history.partition_point(|saved| entry_key(saved) < key);
+        entries.extend_from_slice(&history[..before]);
+        history = &history[before..];
+        // Command updates keep the original timestamp and ID.
+        if history.first().is_some_and(|saved| entry_key(saved) == key) {
+            history = &history[1..];
+        }
+        entries.push(entry);
+    }
+    entries.extend_from_slice(history);
+    entries
 }
 
 pub(crate) fn request_history(machine: &Machine, since: Option<DateTime<Utc>>) {
@@ -663,7 +680,7 @@ fn worker(
                     Ok(history) => {
                         let mut guard = view.write().unwrap();
                         let scoped = guard.machines.entry(machine).or_default();
-                        let previous = std::mem::replace(&mut scoped.history, history);
+                        let previous = std::mem::replace(&mut scoped.history, Arc::new(history));
                         scoped.revision = scoped.revision.wrapping_add(1);
                         drop(guard);
                         drop(previous);
@@ -700,7 +717,7 @@ fn worker(
                 let mut guard = view.write().unwrap();
                 for (key, scoped) in &mut guard.machines {
                     if machine.as_ref().is_none_or(|machine| machine == key) {
-                        scoped.history.clear();
+                        scoped.history = Arc::default();
                         if !saved_only {
                             scoped.live.clear();
                             scoped.running.clear();
@@ -742,8 +759,11 @@ fn publish(view: &RwLock<View>, visible: &mut Vec<Arc<Entry>>) {
                 view.running.remove(&entry.id);
             }
             view.live.retain(|prior| prior.id != entry.id);
-            if view.history.contains_key(&entry.id) {
-                view.history.insert(entry.id, entry.clone());
+            if let Ok(index) = view
+                .history
+                .binary_search_by_key(&entry_key(&entry), |saved| entry_key(saved))
+            {
+                Arc::make_mut(&mut view.history)[index] = entry.clone();
             }
         }
         view.live.push_back(entry);
@@ -937,24 +957,27 @@ fn load_history(
     since: Option<DateTime<Utc>>,
     machine: &Machine,
     limit: Option<usize>,
-) -> io::Result<HashMap<u64, Arc<Entry>>> {
+) -> io::Result<Vec<Arc<Entry>>> {
     let mut history = HashMap::new();
+    let mut line = Vec::new();
     // Newer files can supersede an earlier command record with the same ID.
     for (_, path) in log_files(folder)?.into_iter().rev() {
         let mut records = HashMap::new();
-        let reader = match File::open(path) {
+        let mut reader = match File::open(path) {
             Ok(file) => BufReader::new(file),
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        for line in reader.split(b'\n') {
-            let line = line?;
-            if let Ok(mut entry) = serde_json::from_slice::<Entry>(&line) {
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            if let Ok(entry) = serde_json::from_slice::<Entry>(&line) {
                 if entry.machine.as_ref() == Some(machine)
                     && since.is_none_or(|since| entry.ts >= since)
                 {
-                    redact_entry(&mut entry);
-                    records.insert(entry.id, Arc::new(entry));
+                    records.insert(entry.id, entry);
                 }
             }
         }
@@ -965,15 +988,19 @@ fn load_history(
             break;
         }
     }
-    if let Some(limit) = limit {
-        let mut entries: Vec<_> = history.into_values().collect();
-        if entries.len() > limit {
-            entries.select_nth_unstable_by_key(limit, |entry| std::cmp::Reverse(entry.id));
-            entries.truncate(limit);
-        }
-        history = entries.into_iter().map(|entry| (entry.id, entry)).collect();
+    let mut entries: Vec<_> = history.into_values().collect();
+    if let Some(limit) = limit.filter(|&limit| entries.len() > limit) {
+        entries.select_nth_unstable_by_key(limit, |entry| std::cmp::Reverse(entry_key(entry)));
+        entries.truncate(limit);
     }
-    Ok(history)
+    entries.sort_unstable_by_key(entry_key);
+    Ok(entries
+        .into_iter()
+        .map(|mut entry| {
+            redact_entry(&mut entry);
+            Arc::new(entry)
+        })
+        .collect())
 }
 
 const REDACTED: &str = "[REDACTED]";
@@ -1222,6 +1249,27 @@ mod tests {
     }
 
     #[test]
+    fn merges_history_with_live_entries_in_timestamp_order() {
+        let first = entry(30, "older entry");
+        let mut saved = (*entry(10, "saved command")).clone();
+        saved.ts = first.ts + chrono::Duration::seconds(1);
+        let mut updated = saved.clone();
+        updated.message = "finished command".into();
+        let mut last = (*entry(20, "new live entry")).clone();
+        last.ts = saved.ts + chrono::Duration::seconds(1);
+        let updated = Arc::new(updated);
+        let entries = merge_snapshot(
+            &[first, Arc::new(saved)],
+            vec![Arc::new(last), updated.clone(), updated],
+        );
+        assert_eq!(
+            entries.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [30, 10, 20]
+        );
+        assert_eq!(entries[1].message, "finished command");
+    }
+
+    #[test]
     fn rotates_and_skips_corrupt_records() {
         let folder = tempfile::tempdir().unwrap();
         for id in 0..5 {
@@ -1236,11 +1284,15 @@ mod tests {
             .write_all(b"not JSON\n\xff\n")
             .unwrap();
         let history = load_history(folder.path(), None, &Machine::Local, None).unwrap();
-        assert!(history.contains_key(&2) && history.contains_key(&4));
-        assert_eq!(history.len(), 3);
+        assert_eq!(
+            history.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [2, 3, 4]
+        );
         let recent = load_history(folder.path(), None, &Machine::Local, Some(2)).unwrap();
-        assert_eq!(recent.len(), 2);
-        assert!(recent.contains_key(&3) && recent.contains_key(&4));
+        assert_eq!(
+            recent.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [3, 4]
+        );
         assert!(
             load_history(folder.path(), Some(Utc::now()), &Machine::Local, None)
                 .unwrap()
@@ -1270,12 +1322,15 @@ mod tests {
         append_batch(&remote_folder, &[remote_entry], 1024 * 1024, 2).unwrap();
         let local = load_history(&local_folder, None, &Machine::Local, None).unwrap();
         let remote_records = load_history(&remote_folder, None, &remote, None).unwrap();
-        assert!(local.contains_key(&1) && !local.contains_key(&2));
-        assert!(remote_records.contains_key(&2) && !remote_records.contains_key(&1));
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0].id, 1);
+        assert_eq!(remote_records.len(), 1);
+        assert_eq!(remote_records[0].id, 2);
         delete_files(&local_folder).unwrap();
         assert!(load_history(&remote_folder, None, &remote, None)
             .unwrap()
-            .contains_key(&2));
+            .iter()
+            .any(|entry| entry.id == 2));
         assert_ne!(
             Machine::Local.folder(directory.path()),
             remote.folder(directory.path())

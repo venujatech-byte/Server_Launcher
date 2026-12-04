@@ -367,6 +367,8 @@ fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, Stri
     // The logger snapshot already resolves command updates by entry ID.
     let mut statuses = HashMap::new();
     let has_query = !matches!(search, Search::Empty);
+    let start = all.partition_point(|entry| since.is_some_and(|since| entry.ts < since));
+    let end = all.partition_point(|entry| until.is_none_or(|until| entry.ts <= until));
     for entry in all {
         if let Some(id) = run_id(entry) {
             match entry.kind {
@@ -395,13 +397,10 @@ fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, Stri
             }
         }
     }
-    for entry in all {
+    for entry in &all[start..end] {
         let id = run_id(entry);
-        if since.is_some_and(|since| entry.ts < since)
-            || until.is_some_and(|until| entry.ts > until)
-            || !(search.matches(&entry.message)
-                || entry.kind == Kind::Command
-                    && id.is_some_and(|id| matching_output.contains(&id)))
+        if !(search.matches(&entry.message)
+            || entry.kind == Kind::Command && id.is_some_and(|id| matching_output.contains(&id)))
         {
             continue;
         }
@@ -420,7 +419,11 @@ fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, Stri
         }
         if chip_matches && source_matches && status_matches {
             if let Some(server) = &entry.server {
-                *results.servers.entry(server.clone()).or_default() += 1;
+                if let Some(count) = results.servers.get_mut(server) {
+                    *count += 1;
+                } else {
+                    results.servers.insert(server.clone(), 1);
+                }
             }
         }
         if chip_matches && source_matches && server_matches && entry.kind == Kind::Command {

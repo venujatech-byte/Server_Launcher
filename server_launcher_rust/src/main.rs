@@ -7,6 +7,9 @@ mod app;
 mod launcher_logs;
 #[path = "../../shared/launcher_logs_view.rs"]
 mod launcher_logs_view;
+#[cfg(target_os = "linux")]
+#[path = "../../shared/window_chrome.rs"]
+mod window_chrome;
 mod config;
 mod modals;
 mod remote;
@@ -274,7 +277,7 @@ fn main() -> eframe::Result<()> {
         .with_title("Server Launcher (Rust)")
         .with_inner_size([1200.0, 780.0])
         .with_min_inner_size([800.0, 500.0])
-        .with_transparent(false)
+        .with_transparent(cfg!(target_os = "linux"))
         // Custom titlebar: native decorations on eframe are the legacy server-side
         // style, so we draw our own modern GTK4/Adwaita-style headerbar instead.
         .with_decorations(false);

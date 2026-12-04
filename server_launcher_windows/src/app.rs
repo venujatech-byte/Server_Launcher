@@ -2383,6 +2383,7 @@ impl LauncherApp {
             self.ssh_host_modal.open_desktop(host, protocol);
         } else if let Err(error) = self.desktop_sessions.open(
             &host.id,
+            &host.name,
             protocol,
             &self.config_path,
             self.theme.id_str(),
@@ -3563,6 +3564,12 @@ impl eframe::App for LauncherApp {
                         logs.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, logs_available, "Logs"));
                         if logs.clicked() {
                             use crate::launcher_logs::Machine;
+                            let mut machines = vec![(Machine::Local, "This PC".into(),
+                                self.services.iter().map(|service| service.config.name.clone()).collect())];
+                            machines.extend(self.ssh_hosts.iter().map(|host| (
+                                Machine::Remote(host.id.clone()), host.name.clone(), vec![host.name.clone()]
+                            )));
+                            self.logs_window.set_machines(machines);
                             if let Some(host) = &remote_host_opt {
                                 self.logs_window.open(
                                     ctx, Machine::Remote(host.id.clone()), host.name.clone(),
@@ -4120,7 +4127,7 @@ impl eframe::App for LauncherApp {
                         }),
                         DesktopProtocol::Vnc => host.vnc.as_ref().is_some_and(|profile| profile.enabled),
                     } => {
-                        self.desktop_sessions.open(&host.id, protocol, &self.config_path, self.theme.id_str(), ctx)
+                        self.desktop_sessions.open(&host.id, &host.name, protocol, &self.config_path, self.theme.id_str(), ctx)
                             .map_err(|error| format!("Could not open the {} viewer: {error}", protocol.label()))
                     }
                     _ => Err(if let Some((port, loopback)) = verified_listener {
@@ -6072,6 +6079,15 @@ fn draw_card_sparkline(
     );
     let rect = response.rect;
 
+    let mut samples = history.iter().copied().filter(|value| value.is_finite());
+    if let Some(value) = samples.next() {
+        if samples.next().is_none() {
+            let ratio = (value / max_val.max(1.0)).clamp(0.02, 0.98);
+            let y = rect.bottom() - ratio * (rect.height() - 4.0);
+            painter.circle_filled(egui::pos2(rect.right() - 3.0, y), 2.5, color);
+            return;
+        }
+    }
     if let Some(state) = card_sparkline_empty_state(history) {
         painter.text(
             rect.center(),
@@ -6188,24 +6204,20 @@ fn sensor_card_columns(ui: &mut Ui, count: usize, mut render: impl FnMut(&mut Ui
     if columns == 0 {
         return;
     }
-    let width = ((available - gap * (columns - 1) as f32) / columns as f32).max(0.0);
-    ui.allocate_ui_with_layout(
-        egui::vec2(available, 0.0),
-        egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
-        |ui| {
-            for index in 0..count {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(width, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(width);
-                        ui.set_max_width(width);
-                        render(ui, index);
-                    },
-                );
+    for start in (0..count).step_by(columns) {
+        ui.horizontal_top(|ui| {
+            let end = (start + columns).min(count);
+            let cards = end - start;
+            let width = ((available - gap * (cards - 1) as f32) / cards as f32).max(0.0);
+            for index in start..end {
+                ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(width);
+                    ui.set_max_width(width);
+                    render(ui, index);
+                });
             }
-        },
-    );
+        });
+    }
 }
 
 #[cfg(test)]

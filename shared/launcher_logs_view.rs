@@ -58,6 +58,8 @@ impl LogsWindow {
                 machine,
                 wrap: state.wrap,
                 timestamps: state.timestamps,
+                show_filters: state.show_filters,
+                machines: std::mem::take(&mut state.machines),
                 scroll_generation: state.scroll_generation.wrapping_add(1),
                 ..Viewer::default()
             };
@@ -72,6 +74,10 @@ impl LogsWindow {
         } else {
             ctx.request_repaint();
         }
+    }
+
+    pub(crate) fn set_machines(&mut self, machines: Vec<(Machine, String, Vec<String>)>) {
+        self.state.lock().unwrap().machines = machines;
     }
 
     pub(crate) fn show(
@@ -95,7 +101,8 @@ impl LogsWindow {
                 .with_inner_size([1040.0, 720.0])
                 .with_min_inner_size([800.0, 560.0])
                 .with_resizable(true)
-                .with_decorations(titlebar.is_none()),
+                .with_decorations(titlebar.is_none())
+                .with_transparent(cfg!(target_os = "linux") && titlebar.is_some()),
             move |ctx, class| {
                 if class == egui::ViewportClass::Embedded {
                     return;
@@ -103,6 +110,8 @@ impl LogsWindow {
                 if let Ok(mut state) = state.try_lock() {
                     if state.open {
                         if let Some((draw, palette)) = &titlebar {
+                            #[cfg(target_os = "linux")]
+                            crate::window_chrome::round_corners(ctx);
                             if draw(ctx, palette, &format!("Logs / {}", state.caption)) {
                                 state.open = false;
                             } else {
@@ -353,6 +362,8 @@ fn server_name(entry: &Entry) -> &str {
         Source::Launcher => "launcher",
         Source::ServerProcess => "server process",
         Source::System => "system",
+        Source::ServiceManager => "service manager",
+        Source::RemoteDesktop => "remote desktop",
     })
 }
 
@@ -512,6 +523,7 @@ fn compare_entries(left: &Entry, right: &Entry, sort: Sort) -> Ordering {
 enum Row {
     Group(usize),
     Entry(usize),
+    Command(usize),
     OutputHeader(u64),
     OutputLine(u64, usize),
 }
@@ -534,6 +546,7 @@ fn build_rows(results: &Results, group: Group, expanded: &BTreeSet<u64>) -> Vec<
         rows.push(Row::Entry(index));
         if let Some(id) = entry.command.as_ref().map(|run| run.run_id) {
             if expanded.contains(&id) {
+                rows.push(Row::Command(index));
                 rows.push(Row::OutputHeader(id));
                 if let Some(lines) = results.output.get(&id) {
                     rows.extend((0..lines.len()).map(|index| Row::OutputLine(id, index)));
@@ -580,6 +593,11 @@ fn size_rows(rows: &[Row], results: &Results, layout: &LayoutKey) -> Vec<f32> {
             }
             Row::Entry(_) => ROW_HEIGHT,
             Row::Group(_) => 25.0,
+            Row::Command(index) => {
+                let message = &results.entries[index].message;
+                let details = if limited(message).1 { 24.0 } else { 0.0 };
+                wrapped_height(message, output_width - 15.0).max(30.0) + details
+            }
             Row::OutputHeader(_) => 27.0,
             Row::OutputLine(run, index) if layout.wrap => {
                 let entry = &results.output[&run][index];
@@ -618,6 +636,8 @@ struct Viewer {
     open: bool,
     machine: Machine,
     caption: String,
+    machines: Vec<(Machine, String, Vec<String>)>,
+    show_filters: bool,
     scroll_generation: u64,
     paused: bool,
     auto_scroll: bool,
@@ -658,6 +678,8 @@ impl Default for Viewer {
             open: false,
             machine: Machine::Local,
             caption: String::new(),
+            machines: Vec::new(),
+            show_filters: true,
             scroll_generation: 0,
             paused: false,
             auto_scroll: true,
@@ -881,26 +903,28 @@ impl Viewer {
                 self.footer(ui);
             });
 
-        egui::SidePanel::left("logs-filters")
-            .exact_width(184.0)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin {
-                left: 12.0,
-                right: 0.0,
-                top: 0.0,
-                bottom: 12.0,
-            }))
-            .show(ctx, |ui| {
-                style(ui);
-                card(PANEL)
-                    .inner_margin(egui::Margin::same(16.0))
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| self.sidebar(ui));
-                    });
-            });
+        if self.show_filters {
+            egui::SidePanel::left("logs-filters")
+                .exact_width(184.0)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin {
+                    left: 12.0,
+                    right: 0.0,
+                    top: 0.0,
+                    bottom: 12.0,
+                }))
+                .show(ctx, |ui| {
+                    style(ui);
+                    card(PANEL)
+                        .inner_margin(egui::Margin::same(16.0))
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| self.sidebar(ui));
+                        });
+                });
+        }
         egui::CentralPanel::default()
             .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin {
                 left: 12.0,
@@ -951,7 +975,7 @@ impl Viewer {
         }
         if let Some(detail) = &self.detail {
             let mut open = true;
-            egui::Window::new("Full log message")
+            egui::Window::new("Log details")
                 .open(&mut open)
                 .default_width(660.0)
                 .frame(card(PANEL))
@@ -960,7 +984,7 @@ impl Viewer {
                     egui::ScrollArea::vertical()
                         .max_height(450.0)
                         .show(ui, |ui| {
-                            ui.label(RichText::new(detail).monospace());
+                            ui.label(mono(detail));
                         });
                     if ui.button("Copy message").clicked() {
                         ui.ctx().copy_text(detail.clone());
@@ -997,8 +1021,29 @@ impl Viewer {
     }
 
     fn header(&mut self, ui: &mut Ui) {
+        let mut next = None;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&self.caption).strong().size(12.0));
+            egui::ComboBox::from_id_salt("logs-machine")
+                .selected_text(&self.caption)
+                .show_ui(ui, |ui| {
+                    for (index, (machine, label, _)) in self.machines.iter().enumerate() {
+                        if ui
+                            .selectable_label(machine == &self.machine, label)
+                            .clicked()
+                            && machine != &self.machine
+                        {
+                            next = Some(index);
+                        }
+                    }
+                });
+            let filter_label = if self.show_filters {
+                "Hide filters"
+            } else {
+                "Show filters"
+            };
+            if control(ui, filter_label, self.show_filters, [0.0, 24.0]).clicked() {
+                self.show_filters = !self.show_filters;
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(RichText::new(if self.paused { "Paused" } else { "Live" }).color(MUTED));
                 ui.label(
@@ -1008,6 +1053,26 @@ impl Viewer {
                 );
             });
         });
+        if let Some(index) = next {
+            let (machine, caption, servers) = self.machines[index].clone();
+            let replacement = Self {
+                open: true,
+                machine,
+                caption,
+                machines: std::mem::take(&mut self.machines),
+                show_filters: self.show_filters,
+                wrap: self.wrap,
+                timestamps: self.timestamps,
+                scroll_generation: self.scroll_generation.wrapping_add(1),
+                configured_servers: servers.into_iter().collect(),
+                ..Self::default()
+            };
+            retire(std::mem::replace(self, replacement));
+            self.refresh_server_names();
+            launcher_logs::request_recent_history(&self.machine, self.history_from);
+            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+            ui.ctx().request_repaint();
+        }
     }
 
     fn search_row(&mut self, ui: &mut Ui) {
@@ -1213,7 +1278,7 @@ impl Viewer {
 
     fn list(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
-        if self.wrap && (width != self.wrap_metrics.0 || self.timestamps != self.wrap_metrics.1) {
+        if width != self.wrap_metrics.0 || self.timestamps != self.wrap_metrics.1 {
             let font = FontId::new(10.5, mono_family());
             let (advance, height) =
                 ui.fonts(|fonts| (fonts.glyph_width(&font, '0'), fonts.row_height(&font)));
@@ -1328,6 +1393,7 @@ impl Viewer {
                             toggle = Some(run);
                         }
                     }
+                    Row::Command(index) => self.expanded_command(&mut row_ui, index),
                     Row::OutputHeader(run) => self.output_header(&mut row_ui, run),
                     Row::OutputLine(run, index) => self.output_line(&mut row_ui, run, index),
                 }
@@ -1389,9 +1455,9 @@ impl Viewer {
                                 lucide::CHEVRON_RIGHT
                             };
                             let name = if expanded {
-                                "Collapse command output"
+                                "Collapse command"
                             } else {
-                                "Expand command output"
+                                "Expand command and output"
                             };
                             if icon_button(ui, icon, name, Some(expanded), [22.0, 22.0]).clicked() {
                                 toggle = Some(run.run_id);
@@ -1410,11 +1476,42 @@ impl Viewer {
                         let reserved = if status.is_some() { 110.0 } else { 0.0 }
                             + if long { 73.0 } else { 0.0 };
                         let width = (ui.available_width() - reserved).max(16.0);
+                        let color = if entry.command.is_some() {
+                            BLUE_TEXT
+                        } else {
+                            TEXT
+                        };
                         let response = ui.add(
-                            egui::Label::new(log_line(preview, TEXT, width, self.wrap))
+                            egui::Label::new(log_line(preview, color, width, self.wrap))
                                 .sense(egui::Sense::click()),
                         );
-                        if response.on_hover_text(text).clicked() {
+                        if let Some(run) = &entry.command {
+                            if response
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_ui(|ui| {
+                                    ui.set_max_width(380.0);
+                                    let end = text.char_indices().nth(320).map(|(end, _)| end);
+                                    let preview = end.map(|end| format!("{}…", &text[..end]));
+                                    let mut preview = log_line(
+                                        preview.as_deref().unwrap_or(text),
+                                        TEXT,
+                                        380.0,
+                                        true,
+                                    );
+                                    preview.wrap.max_rows = 5;
+                                    ui.label(preview);
+                                    ui.label(
+                                        RichText::new("Click to show the full command and output")
+                                            .size(10.0)
+                                            .color(MUTED),
+                                    );
+                                })
+                                .clicked()
+                            {
+                                toggle = Some(run.run_id);
+                                selected = true;
+                            }
+                        } else if response.on_hover_text(text).clicked() {
                             selected = true;
                         }
                         if (long) && ui.small_button("Show more").clicked() {
@@ -1436,6 +1533,36 @@ impl Viewer {
             self.selected = Some(entry.id);
         }
         toggle
+    }
+
+    fn expanded_command(&mut self, ui: &mut Ui, index: usize) {
+        let entry = &self.results.entries[index];
+        let rect = self.output_rect(ui);
+        ui.painter().rect_filled(rect, 8.0, BACKGROUND);
+        let rect = rect.shrink2(Vec2::new(12.0, 1.0));
+        ui.allocate_new_ui(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                ui.set_clip_rect(ui.clip_rect().intersect(rect));
+                let (preview, long) = limited(&entry.message);
+                if ui
+                    .add(
+                        egui::Label::new(log_line(preview, BLUE_TEXT, rect.width(), true))
+                            .sense(egui::Sense::click()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Open command details")
+                    .clicked()
+                {
+                    self.detail = Some(entry.message.clone());
+                }
+                if long && ui.small_button("Show more").clicked() {
+                    self.detail = Some(entry.message.clone());
+                }
+            },
+        );
     }
 
     fn output_rect(&self, ui: &Ui) -> egui::Rect {
@@ -1748,7 +1875,7 @@ fn log_line(text: &str, color: Color32, width: f32, wrap: bool) -> egui::text::L
         text.to_owned()
     };
     let mut job =
-        egui::text::LayoutJob::simple(display, FontId::new(10.5, mono_family()), color, width);
+        egui::text::LayoutJob::simple(display, FontId::new(10.0, mono_family()), color, width);
     job.wrap.max_rows = if wrap { usize::MAX } else { 1 };
     job.wrap.break_anywhere = true;
     job
@@ -2162,6 +2289,49 @@ mod tests {
     }
 
     #[test]
+    fn expanded_commands_have_a_wrapped_row_before_their_output() {
+        let mut command = (*entry(1, "API", Level::Info, &"arg ".repeat(150))).clone();
+        command.kind = Kind::Command;
+        command.command = Some(launcher_logs::CommandRun {
+            run_id: 1,
+            cmd: "command".into(),
+            args: Vec::new(),
+            cwd: String::new(),
+            pid: None,
+            started_at: command.ts,
+            ended_at: None,
+            duration_ms: None,
+            exit_code: None,
+            status: Status::Running,
+        });
+        let mut line = (*entry(2, "API", Level::Info, "output")).clone();
+        line.kind = Kind::Output;
+        let results = Results {
+            entries: vec![Arc::new(command)],
+            output: HashMap::from([(1, vec![Arc::new(line)])]),
+            ..Default::default()
+        };
+        let expanded = BTreeSet::from([1]);
+        let rows = build_rows(&results, Group::None, &expanded);
+        assert!(matches!(
+            &rows[..],
+            [
+                Row::Entry(0),
+                Row::Command(0),
+                Row::OutputHeader(1),
+                Row::OutputLine(1, 0)
+            ]
+        ));
+        let layout = LayoutKey {
+            expanded,
+            wrap: false,
+            metrics: (680.0, true, 7.5, 16.0),
+        };
+        let positions = size_rows(&rows, &results, &layout);
+        assert!(positions[2] - positions[1] > ROW_HEIGHT);
+    }
+
+    #[test]
     fn invalid_regex_and_reversed_dates_are_reported() {
         let mut filters = Filters {
             query: "[".into(),
@@ -2183,4 +2353,43 @@ mod tests {
         assert!(truncated);
         assert_eq!(shown.chars().count(), 10_000);
     }
+}
+
+pub(crate) fn persistence_filters(ui: &mut Ui, settings: &mut launcher_logs::LogSettings) {
+    ui.horizontal(|ui| {
+        ui.label("Keep saved logs for");
+        egui::ComboBox::from_id_salt("log_retention")
+            .selected_text(if settings.retention_days == 0 {
+                "Until rotated".into()
+            } else {
+                format!("{} days", settings.retention_days)
+            })
+            .show_ui(ui, |ui| {
+                for days in [0, 1, 7, 14, 30, 90, 365] {
+                    let caption = if days == 0 {
+                        "Until rotated".into()
+                    } else {
+                        format!("{days} days")
+                    };
+                    ui.selectable_value(&mut settings.retention_days, days, caption);
+                }
+            });
+    });
+    ui.label(RichText::new("File size and count limits apply per PC.").weak());
+    ui.add_space(4.0);
+    ui.label("PCs to save");
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut settings.save_local, "This PC");
+        ui.checkbox(&mut settings.save_remote, "Remote PCs");
+    });
+    ui.label("Sources to save");
+    ui.horizontal_wrapped(|ui| {
+        for source in Source::ALL {
+            ui.checkbox(&mut settings.save_sources[source as usize], source.label());
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut settings.save_commands, "Commands");
+        ui.checkbox(&mut settings.save_output, "Command output");
+    });
 }

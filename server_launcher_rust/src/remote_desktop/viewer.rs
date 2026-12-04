@@ -307,6 +307,7 @@ pub(crate) fn run(
                 pending_upload_paths: None,
                 connection_error_notice: None,
                 last_connection_error: None,
+                last_logged_status: None,
                 copy_screenshot: copy_screenshots_to_clipboard,
                 screenshot_clipboard: None,
                 screenshot_queued: false,
@@ -449,6 +450,7 @@ struct Viewer {
     pending_upload_paths: Option<Vec<std::path::PathBuf>>,
     connection_error_notice: Option<(Instant, String)>,
     last_connection_error: Option<String>,
+    last_logged_status: Option<String>,
     copy_screenshot: bool,
     screenshot_clipboard: Option<arboard::Clipboard>,
     screenshot_queued: bool,
@@ -1067,6 +1069,14 @@ impl eframe::App for Viewer {
                 super::rdp::PlaybackStatus::default(),
             )
         };
+        if self.connection.is_some() && self.last_logged_status.as_deref() != Some(&status) {
+            self.last_logged_status = Some(status.clone());
+            if finished && !matches!(status.as_str(), "Session ended" | "Disconnected") {
+                eprintln!("{}: {status}", self.protocol.label());
+            } else {
+                println!("{}: {status}", self.protocol.label());
+            }
+        }
         if finished
             && !connected
             && status != "Session ended"

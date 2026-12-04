@@ -53,16 +53,26 @@ pub(crate) enum Source {
     Launcher,
     ServerProcess,
     System,
+    ServiceManager,
+    RemoteDesktop,
 }
 
 impl Source {
-    pub(crate) const ALL: [Self; 3] = [Self::Launcher, Self::ServerProcess, Self::System];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Launcher,
+        Self::ServerProcess,
+        Self::System,
+        Self::ServiceManager,
+        Self::RemoteDesktop,
+    ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Launcher => "Launcher",
             Self::ServerProcess => "Server process",
             Self::System => "System",
+            Self::ServiceManager => "Service manager",
+            Self::RemoteDesktop => "Remote desktop",
         }
     }
 }
@@ -164,6 +174,12 @@ pub(crate) struct LogSettings {
     pub(crate) max_file_mb: u32,
     pub(crate) files_to_keep: u32,
     pub(crate) min_level: Level,
+    pub(crate) retention_days: u32,
+    pub(crate) save_local: bool,
+    pub(crate) save_remote: bool,
+    pub(crate) save_commands: bool,
+    pub(crate) save_output: bool,
+    pub(crate) save_sources: [bool; Source::ALL.len()],
 }
 
 impl Default for LogSettings {
@@ -173,7 +189,33 @@ impl Default for LogSettings {
             max_file_mb: 10,
             files_to_keep: 5,
             min_level: Level::Debug,
+            retention_days: 0,
+            save_local: true,
+            save_remote: true,
+            save_commands: true,
+            save_output: true,
+            save_sources: [true; Source::ALL.len()],
         }
+    }
+}
+
+impl LogSettings {
+    fn saves(self, entry: &Entry) -> bool {
+        self.save_to_file
+            && entry.level >= self.min_level
+            && self.save_sources[entry.source as usize]
+            && (self.save_commands || entry.kind != Kind::Command)
+            && (self.save_output || entry.kind != Kind::Output)
+            && match entry.machine {
+                Some(Machine::Local) => self.save_local,
+                Some(Machine::Remote(_)) => self.save_remote,
+                None => false,
+            }
+    }
+
+    fn retention_cutoff(self) -> Option<DateTime<Utc>> {
+        (self.retention_days != 0)
+            .then(|| Utc::now() - chrono::Duration::days(i64::from(self.retention_days.min(3650))))
     }
 }
 
@@ -587,12 +629,28 @@ fn worker(
     let mut generation = 0_u64;
     let mut disk_warning = false;
     let mut disk_version = 0_u64;
+    let mut next_prune = Instant::now();
 
     loop {
         let now = Instant::now();
         if now >= next_publish {
             publish(&view, &mut visible);
             next_publish = now + PUBLISH_EVERY;
+        }
+        if now >= next_prune {
+            if let Some(cutoff) = settings.retention_cutoff() {
+                if let Err(error) = visit_log_folders(&folder, |path| prune_logs(path, cutoff)) {
+                    set_warning(&view, Some(format!("Could not expire saved logs: {error}")));
+                }
+                for scope in view.write().unwrap().machines.values_mut() {
+                    let first = scope.history.partition_point(|entry| entry.ts < cutoff);
+                    if first > 0 {
+                        Arc::make_mut(&mut scope.history).drain(..first);
+                        scope.revision = scope.revision.wrapping_add(1);
+                    }
+                }
+            }
+            next_prune = now + Duration::from_secs(3600);
         }
         if now >= next_save {
             if save(&folder, &settings, &view, &mut unsaved, &mut disk_warning) {
@@ -602,6 +660,7 @@ fn worker(
         }
         let wait = next_publish
             .min(next_save)
+            .min(next_prune)
             .saturating_duration_since(Instant::now());
         let operation = match receiver.recv_timeout(wait) {
             Ok(operation) => operation,
@@ -615,13 +674,17 @@ fn worker(
             Operation::Record(mut entry) => {
                 redact_entry(&mut entry);
                 let entry = Arc::new(entry);
-                if settings.save_to_file && entry.level >= settings.min_level {
+                if settings.saves(&entry) {
                     unsaved.push(entry.clone());
                 }
                 visible.push(entry);
             }
             Operation::Configure(updated) => {
-                unsaved.retain(|entry| updated.save_to_file && entry.level >= updated.min_level);
+                unsaved.retain(|entry| updated.saves(entry));
+                if settings.retention_days != updated.retention_days {
+                    next_prune = Instant::now();
+                    history_reads.clear();
+                }
                 if !updated.save_to_file && disk_warning {
                     set_warning(&view, None);
                     disk_warning = false;
@@ -654,6 +717,12 @@ fn worker(
                         machine.clone(),
                         (since, generation, Instant::now(), disk_version, recent),
                     );
+                    let since = match (since, settings.retention_cutoff()) {
+                        (since, None) => since,
+                        (since, Some(cutoff)) => {
+                            Some(since.map_or(cutoff, |since| since.max(cutoff)))
+                        }
+                    };
                     let current = generation;
                     let path = machine.folder(&folder);
                     let tx = sender.clone();
@@ -880,8 +949,15 @@ fn delete_files(folder: &Path) -> io::Result<()> {
 }
 
 fn delete_all_logs(folder: &Path) -> io::Result<()> {
-    delete_files(folder)?;
-    delete_files(&Machine::Local.folder(folder))?;
+    visit_log_folders(folder, delete_files)
+}
+
+fn visit_log_folders(
+    folder: &Path,
+    mut visit: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    visit(folder)?;
+    visit(&Machine::Local.folder(folder))?;
     let dirs = match fs::read_dir(folder.join("remote")) {
         Ok(dirs) => dirs,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -890,7 +966,49 @@ fn delete_all_logs(folder: &Path) -> io::Result<()> {
     for dir in dirs {
         let dir = dir?;
         if dir.file_type()?.is_dir() {
-            delete_files(&dir.path())?;
+            visit(&dir.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn prune_logs(folder: &Path, cutoff: DateTime<Utc>) -> io::Result<()> {
+    let expired =
+        |line: &[u8]| serde_json::from_slice::<Entry>(line).is_ok_and(|entry| entry.ts < cutoff);
+    let mut line = Vec::new();
+    for (_, path) in log_files(folder)? {
+        let file = File::open(&path)?;
+        let mut reader = BufReader::new(file);
+        let mut first_expired = false;
+        while reader.read_until(b'\n', &mut line)? != 0 {
+            first_expired = expired(&line);
+            line.clear();
+            if first_expired {
+                break;
+            }
+        }
+        if !first_expired {
+            continue;
+        }
+        drop(reader);
+        let mut reader = BufReader::new(File::open(&path)?);
+        let mut temp = tempfile::NamedTempFile::new_in(folder)?;
+        let mut output = BufWriter::new(temp.as_file_mut());
+        let mut kept = false;
+        while reader.read_until(b'\n', &mut line)? != 0 {
+            if !expired(&line) {
+                kept = true;
+                output.write_all(&line)?;
+            }
+            line.clear();
+        }
+        output.flush()?;
+        drop(output);
+        drop(reader);
+        if kept {
+            temp.persist(&path).map_err(|error| error.error)?;
+        } else {
+            remove_file(&path)?;
         }
     }
     Ok(())
@@ -1267,6 +1385,53 @@ mod tests {
             [30, 10, 20]
         );
         assert_eq!(entries[1].message, "finished command");
+    }
+
+    #[test]
+    fn saves_only_selected_machines_sources_and_record_types() {
+        let mut settings: LogSettings = serde_json::from_str(r#"{"max_file_mb":4}"#).unwrap();
+        let mut entry = (*entry(1, "command")).clone();
+        entry.source = Source::RemoteDesktop;
+        entry.kind = Kind::Command;
+        entry.machine = Some(Machine::Remote("remote".into()));
+        assert!(settings.saves(&entry));
+        settings.save_remote = false;
+        assert!(!settings.saves(&entry));
+        settings.save_remote = true;
+        settings.save_sources[Source::RemoteDesktop as usize] = false;
+        assert!(!settings.saves(&entry));
+        settings.save_sources[Source::RemoteDesktop as usize] = true;
+        settings.save_output = false;
+        assert!(settings.saves(&entry));
+        entry.kind = Kind::Output;
+        assert!(!settings.saves(&entry));
+    }
+
+    #[test]
+    fn age_limit_removes_old_records_from_mixed_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let cutoff = DateTime::from_timestamp_millis(
+            (Utc::now() - chrono::Duration::days(7)).timestamp_millis(),
+        )
+        .unwrap();
+        let mut older = (*entry(1, "expired")).clone();
+        older.ts = cutoff - chrono::Duration::seconds(1);
+        let mut boundary = (*entry(2, "keep")).clone();
+        boundary.ts = cutoff;
+        let recent = entry(3, "recent");
+        append_batch(
+            folder.path(),
+            &[recent, Arc::new(older), Arc::new(boundary)],
+            1024 * 1024,
+            3,
+        )
+        .unwrap();
+        prune_logs(folder.path(), cutoff).unwrap();
+        let records = load_history(folder.path(), None, &Machine::Local, None).unwrap();
+        assert_eq!(
+            records.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            [2, 3]
+        );
     }
 
     #[test]

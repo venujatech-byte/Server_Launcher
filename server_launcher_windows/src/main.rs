@@ -5,6 +5,9 @@ mod app;
 mod launcher_logs;
 #[path = "../../shared/launcher_logs_view.rs"]
 mod launcher_logs_view;
+#[cfg(target_os = "linux")]
+#[path = "../../shared/window_chrome.rs"]
+mod window_chrome;
 pub mod apps;
 pub mod autostart;
 pub mod bluetooth;

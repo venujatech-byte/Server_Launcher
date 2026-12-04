@@ -10,17 +10,16 @@ fn powershell(script: &str) -> Result<String, String> {
     let script = format!("$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; try {{ {script} }} catch {{ [Console]::WriteLine($_.Exception.Message); exit 1 }}");
     let encoded = base64::engine::general_purpose::STANDARD
         .encode(script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
-    let out = Command::new("powershell.exe")
-        .args([
+    let mut command = Command::new("powershell.exe");
+    command.args([
             "-NoLogo",
             "-NoProfile",
             "-NonInteractive",
             "-EncodedCommand",
             &encoded,
         ])
-        .creation_flags(0x08000000)
-        .output()
-        .map_err(|e| e.to_string())?;
+        .creation_flags(0x08000000);
+    let out = super::read_command(command, None, None)?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {

@@ -62,11 +62,7 @@ impl LauncherApp {
                             .chain(snap.gpus.iter().filter_map(|gpu| gpu.temp))
                             .filter(|value| value.is_finite()).reduce(f32::max);
                         let history = sensor_metric_history(ui, host_id, "overview:temperature", snap.timestamp, temperature);
-                        let width = ui.available_width().min(220.0);
-                        ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                            ui.set_width(width);
-                            overview_metric(ui, &p, accent, crate::lucide::THERMOMETER, "TEMPERATURE", temperature, "°C", "Hottest reported sensor", &history, 120.0);
-                        });
+                        overview_metric(ui, &p, accent, crate::lucide::THERMOMETER, "TEMPERATURE", temperature, "°C", "Hottest reported sensor", &history, 120.0);
                     }
                     3 => {
                         let gpu = snap.gpus.get(self.selected_gpu_idx).or_else(|| snap.gpus.first());

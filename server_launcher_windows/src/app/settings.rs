@@ -1030,7 +1030,7 @@ impl LauncherApp {
                                         ui.label(RichText::new("Logs").size(14.0).strong());
                                         ui.checkbox(&mut self.log_settings.save_to_file, "Save logs to file");
                                         if !self.log_settings.save_to_file {
-                                            ui.label(RichText::new("Logs are only kept until the app closes.").color(palette.text_muted));
+                                            ui.label(RichText::new("New logs are kept until the app closes.").color(palette.text_muted));
                                         }
                                         ui.add_enabled_ui(self.log_settings.save_to_file, |ui| {
                                             ui.horizontal(|ui| {
@@ -1053,6 +1053,7 @@ impl LauncherApp {
                                                         }
                                                     });
                                             });
+                                            crate::launcher_logs_view::persistence_filters(ui, &mut self.log_settings);
                                         });
                                         ui.add_space(8.0);
                                         ui.horizontal(|ui| {

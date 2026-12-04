@@ -681,6 +681,10 @@ impl Viewer {
                 super::input::HostShortcut::ReleaseCapture => {
                     self.windows_system_keys = false;
                     self.native_keyboard.take();
+                    if let Some(connection) = &self.connection {
+                        let connection = connection.lock().unwrap();
+                        self.capture.set_keyboard_capture(false, |event| connection.send_input(event));
+                    }
                 }
             }
         }
@@ -855,9 +859,17 @@ impl Viewer {
         #[cfg(windows)]
         let connected = connected && focused;
         if !connected || self.view_only || !self.capture.keyboard_capture() {
+            #[cfg(windows)]
+            let elevated = self.native_keyboard.is_some() && !focused
+                && super::windows_keyboard::foreground_is_elevated_above_viewer();
             self.native_keyboard.take();
             self.native_keyboard_attempted = false;
-            self.keyboard_capture_feedback = None;
+            #[cfg(windows)]
+            if elevated {
+                self.keyboard_capture_feedback = Some("Keyboard capture paused while an elevated application has focus.".into());
+            }
+            #[cfg(not(windows))]
+            { self.keyboard_capture_feedback = None; }
         } else if focused && self.native_keyboard.is_none() && !self.native_keyboard_attempted {
             if let Some(connection) = &self.connection {
                 #[cfg(target_os = "linux")]
@@ -875,6 +887,7 @@ impl Viewer {
                 {
                     let input = connection.lock().unwrap().input_handle();
                     if let Some(input) = input {
+                        self.keyboard_capture_feedback = None;
                         self.capture.set_native_modifiers(true, |event| input.send(event));
                         self.native_keyboard_attempted = true;
                         self.native_keyboard = Some(super::windows_keyboard::NativeKeyboardCapture::start(
@@ -1558,6 +1571,9 @@ impl eframe::App for Viewer {
                         };
                         if toolbar_toggle_button(ui, crate::lucide::KEYBOARD, &tip, active, true).clicked() {
                             self.windows_system_keys = failed || !self.windows_system_keys;
+                            if self.windows_system_keys {
+                                self.capture.set_keyboard_capture(true, |_| {});
+                            }
                             self.native_keyboard.take();
                             self.native_keyboard_attempted = false;
                             self.keyboard_capture_feedback = None;

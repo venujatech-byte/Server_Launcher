@@ -4,7 +4,7 @@ use super::{
     vnc::{Input, InputHandle},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ptr,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -13,12 +13,13 @@ use std::{
     thread::{self, JoinHandle},
 };
 use windows_sys::Win32::{
-    Foundation::{GetLastError, LPARAM, LRESULT, WPARAM},
+    Foundation::{CloseHandle, GetLastError, HANDLE, LPARAM, LRESULT, WPARAM},
+    Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY},
     System::LibraryLoader::GetModuleHandleW,
-    System::Threading::{GetCurrentProcessId, GetCurrentThreadId},
+    System::Threading::{GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
     UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyboardLayout, GetKeyState, ToUnicodeEx},
     UI::WindowsAndMessaging::{
-        CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW,
+        CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, IsIconic,
         GetWindowThreadProcessId, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
         TranslateMessage, UnhookWindowsHookEx, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_EXTENDED,
         LLKHF_ALTDOWN, LLKHF_INJECTED, MSG,
@@ -42,6 +43,7 @@ struct HookState {
     release_key: u32,
     shortcuts: mpsc::Sender<HostShortcut>,
     held: HashMap<u32, Input>,
+    swallowed: HashSet<u32>,
     released: bool,
     altgr: bool,
     needs_modifier_sync: bool,
@@ -72,6 +74,7 @@ impl NativeKeyboardCapture {
                 release_key: 0x6f + u32::from(function_key.clamp(10, 12)),
                 shortcuts,
                 held: HashMap::new(),
+                swallowed: HashSet::new(),
                 released: false,
                 altgr: false,
                 needs_modifier_sync: false,
@@ -222,7 +225,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     };
     let foreground = GetForegroundWindow();
-    if foreground.is_null() || foreground as usize != state.window {
+    if foreground.is_null() || foreground as usize != state.window || IsIconic(foreground) != 0 {
         release_held(&mut state);
         state.needs_modifier_sync = true;
         drop(state);
@@ -241,16 +244,16 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         }
     };
     let key = &*(data as *const KBDLLHOOKSTRUCT);
+    if key.flags & LLKHF_INJECTED != 0 {
+        drop(state);
+        return CallNextHookEx(ptr::null_mut(), code, message, data);
+    }
     // Windows may report a synthetic left Ctrl before the physical AltGr event.
     if key.scanCode == 0x21d && matches!(key.vkCode, 0x11 | 0xa2) {
         state.altgr = pressed;
         if state.system_keys {
             return 1;
         }
-        drop(state);
-        return CallNextHookEx(ptr::null_mut(), code, message, data);
-    }
-    if key.flags & LLKHF_INJECTED != 0 {
         drop(state);
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     }
@@ -280,7 +283,17 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         return 1;
     }
     let (scan_code, extended) = physical_key(key.vkCode, key.scanCode, key.flags & LLKHF_EXTENDED != 0);
-    let identity = scan_code | if extended { 0x100 } else { 0 };
+    let identity = if scan_code == 0 {
+        0x1000 | key.vkCode
+    } else {
+        scan_code | if extended { 0x100 } else { 0 }
+    };
+    if state.swallowed.contains(&identity) {
+        if !pressed {
+            state.swallowed.remove(&identity);
+        }
+        return 1;
+    }
     let ctrl = state.held.contains_key(&0x1d) || state.held.contains_key(&0x11d);
     let shift = state.held.contains_key(&0x2a) || state.held.contains_key(&0x36);
     let alt = state.held.contains_key(&0x38) || state.held.contains_key(&0x138);
@@ -309,6 +322,10 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     if pressed {
         let Some(mut event) = remote_key(state.protocol, key.vkCode, scan_code, extended, true)
         else {
+            if state.system_keys && win {
+                state.swallowed.insert(identity);
+                return 1;
+            }
             drop(state);
             return CallNextHookEx(ptr::null_mut(), code, message, data);
         };
@@ -326,7 +343,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     } else {
         if let Some(event) = state.held.remove(&identity) {
             state.input.send(released(event));
-        } else {
+        } else if !state.system_keys || !matches!(key.vkCode, 0x5b | 0x5c) {
             drop(state);
             return CallNextHookEx(ptr::null_mut(), code, message, data);
         }
@@ -354,7 +371,7 @@ fn physical_key(vk: u32, scan: u32, extended: bool) -> (u32, bool) {
         0xa3 => (0x1d, true),  // Right Ctrl
         0xa4 => (0x38, false), // Left Alt
         0xa5 => (0x38, true),  // Right Alt
-        0x5b | 0x5c => (vk, true),
+        0x5b..=0x5d => (vk, true),
         0x90 => (0x45, false), // Num Lock
         _ => (scan & 0xff, extended),
     }
@@ -365,7 +382,7 @@ fn captures_key(protocol: DesktopProtocol, vk: u32, chord_active: bool, system_k
             || (chord_active && !matches!(vk, 0x12 | 0xa4 | 0xa5 | 0x5b | 0x5c | 0x2c));
     }
     protocol == DesktopProtocol::Rdp || chord_active
-        || matches!(vk, 0x10..=0x12 | 0x14 | 0x5b | 0x5c | 0x79 | 0xa0..=0xa5)
+        || matches!(vk, 0x10..=0x12 | 0x14 | 0x5b..=0x5d | 0x79 | 0xa0..=0xa5)
 }
 
 fn shifted_keysym(keysym: u32, key: &KBDLLHOOKSTRUCT, window: windows_sys::Win32::Foundation::HWND, ctrl: bool) -> u32 {
@@ -460,13 +477,49 @@ fn remote_key(
     }
 }
 
+pub(crate) fn foreground_is_elevated_above_viewer() -> bool {
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() || process_is_elevated(GetCurrentProcess()) != Some(false) {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(window, &mut pid);
+        if pid == 0 || pid == GetCurrentProcessId() {
+            return false;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        let elevated = process_is_elevated(process) == Some(true);
+        CloseHandle(process);
+        elevated
+    }
+}
+
+unsafe fn process_is_elevated(process: HANDLE) -> Option<bool> {
+    let mut token = ptr::null_mut();
+    if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+        return None;
+    }
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut size = 0;
+    let result = GetTokenInformation(
+        token, TokenElevation, (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+        std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut size,
+    );
+    CloseHandle(token);
+    (result != 0).then_some(elevation.TokenIsElevated != 0)
+}
+
 pub(crate) fn viewer_has_foreground() -> bool {
     foreground_viewer_window().is_some()
 }
 
 fn foreground_viewer_window() -> Option<usize> {
     let window = unsafe { GetForegroundWindow() };
-    if window.is_null() {
+    if window.is_null() || unsafe { IsIconic(window) } != 0 {
         return None;
     }
     let mut process_id = 0;
@@ -478,6 +531,7 @@ fn release_held(state: &mut HookState) {
     for (_, event) in state.held.drain() {
         state.input.send(released(event));
     }
+    state.swallowed.clear();
     state.altgr = false;
 }
 
@@ -582,6 +636,21 @@ mod tests {
     }
 
     #[test]
+    fn menu_key_matches_each_protocol_on_press_and_release() {
+        for pressed in [true, false] {
+            assert!(matches!(
+                remote_key(DesktopProtocol::Rdp, 0x5d, 0x5d, true, pressed),
+                Some(Input::RdpKey { scan_code: 0x5d, extended: true, pressed: value })
+                    if value == pressed
+            ));
+            assert!(matches!(
+                remote_key(DesktopProtocol::Vnc, 0x5d, 0x5d, true, pressed),
+                Some(Input::Key { keysym: 0xff67, pressed: value, .. }) if value == pressed
+            ));
+        }
+    }
+
+    #[test]
     fn print_screen_preserves_the_sysrq_variant() {
         assert!(matches!(print_screen_event(DesktopProtocol::Rdp, 0x54),
             Some(Input::RdpKey { scan_code: 0x54, extended: false, pressed: true })));
@@ -596,6 +665,7 @@ mod tests {
         assert_eq!(physical_key(0xa1, 0x236, true), (0x36, false));
         assert_eq!(physical_key(0xa3, 0, false), (0x1d, true));
         assert_eq!(physical_key(0x5b, 0, false), (0x5b, true));
+        assert_eq!(physical_key(0x5d, 0, false), (0x5d, true));
     }
 
     #[test]
@@ -607,6 +677,7 @@ mod tests {
         assert!(captures_key(DesktopProtocol::Vnc, 0x11, false, true));
         assert!(captures_key(DesktopProtocol::Vnc, 0xa3, false, true));
         assert!(captures_key(DesktopProtocol::Vnc, 0x5b, false, true));
+        assert!(captures_key(DesktopProtocol::Vnc, 0x5d, false, true));
         assert!(captures_key(DesktopProtocol::Vnc, 0x41, true, true));
         assert!(captures_key(DesktopProtocol::Vnc, 0x79, false, true));
         assert!(captures_key(DesktopProtocol::Rdp, 0x41, false, true));

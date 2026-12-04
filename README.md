@@ -120,8 +120,17 @@ uses the saved RDP username/password, requires a system-trusted gateway
 certificate, and cannot be combined with Tunnel via SSH. This path still needs
 live gateway validation. Right Ctrl host-key shortcuts (fullscreen, screenshot,
 recording, disconnect, and Send keys) are available on Linux/X11. Focused
-keyboard capture supports Linux/X11 and Windows; Windows reserves
-Ctrl+Alt+Delete, which remains available from Send keys. Wayland without
+keyboard capture supports Linux/X11 and Windows. On Windows, the viewer
+keyboard button indicates system-key capture. Ctrl+Alt+Shift+F12 releases
+capture by default. Use **Send keys** for Ctrl+Alt+Delete and Win+L because
+the Windows host can reserve those physical shortcuts. Administrators can
+use **Remove Lock Computer** (`DisableLockWorkstation`) under **User
+Configuration > Administrative Templates > System > Ctrl+Alt+Del Options**
+to suppress host locking for that user. This affects the whole Windows
+account, so use **Send keys > Win+L** when the host must remain lockable.
+[Microsoft policy reference](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-admx-ctrlaltdel#disablelockcomputer)
+
+Wayland without
 XWayland cannot guarantee capture of system-reserved shortcuts. Keyboard-layout-specific IME is not implemented; committed
 non-ASCII IME text is forwarded on platforms that provide egui commit events,
 while Linux relies on its keyboard text events. Linux source builds

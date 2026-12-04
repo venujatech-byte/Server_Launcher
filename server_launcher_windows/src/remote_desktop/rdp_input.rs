@@ -170,6 +170,7 @@ fn scancode(keysym: u32) -> Option<(u8, bool)> {
         0xffea | 0xfe03 => (0x38, true),
         0xffeb => (0x5b, true),
         0xffec => (0x5c, true),
+        0xff67 => (0x5d, true),
         0xffbe..=0xffc7 => ((keysym - 0xffbe) as u8 + 0x3b, false),
         0xffc8 => (0x57, false),
         0xffc9 => (0x58, false),
@@ -258,7 +259,9 @@ mod tests {
         assert_eq!(scancode(0xffe2), Some((0x36, false)));
         assert_eq!(scancode(0xffe4), Some((0x1d, true)));
         assert_eq!(scancode(0xffea), Some((0x38, true)));
+        assert_eq!(scancode(0xffeb), Some((0x5b, true)));
         assert_eq!(scancode(0xffec), Some((0x5c, true)));
+        assert_eq!(scancode(0xff67), Some((0x5d, true)));
         out.clear();
         encoder.encode(
             Input::Key {

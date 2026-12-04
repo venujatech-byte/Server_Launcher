@@ -230,13 +230,14 @@ pub(crate) fn flush() {
 }
 
 pub(crate) fn warning() -> Option<String> {
-    LOGGER.get()?.view.read().unwrap().warning.clone()
+    LOGGER.get()?.view.try_read().ok()?.warning.clone()
 }
 
 pub(crate) fn revision() -> u64 {
     LOGGER
         .get()
-        .map_or(0, |logger| logger.view.read().unwrap().revision)
+        .and_then(|logger| logger.view.try_read().ok().map(|view| view.revision))
+        .unwrap_or_default()
 }
 
 pub(crate) fn snapshot() -> (u64, Vec<Arc<Entry>>) {
@@ -537,8 +538,10 @@ fn worker(
             } if loaded == generation => match result {
                 Ok(history) => {
                     let mut view = view.write().unwrap();
-                    view.history = history;
+                    let previous = std::mem::replace(&mut view.history, history);
                     view.revision = view.revision.wrapping_add(1);
+                    drop(view);
+                    drop(previous);
                 }
                 Err(error) => {
                     history_cutoff = None;

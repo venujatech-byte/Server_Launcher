@@ -27,7 +27,8 @@ const RED: Color32 = Color32::from_rgb(255, 154, 154);
 const BLUE_TEXT: Color32 = Color32::from_rgb(143, 187, 245);
 const CMD_TEXT: Color32 = Color32::from_rgb(201, 176, 255);
 const DANGER: Color32 = Color32::from_rgb(42, 26, 30);
-const ROW_HEIGHT: f32 = 38.0;
+const ROW_HEIGHT: f32 = 29.0;
+const LIVE_REFRESH: Duration = Duration::from_millis(350);
 const LINE_LIMIT: usize = 10_000;
 
 #[derive(Default)]
@@ -38,6 +39,8 @@ pub(crate) struct LogsWindow {
 fn viewport_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("launcher-activity-logs")
 }
+
+type Titlebar = fn(&Context, &crate::theme::ThemePalette, &str) -> bool;
 
 impl LogsWindow {
     pub(crate) fn open(&mut self, ctx: &Context, servers: impl IntoIterator<Item = String>) {
@@ -52,8 +55,12 @@ impl LogsWindow {
         }
     }
 
-    pub(crate) fn show(&mut self, ctx: &Context) {
-        if !self.state.lock().unwrap().open {
+    pub(crate) fn show(
+        &mut self,
+        ctx: &Context,
+        titlebar: Option<(Titlebar, crate::theme::ThemePalette)>,
+    ) {
+        if !self.state.try_lock().map_or(true, |state| state.open) {
             return;
         }
         // Native eframe can render a deferred viewport while the parent is minimized.
@@ -65,14 +72,22 @@ impl LogsWindow {
                 .with_inner_size([1040.0, 720.0])
                 .with_min_inner_size([800.0, 560.0])
                 .with_resizable(true)
-                .with_decorations(false),
+                .with_decorations(titlebar.is_none()),
             move |ctx, class| {
                 if class == egui::ViewportClass::Embedded {
                     return;
                 }
-                let mut state = state.lock().unwrap();
-                if state.open {
-                    state.render(ctx);
+                if let Ok(mut state) = state.try_lock() {
+                    if state.open {
+                        if let Some((draw, palette)) = &titlebar {
+                            if draw(ctx, palette, "Logs / Server Launcher") {
+                                state.open = false;
+                                return;
+                            }
+                            resize_viewport(ctx);
+                        }
+                        state.render(ctx);
+                    }
                 }
             },
         );
@@ -452,7 +467,41 @@ enum Row {
     OutputLine(u64, usize),
 }
 
-type FilterReply = (Filters, u64, Entries, Result<Results, String>);
+fn build_rows(results: &Results, group: Group, expanded: &BTreeSet<u64>) -> Vec<Row> {
+    let mut rows = Vec::with_capacity(results.entries.len());
+    let mut previous: Option<&Entry> = None;
+    for (index, entry) in results.entries.iter().enumerate() {
+        if group != Group::None
+            && previous.is_none_or(|previous| match group {
+                Group::None => false,
+                Group::Server => server_name(previous) != server_name(entry),
+                Group::Command => run_id(previous) != run_id(entry),
+                Group::Level => previous.level != entry.level,
+            })
+        {
+            rows.push(Row::Group(index));
+        }
+        previous = Some(entry);
+        rows.push(Row::Entry(index));
+        if let Some(id) = entry.command.as_ref().map(|run| run.run_id) {
+            if expanded.contains(&id) {
+                rows.push(Row::OutputHeader(id));
+                if let Some(lines) = results.output.get(&id) {
+                    rows.extend((0..lines.len()).map(|index| Row::OutputLine(id, index)));
+                }
+            }
+        }
+    }
+    rows
+}
+
+type FilterReply = (
+    Filters,
+    u64,
+    Entries,
+    BTreeSet<u64>,
+    Result<(Results, Vec<Row>), String>,
+);
 
 struct Viewer {
     open: bool,
@@ -523,7 +572,7 @@ impl Default for Viewer {
 impl Viewer {
     fn poll(&mut self, ctx: &Context) {
         match self.task.as_ref().map(mpsc::Receiver::try_recv) {
-            Some(Ok((filters, revision, entries, result))) => {
+            Some(Ok((filters, revision, entries, expanded, result))) => {
                 self.task = None;
                 if self.filters != filters {
                     return;
@@ -533,10 +582,18 @@ impl Viewer {
                 self.revision = revision;
                 self.entries = entries;
                 match result {
-                    Ok(result) => {
+                    Ok((result, rows)) => {
                         self.error = None;
-                        self.results = result;
-                        self.rebuild_rows();
+                        let old = std::mem::replace(&mut self.results, result);
+                        if old.entries.len() >= 5_000 {
+                            std::thread::spawn(move || drop(old));
+                        }
+                        if self.expanded == expanded {
+                            self.rows = rows;
+                            self.size_rows();
+                        } else {
+                            self.rebuild_rows();
+                        }
                     }
                     Err(error) => self.error = Some(error),
                 }
@@ -563,7 +620,7 @@ impl Viewer {
         if self.task.is_some() || now < self.next_poll {
             return;
         }
-        self.next_poll = now + Duration::from_millis(100);
+        self.next_poll = now + LIVE_REFRESH;
         if self.applied.as_ref() == Some(&self.filters)
             && (self.paused || launcher_logs::revision() == self.revision)
         {
@@ -577,6 +634,7 @@ impl Viewer {
         let entries = self.entries.clone();
         let paused = self.paused;
         let filters = self.filters.clone();
+        let expanded = self.expanded.clone();
         let ctx = ctx.clone();
         self.task = Some(receive);
         self.last_filter = now;
@@ -587,39 +645,17 @@ impl Viewer {
             } else {
                 (revision, entries)
             };
-            let result = filter_entries(&entries, &filters);
-            let _ = send.send((filters, revision, entries, result));
+            let result = filter_entries(&entries, &filters).map(|results| {
+                let rows = build_rows(&results, filters.group, &expanded);
+                (results, rows)
+            });
+            let _ = send.send((filters, revision, entries, expanded, result));
             ctx.request_repaint_of(viewport_id());
         });
     }
 
     fn rebuild_rows(&mut self) {
-        self.rows.clear();
-        let mut previous: Option<&Entry> = None;
-        for (index, entry) in self.results.entries.iter().enumerate() {
-            let group = self.filters.group;
-            if group != Group::None
-                && previous.is_none_or(|previous| match group {
-                    Group::None => false,
-                    Group::Server => server_name(previous) != server_name(entry),
-                    Group::Command => run_id(previous) != run_id(entry),
-                    Group::Level => previous.level != entry.level,
-                })
-            {
-                self.rows.push(Row::Group(index));
-            }
-            previous = Some(entry);
-            self.rows.push(Row::Entry(index));
-            if let Some(id) = entry.command.as_ref().map(|run| run.run_id) {
-                if self.expanded.contains(&id) {
-                    self.rows.push(Row::OutputHeader(id));
-                    if let Some(lines) = self.results.output.get(&id) {
-                        self.rows
-                            .extend((0..lines.len()).map(|index| Row::OutputLine(id, index)));
-                    }
-                }
-            }
-        }
+        self.rows = build_rows(&self.results, self.filters.group, &self.expanded);
         self.size_rows();
     }
 
@@ -660,13 +696,13 @@ impl Viewer {
                     ROW_HEIGHT.max(wrapped_height(&entry.message, width))
                 }
                 Row::Entry(_) => ROW_HEIGHT,
-                Row::Group(_) => 30.0,
-                Row::OutputHeader(_) => 32.0,
+                Row::Group(_) => 25.0,
+                Row::OutputHeader(_) => 27.0,
                 Row::OutputLine(run, index) if self.wrap => {
                     let entry = &self.results.output[&run][index];
-                    19.0_f32.max(wrapped_height(&entry.message, output_width))
+                    17.0_f32.max(wrapped_height(&entry.message, output_width))
                 }
-                Row::OutputLine(_, _) => 19.0,
+                Row::OutputLine(_, _) => 17.0,
             };
             self.row_positions.push(end);
         }
@@ -678,9 +714,7 @@ impl Viewer {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        resize_viewport(ctx);
         self.poll(ctx);
-        ctx.request_repaint_after(Duration::from_millis(100));
 
         egui::TopBottomPanel::top("logs-toolbar")
             .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin {
@@ -692,7 +726,7 @@ impl Viewer {
             .show(ctx, |ui| {
                 style(ui);
                 self.header(ui);
-                ui.add_space(15.0);
+                ui.add_space(8.0);
                 self.search_row(ui);
                 if let Some(error) = &self.error {
                     ui.label(RichText::new(error).color(RED));
@@ -700,7 +734,7 @@ impl Viewer {
                 if let Some(warning) = launcher_logs::warning() {
                     ui.label(RichText::new(warning).color(AMBER));
                 }
-                ui.add_space(12.0);
+                ui.add_space(8.0);
                 self.levels(ui);
             });
         egui::TopBottomPanel::bottom("logs-footer")
@@ -711,7 +745,7 @@ impl Viewer {
             });
 
         egui::SidePanel::left("logs-filters")
-            .exact_width(204.0)
+            .exact_width(184.0)
             .resizable(false)
             .show_separator_line(false)
             .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin {
@@ -794,22 +828,24 @@ impl Viewer {
                 self.detail = None;
             }
         }
+        if !self.paused || (self.task.is_none() && self.applied.as_ref() != Some(&self.filters)) {
+            ctx.request_repaint_after(LIVE_REFRESH);
+        }
+        if let Some(edited) = self.edited {
+            ctx.request_repaint_after(Duration::from_millis(150).saturating_sub(edited.elapsed()));
+        }
     }
 
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            let title = ui.label(RichText::new("Logs").strong().size(14.0));
-            let app = ui.label(RichText::new("Server Launcher").color(MUTED));
-            if (title | app).interact(egui::Sense::drag()).drag_started() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
+            ui.label(RichText::new("Logs").strong().size(12.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon_button(ui, lucide::X, "Close logs window", None, [28.0, 30.0]).clicked() {
-                    self.open = false;
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
                 ui.label(RichText::new(if self.paused { "Paused" } else { "Live" }).color(MUTED));
-                ui.label(RichText::new("●").color(if self.paused { AMBER } else { GREEN }));
+                ui.label(
+                    RichText::new("●")
+                        .color(if self.paused { AMBER } else { GREEN })
+                        .size(9.0),
+                );
             });
         });
     }
@@ -818,11 +854,11 @@ impl Viewer {
         ui.horizontal(|ui| {
             let search_width = (ui.available_width() - 367.0).max(150.0);
             let search = ui.add_sized(
-                [search_width, 36.0],
+                [search_width, 28.0],
                 egui::TextEdit::singleline(&mut self.draft)
                     .hint_text(RichText::new("Search messages, commands and output…").color(MUTED))
                     .margin(egui::Margin::symmetric(12.0, 4.0))
-                    .min_size(Vec2::new(search_width, 36.0))
+                    .min_size(Vec2::new(search_width, 28.0))
                     .vertical_align(egui::Align::Center),
             );
             search.widget_info(|| {
@@ -874,7 +910,7 @@ impl Viewer {
                     "Pause live"
                 },
                 true,
-                [90.0, 36.0],
+                [80.0, 28.0],
             )
             .clicked()
             {
@@ -922,7 +958,7 @@ impl Viewer {
         ui.horizontal_wrapped(|ui| {
             for (index, (chip, label)) in CHIPS.into_iter().enumerate() {
                 let text = format!("{label}  {}", self.results.levels[index]);
-                if control(ui, &text, self.filters.chip == chip, [0.0, 32.0]).clicked() {
+                if control(ui, &text, self.filters.chip == chip, [0.0, 26.0]).clicked() {
                     self.filters.chip = chip;
                 }
             }
@@ -1003,7 +1039,7 @@ impl Viewer {
     fn list(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
         if self.wrap && (width != self.wrap_metrics.0 || self.timestamps != self.wrap_metrics.1) {
-            let font = FontId::new(12.0, mono_family());
+            let font = FontId::new(10.5, mono_family());
             let (advance, height) =
                 ui.fonts(|fonts| (fonts.glyph_width(&font, '0'), fonts.row_height(&font)));
             self.wrap_metrics = (width, self.timestamps, advance.max(1.0), height.max(1.0));
@@ -1011,7 +1047,7 @@ impl Viewer {
         }
         ui.set_min_width(width);
         ui.allocate_ui_with_layout(
-            Vec2::new(width, 36.0),
+            Vec2::new(width, 28.0),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.add_space(18.0);
@@ -1040,6 +1076,18 @@ impl Viewer {
         let newest_from_top = !self.filters.oldest
             && self.filters.sort == Sort::Time
             && self.filters.group == Group::None;
+        let list_rect = ui.available_rect_before_wrap();
+        if self.auto_scroll
+            && ui.input(|input| {
+                input.raw_scroll_delta.y != 0.0
+                    && input
+                        .pointer
+                        .hover_pos()
+                        .is_some_and(|pos| list_rect.contains(pos))
+            })
+        {
+            self.auto_scroll = false;
+        }
         let mut area = egui::ScrollArea::vertical()
             .id_salt("launcher-log-list")
             .auto_shrink([false, false])
@@ -1099,7 +1147,6 @@ impl Viewer {
         if let Some(run) = toggle {
             if !self.expanded.remove(&run) {
                 self.expanded.insert(run);
-                launcher_logs::request_history(self.history_from);
             }
             self.rebuild_rows();
         }
@@ -1491,16 +1538,22 @@ fn mono_family() -> FontFamily {
 }
 
 fn mono(text: impl Into<String>) -> RichText {
-    RichText::new(text).font(FontId::new(12.0, mono_family()))
+    RichText::new(text).font(FontId::new(10.5, mono_family()))
 }
 
 fn log_line(text: &str, color: Color32, width: f32, wrap: bool) -> egui::text::LayoutJob {
-    let mut job = egui::text::LayoutJob::simple(
-        text.to_owned(),
-        FontId::new(12.0, mono_family()),
-        color,
-        width,
-    );
+    // A single visible line never needs shaping thousands of off-screen glyphs.
+    let display = if !wrap {
+        let visible = (width / 3.0).clamp(0.0, LINE_LIMIT as f32) as usize + 8;
+        match text.char_indices().nth(visible) {
+            Some((end, _)) => format!("{}…", &text[..end]),
+            None => text.to_owned(),
+        }
+    } else {
+        text.to_owned()
+    };
+    let mut job =
+        egui::text::LayoutJob::simple(display, FontId::new(10.5, mono_family()), color, width);
     job.wrap.max_rows = if wrap { usize::MAX } else { 1 };
     job.wrap.break_anywhere = true;
     job
@@ -1508,20 +1561,21 @@ fn log_line(text: &str, color: Color32, width: f32, wrap: bool) -> egui::text::L
 
 fn style(ui: &mut Ui) {
     let style = ui.style_mut();
-    style.spacing.item_spacing = Vec2::new(8.0, 5.0);
-    style.spacing.button_padding = Vec2::new(10.0, 5.0);
+    style.spacing.item_spacing = Vec2::new(6.0, 4.0);
+    style.spacing.interact_size.y = 22.0;
+    style.spacing.button_padding = Vec2::new(8.0, 3.0);
     style
         .text_styles
-        .insert(egui::TextStyle::Body, FontId::new(13.0, ui_family()));
+        .insert(egui::TextStyle::Body, FontId::new(11.5, ui_family()));
     style
         .text_styles
-        .insert(egui::TextStyle::Button, FontId::new(12.0, ui_family()));
+        .insert(egui::TextStyle::Button, FontId::new(11.0, ui_family()));
     style
         .text_styles
         .insert(egui::TextStyle::Small, FontId::new(11.0, ui_family()));
     style
         .text_styles
-        .insert(egui::TextStyle::Monospace, FontId::new(12.0, mono_family()));
+        .insert(egui::TextStyle::Monospace, FontId::new(10.5, mono_family()));
     let visuals = &mut style.visuals;
     visuals.override_text_color = Some(TEXT);
     visuals.panel_fill = PANEL;
@@ -1687,7 +1741,7 @@ fn select<T: Copy + PartialEq>(
         .find_map(|(value, label)| (*current == *value).then_some(*label))
         .unwrap_or_default();
     ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = if id == "logs-range" { 36.0 } else { 30.0 };
+        ui.spacing_mut().interact_size.y = if id == "logs-range" { 28.0 } else { 25.0 };
         egui::ComboBox::from_id_salt(id)
             .width(width)
             .selected_text(selected)

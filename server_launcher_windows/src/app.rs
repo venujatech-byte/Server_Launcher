@@ -3779,7 +3779,7 @@ impl eframe::App for LauncherApp {
                 }
             });
 
-        self.logs_window.show(ctx);
+        self.logs_window.show(ctx, None);
 
         // ═════════════════════════════════════════════════════════════════════
         // LEFT MACHINES NAV BAR (Switch between This PC and SSH Remotes)

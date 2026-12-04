@@ -744,6 +744,76 @@ pub enum WindowButtonKind {
     Close,
 }
 
+pub(crate) fn launcher_titlebar(
+    ctx: &egui::Context,
+    p: &crate::theme::ThemePalette,
+    caption: &str,
+) -> bool {
+    let mut closed = false;
+    egui::TopBottomPanel::top("custom_titlebar")
+        .show_separator_line(false)
+        .exact_height(24.0)
+        .frame(
+            Frame::none()
+                .fill(p.bg_header)
+                .inner_margin(egui::Margin {
+                    left: 10.0,
+                    right: 0.0,
+                    top: 0.0,
+                    bottom: 0.0,
+                }),
+        )
+        .show(ctx, |ui| {
+            let maximized = ctx.input(|i| i.viewport().maximized).unwrap_or(false);
+
+            // Entire titlebar area is draggable to move window; double-click toggles maximize
+            let titlebar_drag = ui.interact(
+                ui.max_rect(),
+                ui.id().with("custom_titlebar_drag"),
+                egui::Sense::click_and_drag(),
+            );
+            if titlebar_drag.drag_started() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            if titlebar_drag.double_clicked() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+            }
+
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+
+                // Window caption stays neutral; server state is shown in the server tabs.
+                ui.label(
+                    RichText::new(caption)
+                        .size(11.5)
+                        .color(p.text_muted),
+                );
+
+                // Right window controls: only Minimize, Maximize, and Close
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+
+                    // 1. Close (far right)
+                    if render_window_button(ui, WindowButtonKind::Close, p) {
+                        closed = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+
+                    // 2. Maximize / Restore (middle)
+                    if render_window_button(ui, WindowButtonKind::Maximize(maximized), p) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                    }
+
+                    // 3. Minimize (left)
+                    if render_window_button(ui, WindowButtonKind::Minimize, p) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    }
+                });
+            });
+        });
+    closed
+}
+
 fn render_window_button(
     ui: &mut egui::Ui,
     kind: WindowButtonKind,
@@ -2974,66 +3044,7 @@ impl eframe::App for LauncherApp {
         // ═════════════════════════════════════════════════════════════════════
         // 0. CUSTOM TITLE BAR
         // ═════════════════════════════════════════════════════════════════════
-        egui::TopBottomPanel::top("custom_titlebar")
-            .show_separator_line(false)
-            .exact_height(24.0)
-            .frame(
-                Frame::none()
-                    .fill(p.bg_header)
-                    .inner_margin(egui::Margin {
-                        left: 10.0,
-                        right: 0.0,
-                        top: 0.0,
-                        bottom: 0.0,
-                    }),
-            )
-            .show(ctx, |ui| {
-                let maximized = ctx.input(|i| i.viewport().maximized).unwrap_or(false);
-
-                // Entire titlebar area is draggable to move window; double-click toggles maximize
-                let titlebar_drag = ui.interact(
-                    ui.max_rect(),
-                    ui.id().with("custom_titlebar_drag"),
-                    egui::Sense::click_and_drag(),
-                );
-                if titlebar_drag.drag_started() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                }
-                if titlebar_drag.double_clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                }
-
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-
-                    // Window caption stays neutral; server state is shown in the server tabs.
-                    ui.label(
-                        RichText::new("Server Launcher")
-                            .size(11.5)
-                            .color(p.text_muted),
-                    );
-
-                    // Right window controls: only Minimize, Maximize, and Close
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-
-                        // 1. Close (far right)
-                        if render_window_button(ui, WindowButtonKind::Close, &p) {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-
-                        // 2. Maximize / Restore (middle)
-                        if render_window_button(ui, WindowButtonKind::Maximize(maximized), &p) {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                        }
-
-                        // 3. Minimize (left)
-                        if render_window_button(ui, WindowButtonKind::Minimize, &p) {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                        }
-                    });
-                });
-            });
+        launcher_titlebar(ctx, &p, "Server Launcher");
 
 
         // ═════════════════════════════════════════════════════════════════════
@@ -3441,7 +3452,7 @@ impl eframe::App for LauncherApp {
                 }
             });
 
-        self.logs_window.show(ctx);
+        self.logs_window.show(ctx, Some((launcher_titlebar, p.clone())));
 
         // ═════════════════════════════════════════════════════════════════════
         // LEFT MACHINES NAV BAR (Switch between This PC and SSH Remotes)

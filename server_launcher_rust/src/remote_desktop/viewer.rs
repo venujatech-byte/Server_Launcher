@@ -335,6 +335,7 @@ pub(crate) fn run(
                 upload_bytes_per_second: 0.0,
                 live_fps: 0.0,
                 password_entry: Zeroizing::new(String::new()),
+                session_password: None,
             }))
         }),
     )
@@ -481,6 +482,7 @@ struct Viewer {
     upload_bytes_per_second: f64,
     live_fps: f64,
     password_entry: Zeroizing<String>,
+    session_password: Option<Zeroizing<String>>,
 }
 
 impl Viewer {
@@ -694,7 +696,12 @@ impl Viewer {
         self.texture = None;
         self.framebuffer = Framebuffer::default();
         self.connection = Some(start_connection(
-            host, &self.config_path, self.protocol, self.last_window_size, None, ctx,
+            host,
+            &self.config_path,
+            self.protocol,
+            self.last_window_size,
+            self.session_password.clone(),
+            ctx,
         ));
         ctx.request_repaint();
     }
@@ -2511,7 +2518,9 @@ impl eframe::App for Viewer {
             if self.dynamic_resize {
                 let size = ctx.screen_rect().size() * ctx.pixels_per_point();
                 let dimensions = super::rdp::display_dimensions(size.x as u32, size.y as u32);
-                if self.last_window_size != Some(dimensions) {
+                if (connected || self.connection.is_none())
+                    && self.last_window_size != Some(dimensions)
+                {
                     self.last_window_size = Some(dimensions);
                     if connected {
                         self.resize_deadline = Some(Instant::now() + Duration::from_millis(300));
@@ -2569,7 +2578,7 @@ impl eframe::App for Viewer {
                     );
                     if retry {
                         if let Some(host) = &self.session_host {
-                            let password = std::mem::take(&mut self.password_entry);
+                            self.session_password = Some(std::mem::take(&mut self.password_entry));
                             self.connection = Some(start_connection(
                                 host.clone(),
                                 &self.config_path,
@@ -2579,7 +2588,7 @@ impl eframe::App for Viewer {
                                 } else {
                                     None
                                 },
-                                Some(password),
+                                self.session_password.clone(),
                                 ctx,
                             ));
                             self.texture = None;

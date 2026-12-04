@@ -90,9 +90,9 @@ impl LauncherApp {
             }
 
             let mut exited = false;
-            let run = crate::launcher_logs::Run::new(&c, crate::launcher_logs::Source::Launcher, Some(&host_clone.name));
+            let run = crate::launcher_logs::Run::remote(&c, crate::launcher_logs::Source::Launcher, &host_clone.id, Some(&host_clone.name));
             run.redact_secret(&host_clone.password);
-            match crate::service::spawn_logged(&mut c, &run, Some(&host_clone.name)) {
+            match crate::service::spawn_logged(&mut c, &run) {
                 Ok(mut child) => {
                     if let Some(stdout) = child.stdout.take() {
                         crate::service::spawn_logged_stream_reader(stdout, logs_clone.clone(), 1000, crate::service::LogKind::Stdout, ctx_clone.clone(), run.clone());
@@ -146,6 +146,7 @@ impl LauncherApp {
                         }
                         let _ = child.kill();
                         run.finish(child.wait().ok(), true);
+                        run.event(crate::launcher_logs::Level::Warn, &message);
                         crate::service::push_log_line(&message, &logs_clone, 1000, crate::service::LogKind::Warning);
                         break;
                     }

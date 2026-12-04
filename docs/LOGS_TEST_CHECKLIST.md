@@ -8,3 +8,9 @@
 - Run a disposable command containing `--password=test-fixture-secret` that prints that same test value. Search for the fixture value in the viewer, exports, and JSONL file. Verify it appears as `[REDACTED]`.
 - Set Settings → Logs to a small file size and retention count. Generate enough harmless output to rotate files, then restart and widen the date range to load older saved entries. Verify the warnings and live view still work if the path is unavailable.
 - Turn **Save logs to file** off, produce new output, and verify the existing file stops growing. Restart to check the new lines did not persist. Verify **Delete saved logs** leaves live entries visible and **Clear logs** removes both live and saved entries after confirmation.
+
+## Machine scope and responsiveness
+
+- Create one host event and one remote event with different messages. Open Logs from This PC, then from the remote page, and verify search, counts, copy, and export stay scoped. Switch between two remote profiles with the same display name to confirm the viewer uses their IDs.
+- Clear one machine’s logs and verify the other machine’s recent history is still available.
+- With a busy process or substantial saved history, open Logs and scroll immediately. View changes should remain interactive while filtering and wrapping. Scroll past recent history or widen the time range and confirm the earlier entries load for the selected machine.

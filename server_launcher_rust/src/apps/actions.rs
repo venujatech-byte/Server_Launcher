@@ -128,11 +128,21 @@ pub(super) fn stream_command_status(
     ctx: &egui::Context,
     on_spawn: impl FnOnce(&mut std::process::Child),
 ) -> Result<std::process::ExitStatus, String> {
+    let run = crate::launcher_logs::Run::new(cmd, crate::launcher_logs::Source::System, None);
+    stream_command_status_with_run(cmd, tx, ctx, run, on_spawn)
+}
+
+pub(super) fn stream_command_status_with_run(
+    cmd: &mut Command,
+    tx: &Sender<AppsEvent>,
+    ctx: &egui::Context,
+    run: crate::launcher_logs::Run,
+    on_spawn: impl FnOnce(&mut std::process::Child),
+) -> Result<std::process::ExitStatus, String> {
+    use crate::launcher_logs::{Level, Stream};
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    use crate::launcher_logs::{Level, Run, Source, Stream, record};
-    let run = Run::new(cmd, Source::System, None);
     let mut child = cmd.spawn().map_err(|error| {
-        record(Level::Error, Source::System, None, format!("Could not start package command: {error}"));
+        run.event(Level::Error, format!("Could not start package command: {error}"));
         run.finish(None, false);
         format!("Failed to spawn command: {error}")
     })?;

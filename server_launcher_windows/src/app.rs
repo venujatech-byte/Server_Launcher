@@ -3551,20 +3551,29 @@ impl eframe::App for LauncherApp {
                         if ui.add(btn_settings).hover_tip("Settings & Preferences (Ctrl+,)").clicked() {
                             self.settings_modal_open = true;
                         }
-                        let logs = ui.add(
+                        let logs_available = self.selected_machine == "local" || remote_host_opt.is_some();
+                        let logs = ui.add_enabled(
+                            logs_available,
                             egui::Button::new(RichText::new(crate::lucide::FILE_TEXT).size(10.5).color(p.text_secondary))
                                 .fill(p.bg_button)
                                 .stroke(Stroke::NONE)
                                 .rounding(Rounding::same(6.0))
                                 .min_size(egui::vec2(22.0, 22.0)),
                         ).hover_tip("Logs");
-                        logs.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Logs"));
+                        logs.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, logs_available, "Logs"));
                         if logs.clicked() {
-                            self.logs_window.open(
-                                ctx,
-                                self.services.iter().map(|service| service.config.name.clone())
-                                    .chain(self.ssh_hosts.iter().map(|host| host.name.clone())),
-                            );
+                            use crate::launcher_logs::Machine;
+                            if let Some(host) = &remote_host_opt {
+                                self.logs_window.open(
+                                    ctx, Machine::Remote(host.id.clone()), host.name.clone(),
+                                    std::iter::once(host.name.clone()),
+                                );
+                            } else if self.selected_machine == "local" {
+                                self.logs_window.open(
+                                    ctx, Machine::Local, "This PC".into(),
+                                    self.services.iter().map(|service| service.config.name.clone()),
+                                );
+                            }
                         }
 
 

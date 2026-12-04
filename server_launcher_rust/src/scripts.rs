@@ -1,4 +1,4 @@
-use crate::launcher_logs::{self, Level, Run, Source, Stream};
+use crate::launcher_logs::{Level, Run, Source, Stream};
 use crate::config::{CustomScript, SshRemoteHost};
 use crate::remote::build_ssh_command;
 use crate::service::{LogEntry, LogKind};
@@ -153,7 +153,7 @@ pub fn validate_local_sudo_password(password: &str) -> Result<(), String> {
             .stderr(Stdio::piped());
         let run = Run::new(&command, Source::System, None);
         run.redact_secret(password);
-        let mut child = crate::service::spawn_logged(&mut command, &run, None)
+        let mut child = crate::service::spawn_logged(&mut command, &run)
             .map_err(|e| format!("Failed to invoke sudo: {e}"))?;
 
         if let Some(mut stdin) = child.stdin.take() {
@@ -296,7 +296,7 @@ pub fn execute_local_script(
         run.redact_secret(password);
     }
     let cancelled = execution.cancel_flag.clone();
-    match crate::service::spawn_logged(&mut cmd, &run, None) {
+    match crate::service::spawn_logged(&mut cmd, &run) {
         Ok(mut child) => {
             let pid = child.id();
             execution.pid = Some(pid);
@@ -381,7 +381,7 @@ pub fn execute_local_script(
                         }
                     }
                     Err(e) => {
-                        launcher_logs::record(Level::Error, Source::Launcher, None, e.to_string());
+                        run.event(Level::Error, e.to_string());
                         let mut l = logs_exit.lock().unwrap();
                         l.push_back(LogEntry::new(
                             format!("{} Script wait error: {}", crate::lucide::X, e),
@@ -465,13 +465,13 @@ pub fn execute_remote_script(
 
     // The SSH transport wrapper may contain a supplied sudo password.
     let logged_command = build_ssh_command(host, &format!("{} -c {}", shell, shlex_quote(&script.script)));
-    let run = Run::new(&logged_command, Source::Launcher, Some(&host.name));
+    let run = Run::remote(&logged_command, Source::Launcher, &host.id, Some(&host.name));
     run.redact_secret(&host.password);
     if let Some(password) = effective_password {
         run.redact_secret(password);
     }
     let cancelled = execution.cancel_flag.clone();
-    match crate::service::spawn_logged(&mut cmd, &run, Some(host.name.as_str())) {
+    match crate::service::spawn_logged(&mut cmd, &run) {
         Ok(child) => {
             let pid = child.id();
             execution.pid = Some(pid);
@@ -570,7 +570,7 @@ pub fn execute_remote_script(
                         }
                     }
                     Err(e) => {
-                        launcher_logs::record(Level::Error, Source::Launcher, None, e.to_string());
+                        run.event(Level::Error, e.to_string());
                         let mut l = logs_exit.lock().unwrap();
                         l.push_back(LogEntry::new(
                             format!("{} Remote script wait error: {}", crate::lucide::X, e),

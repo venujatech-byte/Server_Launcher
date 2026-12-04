@@ -426,7 +426,7 @@ impl TerminalSession {
         let status_arc = Arc::clone(&self.status);
 
         let run = Run::new(&command, Source::Launcher, None);
-        match crate::service::spawn_logged(&mut command, &run, None) {
+        match crate::service::spawn_logged(&mut command, &run) {
             Ok(child) => {
                 let pid = child.id();
                 self.running_pid = Some(pid);
@@ -540,9 +540,9 @@ impl TerminalSession {
         let logs_arc = Arc::clone(&self.logs);
         let status_arc = Arc::clone(&self.status);
 
-        let run = Run::new(&command, Source::Launcher, Some(&host.name));
+        let run = Run::remote(&command, Source::Launcher, &host.id, Some(&host.name));
         run.redact_secret(&host.password);
-        match crate::service::spawn_logged(&mut command, &run, Some(host.name.as_str())) {
+        match crate::service::spawn_logged(&mut command, &run) {
             Ok(child) => {
                 let pid = child.id();
                 self.running_pid = Some(pid);

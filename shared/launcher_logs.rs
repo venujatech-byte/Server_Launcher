@@ -116,10 +116,31 @@ pub(crate) struct OutputLine {
     pub(crate) text: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub(crate) enum Machine {
+    Local,
+    Remote(String),
+}
+
+impl Machine {
+    fn folder(&self, root: &Path) -> PathBuf {
+        match self {
+            Self::Local => root.join("local"),
+            Self::Remote(id) => {
+                use sha2::{Digest, Sha256};
+                root.join("remote")
+                    .join(format!("{:x}", Sha256::digest(id.as_bytes())))
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Entry {
     pub(crate) id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) machine: Option<Machine>,
     #[serde(with = "timestamp")]
     pub(crate) ts: DateTime<Utc>,
     pub(crate) level: Level,
@@ -165,23 +186,30 @@ struct Logger {
 
 #[derive(Default)]
 struct View {
+    machines: HashMap<Machine, MachineView>,
+    warning: Option<String>,
+}
+
+#[derive(Default)]
+struct MachineView {
     revision: u64,
     live: VecDeque<Arc<Entry>>,
     running: HashMap<u64, Arc<Entry>>,
     history: HashMap<u64, Arc<Entry>>,
-    warning: Option<String>,
 }
 
 enum Operation {
     Record(Entry),
     Configure(LogSettings),
-    History(Option<DateTime<Utc>>),
+    History(Machine, Option<DateTime<Utc>>, bool),
     HistoryLoaded {
+        machine: Machine,
         generation: u64,
         result: io::Result<HashMap<u64, Arc<Entry>>>,
     },
     Clear {
         saved_only: bool,
+        machine: Option<Machine>,
     },
     Flush(Sender<()>),
 }
@@ -220,7 +248,17 @@ pub(crate) fn folder() -> Option<PathBuf> {
 }
 
 pub(crate) fn clear(saved_only: bool) {
-    send(Operation::Clear { saved_only });
+    send(Operation::Clear {
+        saved_only,
+        machine: None,
+    });
+}
+
+pub(crate) fn clear_scope(machine: &Machine) {
+    send(Operation::Clear {
+        saved_only: false,
+        machine: Some(machine.clone()),
+    });
 }
 
 pub(crate) fn flush() {
@@ -233,18 +271,24 @@ pub(crate) fn warning() -> Option<String> {
     LOGGER.get()?.view.try_read().ok()?.warning.clone()
 }
 
-pub(crate) fn revision() -> u64 {
+pub(crate) fn revision(machine: &Machine) -> u64 {
     LOGGER
         .get()
-        .and_then(|logger| logger.view.try_read().ok().map(|view| view.revision))
+        .and_then(|logger| {
+            let view = logger.view.try_read().ok()?;
+            Some(view.machines.get(machine)?.revision)
+        })
         .unwrap_or_default()
 }
 
-pub(crate) fn snapshot() -> (u64, Vec<Arc<Entry>>) {
+pub(crate) fn snapshot(machine: &Machine) -> (u64, Vec<Arc<Entry>>) {
     let Some(logger) = LOGGER.get() else {
         return (0, Vec::new());
     };
-    let view = logger.view.read().unwrap();
+    let guard = logger.view.read().unwrap();
+    let Some(view) = guard.machines.get(machine) else {
+        return (0, Vec::new());
+    };
     let mut recent = view.running.clone();
     recent.extend(view.live.iter().map(|entry| (entry.id, entry.clone())));
     let mut entries = Vec::with_capacity(view.history.len() + recent.len());
@@ -258,8 +302,12 @@ pub(crate) fn snapshot() -> (u64, Vec<Arc<Entry>>) {
     (view.revision, entries)
 }
 
-pub(crate) fn request_history(since: Option<DateTime<Utc>>) {
-    send(Operation::History(since));
+pub(crate) fn request_history(machine: &Machine, since: Option<DateTime<Utc>>) {
+    send(Operation::History(machine.clone(), since, false));
+}
+
+pub(crate) fn request_recent_history(machine: &Machine, since: Option<DateTime<Utc>>) {
+    send(Operation::History(machine.clone(), since, true));
 }
 
 fn next_id() -> u64 {
@@ -275,11 +323,38 @@ fn send(operation: Operation) {
 }
 
 pub(crate) fn record(level: Level, source: Source, server: Option<&str>, message: impl AsRef<str>) {
+    record_for(Machine::Local, level, source, server, message);
+}
+
+pub(crate) fn record_remote(
+    level: Level,
+    source: Source,
+    host_id: &str,
+    server: Option<&str>,
+    message: impl AsRef<str>,
+) {
+    record_for(
+        Machine::Remote(host_id.to_owned()),
+        level,
+        source,
+        server,
+        message,
+    );
+}
+
+fn record_for(
+    machine: Machine,
+    level: Level,
+    source: Source,
+    server: Option<&str>,
+    message: impl AsRef<str>,
+) {
     if LOGGER.get().is_none() {
         return;
     }
     send(Operation::Record(Entry {
         id: next_id(),
+        machine: Some(machine),
         ts: Utc::now(),
         level,
         source,
@@ -296,6 +371,7 @@ pub(crate) fn record(level: Level, source: Source, server: Option<&str>, message
 pub(crate) struct Run(Arc<RunState>);
 
 struct RunState {
+    machine: Machine,
     source: Source,
     server: Option<String>,
     metadata: Mutex<CommandRun>,
@@ -305,6 +381,24 @@ struct RunState {
 
 impl Run {
     pub(crate) fn new(command: &Command, source: Source, server: Option<&str>) -> Self {
+        Self::for_machine(command, source, Machine::Local, server)
+    }
+
+    pub(crate) fn remote(
+        command: &Command,
+        source: Source,
+        host_id: &str,
+        server: Option<&str>,
+    ) -> Self {
+        Self::for_machine(command, source, Machine::Remote(host_id.to_owned()), server)
+    }
+
+    fn for_machine(
+        command: &Command,
+        source: Source,
+        machine: Machine,
+        server: Option<&str>,
+    ) -> Self {
         let cmd = command.get_program().to_string_lossy().into_owned();
         let args: Vec<String> = command
             .get_args()
@@ -338,12 +432,24 @@ impl Run {
             status: Status::Running,
         };
         Self(Arc::new(RunState {
+            machine,
             source,
             server: server.map(str::to_owned),
             metadata: Mutex::new(metadata),
             started: Instant::now(),
             secrets: RwLock::new(secrets),
         }))
+    }
+
+    pub(crate) fn event(&self, level: Level, message: impl AsRef<str>) {
+        let message = redact_known(message.as_ref(), &self.0.secrets.read().unwrap());
+        record_for(
+            self.0.machine.clone(),
+            level,
+            self.0.source,
+            self.0.server.as_deref(),
+            message,
+        );
     }
 
     pub(crate) fn started(&self, pid: u32) {
@@ -374,6 +480,7 @@ impl Run {
         let run_id = self.0.metadata.lock().unwrap().run_id;
         send(Operation::Record(Entry {
             id: next_id(),
+            machine: Some(self.0.machine.clone()),
             ts,
             source: self.0.source,
             server: self.0.server.clone(),
@@ -428,6 +535,7 @@ impl Run {
             .join(" ");
         send(Operation::Record(Entry {
             id: metadata.run_id,
+            machine: Some(self.0.machine.clone()),
             ts: metadata.started_at,
             level: match metadata.status {
                 Status::Failed => Level::Error,
@@ -456,11 +564,11 @@ fn worker(
     let mut unsaved = Vec::new();
     let mut next_publish = Instant::now() + PUBLISH_EVERY;
     let mut next_save = Instant::now() + SAVE_EVERY;
-    let mut history_cutoff: Option<Option<DateTime<Utc>>> = None;
+    let mut history_reads =
+        HashMap::<Machine, (Option<DateTime<Utc>>, u64, Instant, u64, bool)>::new();
     let mut generation = 0_u64;
     let mut disk_warning = false;
     let mut disk_version = 0_u64;
-    let mut last_history_read: Option<(Instant, u64)> = None;
 
     loop {
         let now = Instant::now();
@@ -502,30 +610,40 @@ fn worker(
                 }
                 settings = updated;
             }
-            Operation::History(since) => {
-                let wider = history_cutoff.is_none_or(|existing| match (existing, since) {
-                    (Some(old), Some(new)) => new < old,
-                    (Some(_), None) => true,
-                    (None, _) => false,
+            Operation::History(machine, since, recent) => {
+                let previous = history_reads.get(&machine);
+                let wider = previous.is_none_or(|(cutoff, _, _, _, was_recent)| {
+                    (*was_recent != recent)
+                        || match (*cutoff, since) {
+                            (Some(old), Some(new)) => new < old,
+                            (Some(_), None) => true,
+                            (None, _) => false,
+                        }
                 });
-                let stale = last_history_read.is_some_and(|(read_at, version)| {
-                    version != disk_version && read_at.elapsed() >= Duration::from_secs(2)
+                let stale = previous.is_some_and(|(_, _, read_at, version, _)| {
+                    *version != disk_version && read_at.elapsed() >= Duration::from_secs(2)
                 });
                 if wider || stale {
-                    let since = if wider {
+                    let since = if recent {
                         since
                     } else {
-                        history_cutoff.unwrap_or(since)
+                        previous.map_or(since, |(cutoff, ..)| {
+                            cutoff.zip(since).map(|(old, new)| old.min(new))
+                        })
                     };
                     generation = generation.wrapping_add(1);
-                    history_cutoff = Some(since);
-                    last_history_read = Some((Instant::now(), disk_version));
+                    history_reads.insert(
+                        machine.clone(),
+                        (since, generation, Instant::now(), disk_version, recent),
+                    );
                     let current = generation;
-                    let path = folder.clone();
+                    let path = machine.folder(&folder);
                     let tx = sender.clone();
                     thread::spawn(move || {
-                        let result = load_history(&path, since);
+                        let result =
+                            load_history(&path, since, &machine, recent.then_some(LIVE_LIMIT));
                         let _ = tx.send(Operation::HistoryLoaded {
+                            machine,
                             generation: current,
                             result,
                         });
@@ -533,43 +651,65 @@ fn worker(
                 }
             }
             Operation::HistoryLoaded {
+                machine,
                 generation: loaded,
                 result,
-            } if loaded == generation => match result {
-                Ok(history) => {
-                    let mut view = view.write().unwrap();
-                    let previous = std::mem::replace(&mut view.history, history);
-                    view.revision = view.revision.wrapping_add(1);
-                    drop(view);
-                    drop(previous);
+            } if history_reads
+                .get(&machine)
+                .is_some_and(|read| read.1 == loaded) =>
+            {
+                match result {
+                    Ok(history) => {
+                        let mut guard = view.write().unwrap();
+                        let scoped = guard.machines.entry(machine).or_default();
+                        let previous = std::mem::replace(&mut scoped.history, history);
+                        scoped.revision = scoped.revision.wrapping_add(1);
+                        drop(guard);
+                        drop(previous);
+                    }
+                    Err(error) => {
+                        history_reads.remove(&machine);
+                        set_warning(&view, Some(format!("Could not read saved logs: {error}")));
+                    }
                 }
-                Err(error) => {
-                    history_cutoff = None;
-                    set_warning(&view, Some(format!("Could not read saved logs: {error}")));
-                }
-            },
+            }
             Operation::HistoryLoaded { .. } => {}
-            Operation::Clear { saved_only } => {
-                generation = generation.wrapping_add(1);
-                history_cutoff = None;
-                last_history_read = None;
-                unsaved.clear();
+            Operation::Clear {
+                saved_only,
+                machine,
+            } => {
+                let keep = |entry: &Arc<Entry>| {
+                    machine
+                        .as_ref()
+                        .is_some_and(|machine| entry.machine.as_ref() != Some(machine))
+                };
+                unsaved.retain(keep);
                 if saved_only {
                     publish(&view, &mut visible);
                 } else {
-                    visible.clear();
+                    visible.retain(keep);
                 }
-                let deletion = delete_files(&folder);
-                let mut view = view.write().unwrap();
-                view.history.clear();
-                if !saved_only {
-                    view.live.clear();
-                    view.running.clear();
+                let deletion = if let Some(machine) = &machine {
+                    history_reads.remove(machine);
+                    delete_files(&machine.folder(&folder))
+                } else {
+                    history_reads.clear();
+                    delete_all_logs(&folder)
+                };
+                let mut guard = view.write().unwrap();
+                for (key, scoped) in &mut guard.machines {
+                    if machine.as_ref().is_none_or(|machine| machine == key) {
+                        scoped.history.clear();
+                        if !saved_only {
+                            scoped.live.clear();
+                            scoped.running.clear();
+                        }
+                        scoped.revision = scoped.revision.wrapping_add(1);
+                    }
                 }
-                view.warning = deletion
+                guard.warning = deletion
                     .err()
                     .map(|error| format!("Could not delete saved logs: {error}"));
-                view.revision = view.revision.wrapping_add(1);
                 disk_warning = false;
             }
             Operation::Flush(done) => {
@@ -589,6 +729,11 @@ fn publish(view: &RwLock<View>, visible: &mut Vec<Arc<Entry>>) {
     }
     let mut view = view.write().unwrap();
     for entry in visible.drain(..) {
+        let Some(machine) = &entry.machine else {
+            continue;
+        };
+        let view = view.machines.entry(machine.clone()).or_default();
+        view.revision = view.revision.wrapping_add(1);
         if let Some(command) = &entry.command {
             if command.status == Status::Running {
                 view.running.insert(entry.id, entry.clone());
@@ -605,14 +750,12 @@ fn publish(view: &RwLock<View>, visible: &mut Vec<Arc<Entry>>) {
             view.live.pop_front();
         }
     }
-    view.revision = view.revision.wrapping_add(1);
 }
 
 fn set_warning(view: &RwLock<View>, warning: Option<String>) {
     let mut view = view.write().unwrap();
     if view.warning != warning {
         view.warning = warning;
-        view.revision = view.revision.wrapping_add(1);
     }
 }
 
@@ -626,13 +769,23 @@ fn save(
     if records.is_empty() {
         return false;
     }
-    let result = append_batch(
-        folder,
-        records,
-        u64::from(settings.max_file_mb.clamp(1, 1024)) * 1024 * 1024,
-        settings.files_to_keep.clamp(1, 50),
-    );
-    records.clear();
+    let mut batches = HashMap::<Machine, Vec<Arc<Entry>>>::new();
+    for entry in records.drain(..) {
+        if let Some(machine) = &entry.machine {
+            batches.entry(machine.clone()).or_default().push(entry);
+        }
+    }
+    let mut result = Ok(());
+    for (machine, batch) in batches {
+        if let Err(error) = append_batch(
+            &machine.folder(folder),
+            &batch,
+            u64::from(settings.max_file_mb.clamp(1, 1024)) * 1024 * 1024,
+            settings.files_to_keep.clamp(1, 50),
+        ) {
+            result = Err(error);
+        }
+    }
     match result {
         Ok(()) if *disk_warning => {
             set_warning(view, None);
@@ -705,6 +858,23 @@ fn delete_files(folder: &Path) -> io::Result<()> {
     result
 }
 
+fn delete_all_logs(folder: &Path) -> io::Result<()> {
+    delete_files(folder)?;
+    delete_files(&Machine::Local.folder(folder))?;
+    let dirs = match fs::read_dir(folder.join("remote")) {
+        Ok(dirs) => dirs,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for dir in dirs {
+        let dir = dir?;
+        if dir.file_type()?.is_dir() {
+            delete_files(&dir.path())?;
+        }
+    }
+    Ok(())
+}
+
 fn rotate(folder: &Path, keep: u32) -> io::Result<()> {
     for (index, path) in log_files(folder)? {
         if index >= keep - 1 {
@@ -764,9 +934,13 @@ fn append_batch(
 fn load_history(
     folder: &Path,
     since: Option<DateTime<Utc>>,
+    machine: &Machine,
+    limit: Option<usize>,
 ) -> io::Result<HashMap<u64, Arc<Entry>>> {
     let mut history = HashMap::new();
-    for (_, path) in log_files(folder)? {
+    // Newer files can supersede an earlier command record with the same ID.
+    for (_, path) in log_files(folder)?.into_iter().rev() {
+        let mut records = HashMap::new();
         let reader = match File::open(path) {
             Ok(file) => BufReader::new(file),
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -775,12 +949,28 @@ fn load_history(
         for line in reader.split(b'\n') {
             let line = line?;
             if let Ok(mut entry) = serde_json::from_slice::<Entry>(&line) {
-                if since.is_none_or(|since| entry.ts >= since) {
+                if entry.machine.as_ref() == Some(machine)
+                    && since.is_none_or(|since| entry.ts >= since)
+                {
                     redact_entry(&mut entry);
-                    history.insert(entry.id, Arc::new(entry));
+                    records.insert(entry.id, Arc::new(entry));
                 }
             }
         }
+        for (id, entry) in records {
+            history.entry(id).or_insert(entry);
+        }
+        if limit.is_some_and(|limit| history.len() >= limit) {
+            break;
+        }
+    }
+    if let Some(limit) = limit {
+        let mut entries: Vec<_> = history.into_values().collect();
+        if entries.len() > limit {
+            entries.select_nth_unstable_by_key(limit, |entry| std::cmp::Reverse(entry.id));
+            entries.truncate(limit);
+        }
+        history = entries.into_iter().map(|entry| (entry.id, entry)).collect();
     }
     Ok(history)
 }
@@ -994,6 +1184,7 @@ mod tests {
     fn entry(id: u64, message: &str) -> Arc<Entry> {
         Arc::new(Entry {
             id,
+            machine: Some(Machine::Local),
             ts: Utc::now() - chrono::Duration::seconds(1),
             level: Level::Info,
             source: Source::Launcher,
@@ -1043,14 +1234,51 @@ mod tests {
             .unwrap()
             .write_all(b"not JSON\n\xff\n")
             .unwrap();
-        let history = load_history(folder.path(), None).unwrap();
+        let history = load_history(folder.path(), None, &Machine::Local, None).unwrap();
         assert!(history.contains_key(&2) && history.contains_key(&4));
         assert_eq!(history.len(), 3);
-        assert!(load_history(folder.path(), Some(Utc::now()))
-            .unwrap()
-            .is_empty());
+        let recent = load_history(folder.path(), None, &Machine::Local, Some(2)).unwrap();
+        assert_eq!(recent.len(), 2);
+        assert!(recent.contains_key(&3) && recent.contains_key(&4));
+        assert!(
+            load_history(folder.path(), Some(Utc::now()), &Machine::Local, None)
+                .unwrap()
+                .is_empty()
+        );
         delete_files(folder.path()).unwrap();
         assert!(log_files(folder.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn routes_live_and_saved_logs_by_machine_id() {
+        let remote = Machine::Remote("test-host-id".into());
+        let local_entry = entry(1, "local");
+        let mut remote_entry = (*entry(2, "remote")).clone();
+        remote_entry.machine = Some(remote.clone());
+        let remote_entry = Arc::new(remote_entry);
+        let view = RwLock::new(View::default());
+        publish(&view, &mut vec![local_entry.clone(), remote_entry.clone()]);
+        let scoped = view.read().unwrap();
+        assert_eq!(scoped.machines[&Machine::Local].live[0].id, 1);
+        assert_eq!(scoped.machines[&remote].live[0].id, 2);
+
+        let directory = tempfile::tempdir().unwrap();
+        let local_folder = Machine::Local.folder(directory.path());
+        let remote_folder = remote.folder(directory.path());
+        append_batch(&local_folder, &[local_entry], 1024 * 1024, 2).unwrap();
+        append_batch(&remote_folder, &[remote_entry], 1024 * 1024, 2).unwrap();
+        let local = load_history(&local_folder, None, &Machine::Local, None).unwrap();
+        let remote_records = load_history(&remote_folder, None, &remote, None).unwrap();
+        assert!(local.contains_key(&1) && !local.contains_key(&2));
+        assert!(remote_records.contains_key(&2) && !remote_records.contains_key(&1));
+        delete_files(&local_folder).unwrap();
+        assert!(load_history(&remote_folder, None, &remote, None)
+            .unwrap()
+            .contains_key(&2));
+        assert_ne!(
+            Machine::Local.folder(directory.path()),
+            remote.folder(directory.path())
+        );
     }
 
     #[test]
@@ -1059,7 +1287,8 @@ mod tests {
         let mut entries = (0..=LIVE_LIMIT as u64).map(|id| entry(id, "")).collect();
         publish(&view, &mut entries);
         let view = view.read().unwrap();
-        assert_eq!(view.live.len(), LIVE_LIMIT);
-        assert_eq!(view.live.front().unwrap().id, 1);
+        let local = &view.machines[&Machine::Local];
+        assert_eq!(local.live.len(), LIVE_LIMIT);
+        assert_eq!(local.live.front().unwrap().id, 1);
     }
 }

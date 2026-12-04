@@ -1,5 +1,5 @@
 use crate::{
-    launcher_logs::{self, Entry, Kind, Level, Source, Status, Stream},
+    launcher_logs::{self, Entry, Kind, Level, Machine, Source, Status, Stream},
     lucide,
 };
 use chrono::{
@@ -11,7 +11,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs::File,
     io::{self, BufWriter, Write},
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -43,14 +43,33 @@ fn viewport_id() -> egui::ViewportId {
 type Titlebar = fn(&Context, &crate::theme::ThemePalette, &str) -> bool;
 
 impl LogsWindow {
-    pub(crate) fn open(&mut self, ctx: &Context, servers: impl IntoIterator<Item = String>) {
+    pub(crate) fn open(
+        &mut self,
+        ctx: &Context,
+        machine: Machine,
+        caption: String,
+        servers: impl IntoIterator<Item = String>,
+    ) {
         let mut state = self.state.lock().unwrap();
+        let was_open = state.open;
+        if !was_open || state.machine != machine {
+            let replacement = Viewer {
+                open: true,
+                machine,
+                wrap: state.wrap,
+                timestamps: state.timestamps,
+                scroll_generation: state.scroll_generation.wrapping_add(1),
+                ..Viewer::default()
+            };
+            retire(std::mem::replace(&mut *state, replacement));
+            launcher_logs::request_recent_history(&state.machine, state.history_from);
+        }
+        state.caption = caption;
         state.configured_servers = servers.into_iter().collect();
-        if state.open {
+        state.refresh_server_names();
+        if was_open {
             ctx.send_viewport_cmd_to(viewport_id(), egui::ViewportCommand::Focus);
         } else {
-            state.open = true;
-            launcher_logs::request_history(Some(Utc::now() - ChronoDuration::hours(24)));
             ctx.request_repaint();
         }
     }
@@ -60,15 +79,19 @@ impl LogsWindow {
         ctx: &Context,
         titlebar: Option<(Titlebar, crate::theme::ThemePalette)>,
     ) {
-        if !self.state.try_lock().map_or(true, |state| state.open) {
-            return;
-        }
+        let title = {
+            let state = self.state.lock().unwrap();
+            if !state.open {
+                return;
+            }
+            format!("Logs / {}", state.caption)
+        };
         // Native eframe can render a deferred viewport while the parent is minimized.
         let state = self.state.clone();
         ctx.show_viewport_deferred(
             viewport_id(),
             egui::ViewportBuilder::default()
-                .with_title("Logs / Server Launcher")
+                .with_title(title)
                 .with_inner_size([1040.0, 720.0])
                 .with_min_inner_size([800.0, 560.0])
                 .with_resizable(true)
@@ -80,7 +103,7 @@ impl LogsWindow {
                 if let Ok(mut state) = state.try_lock() {
                     if state.open {
                         if let Some((draw, palette)) = &titlebar {
-                            if draw(ctx, palette, "Logs / Server Launcher") {
+                            if draw(ctx, palette, &format!("Logs / {}", state.caption)) {
                                 state.open = false;
                                 return;
                             }
@@ -261,7 +284,6 @@ fn parse_date(text: &str) -> Result<Option<DateTime<Utc>>, &'static str> {
 enum Search {
     Empty,
     Exact(String),
-    Folded(String),
     Regex(regex::Regex),
 }
 
@@ -286,18 +308,21 @@ impl Search {
                     )
                 });
         }
-        Ok(if filters.match_case {
-            Self::Exact(filters.query.clone())
+        if filters.match_case {
+            Ok(Self::Exact(filters.query.clone()))
         } else {
-            Self::Folded(filters.query.to_lowercase())
-        })
+            regex::RegexBuilder::new(&regex::escape(&filters.query))
+                .case_insensitive(true)
+                .build()
+                .map(Self::Regex)
+                .map_err(|error| error.to_string())
+        }
     }
 
     fn matches(&self, text: &str) -> bool {
         match self {
             Self::Empty => true,
             Self::Exact(query) => text.contains(query),
-            Self::Folded(query) => text.to_lowercase().contains(query),
             Self::Regex(query) => query.is_match(text),
         }
     }
@@ -313,6 +338,7 @@ struct Results {
     statuses: BTreeMap<Status, usize>,
     levels: [usize; 7],
     total: usize,
+    indices_by_id: HashMap<u64, usize>,
     output: HashMap<u64, Vec<Arc<Entry>>>,
     commands: HashMap<u64, Arc<Entry>>,
 }
@@ -339,12 +365,14 @@ fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, Stri
         ..Default::default()
     };
     let mut matching_output = BTreeSet::new();
+    let has_query = !matches!(search, Search::Empty);
     for entry in all {
         if let Some(id) = run_id(entry) {
             match entry.kind {
                 Kind::Output => {
                     results.output.entry(id).or_default().push(entry.clone());
-                    if since.is_none_or(|since| entry.ts >= since)
+                    if has_query
+                        && since.is_none_or(|since| entry.ts >= since)
                         && until.is_none_or(|until| entry.ts <= until)
                         && search.matches(&entry.message)
                     {
@@ -436,6 +464,12 @@ fn filter_entries(all: &[Arc<Entry>], filters: &Filters) -> Result<Results, Stri
             }
         })
     });
+    results.indices_by_id = results
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (entry.id, index))
+        .collect();
     Ok(results)
 }
 
@@ -495,16 +529,81 @@ fn build_rows(results: &Results, group: Group, expanded: &BTreeSet<u64>) -> Vec<
     rows
 }
 
+#[derive(Clone, PartialEq)]
+struct LayoutKey {
+    expanded: BTreeSet<u64>,
+    wrap: bool,
+    metrics: (f32, bool, f32, f32),
+}
+
+fn size_rows(rows: &[Row], results: &Results, layout: &LayoutKey) -> Vec<f32> {
+    let mut positions = Vec::with_capacity(rows.len() + 1);
+    positions.push(0.0);
+    let (width, timestamps, glyph_width, line_height) = layout.metrics;
+    let message_width = width - 36.0 - 66.0 - 100.0 - 16.0 - if timestamps { 104.0 } else { 0.0 };
+    let output_width = width - 18.0 - 24.0 - 32.0 - if timestamps { 272.0 } else { 170.0 };
+    // A conservative width estimate keeps large wrapped histories virtualized.
+    let wrapped_height = |message: &str, width: f32| {
+        let (preview, truncated) = limited(message);
+        let capacity = ((width - if truncated { 80.0 } else { 0.0 }) / glyph_width)
+            .floor()
+            .max(1.0) as usize;
+        // Split only the preview so newline-heavy entries cannot add phantom rows.
+        let lines = preview
+            .split('\n')
+            .map(|line| line.len().div_ceil(capacity).max(1))
+            .sum::<usize>();
+        lines as f32 * line_height + 6.0
+    };
+    let mut end = 0.0;
+    for row in rows {
+        end += match *row {
+            Row::Entry(index) if layout.wrap => {
+                let entry = &results.entries[index];
+                let width = message_width - if entry.command.is_some() { 145.0 } else { 0.0 };
+                ROW_HEIGHT.max(wrapped_height(&entry.message, width))
+            }
+            Row::Entry(_) => ROW_HEIGHT,
+            Row::Group(_) => 25.0,
+            Row::OutputHeader(_) => 27.0,
+            Row::OutputLine(run, index) if layout.wrap => {
+                let entry = &results.output[&run][index];
+                17.0_f32.max(wrapped_height(&entry.message, output_width))
+            }
+            Row::OutputLine(_, _) => 17.0,
+        };
+        positions.push(end);
+    }
+    positions
+}
+
 type FilterReply = (
     Filters,
     u64,
     Entries,
-    BTreeSet<u64>,
-    Result<(Results, Vec<Row>), String>,
+    LayoutKey,
+    Result<(Arc<Results>, Vec<Row>, Vec<f32>), String>,
 );
+
+fn retire(value: impl Send + 'static) {
+    static RETIRE: OnceLock<mpsc::Sender<Box<dyn Send>>> = OnceLock::new();
+    let sender = RETIRE.get_or_init(|| {
+        let (sender, receiver) = mpsc::channel::<Box<dyn Send>>();
+        std::thread::spawn(move || {
+            for value in receiver {
+                drop(value);
+            }
+        });
+        sender
+    });
+    let _ = sender.send(Box::new(value));
+}
 
 struct Viewer {
     open: bool,
+    machine: Machine,
+    caption: String,
+    scroll_generation: u64,
     paused: bool,
     auto_scroll: bool,
     wrap: bool,
@@ -521,23 +620,29 @@ struct Viewer {
     last_filter: Instant,
     new_logs: bool,
     export_task: Option<mpsc::Receiver<String>>,
+    copy_task: Option<mpsc::Receiver<String>>,
     error: Option<String>,
     notice: Option<String>,
-    results: Results,
+    results: Arc<Results>,
     selected: Option<u64>,
     expanded: BTreeSet<u64>,
     rows: Vec<Row>,
     row_positions: Vec<f32>,
+    laid_out: Option<LayoutKey>,
     wrap_metrics: (f32, bool, f32, f32),
     detail: Option<String>,
     history_from: Option<DateTime<Utc>>,
     configured_servers: BTreeSet<String>,
+    server_names: Vec<String>,
 }
 
 impl Default for Viewer {
     fn default() -> Self {
         Self {
             open: false,
+            machine: Machine::Local,
+            caption: String::new(),
+            scroll_generation: 0,
             paused: false,
             auto_scroll: true,
             wrap: false,
@@ -554,48 +659,64 @@ impl Default for Viewer {
             last_filter: Instant::now(),
             new_logs: true,
             export_task: None,
+            copy_task: None,
             error: None,
             notice: None,
-            results: Results::default(),
+            results: Arc::default(),
             selected: None,
             expanded: BTreeSet::new(),
             rows: Vec::new(),
             row_positions: vec![0.0],
+            laid_out: None,
             wrap_metrics: (760.0, true, 7.5, 16.0),
             detail: None,
             history_from: Some(Utc::now() - ChronoDuration::hours(24)),
             configured_servers: BTreeSet::new(),
+            server_names: Vec::new(),
         }
     }
 }
 
 impl Viewer {
+    fn layout_key(&self) -> LayoutKey {
+        LayoutKey {
+            expanded: self.expanded.clone(),
+            wrap: self.wrap,
+            metrics: self.wrap_metrics,
+        }
+    }
+
+    fn refresh_server_names(&mut self) {
+        let mut names: BTreeSet<&String> = self.results.servers.keys().collect();
+        names.extend(&self.configured_servers);
+        names.extend(&self.filters.servers);
+        self.server_names = names.into_iter().cloned().collect();
+    }
+
     fn poll(&mut self, ctx: &Context) {
         match self.task.as_ref().map(mpsc::Receiver::try_recv) {
-            Some(Ok((filters, revision, entries, expanded, result))) => {
+            Some(Ok((filters, revision, entries, layout, result))) => {
                 self.task = None;
                 if self.filters != filters {
-                    return;
-                }
-                self.applied = Some(filters);
-                self.new_logs |= revision != self.revision;
-                self.revision = revision;
-                self.entries = entries;
-                match result {
-                    Ok((result, rows)) => {
-                        self.error = None;
-                        let old = std::mem::replace(&mut self.results, result);
-                        if old.entries.len() >= 5_000 {
-                            std::thread::spawn(move || drop(old));
-                        }
-                        if self.expanded == expanded {
+                    retire((entries, result));
+                } else {
+                    self.applied = Some(filters);
+                    self.new_logs |= revision != self.revision;
+                    self.revision = revision;
+                    retire(std::mem::replace(&mut self.entries, entries));
+                    match result {
+                        Ok((result, rows, positions)) => {
+                            self.error = None;
+                            if !Arc::ptr_eq(&self.results, &result) {
+                                retire(std::mem::replace(&mut self.results, result));
+                                self.refresh_server_names();
+                            }
                             self.rows = rows;
-                            self.size_rows();
-                        } else {
-                            self.rebuild_rows();
+                            self.row_positions = positions;
+                            self.laid_out = Some(layout);
                         }
+                        Err(error) => self.error = Some(error),
                     }
-                    Err(error) => self.error = Some(error),
                 }
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => self.task = None,
@@ -609,6 +730,14 @@ impl Viewer {
             Some(Err(mpsc::TryRecvError::Disconnected)) => self.export_task = None,
             _ => {}
         }
+        match self.copy_task.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(text)) => {
+                self.copy_task = None;
+                ctx.copy_text(text);
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => self.copy_task = None,
+            _ => {}
+        }
         let now = Instant::now();
         if self
             .edited
@@ -617,95 +746,67 @@ impl Viewer {
             self.edited = None;
             self.filters.query.clone_from(&self.draft);
         }
-        if self.task.is_some() || now < self.next_poll {
+        if self.task.is_some() {
             return;
         }
-        self.next_poll = now + LIVE_REFRESH;
-        if self.applied.as_ref() == Some(&self.filters)
-            && (self.paused || launcher_logs::revision() == self.revision)
-        {
-            // A time range may expire without new log entries.
-            if self.paused || now.duration_since(self.last_filter) < Duration::from_secs(5) {
-                return;
-            }
+        let filter_changed = self.applied.as_ref() != Some(&self.filters);
+        let layout = self.layout_key();
+        let layout_changed = self.laid_out.as_ref() != Some(&layout);
+        let refresh_due = !self.paused && now >= self.next_poll;
+        if refresh_due {
+            self.next_poll = now
+                + if self.entries.len() >= 30_000 {
+                    Duration::from_secs(1)
+                } else {
+                    LIVE_REFRESH
+                };
+        }
+        let scope_revision = if refresh_due {
+            launcher_logs::revision(&self.machine)
+        } else {
+            self.revision
+        };
+        // Time ranges expire even when there is no new output.
+        let refilter = filter_changed
+            || (refresh_due
+                && (scope_revision != self.revision
+                    || now.duration_since(self.last_filter) >= Duration::from_secs(5)));
+        if !refilter && (!layout_changed || self.error.is_some()) {
+            return;
         }
         let (send, receive) = mpsc::channel();
         let revision = self.revision;
         let entries = self.entries.clone();
+        let results = self.results.clone();
         let paused = self.paused;
+        let machine = self.machine.clone();
         let filters = self.filters.clone();
-        let expanded = self.expanded.clone();
         let ctx = ctx.clone();
         self.task = Some(receive);
-        self.last_filter = now;
+        if refilter {
+            self.last_filter = now;
+        }
         std::thread::spawn(move || {
-            let (revision, entries) = if !paused && launcher_logs::revision() != revision {
-                let (revision, entries) = launcher_logs::snapshot();
-                (revision, Arc::new(entries))
+            let (revision, entries) =
+                if refilter && !paused && launcher_logs::revision(&machine) != revision {
+                    let (revision, entries) = launcher_logs::snapshot(&machine);
+                    (revision, Arc::new(entries))
+                } else {
+                    (revision, entries)
+                };
+            let result = if refilter {
+                filter_entries(&entries, &filters).map(Arc::new)
             } else {
-                (revision, entries)
-            };
-            let result = filter_entries(&entries, &filters).map(|results| {
-                let rows = build_rows(&results, filters.group, &expanded);
-                (results, rows)
+                Ok(results)
+            }
+            .map(|results| {
+                let rows = build_rows(&results, filters.group, &layout.expanded);
+                let positions = size_rows(&rows, &results, &layout);
+                (results, rows, positions)
             });
-            let _ = send.send((filters, revision, entries, expanded, result));
+            let _ = send.send((filters, revision, entries, layout, result));
             ctx.request_repaint_of(viewport_id());
         });
-    }
-
-    fn rebuild_rows(&mut self) {
-        self.rows = build_rows(&self.results, self.filters.group, &self.expanded);
-        self.size_rows();
-    }
-
-    fn size_rows(&mut self) {
-        self.row_positions.clear();
-        self.row_positions.reserve(self.rows.len() + 1);
-        self.row_positions.push(0.0);
-        let (width, timestamps, glyph_width, line_height) = self.wrap_metrics;
-        let message_width =
-            width - 36.0 - 66.0 - 100.0 - 16.0 - if timestamps { 104.0 } else { 0.0 };
-        let output_width = width - 18.0 - 24.0 - 32.0 - if timestamps { 272.0 } else { 170.0 };
-        // A conservative width estimate keeps large wrapped histories virtualized.
-        let wrapped_height = |message: &str, width: f32| {
-            let long = message.len() > LINE_LIMIT;
-            let capacity = ((width - if long { 80.0 } else { 0.0 }) / glyph_width)
-                .floor()
-                .max(1.0) as usize;
-            let lines = if message.contains('\n') {
-                message
-                    .lines()
-                    .scan(LINE_LIMIT, |remaining, line| {
-                        let bytes = line.len().min(*remaining);
-                        *remaining -= bytes;
-                        Some(bytes.div_ceil(capacity).max(1))
-                    })
-                    .sum::<usize>()
-            } else {
-                message.len().min(LINE_LIMIT).div_ceil(capacity).max(1)
-            };
-            lines as f32 * line_height + 6.0
-        };
-        let mut end = 0.0;
-        for row in &self.rows {
-            end += match *row {
-                Row::Entry(index) if self.wrap => {
-                    let entry = &self.results.entries[index];
-                    let width = message_width - if entry.command.is_some() { 145.0 } else { 0.0 };
-                    ROW_HEIGHT.max(wrapped_height(&entry.message, width))
-                }
-                Row::Entry(_) => ROW_HEIGHT,
-                Row::Group(_) => 25.0,
-                Row::OutputHeader(_) => 27.0,
-                Row::OutputLine(run, index) if self.wrap => {
-                    let entry = &self.results.output[&run][index];
-                    17.0_f32.max(wrapped_height(&entry.message, output_width))
-                }
-                Row::OutputLine(_, _) => 17.0,
-            };
-            self.row_positions.push(end);
-        }
     }
 
     fn render(&mut self, ctx: &Context) {
@@ -786,23 +887,28 @@ impl Viewer {
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
                     style(ui);
-                    ui.label("This removes current and saved logs.");
+                    ui.label(format!(
+                        "This removes current and saved logs for {}.",
+                        self.caption
+                    ));
                     ui.horizontal(|ui| {
                         if ui.button("Cancel").clicked() {
                             self.confirm_clear = false;
                         }
                         if ui.add(danger_button("Clear logs")).clicked() {
-                            launcher_logs::clear(false);
-                            self.results = Results::default();
+                            launcher_logs::clear_scope(&self.machine);
+                            retire(std::mem::take(&mut self.results));
+                            retire(std::mem::take(&mut self.entries));
+                            retire(self.task.take());
                             self.rows.clear();
-                            self.entries = Arc::default();
                             self.expanded.clear();
                             self.applied = None;
-                            self.task = None;
+                            self.laid_out = None;
                             self.selected = None;
                             self.detail = None;
                             self.paused = false;
                             self.confirm_clear = false;
+                            self.refresh_server_names();
                         }
                     });
                 });
@@ -828,8 +934,20 @@ impl Viewer {
                 self.detail = None;
             }
         }
-        if !self.paused || (self.task.is_none() && self.applied.as_ref() != Some(&self.filters)) {
+        if self.task.is_some() {
             ctx.request_repaint_after(LIVE_REFRESH);
+        } else if !self.paused {
+            ctx.request_repaint_after(
+                self.next_poll
+                    .saturating_duration_since(Instant::now())
+                    .max(Duration::from_millis(16)),
+            );
+        }
+        if self.task.is_none()
+            && (self.applied.as_ref() != Some(&self.filters)
+                || (self.error.is_none() && self.laid_out.as_ref() != Some(&self.layout_key())))
+        {
+            ctx.request_repaint();
         }
         if let Some(edited) = self.edited {
             ctx.request_repaint_after(Duration::from_millis(150).saturating_sub(edited.elapsed()));
@@ -838,7 +956,7 @@ impl Viewer {
 
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Logs").strong().size(12.0));
+            ui.label(RichText::new(&self.caption).strong().size(12.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(RichText::new(if self.paused { "Paused" } else { "Live" }).color(MUTED));
                 ui.label(
@@ -916,7 +1034,7 @@ impl Viewer {
             {
                 self.paused = !self.paused;
                 if self.paused {
-                    self.task = None;
+                    retire(self.task.take());
                 }
             }
         });
@@ -948,7 +1066,7 @@ impl Viewer {
                 _ => false,
             };
             if wider {
-                launcher_logs::request_history(start);
+                launcher_logs::request_history(&self.machine, start);
                 self.history_from = start;
             }
         }
@@ -983,16 +1101,31 @@ impl Viewer {
         });
         ui.add_space(14.0);
         filter_heading(ui, "SERVER");
-        let mut names = self.results.servers.clone();
-        for name in self.configured_servers.iter().chain(&self.filters.servers) {
-            names.entry(name.clone()).or_default();
-        }
-        if names.is_empty() {
+        if self.server_names.is_empty() {
             ui.label(RichText::new("No servers yet").small().color(MUTED));
         }
-        for (name, count) in names {
-            filter_checkbox(ui, &mut self.filters.servers, name.clone(), &name, count);
-        }
+        egui::ScrollArea::vertical()
+            .id_salt("logs-server-facets")
+            .max_height(150.0)
+            .show_rows(ui, 20.0, self.server_names.len(), |ui, indices| {
+                for index in indices {
+                    let name = &self.server_names[index];
+                    let count = self.results.servers.get(name).copied().unwrap_or(0);
+                    let mut checked = !self.filters.servers.contains(name);
+                    ui.horizontal(|ui| {
+                        if logs_checkbox(ui, &mut checked, name).changed() {
+                            if checked {
+                                self.filters.servers.remove(name);
+                            } else {
+                                self.filters.servers.insert(name.clone());
+                            }
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(RichText::new(count.to_string()).small().color(MUTED));
+                        });
+                    });
+                }
+            });
         ui.add_space(13.0);
         filter_heading(ui, "SOURCE");
         for source in Source::ALL {
@@ -1043,7 +1176,7 @@ impl Viewer {
             let (advance, height) =
                 ui.fonts(|fonts| (fonts.glyph_width(&font, '0'), fonts.row_height(&font)));
             self.wrap_metrics = (width, self.timestamps, advance.max(1.0), height.max(1.0));
-            self.size_rows();
+            ui.ctx().request_repaint();
         }
         ui.set_min_width(width);
         ui.allocate_ui_with_layout(
@@ -1064,9 +1197,21 @@ impl Viewer {
         if self.rows.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("No logs match your filters").color(MUTED));
-                    if ui.button("Reset filters").clicked() {
-                        self.reset_filters();
+                    if self.applied.is_none() && self.task.is_some() {
+                        ui.label(
+                            RichText::new(format!("Loading logs for {}…", self.caption))
+                                .color(MUTED),
+                        );
+                    } else if self.results.total == 0 {
+                        ui.label(
+                            RichText::new(format!("No logs recorded for {}.", self.caption))
+                                .color(MUTED),
+                        );
+                    } else {
+                        ui.label(RichText::new("No logs match your filters").color(MUTED));
+                        if ui.button("Reset filters").clicked() {
+                            self.reset_filters();
+                        }
                     }
                 });
             });
@@ -1089,7 +1234,7 @@ impl Viewer {
             self.auto_scroll = false;
         }
         let mut area = egui::ScrollArea::vertical()
-            .id_salt("launcher-log-list")
+            .id_salt(("launcher-log-list", self.scroll_generation))
             .auto_shrink([false, false])
             .stick_to_bottom(self.auto_scroll && !newest_from_top);
         if self.auto_scroll && !self.paused && newest_from_top && self.new_logs {
@@ -1128,7 +1273,9 @@ impl Viewer {
                         row_ui.label(
                             RichText::new(group_label(
                                 &self.results.entries[index],
-                                self.filters.group,
+                                self.applied
+                                    .as_ref()
+                                    .map_or(Group::None, |filters| filters.group),
                             ))
                             .strong()
                             .color(ACCENT),
@@ -1148,7 +1295,7 @@ impl Viewer {
             if !self.expanded.remove(&run) {
                 self.expanded.insert(run);
             }
-            self.rebuild_rows();
+            ui.ctx().request_repaint();
         }
         let reached_older = if newest_from_top {
             scroll.state.offset.y + scroll.inner_rect.height() >= scroll.content_size.y - 24.0
@@ -1158,7 +1305,7 @@ impl Viewer {
         };
         if reached_older && self.history_from.is_some() {
             self.history_from = None;
-            launcher_logs::request_history(None);
+            launcher_logs::request_history(&self.machine, None);
         }
     }
 
@@ -1257,7 +1404,7 @@ impl Viewer {
         rect
     }
 
-    fn output_header(&self, ui: &mut Ui, run: u64) {
+    fn output_header(&mut self, ui: &mut Ui, run: u64) {
         let mut rect = self.output_rect(ui);
         rect.min.y += 4.0;
         let count = self.results.output.get(&run).map_or(0, Vec::len);
@@ -1287,7 +1434,7 @@ impl Viewer {
                         .link(RichText::new("Copy output").color(MUTED).size(11.0))
                         .clicked()
                     {
-                        ui.ctx().copy_text(self.output_text(run));
+                        self.copy(ui.ctx(), None, Some(run));
                     }
                 });
             },
@@ -1337,15 +1484,29 @@ impl Viewer {
         });
     }
 
-    fn output_text(&self, run: u64) -> String {
-        self.results
-            .output
-            .get(&run)
-            .into_iter()
-            .flatten()
-            .map(|entry| entry.message.as_str())
-            .collect::<Vec<_>>()
-            .join("\n")
+    fn copy(&mut self, ctx: &Context, entry: Option<Arc<Entry>>, run: Option<u64>) {
+        if self.copy_task.is_some() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.copy_task = Some(receiver);
+        let results = self.results.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let mut text = entry
+                .as_ref()
+                .map_or_else(String::new, |entry| entry.message.clone());
+            if let Some(lines) = run.and_then(|run| results.output.get(&run)) {
+                for line in lines {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str(&line.message);
+                }
+            }
+            let _ = sender.send(text);
+            ctx.request_repaint_of(viewport_id());
+        });
     }
 
     fn footer(&mut self, ui: &mut Ui) {
@@ -1387,16 +1548,15 @@ impl Viewer {
 
     fn footer_toggles(&mut self, ui: &mut Ui) {
         logs_checkbox(ui, &mut self.auto_scroll, "Auto-scroll");
-        if logs_checkbox(ui, &mut self.wrap, "Wrap lines").changed() {
-            self.size_rows();
-        }
+        logs_checkbox(ui, &mut self.wrap, "Wrap lines");
         logs_checkbox(ui, &mut self.timestamps, "Timestamps");
     }
 
     fn footer_actions(&mut self, ui: &mut Ui, filters_ready: bool) {
         let selected = self
             .selected
-            .and_then(|id| self.results.entries.iter().find(|entry| entry.id == id));
+            .and_then(|id| self.results.indices_by_id.get(&id))
+            .and_then(|&index| self.results.entries.get(index));
         if ui
             .add_enabled(
                 filters_ready && selected.is_some(),
@@ -1404,16 +1564,9 @@ impl Viewer {
             )
             .clicked()
         {
-            if let Some(entry) = selected {
-                let mut text = entry.message.clone();
-                if let Some(command) = &entry.command {
-                    let output = self.output_text(command.run_id);
-                    if !output.is_empty() {
-                        text.push('\n');
-                        text.push_str(&output);
-                    }
-                }
-                ui.ctx().copy_text(text);
+            if let Some(entry) = selected.cloned() {
+                let run = entry.command.as_ref().map(|command| command.run_id);
+                self.copy(ui.ctx(), Some(entry), run);
             }
         }
         for (format, label) in [("log", "Export .log"), ("json", ".json"), ("csv", ".csv")] {
@@ -1424,7 +1577,7 @@ impl Viewer {
                 )
                 .clicked()
             {
-                let entries = self.results.entries.clone();
+                let results = self.results.clone();
                 let (sender, receiver) = mpsc::channel();
                 self.export_task = Some(receiver);
                 let ctx = ui.ctx().clone();
@@ -1434,7 +1587,7 @@ impl Viewer {
                         .add_filter(format, &[format])
                         .save_file()
                     {
-                        let notice = match export(&path, format, &entries) {
+                        let notice = match export(&path, format, &results.entries) {
                             Ok(()) => "Logs exported.".into(),
                             Err(error) => format!("Could not export logs: {error}"),
                         };
@@ -1754,6 +1907,9 @@ fn select<T: Copy + PartialEq>(
 }
 
 fn limited(text: &str) -> (&str, bool) {
+    if text.len() <= LINE_LIMIT {
+        return (text, false);
+    }
     text.char_indices()
         .nth(LINE_LIMIT)
         .map_or((text, false), |(index, _)| (&text[..index], true))
@@ -1881,7 +2037,40 @@ mod tests {
             command: None,
             output: None,
             run_id: None,
+            machine: None,
         })
+    }
+
+    #[test]
+    fn switching_machines_discards_old_rows_and_selection_before_loading() {
+        let mut window = LogsWindow::default();
+        {
+            let mut state = window.state.lock().unwrap();
+            let filters = Filters {
+                range: Range::Recent,
+                ..Default::default()
+            };
+            state.open = true;
+            state.results = Arc::new(
+                filter_entries(&[entry(1, "Private", Level::Info, "old")], &filters).unwrap(),
+            );
+            state.selected = Some(1);
+            state.rows.push(Row::Entry(0));
+        }
+        let machine = Machine::Remote("remote-a".into());
+        window.open(
+            &Context::default(),
+            machine.clone(),
+            "Remote A".into(),
+            ["API".into()],
+        );
+        let state = window.state.lock().unwrap();
+        assert!(state.machine == machine);
+        assert_eq!(state.caption, "Remote A");
+        assert_eq!(state.server_names, ["API"]);
+        assert!(
+            state.selected.is_none() && state.rows.is_empty() && state.results.entries.is_empty()
+        );
     }
 
     #[test]

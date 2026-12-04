@@ -163,7 +163,7 @@ fn download(
             total_bytes: remote_bytes(host, source, cancel),
             speed: None,
         };
-        transfer_with_progress(command, cancel, tx, ctx, progress, |_| local_bytes(&staged))?;
+        transfer_with_progress(host, command, cancel, tx, ctx, progress, |_| local_bytes(&staged))?;
         if cancel.load(Ordering::Relaxed) {
             return Err("Download cancelled.".into());
         }
@@ -331,7 +331,7 @@ fn upload(
             total_bytes: local_bytes(path),
             speed: None,
         };
-        let result = transfer_with_progress(command, cancel, tx, ctx, progress, |stop| {
+        let result = transfer_with_progress(host, command, cancel, tx, ctx, progress, |stop| {
             remote_bytes(host, &staged, stop)
         }).and_then(|()| {
             if cancel.load(Ordering::Relaxed) {
@@ -436,6 +436,7 @@ fn remote_bytes(host: &SshRemoteHost, path: &str, stop: &AtomicBool) -> Option<u
         r#"if [ -f {path} ]; then stat -c %s -- {path}; elif [ -d {path} ]; then find {path} -type f -printf '%s\n' | awk '{{sum += $1}} END {{printf "%.0f", sum}}'; fi"#
     );
     let output = ssh_probe_output_cancellable(
+        Some(host),
         crate::remote::build_ssh_command(host, &command),
         Duration::from_secs(5),
         Some(stop),
@@ -452,6 +453,7 @@ fn remote_bytes(host: &SshRemoteHost, path: &str, stop: &AtomicBool) -> Option<u
 }
 
 fn transfer_with_progress(
+    host: &SshRemoteHost,
     command: std::process::Command,
     cancel: &AtomicBool,
     tx: &Sender<Event>,
@@ -487,15 +489,15 @@ fn transfer_with_progress(
                 }
             }
         });
-        let result = transfer(command, cancel);
+        let result = transfer(host, command, cancel);
         stop.store(true, Ordering::Relaxed);
         let _ = done.send(());
         result
     })
 }
 
-fn transfer(command: std::process::Command, cancel: &AtomicBool) -> Result<(), String> {
-    let output = ssh_probe_output_cancellable(command, Duration::from_secs(3600), Some(cancel))
+fn transfer(host: &SshRemoteHost, command: std::process::Command, cancel: &AtomicBool) -> Result<(), String> {
+    let output = ssh_probe_output_cancellable(Some(host), command, Duration::from_secs(3600), Some(cancel))
         .map_err(|error| error.to_string())?;
     if output.status.success() {
         return Ok(());

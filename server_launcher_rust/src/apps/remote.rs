@@ -58,7 +58,7 @@ if command -v flatpak >/dev/null 2>&1; then
     done
 fi
 "#;
-    let output = ssh_probe_output(build_ssh_command(host, script), Duration::from_secs(20))
+    let output = ssh_probe_output(Some(host), build_ssh_command(host, script), Duration::from_secs(20))
         .map_err(|error| error.to_string())?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
@@ -169,7 +169,7 @@ fi
 "#;
 
 fn probe(host: &SshRemoteHost, script: &str) -> Result<std::process::Output, String> {
-    ssh_probe_output(build_ssh_command(host, script), Duration::from_secs(45))
+    ssh_probe_output(Some(host), build_ssh_command(host, script), Duration::from_secs(45))
         .map_err(|error| format!("SSH command failed: {error}"))
 }
 
@@ -216,7 +216,10 @@ fn stream_privileged(
     }
     let mut cmd = privileged_command(host, command, password);
     cmd.stdin(if password.is_empty() { Stdio::null() } else { Stdio::piped() });
-    super::actions::stream_command_status(&mut cmd, tx, ctx, |child| {
+    let run = crate::launcher_logs::Run::remote(&cmd, crate::launcher_logs::Source::System, &host.id, Some(&host.name));
+    run.redact_secret(password);
+    run.redact_secret(&host.password);
+    super::actions::stream_command_status_with_run(&mut cmd, tx, ctx, run, |child| {
         if let Some(mut input) = child.stdin.take() {
             let _ = writeln!(input, "{password}");
         }

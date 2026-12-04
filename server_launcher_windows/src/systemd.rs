@@ -1,4 +1,4 @@
-use crate::launcher_logs::{self, Level, Run, Source, Stream};
+use crate::launcher_logs::{Level, Run, Source, Stream};
 use crate::config::SshRemoteHost;
 use crate::remote::{build_ssh_command, shell_quote};
 #[cfg(any(not(windows), test))]
@@ -68,7 +68,7 @@ fn read_service_output(
     Ok((output, exceeded))
 }
 
-fn run_command(mut command: Command, password: Option<&str>, server: Option<&str>) -> Result<String, String> {
+fn run_command(mut command: Command, password: Option<&str>, host: Option<&SshRemoteHost>) -> Result<String, String> {
     use std::io::Write;
     command
         .env("LC_ALL", "C")
@@ -79,11 +79,18 @@ fn run_command(mut command: Command, password: Option<&str>, server: Option<&str
     } else {
         std::process::Stdio::null()
     });
-    let run = Run::new(&command, Source::System, server);
+    let run = match host {
+        Some(host) => {
+            let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
+            run.redact_secret(&host.password);
+            run
+        }
+        None => Run::new(&command, Source::System, None),
+    };
     if let Some(password) = password {
         run.redact_secret(password);
     }
-    let mut child = crate::service::spawn_logged(&mut command, &run, server)
+    let mut child = crate::service::spawn_logged(&mut command, &run)
         .map_err(|error| format!("Could not start service command: {}", error))?;
     if let Some(password) = password {
         if let Some(mut stdin) = child.stdin.take() {
@@ -102,7 +109,7 @@ fn run_command(mut command: Command, password: Option<&str>, server: Option<&str
     let result = child.wait();
     run.finish(result.as_ref().ok().copied(), false);
     let status = result.map_err(|error| {
-        launcher_logs::record(Level::Error, Source::System, server, error.to_string());
+        run.event(Level::Error, error.to_string());
         error.to_string()
     })?;
     let (stdout, stdout_exceeded) = stdout.map_err(|error| error.to_string())?;
@@ -199,7 +206,7 @@ pub(crate) fn remote_script(
     run_command(
         build_ssh_command(host, &command),
         if privileged { password } else { None },
-        Some(&host.name),
+        Some(host),
     )
 }
 

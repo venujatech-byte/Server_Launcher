@@ -1275,7 +1275,7 @@ fn spawn_own_console(
         }
         cmd.envs(env_vars);
         let run = Run::new(&cmd, Source::ServerProcess, Some(name));
-        let child = spawn_logged(&mut cmd, &run, Some(name))?;
+        let child = spawn_logged(&mut cmd, &run)?;
         Ok((child, run))
     }
 
@@ -1341,7 +1341,7 @@ exit "$status"
             server_command.current_dir(cwd_str);
         }
         let run = Run::new(&server_command, Source::ServerProcess, Some(name));
-        let child = spawn_logged(&mut cmd, &run, Some(name))?;
+        let child = spawn_logged(&mut cmd, &run)?;
         script_path.keep().map_err(|error| error.error)?;
         Ok((child, run))
     }
@@ -1487,7 +1487,6 @@ impl<R> Drop for LoggedReader<R> {
 pub(crate) fn spawn_logged(
     command: &mut Command,
     run: &Run,
-    server: Option<&str>,
 ) -> std::io::Result<Child> {
     match command.spawn() {
         Ok(child) => {
@@ -1496,7 +1495,7 @@ pub(crate) fn spawn_logged(
         }
         Err(error) => {
             run.finish(None, false);
-            launcher_logs::record(Level::Error, Source::Launcher, server, error.to_string());
+            run.event(Level::Error, error.to_string());
             Err(error)
         }
     }
@@ -1509,7 +1508,7 @@ pub(crate) fn logged_output(
 ) -> std::io::Result<std::process::Output> {
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let run = Run::new(command, source, server);
-    let mut child = spawn_logged(command, &run, server)?;
+    let mut child = spawn_logged(command, &run)?;
     let mut stdout = LoggedReader::new(child.stdout.take().expect("piped stdout"), run.clone(), Stream::Stdout);
     let mut stderr = LoggedReader::new(child.stderr.take().expect("piped stderr"), run.clone(), Stream::Stderr);
     thread::scope(|scope| {
@@ -1537,7 +1536,7 @@ pub(crate) fn execute_logged_action(
 ) -> std::io::Result<std::process::ExitStatus> {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let run = Run::new(command, Source::Launcher, server);
-    let mut child = spawn_logged(command, &run, server)?;
+    let mut child = spawn_logged(command, &run)?;
     if let Some(stdout) = child.stdout.take() {
         spawn_logged_stream_reader(stdout, console.clone(), max_logs, LogKind::Stdout, None, run.clone());
     }

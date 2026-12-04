@@ -458,7 +458,7 @@ pub(crate) fn rdp_input(
             },
         );
         profile.keyboard_layout = layout;
-        if profile.tunnel_via_ssh && profile.clipboard != Clipboard::Off {
+        if profile.gateway.trim().is_empty() && profile.clipboard != Clipboard::Off {
             ui.horizontal(|ui| {
                 let mut use_x11 = profile.clipboard_x11_display.is_some();
                 if ui.checkbox(&mut use_x11, "Use X11 over SSH for clipboard images").changed() {

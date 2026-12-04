@@ -1,10 +1,10 @@
 use super::{
     credentials::DesktopProtocol,
-    input::{host_shortcut, HostShortcut},
+    input::HostShortcut,
     vnc::{Input, InputHandle},
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     ptr,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -38,23 +38,14 @@ struct HookState {
     input: InputHandle,
     protocol: DesktopProtocol,
     window: usize,
-    host_key_enabled: bool,
+    system_keys: bool,
     release_key: u32,
     shortcuts: mpsc::Sender<HostShortcut>,
     held: HashMap<u32, Input>,
-    host_key: Option<(u32, HostKeyState)>,
-    suppressed: HashSet<u32>,
     released: bool,
     altgr: bool,
     needs_modifier_sync: bool,
     toggles: u8,
-}
-
-#[derive(Clone, Copy)]
-enum HostKeyState {
-    Pending,
-    Forwarded,
-    Shortcut,
 }
 
 static CAPTURE: OnceLock<Mutex<Option<Arc<Mutex<HookState>>>>> = OnceLock::new();
@@ -63,7 +54,7 @@ impl NativeKeyboardCapture {
     pub(crate) fn start(
         input: InputHandle,
         protocol: DesktopProtocol,
-        host_key_enabled: bool,
+        system_keys: bool,
         shortcuts: mpsc::Sender<HostShortcut>,
         function_key: u8,
     ) -> Self {
@@ -77,12 +68,10 @@ impl NativeKeyboardCapture {
                 input,
                 protocol,
                 window,
-                host_key_enabled,
+                system_keys,
                 release_key: 0x6f + u32::from(function_key.clamp(10, 12)),
                 shortcuts,
                 held: HashMap::new(),
-                host_key: None,
-                suppressed: HashSet::new(),
                 released: false,
                 altgr: false,
                 needs_modifier_sync: false,
@@ -255,9 +244,14 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     // Windows may report a synthetic left Ctrl before the physical AltGr event.
     if key.scanCode == 0x21d && matches!(key.vkCode, 0x11 | 0xa2) {
         state.altgr = pressed;
-        return 1;
+        if state.system_keys {
+            return 1;
+        }
+        drop(state);
+        return CallNextHookEx(ptr::null_mut(), code, message, data);
     }
     if key.flags & LLKHF_INJECTED != 0 {
+        drop(state);
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     }
     // Windows emits fake modifier events around some navigation and system keys.
@@ -270,7 +264,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         sync_held_modifiers(&mut state);
     }
     const PRINT_SCREEN: u32 = 0x2c;
-    if key.vkCode == PRINT_SCREEN {
+    if state.system_keys && key.vkCode == PRINT_SCREEN {
         // Windows can report Print Screen as a release without a preceding press.
         if let Some(event) = print_screen_event(state.protocol, key.scanCode) {
             if pressed {
@@ -287,11 +281,11 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     }
     let (scan_code, extended) = physical_key(key.vkCode, key.scanCode, key.flags & LLKHF_EXTENDED != 0);
     let identity = scan_code | if extended { 0x100 } else { 0 };
-    let ctrl = state.held.contains_key(&0x1d) || state.held.contains_key(&0x11d) || state.host_key.is_some();
+    let ctrl = state.held.contains_key(&0x1d) || state.held.contains_key(&0x11d);
     let shift = state.held.contains_key(&0x2a) || state.held.contains_key(&0x36);
     let alt = state.held.contains_key(&0x38) || state.held.contains_key(&0x138);
     let win = state.held.values().any(is_windows_key);
-    if pressed && key.vkCode == state.release_key && ctrl && shift && alt {
+    if state.system_keys && pressed && key.vkCode == state.release_key && ctrl && shift && alt {
         release_held(&mut state);
         state.released = true;
         let _ = state.shortcuts.send(HostShortcut::ReleaseCapture);
@@ -301,51 +295,18 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
     if !captures_key(
         state.protocol,
         key.vkCode,
-        ctrl || shift || alt || win || key.flags & LLKHF_ALTDOWN != 0,
-    ) && !state.suppressed.contains(&identity)
-        && !state.held.contains_key(&identity)
+        if state.system_keys {
+            ctrl || shift || alt || win || key.flags & LLKHF_ALTDOWN != 0
+        } else {
+            (ctrl || shift) && key.flags & LLKHF_ALTDOWN == 0 && !state.altgr
+        },
+        state.system_keys,
+    ) && !state.held.contains_key(&identity)
     {
         drop(state);
         return CallNextHookEx(ptr::null_mut(), code, message, data);
     }
     if pressed {
-        const RIGHT_CONTROL: u32 = 0x11d;
-        if state.suppressed.contains(&identity) {
-            drop(state);
-            return 1;
-        }
-        if state.host_key_enabled && identity == RIGHT_CONTROL && state.host_key.is_none() && !ctrl && !shift && !alt && !win {
-            state.host_key = Some((identity, HostKeyState::Pending));
-            drop(state);
-            return 1;
-        }
-        if matches!(state.host_key, Some((host_identity, HostKeyState::Pending)) if host_identity == identity)
-        {
-            drop(state);
-            return 1;
-        }
-        if let Some((host_identity, HostKeyState::Pending)) = state.host_key {
-            if host_identity != identity {
-                if let Some(shortcut) = host_shortcut(key.vkCode).filter(|_| !shift && !alt && !win) {
-                    let _ = state.shortcuts.send(shortcut);
-                    state.host_key = Some((host_identity, HostKeyState::Shortcut));
-                    state.suppressed.insert(identity);
-                    drop(state);
-                    return 1;
-                }
-                if let Some(event) = remote_key(state.protocol, 0xa3, 0x1d, true, true) {
-                    state.input.send(event.clone());
-                    state.held.insert(host_identity, event);
-                }
-                state.host_key = Some((host_identity, HostKeyState::Forwarded));
-            }
-        }
-        if matches!(state.host_key, Some((host_identity, HostKeyState::Shortcut)) if host_identity != identity)
-        {
-            state.suppressed.insert(identity);
-            drop(state);
-            return 1;
-        }
         let Some(mut event) = remote_key(state.protocol, key.vkCode, scan_code, extended, true)
         else {
             drop(state);
@@ -363,31 +324,6 @@ unsafe extern "system" fn keyboard_proc(code: i32, message: WPARAM, data: LPARAM
         state.input.send(event.clone());
         state.held.insert(identity, event);
     } else {
-        if state.suppressed.remove(&identity) {
-            drop(state);
-            return 1;
-        }
-        if let Some((host_identity, host_state)) = state.host_key {
-            if host_identity == identity {
-                match host_state {
-                    HostKeyState::Pending => {
-                        if let Some(event) = remote_key(state.protocol, 0xa3, 0x1d, true, true) {
-                            state.input.send(event.clone());
-                            state.input.send(released(event));
-                        }
-                    }
-                    HostKeyState::Forwarded => {
-                        if let Some(event) = state.held.remove(&host_identity) {
-                            state.input.send(released(event));
-                        }
-                    }
-                    HostKeyState::Shortcut => {}
-                }
-                state.host_key = None;
-                drop(state);
-                return 1;
-            }
-        }
         if let Some(event) = state.held.remove(&identity) {
             state.input.send(released(event));
         } else {
@@ -423,14 +359,22 @@ fn physical_key(vk: u32, scan: u32, extended: bool) -> (u32, bool) {
         _ => (scan & 0xff, extended),
     }
 }
-fn captures_key(protocol: DesktopProtocol, vk: u32, chord_active: bool) -> bool {
+fn captures_key(protocol: DesktopProtocol, vk: u32, chord_active: bool, system_keys: bool) -> bool {
+    if !system_keys {
+        return matches!(vk, 0x10 | 0x11 | 0xa0..=0xa3)
+            || (chord_active && !matches!(vk, 0x12 | 0xa4 | 0xa5 | 0x5b | 0x5c | 0x2c));
+    }
     protocol == DesktopProtocol::Rdp || chord_active
         || matches!(vk, 0x10..=0x12 | 0x14 | 0x5b | 0x5c | 0x79 | 0xa0..=0xa5)
 }
 
 fn shifted_keysym(keysym: u32, key: &KBDLLHOOKSTRUCT, window: windows_sys::Win32::Foundation::HWND, ctrl: bool) -> u32 {
     if ctrl {
-        return char::from_u32(keysym).map_or(keysym, |ch| u32::from(ch.to_ascii_uppercase()));
+        return match keysym {
+            0x43 | 0x63 => u32::from(b'c'),
+            0x56 | 0x76 => u32::from(b'v'),
+            _ => char::from_u32(keysym).map_or(keysym, |ch| u32::from(ch.to_ascii_uppercase())),
+        };
     }
     if !(0x20..0x7f).contains(&keysym) {
         return keysym;
@@ -454,7 +398,9 @@ fn sync_held_modifiers(state: &mut HookState) {
         (0xa3, 0x1d, true), (0xa4, 0x38, false), (0xa5, 0x38, true),
         (0x5b, 0x5b, true), (0x5c, 0x5c, true),
     ] {
-        if unsafe { GetAsyncKeyState(vk as i32) } < 0 {
+        if captures_key(state.protocol, vk, false, state.system_keys)
+            && unsafe { GetAsyncKeyState(vk as i32) } < 0
+        {
             if let Some(event) = remote_key(state.protocol, vk, scan, extended, true) {
                 state.input.send(event.clone());
                 state.held.insert(scan | if extended { 0x100 } else { 0 }, event);
@@ -489,6 +435,14 @@ fn remote_key(
     extended: bool,
     pressed: bool,
 ) -> Option<Input> {
+    // Use the same Super key packets as the viewer's Send Keys menu.
+    if matches!(virtual_key, 0x5b | 0x5c) {
+        return Some(Input::Key {
+            keysym: if virtual_key == 0x5b { 0xffeb } else { 0xffec },
+            physical_key: None,
+            pressed,
+        });
+    }
     match protocol {
         DesktopProtocol::Rdp if scan_code != 0 => Some(Input::RdpKey {
             scan_code: scan_code as u8,
@@ -524,8 +478,6 @@ fn release_held(state: &mut HookState) {
     for (_, event) in state.held.drain() {
         state.input.send(released(event));
     }
-    state.host_key = None;
-    state.suppressed.clear();
     state.altgr = false;
 }
 
@@ -620,6 +572,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn logo_keys_match_the_viewer_send_keys_path() {
+        for protocol in [DesktopProtocol::Rdp, DesktopProtocol::Vnc] {
+            assert!(matches!(remote_key(protocol, 0x5b, 0x5b, true, true),
+                Some(Input::Key { keysym: 0xffeb, physical_key: None, pressed: true })));
+            assert!(matches!(remote_key(protocol, 0x5c, 0x5c, true, false),
+                Some(Input::Key { keysym: 0xffec, physical_key: None, pressed: false })));
+        }
+    }
+
+    #[test]
     fn print_screen_preserves_the_sysrq_variant() {
         assert!(matches!(print_screen_event(DesktopProtocol::Rdp, 0x54),
             Some(Input::RdpKey { scan_code: 0x54, extended: false, pressed: true })));
@@ -638,13 +600,16 @@ mod tests {
 
     #[test]
     fn ordinary_typing_only_uses_the_hook_during_a_native_chord() {
-        assert!(!captures_key(DesktopProtocol::Vnc, 0x41, false));
-        assert!(captures_key(DesktopProtocol::Vnc, 0x11, false));
-        assert!(captures_key(DesktopProtocol::Vnc, 0xa3, false));
-        assert!(captures_key(DesktopProtocol::Vnc, 0x5b, false));
-        assert!(captures_key(DesktopProtocol::Vnc, 0x41, true));
-        assert!(captures_key(DesktopProtocol::Vnc, 0x79, false));
-        assert!(captures_key(DesktopProtocol::Rdp, 0x41, false));
+        assert!(captures_key(DesktopProtocol::Rdp, 0xa2, false, false));
+        assert!(captures_key(DesktopProtocol::Vnc, 0x56, true, false));
+        assert!(!captures_key(DesktopProtocol::Rdp, 0x5b, true, false));
+        assert!(!captures_key(DesktopProtocol::Vnc, 0x41, false, true));
+        assert!(captures_key(DesktopProtocol::Vnc, 0x11, false, true));
+        assert!(captures_key(DesktopProtocol::Vnc, 0xa3, false, true));
+        assert!(captures_key(DesktopProtocol::Vnc, 0x5b, false, true));
+        assert!(captures_key(DesktopProtocol::Vnc, 0x41, true, true));
+        assert!(captures_key(DesktopProtocol::Vnc, 0x79, false, true));
+        assert!(captures_key(DesktopProtocol::Rdp, 0x41, false, true));
     }
 
     #[test]
@@ -658,12 +623,12 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_shift_terminal_chords_use_shifted_vnc_letters() {
+    fn ctrl_shift_clipboard_chords_match_the_send_keys_menu() {
         let event = KBDLLHOOKSTRUCT::default();
-        for (plain, shifted) in [(b'c', b'C'), (b'v', b'V')] {
+        for (plain, expected) in [(b'c', b'c'), (b'v', b'v'), (b'a', b'A')] {
             assert_eq!(
                 shifted_keysym(u32::from(plain), &event, ptr::null_mut(), true),
-                u32::from(shifted),
+                u32::from(expected),
             );
         }
     }

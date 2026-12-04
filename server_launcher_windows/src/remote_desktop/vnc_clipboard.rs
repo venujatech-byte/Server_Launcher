@@ -72,7 +72,7 @@ done
             // The selection owner survives the SSH command. Close its inherited output
             // descriptors so SSH can finish while xclip continues serving paste requests.
             let prefix = if xrdp {
-                format!("{prefix}ps -u $(id -u) -o comm=,args= | grep -Eq '^Xorg .* :{display} .* -config xrdp/' || exit 125; ")
+                format!("{prefix}ps -u $(id -u) -o comm=,args= | grep -Eq '^Xorg[[:space:]].*[[:space:]]:{display}[[:space:]].*-config[[:space:]]+([^[:space:]]*/)?xrdp/' || exit 125; ")
             } else {
                 prefix
             };

@@ -853,7 +853,7 @@ impl Viewer {
         connected: bool,
     ) {
         #[cfg(windows)]
-        let connected = connected && focused && self.windows_system_keys;
+        let connected = connected && focused;
         if !connected || self.view_only || !self.capture.keyboard_capture() {
             self.native_keyboard.take();
             self.native_keyboard_attempted = false;
@@ -880,7 +880,7 @@ impl Viewer {
                         self.native_keyboard = Some(super::windows_keyboard::NativeKeyboardCapture::start(
                             input,
                             self.protocol,
-                            false,
+                            self.windows_system_keys,
                             self.native_shortcut_tx.clone(),
                             self.windows_capture_release_key,
                         ));
@@ -1239,7 +1239,7 @@ impl eframe::App for Viewer {
             DesktopProtocol::Vnc => host.vnc.as_ref()?.clipboard_display(),
             DesktopProtocol::Rdp => {
                 let profile = host.rdp.as_ref()?;
-                (profile.tunnel_via_ssh && (profile.same_username_as_ssh || profile.username.trim() == host.user.trim()))
+                (profile.gateway.trim().is_empty() && (profile.same_username_as_ssh || profile.username.trim() == host.user.trim()))
                     .then(|| self.rdp_clipboard_display.or(profile.clipboard_x11_display)).flatten()
             }
         });
@@ -1545,7 +1545,7 @@ impl eframe::App for Viewer {
                 ui.add_enabled_ui(connected && !self.view_only, |ui| {
                     #[cfg(windows)]
                     {
-                        let active = self.native_keyboard.as_ref().is_some_and(|hook| hook.is_active());
+                        let active = self.windows_system_keys && self.native_keyboard.as_ref().is_some_and(|hook| hook.is_active());
                         let failed = self.windows_system_keys && self.keyboard_capture_feedback.is_some();
                         let tip = if failed {
                             "Retry Windows system-key capture".to_owned()
@@ -1954,7 +1954,7 @@ impl eframe::App for Viewer {
                         response.context_menu(|ui| {
                             if rdp && self.session_host.as_ref().is_some_and(|host| {
                                 host.rdp.as_ref().is_some_and(|profile| {
-                                    profile.tunnel_via_ssh && (profile.same_username_as_ssh
+                                    profile.gateway.trim().is_empty() && (profile.same_username_as_ssh
                                         || profile.username.trim() == host.user.trim())
                                 })
                             }) {

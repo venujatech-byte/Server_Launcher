@@ -38,6 +38,8 @@ pub(crate) struct Capture {
     disable_smooth_scrolling: bool,
     #[cfg(windows)]
     native_modifiers: bool,
+    #[cfg(windows)]
+    paste_from_ui: bool,
 }
 
 impl Capture {
@@ -102,19 +104,19 @@ impl Capture {
                 Event::Copy | Event::Cut | Event::Paste(_)
                     if self.active || self.keyboard_capture =>
                 {
+                    #[cfg(windows)]
+                    if matches!(event, Event::Paste(_)) {
+                        self.paste_from_ui = true;
+                    }
                     let key = match event {
                         Event::Copy => b'c',
                         Event::Cut => b'x',
                         Event::Paste(_) => b'v',
                         _ => unreachable!(),
                     };
-                    self.sync_modifiers(
-                        Modifiers {
-                            ctrl: true,
-                            ..modifiers
-                        },
-                        &mut send,
-                    );
+                    let shift = modifiers.shift || (!modifiers.ctrl
+                        && self.modifiers.ctrl && self.modifiers.shift);
+                    self.sync_modifiers(Modifiers { ctrl: true, shift, ..modifiers }, &mut send);
                     for pressed in [true, false] {
                         send(Input::Key {
                             keysym: u32::from(key),
@@ -183,6 +185,19 @@ impl Capture {
                     modifiers,
                     ..
                 } if self.active || self.keyboard_capture => {
+                    #[cfg(windows)]
+                    if !pressed && matches!(key, Key::V | Key::Insert) {
+                        let paste_from_ui = std::mem::take(&mut self.paste_from_ui);
+                        // egui drops the V press when its local text clipboard is empty.
+                        if key == Key::V && modifiers.ctrl && !modifiers.alt
+                            && !self.native_modifiers && !paste_from_ui && !self.held.contains_key(&key)
+                        {
+                            self.sync_modifiers(modifiers, &mut send);
+                            for pressed in [true, false] {
+                                send(Input::Key { keysym: u32::from(b'v'), physical_key, pressed });
+                            }
+                        }
+                    }
                     self.sync_modifiers(modifiers, &mut send);
                     if pressed && !repeat {
                         if let Some(keysym) = keysym(key) {
@@ -264,6 +279,10 @@ impl Capture {
     }
 
     fn release_keys(&mut self, mut send: impl FnMut(Input)) {
+        #[cfg(windows)]
+        {
+            self.paste_from_ui = false;
+        }
         for (_, (keysym, physical_key)) in self.held.drain() {
             send(Input::Key {
                 keysym,
@@ -446,6 +465,50 @@ mod tests {
         );
         let c = u32::from(b'c');
         assert_eq!(keys, [(0xffe1, true), (0xffe3, true), (c, true), (c, false)]);
+    }
+
+    #[test]
+    fn synthesized_copy_keeps_shift_if_the_modifiers_were_released_in_the_frame() {
+        let mut capture = Capture::new(false, false);
+        capture.modifiers = Modifiers { ctrl: true, shift: true, ..Modifiers::NONE };
+        let mut keys = Vec::new();
+        capture.events(
+            &[Event::Copy], Modifiers::NONE, true,
+            Rect::NOTHING, Rect::NOTHING, [0, 0], None, |event| {
+                if let Input::Key { keysym, pressed, .. } = event {
+                    keys.push((keysym, pressed));
+                }
+            },
+        );
+        assert_eq!(keys, [(0x63, true), (0x63, false), (0xffe1, false), (0xffe3, false)]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ctrl_shift_paste_is_forwarded_once_with_or_without_local_text() {
+        let modifiers = Modifiers { ctrl: true, shift: true, ..Modifiers::NONE };
+        for has_local_text in [false, true] {
+            let mut capture = Capture::new(false, false);
+            let mut events = Vec::new();
+            if has_local_text {
+                events.push(Event::Paste("local text".into()));
+            }
+            events.push(Event::Key {
+                key: Key::V,
+                physical_key: Some(Key::V),
+                pressed: false,
+                repeat: false,
+                modifiers,
+            });
+            let mut keys = Vec::new();
+            capture.events(&events, modifiers, true, Rect::NOTHING, Rect::NOTHING, [0, 0], None,
+                |input| {
+                    if let Input::Key { keysym, pressed, .. } = input {
+                        keys.push((keysym, pressed));
+                    }
+                });
+            assert_eq!(keys, [(0xffe1, true), (0xffe3, true), (0x76, true), (0x76, false)]);
+        }
     }
 
     #[test]

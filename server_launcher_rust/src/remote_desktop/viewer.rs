@@ -1178,7 +1178,7 @@ impl eframe::App for Viewer {
             DesktopProtocol::Vnc => host.vnc.as_ref()?.clipboard_display(),
             DesktopProtocol::Rdp => {
                 let profile = host.rdp.as_ref()?;
-                (profile.tunnel_via_ssh && (profile.same_username_as_ssh || profile.username.trim() == host.user.trim()))
+                (profile.gateway.trim().is_empty() && (profile.same_username_as_ssh || profile.username.trim() == host.user.trim()))
                     .then(|| self.rdp_clipboard_display.or(profile.clipboard_x11_display)).flatten()
             }
         });
@@ -1830,7 +1830,7 @@ impl eframe::App for Viewer {
                         response.context_menu(|ui| {
                             if rdp && self.session_host.as_ref().is_some_and(|host| {
                                 host.rdp.as_ref().is_some_and(|profile| {
-                                    profile.tunnel_via_ssh && (profile.same_username_as_ssh
+                                    profile.gateway.trim().is_empty() && (profile.same_username_as_ssh
                                         || profile.username.trim() == host.user.trim())
                                 })
                             }) {

@@ -986,6 +986,7 @@ impl Viewer {
             let mut close = false;
             egui::Window::new("Log details")
                 .title_bar(false)
+                .default_height(0.0)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .frame(card(PANEL).inner_margin(egui::Margin::same(16.0)))
@@ -1012,12 +1013,16 @@ impl Viewer {
                                 });
                         });
                     ui.add_space(8.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        close = control(ui, "Close", false, [64.0, 26.0]).clicked();
-                        if control(ui, "Copy", true, [64.0, 26.0]).clicked() {
-                            ui.ctx().copy_text(detail.clone());
-                        }
-                    });
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(ui.available_width(), 26.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            close = control(ui, "Close", false, [64.0, 26.0]).clicked();
+                            if control(ui, "Copy", true, [64.0, 26.0]).clicked() {
+                                ui.ctx().copy_text(detail.clone());
+                            }
+                        },
+                    );
                 });
             if close {
                 self.detail = None;

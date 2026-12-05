@@ -1,4 +1,3 @@
-use super::actions::stream_command_status;
 use std::sync::{Arc, Condvar, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -310,7 +309,7 @@ fn search_packages(manager: Manager, query: &str, host: Option<&crate::config::S
     let command = manager.search(query);
     let output = if let Some(host) = host {
         let script = super::remote::shell_command(&command);
-        crate::remote::ssh_probe_output(crate::remote::build_ssh_command(host, &script), std::time::Duration::from_secs(45))
+        crate::remote::ssh_probe_output(Some(host), crate::remote::build_ssh_command(host, &script), std::time::Duration::from_secs(45))
     } else {
         let mut command = command;
         command.stdin(Stdio::null()).output()
@@ -373,7 +372,7 @@ fn package_download_size(manager: Manager, id: &str, host: Option<&crate::config
         let script = super::remote::shell_command(&command);
         command = crate::remote::build_ssh_command(host, &script);
     }
-    let output = crate::remote::ssh_probe_output(command, std::time::Duration::from_secs(10)).ok()?;
+    let output = crate::remote::ssh_probe_output(host, command, std::time::Duration::from_secs(10)).ok()?;
     if !output.status.success() {
         return None;
     }
@@ -399,7 +398,7 @@ fn winget_download_size(id: &str) -> Option<String> {
     use std::{os::windows::process::CommandExt, time::Duration};
     let mut command = winget();
     command.args(["show", "--source", "winget", "--exact", "--disable-interactivity", "--id", id]);
-    let output = crate::remote::ssh_probe_output(command, Duration::from_secs(10)).ok()?;
+    let output = crate::remote::ssh_probe_output(None, command, Duration::from_secs(10)).ok()?;
     if !output.status.success() {
         return None;
     }
@@ -514,7 +513,7 @@ const DOWNLOAD_SCRIPT: &str = r#"
     "#;
 
 fn download_packages(
-    mut cmd: Command, password: Option<&str>, control: &Arc<DownloadControl>,
+    mut cmd: Command, host: Option<&crate::config::SshRemoteHost>, password: Option<&str>, control: &Arc<DownloadControl>,
     tx: &mpsc::Sender<AppsEvent>, ctx: &egui::Context,
 ) -> Result<bool, String> {
     use std::io::Write;
@@ -523,7 +522,18 @@ fn download_packages(
     let control = Arc::clone(control);
     let mut watcher = None;
     let (done, stopped) = mpsc::channel();
-    let status = stream_command_status(&mut cmd, tx, ctx, |child| {
+    let run = match host {
+        Some(host) => {
+            let run = crate::launcher_logs::Run::remote(&cmd, crate::launcher_logs::Source::System, &host.id, Some(&host.name));
+            run.redact_secret(&host.password);
+            run
+        }
+        None => crate::launcher_logs::Run::new(&cmd, crate::launcher_logs::Source::System, None),
+    };
+    if let Some(password) = &password {
+        run.redact_secret(password);
+    }
+    let status = super::actions::stream_command_status_with_run(&mut cmd, tx, ctx, run, |child| {
         let Some(mut input) = child.stdin.take() else { return };
         watcher = Some(thread::spawn(move || {
             if let Some(password) = password {
@@ -561,6 +571,7 @@ fn download_command(manager: Manager, package: &str) -> Command {
 
 fn run_download(
     mut command: impl FnMut() -> Command,
+    host: Option<&crate::config::SshRemoteHost>,
     password: Option<&str>,
     control: Arc<DownloadControl>,
     tx: &mpsc::Sender<AppsEvent>,
@@ -571,7 +582,7 @@ fn run_download(
         if control.phase() == DownloadPhase::Cancelling {
             return Ok((false, true));
         }
-        let downloaded = download_packages(command(), password, &control, tx, ctx);
+        let downloaded = download_packages(command(), host, password, &control, tx, ctx);
         let phase = control.end_attempt();
         ctx.request_repaint();
         match phase {
@@ -625,7 +636,7 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
                 super::remote::validate_install(&host, manager, &package).and_then(|()| {
                     run_download(
                         || super::remote::privileged_command(&host, &download_command(manager, &package), &password),
-                        Some(&password), control, &tx, &ctx, apply,
+                        Some(&host), Some(&password), control, &tx, &ctx, apply,
                     )
                 })
             } else {
@@ -647,7 +658,7 @@ pub(super) fn start_next(state: &mut AppsManagerState, ctx: &egui::Context) {
                             cmd.args(download.get_args());
                             cmd
                         },
-                        None, control, &tx, &ctx, || run(install),
+                        None, None, control, &tx, &ctx, || run(install),
                     )
                 })
             }

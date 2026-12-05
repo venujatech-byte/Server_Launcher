@@ -214,6 +214,7 @@ pub(super) fn execute_cancellable(
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<Vec<u8>, String> {
     let output = ssh_probe_output_cancellable(
+        Some(host),
         build_ssh_command(host, command),
         Duration::from_secs(timeout),
         cancel,

@@ -3,6 +3,13 @@ mod updater;
 #[path = "../../shared/ssh_credentials.rs"]
 mod ssh_credentials;
 mod app;
+#[path = "../../shared/launcher_logs.rs"]
+mod launcher_logs;
+#[path = "../../shared/launcher_logs_view.rs"]
+mod launcher_logs_view;
+#[cfg(target_os = "linux")]
+#[path = "../../shared/window_chrome.rs"]
+mod window_chrome;
 mod config;
 mod modals;
 mod remote;
@@ -270,7 +277,7 @@ fn main() -> eframe::Result<()> {
         .with_title("Server Launcher (Rust)")
         .with_inner_size([1200.0, 780.0])
         .with_min_inner_size([800.0, 500.0])
-        .with_transparent(false)
+        .with_transparent(cfg!(target_os = "linux"))
         // Custom titlebar: native decorations on eframe are the legacy server-side
         // style, so we draw our own modern GTK4/Adwaita-style headerbar instead.
         .with_decorations(false);
@@ -281,6 +288,9 @@ fn main() -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport,
+        // A Wayland frame callback for either viewport can stall the shared UI event loop.
+        #[cfg(target_os = "linux")]
+        vsync: std::env::var_os("WAYLAND_DISPLAY").is_none(),
         ..Default::default()
     };
 
@@ -319,6 +329,7 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(LauncherApp::new(cc)))
         }),
     )?;
+    launcher_logs::flush();
     updater::install_pending();
     Ok(())
 }

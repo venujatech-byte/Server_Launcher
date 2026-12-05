@@ -1,6 +1,6 @@
 use super::{
     credentials::DesktopProtocol,
-    framebuffer::{Framebuffer, Region, Update},
+    framebuffer::{Framebuffer, Region},
     input::Capture,
     profile::{Clipboard, RdpFramePainting, RdpPainting, Resolution, Scaling},
     vnc::{Connection, Input},
@@ -320,6 +320,7 @@ pub(crate) fn run(
                 pending_upload_paths: None,
                 connection_error_notice: None,
                 last_connection_error: None,
+                last_logged_status: None,
                 copy_screenshot: copy_screenshots_to_clipboard,
                 screenshot_clipboard: None,
                 screenshot_queued: false,
@@ -329,6 +330,7 @@ pub(crate) fn run(
                 screenshot_result: None,
                 show_update_rate,
                 texture_uploads: 0,
+                presented_frames: 0,
                 texture_uploads_per_second: 0.0,
                 receive_sample: None,
                 receive_kbps: 0.0,
@@ -470,6 +472,7 @@ struct Viewer {
     pending_upload_paths: Option<Vec<std::path::PathBuf>>,
     connection_error_notice: Option<(Instant, String)>,
     last_connection_error: Option<String>,
+    last_logged_status: Option<String>,
     copy_screenshot: bool,
     screenshot_clipboard: Option<super::screenshot::ClipboardOwner>,
     screenshot_queued: bool,
@@ -480,6 +483,7 @@ struct Viewer {
     test_pattern: bool,
     show_update_rate: bool,
     texture_uploads: u64,
+    presented_frames: u64,
     texture_uploads_per_second: f64,
     receive_sample: Option<(Instant, u64)>,
     receive_kbps: f64,
@@ -1100,7 +1104,7 @@ impl eframe::App for Viewer {
             return;
         }
         let (
-            mut updates,
+            updates,
             status,
             connected,
             reconnect_at,
@@ -1109,7 +1113,6 @@ impl eframe::App for Viewer {
             connected_since,
             received_bytes,
             sent_bytes,
-            display_updates,
             remote_cursor,
             (remote_clipboard_revision, remote_clipboard_file_count),
             clipboard_file_download_progress,
@@ -1150,6 +1153,10 @@ impl eframe::App for Viewer {
             (
                 if connection.receiving_frame {
                     Vec::new()
+                } else if self.protocol == DesktopProtocol::Rdp
+                    && self.rdp_frame_painting == RdpFramePainting::FullFrame
+                {
+                    paint_full_frame(&mut connection.framebuffer)
                 } else {
                     connection.framebuffer.take_updates()
                 },
@@ -1161,7 +1168,6 @@ impl eframe::App for Viewer {
                 connection.connected_since,
                 connection.received_bytes.load(Ordering::Relaxed),
                 connection.sent_bytes.load(Ordering::Relaxed),
-                connection.display_updates,
                 connection.vnc_cursor.as_ref().map(|image| {
                     (
                         image.clone(),
@@ -1186,7 +1192,6 @@ impl eframe::App for Viewer {
                 None,
                 0,
                 0,
-                0,
                 None,
                 (0, 0),
                 None,
@@ -1194,6 +1199,14 @@ impl eframe::App for Viewer {
                 super::rdp::PlaybackStatus::default(),
             )
         };
+        if self.connection.is_some() && self.last_logged_status.as_deref() != Some(&status) {
+            self.last_logged_status = Some(status.clone());
+            if finished && !matches!(status.as_str(), "Session ended" | "Disconnected") {
+                eprintln!("{}: {status}", self.protocol.label());
+            } else {
+                println!("{}: {status}", self.protocol.label());
+            }
+        }
         if finished
             && !connected
             && status != "Session ended"
@@ -1236,13 +1249,6 @@ impl eframe::App for Viewer {
             }
         } else if self.protocol == DesktopProtocol::Vnc {
             self.vnc_cursor_texture = None;
-        }
-        if self.protocol == DesktopProtocol::Rdp
-            && self.rdp_frame_painting == RdpFramePainting::FullFrame
-        {
-            if let Some(connection) = &self.connection {
-                paint_full_frame(&connection.lock().unwrap().framebuffer, &mut updates);
-            }
         }
         if !connected || self.view_only {
             self.clipboard_upload_offer.clear();
@@ -1374,6 +1380,9 @@ impl eframe::App for Viewer {
         if !connected {
             self.capture = Capture::new(self.left_handed_mouse, self.disable_smooth_scrolling);
         }
+        if !updates.is_empty() {
+            self.presented_frames = self.presented_frames.wrapping_add(1);
+        }
         if connected && self.show_update_rate {
             let (since, previous_rx, previous_tx, frames, uploads) =
                 self.traffic_sample.get_or_insert_with(|| {
@@ -1381,14 +1390,14 @@ impl eframe::App for Viewer {
                         Instant::now(),
                         received_bytes,
                         sent_bytes,
-                        display_updates,
+                        self.presented_frames,
                         self.texture_uploads,
                     )
                 });
             let elapsed = since.elapsed();
             let interval = Duration::from_secs(1);
             if elapsed >= interval {
-                self.live_fps = updates_per_second(*frames, display_updates, elapsed);
+                self.live_fps = updates_per_second(*frames, self.presented_frames, elapsed);
                 self.download_bytes_per_second =
                     received_bytes.saturating_sub(*previous_rx) as f64 / elapsed.as_secs_f64();
                 self.upload_bytes_per_second =
@@ -1399,7 +1408,7 @@ impl eframe::App for Viewer {
                     Instant::now(),
                     received_bytes,
                     sent_bytes,
-                    display_updates,
+                    self.presented_frames,
                     self.texture_uploads,
                 ));
                 ctx.request_repaint_after(interval);
@@ -3038,18 +3047,8 @@ fn blurred_backdrop(frame: &egui::ColorImage) -> egui::ColorImage {
     egui::ColorImage::from_rgba_unmultiplied([width, height], blurred.as_raw())
 }
 
-fn paint_full_frame(framebuffer: &Framebuffer, updates: &mut Vec<Update>) {
-    if updates.is_empty() {
-        return;
-    }
-    if let Some(image) = framebuffer.snapshot() {
-        let resized = updates.iter().any(|update| update.resized);
-        *updates = vec![Update {
-            origin: [0, 0],
-            image,
-            resized,
-        }];
-    }
+fn paint_full_frame(framebuffer: &mut Framebuffer) -> Vec<super::framebuffer::Update> {
+    framebuffer.take_full_update().into_iter().collect()
 }
 
 #[cfg(test)]
@@ -3067,20 +3066,19 @@ fn full_frame_painting_combines_damage_into_one_complete_image() {
             &[12, 34, 56, 255],
         )
         .unwrap();
-    let mut updates = framebuffer.take_updates();
-    paint_full_frame(&framebuffer, &mut updates);
-    assert_eq!(updates.len(), 1);
-    assert_eq!(updates[0].origin, [0, 0]);
-    assert_eq!(updates[0].image.size, [2, 1]);
+    let update = framebuffer.take_full_update().unwrap();
+    assert!(framebuffer.take_full_update().is_none());
+    assert_eq!(update.origin, [0, 0]);
+    assert_eq!(update.image.size, [2, 1]);
     assert_eq!(
-        updates[0].image.pixels[1],
+        update.image.pixels[1],
         egui::Color32::from_rgb(12, 34, 56)
     );
 }
 
 #[cfg(test)]
 #[test]
-fn update_rate_uses_received_display_updates() {
+fn update_rate_uses_presented_frames() {
     assert_eq!(updates_per_second(10, 16, Duration::from_secs(2)), 3.0);
     assert_eq!(updates_per_second(16, 2, Duration::from_secs(1)), 0.0);
     assert_eq!(updates_per_second(1, 2, Duration::ZERO), 0.0);

@@ -247,6 +247,19 @@ impl Framebuffer {
         self.dirty.push(region);
     }
 
+    pub(crate) fn take_full_update(&mut self) -> Option<Update> {
+        if self.dirty.is_empty() {
+            return None;
+        }
+        let image = self.snapshot()?;
+        self.dirty.clear();
+        Some(Update {
+            origin: [0, 0],
+            image,
+            resized: std::mem::take(&mut self.resized),
+        })
+    }
+
     pub(crate) fn take_updates(&mut self) -> Vec<Update> {
         let regions = std::mem::take(&mut self.dirty);
         regions

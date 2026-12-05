@@ -357,6 +357,20 @@ fn kill_on_close_job(child: &Child) -> io::Result<KillOnCloseJob> {
     Ok(KillOnCloseJob(job as isize))
 }
 
+pub(crate) fn configure_direct_socket(stream: &std::net::TcpStream) -> io::Result<()> {
+    stream.set_nodelay(true)?;
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(Duration::from_secs(15))
+        .with_interval(Duration::from_secs(5))
+        .with_retries(3);
+    // Some platforms lack one of the tunable TCP keepalive options.
+    let socket = socket2::SockRef::from(stream);
+    if socket.set_tcp_keepalive(&keepalive).is_err() {
+        let _ = socket.set_keepalive(true);
+    }
+    Ok(())
+}
+
 pub(crate) trait InputSocket: Write + Send {
     fn disconnect(&self);
 }

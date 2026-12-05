@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - stability
       - design
       - fix/ui-alignment
     tags:
@@ -371,7 +372,7 @@ jobs:
         run: cp LICENSE release-assets/Server-Launcher-LICENSE.txt
 
       - name: Upload release bundle for inspection
-        if: ${{ !(github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'design') }}
+        if: ${{ !(github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'stability' || github.ref_name == 'design') }}
         uses: actions/upload-artifact@v4
         with:
           name: server_launcher-release-bundle
@@ -379,7 +380,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish to GitHub Releases
-        if: github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'design'
+        if: github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'stability' || github.ref_name == 'design'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_info.outputs.tag_name }}

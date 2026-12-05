@@ -128,10 +128,25 @@ pub(super) fn stream_command_status(
     ctx: &egui::Context,
     on_spawn: impl FnOnce(&mut std::process::Child),
 ) -> Result<std::process::ExitStatus, String> {
+    let run = crate::launcher_logs::Run::new(cmd, crate::launcher_logs::Source::System, None);
+    stream_command_status_with_run(cmd, tx, ctx, run, on_spawn)
+}
+
+pub(super) fn stream_command_status_with_run(
+    cmd: &mut Command,
+    tx: &Sender<AppsEvent>,
+    ctx: &egui::Context,
+    run: crate::launcher_logs::Run,
+    on_spawn: impl FnOnce(&mut std::process::Child),
+) -> Result<std::process::ExitStatus, String> {
+    use crate::launcher_logs::{Level, Stream};
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to spawn command: {}", e))?;
+    let mut child = cmd.spawn().map_err(|error| {
+        run.event(Level::Error, format!("Could not start package command: {error}"));
+        run.finish(None, false);
+        format!("Failed to spawn command: {error}")
+    })?;
+    run.started(child.id());
 
     on_spawn(&mut child);
     let stdout = child.stdout.take();
@@ -139,10 +154,12 @@ pub(super) fn stream_command_status(
 
     let tx_out = tx.clone();
     let ctx_out = ctx.clone();
+    let out_run = run.clone();
     let out_handle = std::thread::spawn(move || {
         if let Some(out) = stdout {
             let reader = BufReader::new(out);
             for line in reader.lines().map_while(Result::ok) {
+                out_run.line(Stream::Stdout, &line);
                 let _ = tx_out.send(AppsEvent::TaskOutput(line));
                 ctx_out.request_repaint();
             }
@@ -151,23 +168,25 @@ pub(super) fn stream_command_status(
 
     let tx_err = tx.clone();
     let ctx_err = ctx.clone();
+    let err_run = run.clone();
     let err_handle = std::thread::spawn(move || {
         if let Some(err) = stderr {
             let reader = BufReader::new(err);
             for line in reader.lines().map_while(Result::ok) {
+                err_run.line(Stream::Stderr, &line);
                 let _ = tx_err.send(AppsEvent::TaskOutput(format!("[stderr] {}", line)));
                 ctx_err.request_repaint();
             }
         }
     });
 
-    let status = child
-        .wait()
-        .map_err(|e| format!("Failed waiting for process: {}", e))?;
-    let _ = out_handle.join();
-    let _ = err_handle.join();
-
-    Ok(status)
+    let status = child.wait();
+    if status.is_ok() {
+        let _ = out_handle.join();
+        let _ = err_handle.join();
+    }
+    run.finish(status.as_ref().ok().copied(), false);
+    status.map_err(|error| format!("Failed waiting for process: {error}"))
 }
 
 /// Delete verified app data paths according to `mode` and stream progress.

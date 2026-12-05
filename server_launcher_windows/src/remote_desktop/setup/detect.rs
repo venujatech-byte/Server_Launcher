@@ -152,7 +152,7 @@ fn ssh(host: &crate::config::SshRemoteHost, remote: &str, input: Option<&[u8]>, 
     let connect_timeout = timeout.as_secs().clamp(1, 12);
     let command = crate::remote::build_ssh_command_with_connect_timeout(host, remote, connect_timeout);
     let mut partial = (Vec::new(), Vec::new());
-    let output = crate::remote::ssh_probe_output_with_diagnostics(command, timeout, input, &mut partial)
+    let output = crate::remote::ssh_probe_output_with_diagnostics(host, command, timeout, input, &mut partial)
         .map_err(|error| {
             let error = if error.kind() == std::io::ErrorKind::TimedOut {
                 format!("SSH scan timed out after {:.1} seconds.", timeout.as_secs_f64())

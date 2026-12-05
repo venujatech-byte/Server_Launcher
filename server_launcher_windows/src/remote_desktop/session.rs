@@ -1,4 +1,5 @@
 use super::credentials::DesktopProtocol;
+use crate::launcher_logs::{Run, Source, Stream};
 use std::{
     collections::HashMap,
     io::{self, BufRead, BufReader, Write},
@@ -29,6 +30,7 @@ impl Sessions {
     pub(crate) fn open(
         &mut self,
         host_id: &str,
+        host_name: &str,
         protocol: DesktopProtocol,
         config_path: &Path,
         theme: &str,
@@ -43,7 +45,8 @@ impl Sessions {
                 return Ok(());
             }
         }
-        let mut child = Command::new(std::env::current_exe()?)
+        let mut command = Command::new(std::env::current_exe()?);
+        command
             .arg("--remote-session")
             .arg(host_id)
             .arg(protocol.label())
@@ -51,11 +54,19 @@ impl Sessions {
             .arg(theme)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(Stdio::piped());
+        let run = Run::remote(&command, Source::RemoteDesktop, host_id, Some(host_name));
+        let mut child = crate::service::spawn_logged(&mut command, &run)?;
         let mut pipe = child.stdin.take().expect("viewer stdin was piped");
         let (focus, commands) = mpsc::sync_channel(1);
         let output = child.stdout.take().expect("viewer stdout was piped");
+        let errors = child.stderr.take().expect("viewer stderr was piped");
+        let error_run = run.clone();
+        std::thread::spawn(move || {
+            let mut reader = crate::service::LoggedReader::new(errors, error_run, Stream::Stderr);
+            let _ = io::copy(&mut reader, &mut io::sink());
+        });
+        let output_run = run.clone();
         let edit = Arc::new(AtomicBool::new(false));
         let pending_edit = Arc::clone(&edit);
         let repaint = ctx.clone();
@@ -64,6 +75,8 @@ impl Sessions {
                 if line == EDIT_SETTINGS {
                     pending_edit.store(true, Ordering::Release);
                     repaint.request_repaint();
+                } else {
+                    output_run.line(Stream::Stdout, &line);
                 }
             }
         });
@@ -85,10 +98,8 @@ impl Sessions {
             while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(25));
             }
-            if !matches!(child.try_wait(), Ok(Some(_))) {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+            let killed = !matches!(child.try_wait(), Ok(Some(_))) && child.kill().is_ok();
+            run.finish(child.wait().ok(), killed);
             child_closed.store(true, Ordering::Release);
             ctx.request_repaint();
         });

@@ -2717,6 +2717,7 @@ fn run_remote_sensor_script(
     let command = build_ssh_command(&host, remote_command);
     let script = script.replace("\r\n", "\n");
     crate::remote::ssh_probe_output_with_diagnostics(
+        &host,
         command,
         Duration::from_secs(30),
         Some(script.as_bytes()),

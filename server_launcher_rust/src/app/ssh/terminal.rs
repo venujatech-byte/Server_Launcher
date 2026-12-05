@@ -90,18 +90,21 @@ impl LauncherApp {
             }
 
             let mut exited = false;
-            match c.spawn() {
+            let run = crate::launcher_logs::Run::remote(&c, crate::launcher_logs::Source::Launcher, &host_clone.id, Some(&host_clone.name));
+            run.redact_secret(&host_clone.password);
+            match crate::service::spawn_logged(&mut c, &run) {
                 Ok(mut child) => {
                     if let Some(stdout) = child.stdout.take() {
-                        crate::service::spawn_stream_reader_with_repaint(stdout, logs_clone.clone(), 1000, crate::service::LogKind::Stdout, ctx_clone.clone());
+                        crate::service::spawn_logged_stream_reader(stdout, logs_clone.clone(), 1000, crate::service::LogKind::Stdout, ctx_clone.clone(), run.clone());
                     }
                     if let Some(stderr) = child.stderr.take() {
-                        crate::service::spawn_stream_reader_with_repaint(crate::remote::watch_ssh_auth_prompt(stderr), logs_clone.clone(), 1000, crate::service::LogKind::Stderr, ctx_clone.clone());
+                        crate::service::spawn_logged_stream_reader(crate::remote::watch_ssh_auth_prompt(stderr), logs_clone.clone(), 1000, crate::service::LogKind::Stderr, ctx_clone.clone(), run.clone());
                     }
                     loop {
                         let message = match child.try_wait() {
                             Ok(Some(status)) => {
                                 exited = true;
+                                run.finish(Some(status), false);
                                 if !status.success() {
                                     crate::service::push_log_line(
                                         &format!("[ssh] Command failed ({status})."),
@@ -142,7 +145,8 @@ impl LauncherApp {
                             libc::kill(-(child.id() as i32), libc::SIGKILL);
                         }
                         let _ = child.kill();
-                        let _ = child.wait();
+                        run.finish(child.wait().ok(), true);
+                        run.event(crate::launcher_logs::Level::Warn, &message);
                         crate::service::push_log_line(&message, &logs_clone, 1000, crate::service::LogKind::Warning);
                         break;
                     }

@@ -1,3 +1,4 @@
+use crate::launcher_logs::{Level, Run, Source, Stream};
 use crate::config::SshRemoteHost;
 use crate::remote::{build_ssh_command, shell_quote};
 use std::fs;
@@ -60,7 +61,11 @@ fn read_service_output(mut source: impl std::io::Read, limit: usize) -> std::io:
     Ok((output, exceeded))
 }
 
-fn run_command(mut command: Command, password: Option<&str>) -> Result<String, String> {
+fn run_command(command: Command, password: Option<&str>, host: Option<&SshRemoteHost>) -> Result<String, String> {
+    checked_output(read_command(command, password, host)?, "Service command")
+}
+
+fn read_command(mut command: Command, password: Option<&str>, host: Option<&SshRemoteHost>) -> Result<std::process::Output, String> {
     use std::io::Write;
     command
         .env("LC_ALL", "C")
@@ -71,8 +76,18 @@ fn run_command(mut command: Command, password: Option<&str>) -> Result<String, S
     } else {
         std::process::Stdio::null()
     });
-    let mut child = command
-        .spawn()
+    let run = match host {
+        Some(host) => {
+            let run = Run::remote(&command, Source::ServiceManager, &host.id, Some(&host.name));
+            run.redact_secret(&host.password);
+            run
+        }
+        None => Run::new(&command, Source::ServiceManager, None),
+    };
+    if let Some(password) = password {
+        run.redact_secret(password);
+    }
+    let mut child = crate::service::spawn_logged(&mut command, &run)
         .map_err(|error| format!("Could not start service command: {}", error))?;
     if let Some(password) = password {
         if let Some(mut stdin) = child.stdin.take() {
@@ -82,17 +97,24 @@ fn run_command(mut command: Command, password: Option<&str>) -> Result<String, S
     let stdout = child.stdout.take().expect("piped service stdout");
     let stderr = child.stderr.take().expect("piped service stderr");
     let (stdout, stderr) = std::thread::scope(|scope| {
+        let stdout = crate::service::LoggedReader::new(stdout, run.clone(), Stream::Stdout);
+        let stderr = crate::service::LoggedReader::new(stderr, run.clone(), Stream::Stderr);
         let stdout = scope.spawn(move || read_service_output(stdout, SERVICE_OUTPUT_LIMIT));
         let stderr = read_service_output(stderr, SERVICE_OUTPUT_LIMIT);
         (stdout.join().expect("service output reader"), stderr)
     });
-    let status = child.wait().map_err(|error| error.to_string())?;
+    let result = child.wait();
+    run.finish(result.as_ref().ok().copied(), false);
+    let status = result.map_err(|error| {
+        run.event(Level::Error, error.to_string());
+        error.to_string()
+    })?;
     let (stdout, stdout_exceeded) = stdout.map_err(|error| error.to_string())?;
     let (stderr, stderr_exceeded) = stderr.map_err(|error| error.to_string())?;
     if stdout_exceeded || stderr_exceeded {
         return Err("Service command output exceeded the 2 MiB limit.".into());
     }
-    checked_output(std::process::Output { status, stdout, stderr }, "Service command")
+    Ok(std::process::Output { status, stdout, stderr })
 }
 
 pub(crate) fn run_local(
@@ -126,6 +148,7 @@ pub(crate) fn run_local(
         } else {
             None
         },
+        None,
     )
 }
 
@@ -171,6 +194,7 @@ pub(crate) fn remote_script(
     run_command(
         build_ssh_command(host, &command),
         if privileged { password } else { None },
+        Some(host),
     )
 }
 
@@ -515,18 +539,8 @@ pub fn list_local_services(user_mode: bool) -> Result<Vec<SystemdService>, Strin
         "--no-legend",
     ]);
 
-    match cmd.output() {
-        Ok(out) => {
-            if out.status.success() {
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                Ok(parse_systemctl_output(&stdout, user_mode))
-            } else {
-                let err = String::from_utf8_lossy(&out.stderr);
-                Err(err.trim().to_string())
-            }
-        }
-        Err(e) => Err(format!("systemctl error: {}", e)),
-    }
+    let stdout = run_command(cmd, None, None)?;
+    Ok(parse_systemctl_output(&stdout, user_mode))
 }
 
 pub fn list_remote_services(
@@ -1044,10 +1058,8 @@ pub fn is_local_service_enabled(unit: &str, user_mode: bool) -> Result<bool, Str
     if user_mode {
         command.arg("--user");
     }
-    let output = command
-        .args(["is-enabled", "--", unit])
-        .output()
-        .map_err(|error| error.to_string())?;
+    command.args(["is-enabled", "--", unit]);
+    let output = read_command(command, None, None)?;
     let state = String::from_utf8_lossy(&output.stdout);
     if let Ok(enabled) = enabled_state(&state) {
         return Ok(enabled);

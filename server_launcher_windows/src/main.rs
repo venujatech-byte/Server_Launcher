@@ -1,6 +1,13 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 pub mod adb;
 mod app;
+#[path = "../../shared/launcher_logs.rs"]
+mod launcher_logs;
+#[path = "../../shared/launcher_logs_view.rs"]
+mod launcher_logs_view;
+#[cfg(target_os = "linux")]
+#[path = "../../shared/window_chrome.rs"]
+mod window_chrome;
 pub mod apps;
 pub mod autostart;
 pub mod bluetooth;
@@ -316,6 +323,9 @@ fn main() -> eframe::Result<()> {
 
     let native_options = eframe::NativeOptions {
         viewport,
+        // A Wayland frame callback for either viewport can stall the shared UI event loop.
+        #[cfg(target_os = "linux")]
+        vsync: std::env::var_os("WAYLAND_DISPLAY").is_none(),
         ..Default::default()
     };
 
@@ -374,6 +384,7 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(LauncherApp::new(cc)))
         }),
     )?;
+    launcher_logs::flush();
     updater::install_pending();
     Ok(())
 }

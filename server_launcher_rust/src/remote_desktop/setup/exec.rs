@@ -108,7 +108,7 @@ pub(crate) fn unused_apt_packages(host: &SshRemoteHost) -> Result<Vec<String>, S
     let command = crate::remote::build_ssh_command(
         &host, "env LC_ALL=C apt-get --simulate -o Debug::NoLocking=true autoremove",
     );
-    let output = crate::remote::ssh_probe_output(command, Duration::from_secs(20))
+    let output = crate::remote::ssh_probe_output(Some(&host), command, Duration::from_secs(20))
         .map_err(|error| format!("Could not read unused APT packages: {error}"))?;
     if !output.status.success() {
         return Err("APT could not preview unused packages.".into());
@@ -499,7 +499,7 @@ fn validate_sudo_password(
 
 fn sudo_is_passwordless(host: &SshRemoteHost) -> Result<bool, String> {
     let command = crate::remote::build_ssh_command(host, "sudo -n -p '' -- true");
-    crate::remote::ssh_probe_output(command, Duration::from_secs(20))
+    crate::remote::ssh_probe_output(Some(host), command, Duration::from_secs(20))
         .map(|result| result.status.success())
         .map_err(|error| format!("Could not check sudo access: {error}"))
 }

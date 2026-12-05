@@ -22,7 +22,7 @@ impl LauncherApp {
                 .filter_map(|key| self.services.iter().find(|s| s.config.key == *key)).collect();
             let mut to_switch_tab: Option<String> = None;
             let mut reorder: Option<(String, String, bool)> = None;
-            Frame::none().fill(p.bg_card).rounding(Rounding::same(9.0))
+            Frame::none().fill(p.bg_subtle).rounding(Rounding::same(13.0))
                 .inner_margin(egui::Margin::same(4.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     let (tab_width, tab_gap) = notebook_tab_metrics(ui.available_width(), ordered.len() + 1);
@@ -108,7 +108,7 @@ impl LauncherApp {
 
             // Outer Frame for the tab content (FILLS 100% OF REMAINING SPACE!)
             Frame::none()
-                .fill(p.bg_main)
+                .fill(if self.active_tab == "overview" { p.bg_card } else { p.bg_main })
                 .stroke(Stroke::NONE)
                 .rounding(Rounding { nw: 0.0, ne: 6.0, sw: 6.0, se: 6.0 })
                 .inner_margin(egui::Margin::symmetric(8.0, 6.0))

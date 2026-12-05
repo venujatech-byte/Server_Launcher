@@ -15,20 +15,20 @@ impl LauncherApp {
             // Reserve the row height before laying out children so their centres stay aligned.
             // Keep filters scrollable while the Add action stays visible.
             ui.horizontal(|ui| {
-                ui.set_height(28.0);
-                ui.set_min_height(28.0);
+                ui.set_height(32.0);
+                ui.set_min_height(32.0);
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new("Group").size(10.5).color(p.text_muted));
-                let filters_width = (ui.available_width() - 54.0 - ui.spacing().item_spacing.x).max(0.0);
-                ui.allocate_ui_with_layout(egui::vec2(filters_width, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.label(RichText::new("Group").size(11.5).color(p.text_muted));
+                let filters_width = (ui.available_width() - 72.0 - ui.spacing().item_spacing.x).max(0.0);
+                ui.allocate_ui_with_layout(egui::vec2(filters_width, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ScrollArea::horizontal()
                         .id_salt("server_groups_hscroll")
                         .auto_shrink([false, true])
-                        .max_height(24.0)
+                        .max_height(30.0)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.set_height(24.0);
-                                ui.set_min_height(24.0);
+                                ui.set_height(30.0);
+                                ui.set_min_height(30.0);
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 ui.spacing_mut().button_padding = egui::vec2(9.0, 3.0);
                                 let mut all_groups = vec!["All".to_string()];
@@ -36,11 +36,11 @@ impl LauncherApp {
                                 all_groups.extend(unique_groups);
                                 for group in all_groups {
                                     let selected = self.active_group_filter == group;
-                                    let button = egui::Button::new(RichText::new(&group).size(10.5)
-                                        .color(if selected { p.accent } else { p.text_secondary }))
-                                        .fill(if selected { p.accent_subtle } else { p.bg_subtle })
-                                        .rounding(Rounding::same(8.0)).stroke(Stroke::NONE)
-                                        .min_size(egui::vec2(32.0, 24.0));
+                                    let button = egui::Button::new(RichText::new(&group).size(11.5)
+                                        .color(if selected { p.accent_text } else { p.text_secondary }))
+                                        .fill(if selected { p.accent } else { p.bg_button })
+                                        .rounding(Rounding::same(999.0)).stroke(Stroke::NONE)
+                                        .min_size(egui::vec2(38.0, 28.0));
                                     if ui.add(button).hover_tip(format!("Show {} servers", group)).clicked() {
                                         self.active_group_filter = group;
                                     }
@@ -48,9 +48,9 @@ impl LauncherApp {
                             });
                         });
                 });
-                let add = egui::Button::new(RichText::new(format!("{} Add", crate::lucide::PLUS)).size(10.5).color(p.accent))
-                    .fill(p.bg_button).rounding(Rounding::same(8.0)).stroke(Stroke::NONE);
-                if ui.add_sized([54.0, 24.0], add).hover_tip("Configure and add a new server").clicked() {
+                let add = egui::Button::new(RichText::new(format!("{} Add", crate::lucide::PLUS)).size(11.5).strong().color(p.accent))
+                    .fill(p.info_subtle).rounding(Rounding::same(9.0)).stroke(Stroke::NONE);
+                if ui.add_sized([72.0, 30.0], add).hover_tip("Configure and add a new server").clicked() {
                     self.add_edit_modal.open_new();
                 }
             });
@@ -151,21 +151,21 @@ impl LauncherApp {
                             .fill(Color32::TRANSPARENT)
                             .stroke(Stroke::NONE)
                             .rounding(Rounding::same(999.0))
-                            .inner_margin(egui::Margin::symmetric(10.0, 2.0))
+                            .inner_margin(egui::Margin::symmetric(8.0, 6.0))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
                                     let header_text = format!("{} · {}", group_name, indices.len());
-                                    let title_w = (ui.available_width() - 168.0).max(40.0);
+                                    let title_w = (ui.available_width() - 174.0).max(20.0);
                                     ui.allocate_ui_with_layout(
-                                        egui::vec2(title_w, 20.0),
+                                        egui::vec2(title_w, 28.0),
                                         egui::Layout::left_to_right(egui::Align::Center),
                                         |ui| {
                                             ui.set_max_width(title_w);
                                             ui.add(
                                                 egui::Label::new(
                                                     RichText::new(header_text)
-                                                        .size(10.5)
+                                                        .size(11.5)
                                                         .strong()
                                                         .color(p.text_secondary),
                                                 )
@@ -181,8 +181,8 @@ impl LauncherApp {
                                         )
                                         .fill(p.danger)
                                         .stroke(Stroke::NONE)
-                                        .rounding(Rounding::same(999.0))
-                                        .min_size(egui::vec2(76.0, 22.0));
+                                        .rounding(Rounding::same(9.0))
+                                        .min_size(egui::vec2(80.0, 28.0));
                                         if ui.add_enabled(group_running, btn_stop_grp).hover_tip("Stop all servers in this group").disabled_hover_tip("No running servers in this group").clicked() {
                                             stop_grp = Some(group_name.clone());
                                         }
@@ -192,8 +192,8 @@ impl LauncherApp {
                                         )
                                         .fill(p.accent)
                                         .stroke(Stroke::NONE)
-                                        .rounding(Rounding::same(999.0))
-                                        .min_size(egui::vec2(76.0, 22.0));
+                                        .rounding(Rounding::same(9.0))
+                                        .min_size(egui::vec2(80.0, 28.0));
                                         if ui.add_enabled(group_startable, btn_start_grp).hover_tip("Start all servers in this group").disabled_hover_tip("All servers in this group are already running").clicked() {
                                             start_grp = Some(group_name.clone());
                                         }
@@ -214,19 +214,19 @@ impl LauncherApp {
                             let card_bg = if is_selected_tab {
                                 p.bg_card_active
                             } else {
-                                p.bg_card
+                                p.bg_subtle
                             };
 
-                            let (chip_bg, chip_dot, chip_text, status_label) = if s.restart_at.is_some() {
-                                (p.warning_subtle, p.warning, p.warning, "Restarting")
+                            let (chip_dot, chip_text, status_label) = if s.restart_at.is_some() {
+                                (p.warning, p.warning, "Restarting")
                             } else if s.state == ServiceState::Starting {
-                                (p.warning_subtle, p.warning, p.warning, "Starting")
+                                (p.warning, p.warning, "Starting")
                             } else if is_running {
-                                (p.success_subtle, p.success, p.success, "Running")
+                                (p.success, p.success, "Running")
                             } else if s.state == ServiceState::Errored {
-                                (p.danger_subtle, p.danger, p.danger, "Errored")
+                                (p.danger, p.danger, "Errored")
                             } else {
-                                (Color32::TRANSPARENT, p.text_muted, p.text_secondary, "Stopped")
+                                (p.text_muted, p.text_muted, "Stopped")
                             };
 
                             if is_collapsed {
@@ -234,8 +234,8 @@ impl LauncherApp {
                                 Frame::none()
                                     .fill(card_bg)
                                     .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                                    .rounding(Rounding::same(14.0))
+                                    .inner_margin(egui::Margin::symmetric(12.0, 9.0))
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
                                         ui.spacing_mut().item_spacing.y = 3.0;
@@ -269,12 +269,12 @@ impl LauncherApp {
                                                 let (action_icon, action_fg, action_bg) = if is_running {
                                                     (crate::lucide::STOP_FILLED, Color32::WHITE, p.danger)
                                                 } else {
-                                                    (crate::lucide::PLAY_FILLED, p.accent, p.accent_subtle)
+                                                    (crate::lucide::PLAY_FILLED, p.accent_text, p.accent)
                                                 };
                                                 let action = egui::Button::new(RichText::new(action_icon).size(11.0).color(action_fg))
                                                     .fill(action_bg)
                                                     .rounding(Rounding::same(8.0))
-                                                    .min_size(egui::vec2(24.0, 24.0));
+                                                    .min_size(egui::vec2(28.0, 28.0));
                                                 let hint = format!("{} {}", if is_running { "Stop" } else { "Start" }, s.config.name);
                                                 let response = ui.add(action).hover_tip(&hint);
                                                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &hint));
@@ -284,7 +284,7 @@ impl LauncherApp {
 
                                                 // Status Chip Pill (strictly dot on left, text on right)
                                                 Frame::none()
-                                                    .fill(chip_bg)
+                                                    .fill(Color32::TRANSPARENT)
                                                     .rounding(Rounding::same(999.0))
                                                     .inner_margin(egui::Margin::symmetric(6.0, 2.0))
                                                     .show(ui, |ui| {
@@ -294,7 +294,11 @@ impl LauncherApp {
                                                             |ui| {
                                                                 ui.spacing_mut().item_spacing.x = 6.0;
                                                                 let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
-                                                                ui.painter().circle_filled(dot_rect.center(), 2.5, chip_dot);
+                                                                if status_label == "Stopped" {
+                                                                    ui.painter().circle_stroke(dot_rect.center(), 3.0, Stroke::new(1.2_f32, chip_dot));
+                                                                } else {
+                                                                    ui.painter().circle_filled(dot_rect.center(), 3.0, chip_dot);
+                                                                }
                                                                 ui.label(
                                                                     RichText::new(status_label)
                                                                         .size(10.5)
@@ -312,8 +316,8 @@ impl LauncherApp {
                                 Frame::none()
                                     .fill(card_bg)
                                     .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                                    .rounding(Rounding::same(14.0))
+                                    .inner_margin(egui::Margin::symmetric(12.0, 12.0))
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
                                         ui.spacing_mut().item_spacing.y = 3.0;
@@ -348,7 +352,7 @@ impl LauncherApp {
 
                                                 // Status Chip Pill (strictly dot on left, text on right)
                                                 Frame::none()
-                                                    .fill(chip_bg)
+                                                    .fill(Color32::TRANSPARENT)
                                                     .rounding(Rounding::same(999.0))
                                                     .inner_margin(egui::Margin::symmetric(6.0, 2.0))
                                                     .show(ui, |ui| {
@@ -358,7 +362,11 @@ impl LauncherApp {
                                                             |ui| {
                                                                 ui.spacing_mut().item_spacing.x = 6.0;
                                                                 let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
-                                                                ui.painter().circle_filled(dot_rect.center(), 2.5, chip_dot);
+                                                                if status_label == "Stopped" {
+                                                                    ui.painter().circle_stroke(dot_rect.center(), 3.0, Stroke::new(1.2_f32, chip_dot));
+                                                                } else {
+                                                                    ui.painter().circle_filled(dot_rect.center(), 3.0, chip_dot);
+                                                                }
                                                                 ui.label(
                                                                     RichText::new(status_label)
                                                                         .size(10.5)
@@ -377,14 +385,14 @@ impl LauncherApp {
                                         Frame::none()
                                             .fill(p.bg_input)
                                             .rounding(Rounding::same(10.0))
-                                            .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                                            .inner_margin(egui::Margin::symmetric(8.0, 6.0))
                                             .show(ui, |ui| {
                                                 ui.set_width(ui.available_width());
                                                 ui.spacing_mut().item_spacing.y = 3.0;
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = 6.0;
                                                     ui.label(
-                                                        RichText::new(">_")
+                                                        RichText::new(crate::lucide::TERMINAL)
                                                             .strong()
                                                             .size(10.5)
                                                             .monospace()
@@ -427,107 +435,42 @@ impl LauncherApp {
 
                                         ui.add_space(4.0);
 
-                                        // Row 3: Telemetry Grid (memory is shown only while running)
-                                        let grid_bg = p.bg_subtle;
-                                        let grid_rounding = Rounding::same(8.0);
-                                        let grid_margin = egui::Margin::symmetric(4.0, 3.0);
-                                        let total_w = ui.available_width();
-                                        let columns = if is_running { 4.0 } else { 3.0 };
-                                        let card_w = (((total_w - (columns - 1.0) * 5.0) / columns) - grid_margin.sum().x).floor().max(0.0);
-
+                                        // Keep telemetry on one aligned baseline.
+                                        let pid = if is_running {
+                                            s.pid.map_or_else(|| "—".into(), |pid| pid.to_string())
+                                        } else if s.config.port > 0 {
+                                            format!(":{}", s.config.port)
+                                        } else {
+                                            "—".into()
+                                        };
+                                        let cpu = if is_running { format!("{:.1}%", s.cpu_usage) } else { "0.0%".into() };
+                                        let uptime = s.uptime_formatted();
+                                        let uptime = if is_running && !uptime.is_empty() { uptime } else { "0s".into() };
+                                        let memory = is_running.then(|| format!("{:.1} MB", s.memory_mb));
                                         ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 5.0;
-
-                                            // Card 1: PID
-                                            Frame::none()
-                                                .fill(grid_bg)
-                                                .rounding(grid_rounding)
-                                                .inner_margin(grid_margin)
-                                                .show(ui, |ui| {
-                                                    ui.set_width(card_w);
-                                                    ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            let count = if memory.is_some() { 4.0 } else { 3.0 };
+                                            let width = ((ui.available_width() - (count - 1.0) * 6.0) / count).max(0.0);
+                                            for (label, value) in [
+                                                ("PID", Some(pid.as_str())),
+                                                ("CPU", Some(cpu.as_str())),
+                                                ("Memory", memory.as_deref()),
+                                                ("Uptime", Some(uptime.as_str())),
+                                            ] {
+                                                let Some(value) = value else { continue };
+                                                ui.allocate_ui_with_layout(
+                                                    egui::vec2(width, 32.0),
+                                                    egui::Layout::top_down(egui::Align::Min),
+                                                    |ui| {
+                                                        ui.set_width(width);
                                                         ui.spacing_mut().item_spacing.y = 2.0;
-                                                        ui.horizontal(|ui| {
-                                                            ui.spacing_mut().item_spacing.x = 3.0;
-                                                            ui.label(RichText::new(crate::lucide::HASH).size(9.5).color(p.text_secondary));
-                                                            ui.label(RichText::new("PID").size(9.5).color(p.text_secondary));
-                                                        });
-                                                        let pid_str = if is_running {
-                                                            s.pid.map(|p| format!("{}", p)).unwrap_or_else(|| "-".to_string())
-                                                        } else if s.config.port > 0 {
-                                                            format!(":{}", s.config.port)
-                                                        } else {
-                                                            "-".to_string()
-                                                        };
-                                                        ui.add(egui::Label::new(RichText::new(pid_str).size(10.5).monospace().strong().color(p.text_primary)).truncate());
-                                                    });
-                                                });
-
-                                            // Card 2: CPU
-                                            Frame::none()
-                                                .fill(grid_bg)
-                                                .rounding(grid_rounding)
-                                                .inner_margin(grid_margin)
-                                                .show(ui, |ui| {
-                                                    ui.set_width(card_w);
-                                                    ui.vertical(|ui| {
-                                                        ui.spacing_mut().item_spacing.y = 2.0;
-                                                        ui.horizontal(|ui| {
-                                                            ui.spacing_mut().item_spacing.x = 3.0;
-                                                            ui.label(RichText::new(crate::lucide::CPU).size(9.5).color(p.text_secondary));
-                                                            ui.label(RichText::new("CPU").size(9.5).color(p.text_secondary));
-                                                        });
-                                                        let cpu_str = if is_running { format!("{:.1}%", s.cpu_usage) } else { "0.0%".to_string() };
-                                                        ui.add(egui::Label::new(RichText::new(cpu_str).size(10.5).monospace().strong().color(p.text_primary)).truncate());
-                                                    });
-                                                });
-
-                                            // Card 3: Memory (running servers)
-                                            if is_running {
-                                                Frame::none()
-                                                    .fill(grid_bg)
-                                                    .rounding(grid_rounding)
-                                                    .inner_margin(grid_margin)
-                                                    .show(ui, |ui| {
-                                                        ui.set_width(card_w);
-                                                        ui.vertical(|ui| {
-                                                            ui.spacing_mut().item_spacing.y = 2.0;
-                                                            ui.horizontal(|ui| {
-                                                                ui.spacing_mut().item_spacing.x = 3.0;
-                                                                ui.label(RichText::new(crate::lucide::RAM).size(9.5).color(p.text_secondary));
-                                                                ui.label(RichText::new("Memory").size(9.5).color(p.text_secondary));
-                                                            });
-                                                            let mem_str = format!("{:.1} MB", s.memory_mb);
-                                                            ui.add(egui::Label::new(RichText::new(mem_str).size(11.0).monospace().strong().color(p.text_primary)).truncate());
-                                                        });
-                                                    });
+                                                        ui.label(RichText::new(label).size(10.5).color(p.text_muted));
+                                                        ui.add(egui::Label::new(RichText::new(value).size(12.0).color(p.text_primary)).truncate())
+                                                            .hover_tip(value);
+                                                    },
+                                                );
                                             }
-
-                                            // Card 4: Uptime
-                                            Frame::none()
-                                                .fill(grid_bg)
-                                                .rounding(grid_rounding)
-                                                .inner_margin(grid_margin)
-                                                .show(ui, |ui| {
-                                                    ui.set_width(card_w);
-                                                    ui.vertical(|ui| {
-                                                        ui.spacing_mut().item_spacing.y = 2.0;
-                                                        ui.horizontal(|ui| {
-                                                            ui.spacing_mut().item_spacing.x = 3.0;
-                                                            ui.label(RichText::new(crate::lucide::CLOCK).size(9.5).color(p.text_secondary));
-                                                            ui.label(RichText::new("Uptime").size(9.5).color(p.text_secondary));
-                                                        });
-                                                        let uptime_str = if is_running {
-                                                            let up = s.uptime_formatted();
-                                                            if up.is_empty() { "0s".to_string() } else { up }
-                                                        } else {
-                                                            "0s".to_string()
-                                                        };
-                                                        ui.add(egui::Label::new(RichText::new(uptime_str).size(10.5).monospace().strong().color(p.text_primary)).truncate());
-                                                    });
-                                                });
                                         });
-
                                         ui.add_space(6.0);
 
                                         // Row 4: Primary Action Buttons
@@ -542,8 +485,8 @@ impl LauncherApp {
                                                         .color(Color32::WHITE),
                                                 )
                                                 .fill(p.danger)
-                                                .rounding(Rounding::same(999.0))
-                                                .min_size(egui::vec2(80.0, 24.0));
+                                                .rounding(Rounding::same(9.0))
+                                                .min_size(egui::vec2(86.0, 29.0));
 
                                                 if ui.add(btn_stop).hover_tip("Stop this server").clicked() {
                                                     to_stop = Some(idx);
@@ -553,11 +496,11 @@ impl LauncherApp {
                                                     RichText::new(format!("{} Restart", crate::lucide::REFRESH_CW))
                                                         .size(10.5)
                                                         .strong()
-                                                        .color(p.accent_text),
+                                                        .color(p.info),
                                                 )
-                                                .fill(p.accent)
-                                                .rounding(Rounding::same(999.0))
-                                                .min_size(egui::vec2(80.0, 24.0));
+                                                .fill(p.info_subtle)
+                                                .rounding(Rounding::same(9.0))
+                                                .min_size(egui::vec2(86.0, 29.0));
 
                                                 if ui.add(btn_restart).hover_tip("Restart this server").clicked() {
                                                     to_restart = Some(idx);
@@ -588,7 +531,7 @@ impl LauncherApp {
                                             |ui| {
                                                 ui.spacing_mut().item_spacing.x = 6.0;
 
-                                                let circ_bg = p.bg_button;
+                                                let circ_bg = Color32::TRANSPARENT;
                                                 let circ_size = egui::vec2(24.0, 24.0);
                                                 let circ_rnd = Rounding::same(999.0);
                                                 let tool_icon_col = p.text_secondary;
@@ -668,14 +611,6 @@ impl LauncherApp {
                                         );
 
                                         ui.add_space(4.0);
-
-                                        // Subtle horizontal divider line
-                                        let line_color = accent_with_alpha(p.text_muted, 40);
-                                        let (div_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-                                        ui.painter().line_segment(
-                                            [div_rect.left_top(), div_rect.right_top()],
-                                            Stroke::new(1.0_f32, line_color),
-                                        );
 
                                         ui.add_space(6.0);
 

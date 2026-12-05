@@ -3511,7 +3511,7 @@ impl eframe::App for LauncherApp {
             egui::CentralPanel::default()
                 .frame(
                     Frame::none()
-                        .fill(p.bg_main)
+                        .fill(if self.active_sidebar_tab == SidebarTab::Servers { p.bg_card } else { p.bg_main })
                         .stroke(Stroke::NONE)
                         .inner_margin(egui::Margin {
                             left: 0.0,
@@ -3536,7 +3536,7 @@ impl eframe::App for LauncherApp {
 
                         // LEFT SIDEBAR
                         Frame::none()
-                            .fill(p.bg_sidebar)
+                            .fill(if self.active_sidebar_tab == SidebarTab::Servers { p.bg_card } else { p.bg_sidebar })
                             .stroke(Stroke::NONE)
                             .inner_margin(WORKSPACE_SIDEBAR_MARGIN)
                             .show(ui, |ui| {
@@ -5800,19 +5800,19 @@ fn notebook_tab_metrics(available: f32, count: usize) -> (f32, f32) {
 
 fn render_notebook_tab(ui: &mut Ui, mut label: egui::text::LayoutJob, width: f32, active: bool, p: &crate::theme::ThemePalette) -> egui::Response {
     // Exact geometry prevents text padding or ellipses from pushing narrow tabs out of the row.
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click_and_drag());
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), active, &label.text));
     let fill = if response.is_pointer_button_down_on() { p.accent_subtle }
         else if response.hovered() { p.bg_button_hover }
         else if active { p.accent } else { Color32::TRANSPARENT };
-    ui.painter().rect_filled(rect, Rounding::same(6.0), fill);
+    ui.painter().rect_filled(rect, Rounding::same(9.0), fill);
     let padding = (width / 8.0).min(10.0);
     label.wrap = egui::text::TextWrapping::truncate_at_width((width - padding * 2.0).max(0.0));
     let galley = ui.fonts(|fonts| fonts.layout_job(label));
     let pos = egui::pos2(rect.left() + padding, rect.center().y - galley.size().y / 2.0);
     ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())).galley(pos, galley, p.text_primary);
     if response.has_focus() {
-        ui.painter().rect_stroke(rect, Rounding::same(6.0), Stroke::new(1.0_f32, p.accent));
+        ui.painter().rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0_f32, p.accent));
     }
     response
 }

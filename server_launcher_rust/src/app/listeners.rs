@@ -1,6 +1,6 @@
 use super::*;
 
-const PROCESS_ROW_GAP: f32 = 6.0;
+const PROCESS_ROW_GAP: f32 = 8.0;
 
 // Reserve the space for offscreen cards in two batches. Unknown heights use
 // the existing per-row measurement path until the section can be indexed.
@@ -61,36 +61,33 @@ fn listener_label(ui: &mut Ui, width: f32, text: RichText) {
 }
 
 fn listener_identity(ui: &mut Ui, width: f32, name: &str, subtitle: &str, system: bool, p: &crate::theme::ThemePalette) {
-    ui.allocate_ui_with_layout(egui::vec2(width, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+    ui.allocate_ui_with_layout(egui::vec2(width, 38.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_width(width);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 8.0, p.bg_button);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 10.0, p.bg_button);
         let icon = if system { crate::lucide::SERVER } else { crate::lucide::TERMINAL };
         let color = if system { p.text_muted } else { p.info };
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(13.0), color);
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(15.0), color);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            ui.add(egui::Label::new(RichText::new(name).size(12.5).strong().color(p.text_primary)).truncate())
+            ui.add(egui::Label::new(RichText::new(name).size(13.0).color(p.text_primary)).truncate())
                 .hover_tip(name);
-            ui.add(egui::Label::new(RichText::new(subtitle).size(10.0).color(p.text_muted)).truncate());
+            ui.add(egui::Label::new(RichText::new(subtitle).size(11.0).color(p.text_muted)).truncate());
         });
     });
 }
 
 fn listener_status(ui: &mut Ui, running: bool, p: &crate::theme::ThemePalette) {
-    let (label, fill, color) = if running {
-        ("Running", p.success_subtle, p.success)
-    } else {
-        ("Stopped", p.bg_button, p.text_muted)
-    };
-    Frame::none().fill(fill).rounding(Rounding::same(7.0))
-        .inner_margin(egui::Margin::symmetric(7.0, 4.0)).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (dot, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 3.0, color);
-                ui.label(RichText::new(label).size(10.5).color(color));
-            });
-        });
+    let (label, color) = if running { ("Running", p.success) } else { ("Stopped", p.text_muted) };
+    ui.horizontal(|ui| {
+        let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+        if running {
+            ui.painter().circle_filled(dot.center(), 3.5, color);
+        } else {
+            ui.painter().circle_stroke(dot.center(), 3.5, Stroke::new(1.2_f32, color));
+        }
+        ui.label(RichText::new(label).size(11.5).color(color));
+    });
 }
 
 fn listener_expand(ui: &mut Ui, expanded: bool, p: &crate::theme::ThemePalette) -> bool {
@@ -99,8 +96,8 @@ fn listener_expand(ui: &mut Ui, expanded: bool, p: &crate::theme::ThemePalette) 
     } else {
         (crate::lucide::CHEVRON_RIGHT, "Expand process details")
     };
-    ui.add_sized([28.0, 26.0], egui::Button::new(RichText::new(icon).size(12.0).color(p.text_secondary))
-        .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(7.0)))
+    ui.add_sized([28.0, 30.0], egui::Button::new(RichText::new(icon).size(12.0).color(p.text_secondary))
+        .fill(Color32::TRANSPARENT).stroke(Stroke::NONE).rounding(Rounding::same(7.0)))
         .hover_tip(tip).clicked()
 }
 
@@ -224,8 +221,15 @@ impl LauncherApp {
         let p = self.palette();
         // Separate status from controls so the search field never competes with the heading.
         let is_scanning = self.scanner.is_scanning.lock().map(|value| *value).unwrap_or(false);
+        let heading = RichText::new("Local Processes").size(21.0).strong().color(p.text_primary);
+        let compact_header = ui.available_width() < 470.0;
+        if compact_header {
+            ui.label(heading.clone());
+        }
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Local Processes").size(19.0).strong().color(p.text_primary));
+            if !compact_header {
+                ui.label(heading);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if is_scanning {
                     ui.label(RichText::new("Scanning…").size(11.5).color(p.text_muted));
@@ -236,35 +240,21 @@ impl LauncherApp {
                 }
                 ui.add_space(10.0);
                 ui.label(RichText::new("Show CPU & RAM usage").size(11.5).color(p.text_secondary));
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 16.0), egui::Sense::click());
-                if response.clicked() {
-                    self.show_other_process_metrics = !self.show_other_process_metrics;
-                }
-                let enabled = self.show_other_process_metrics;
-                response.widget_info(|| egui::WidgetInfo::selected(
-                    egui::WidgetType::Checkbox, true, enabled, "Show CPU & RAM usage",
-                ));
-                ui.painter().rect_filled(rect, 99.0, if enabled { p.accent } else { p.bg_button });
-                let x = if enabled { rect.right() - 8.0 } else { rect.left() + 8.0 };
-                ui.painter().circle_filled(egui::pos2(x, rect.center().y), 5.0,
-                    if enabled { p.accent_text } else { p.text_secondary });
-                if response.has_focus() {
-                    ui.painter().rect_stroke(rect.expand(2.0), 99.0, Stroke::new(1.0_f32, p.accent));
-                }
+                render_modern_toggle_switch(ui, &mut self.show_other_process_metrics, &p, "Show CPU & RAM usage");
             });
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let search_width = (ui.available_width() - 96.0 - ui.spacing().item_spacing.x).max(60.0);
-            Frame::none().fill(p.bg_button).stroke(Stroke::new(1.0_f32, p.border))
-                .rounding(Rounding::same(6.0)).inner_margin(egui::Margin::symmetric(10.0, 4.0))
+            Frame::none().fill(p.bg_input).stroke(Stroke::NONE)
+                .rounding(Rounding::same(10.0)).inner_margin(egui::Margin::symmetric(10.0, 6.0))
                 .show(ui, |ui| {
                     ui.set_width((search_width - 20.0).max(40.0));
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(crate::lucide::SEARCH).size(12.0).color(p.text_muted));
+                        ui.label(RichText::new(crate::lucide::SEARCH).size(14.0).color(p.text_muted));
                         let clear_width = if self.overview_search_query.is_empty() { 0.0 } else { 24.0 + ui.spacing().item_spacing.x };
                         let input_width = (ui.available_width() - clear_width).max(24.0);
-                        let response = ui.add_sized([input_width, 20.0],
+                        let response = ui.add_sized([input_width, 24.0],
                             egui::TextEdit::singleline(&mut self.overview_search_query)
                                 .font(egui::FontId::proportional(13.0))
                                 .hint_text(RichText::new("Search processes, ports or commands").color(p.text_muted))
@@ -278,7 +268,7 @@ impl LauncherApp {
                         if response.changed() || (response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))) {
                             self.refresh_server_list();
                         }
-                        if !self.overview_search_query.is_empty() && ui.add_sized([24.0, 20.0],
+                        if !self.overview_search_query.is_empty() && ui.add_sized([24.0, 24.0],
                             egui::Button::new(RichText::new(crate::lucide::X).size(12.0)).frame(false))
                             .hover_tip("Clear search").clicked() {
                             self.overview_search_query.clear();
@@ -289,13 +279,13 @@ impl LauncherApp {
             let refresh_label = if is_scanning { "Scanning…" } else { "Refresh" };
             if ui.add_enabled(!is_scanning, egui::Button::new(
                 RichText::new(format!("{} {refresh_label}", crate::lucide::REFRESH_CW)).size(12.0).color(p.accent))
-                .fill(p.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(6.0))
-                .min_size(egui::vec2(96.0, 28.0))).hover_tip("Scan for listening processes").clicked() {
+                .fill(p.info_subtle).stroke(Stroke::NONE).rounding(Rounding::same(10.0))
+                .min_size(egui::vec2(96.0, 36.0))).hover_tip("Scan for listening processes").clicked() {
                 self.refresh_server_list();
             }
         });
 
-        ui.add_space(6.0);
+        ui.add_space(10.0);
 
         let q = self.overview_search_query.trim().to_lowercase();
 
@@ -366,14 +356,22 @@ impl LauncherApp {
             .map(|(&port, (name, cmd, cwd))| (port, name.clone(), cmd.clone(), cwd.clone()))
             .collect();
 
+        let workspace_ui = ui;
+        let mut process_table = Frame::none()
+            .fill(p.bg_subtle)
+            .rounding(Rounding::same(14.0))
+            .inner_margin(egui::Margin::same(10.0))
+            .begin(workspace_ui);
+        let ui = &mut process_table.content_ui;
         let metrics_on = self.show_other_process_metrics;
-        let table_width = ui.available_width() - 24.0;
+        let table_width = (ui.available_width() - 24.0).max(0.0);
         let wide = listener_name_width(table_width, metrics_on) >= 115.0;
         if wide && (!unmanaged_listeners.is_empty() || !visible_stopped.is_empty()) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = LISTENER_COLUMN_GAP;
+                ui.set_min_height(26.0);
                 ui.add_space(12.0 - LISTENER_COLUMN_GAP);
-                let title = |text| RichText::new(text).size(9.5).strong().color(p.text_muted);
+                let title = |text| RichText::new(text).size(10.0).color(p.text_muted);
                 listener_label(ui, listener_name_width(table_width, metrics_on), title("PROCESS"));
                 for &(label, width) in listener_columns(metrics_on) {
                     listener_label(ui, width, title(label));
@@ -445,7 +443,7 @@ impl LauncherApp {
                             .fill(p.bg_card)
                             .stroke(Stroke::NONE)
                             .rounding(Rounding::same(12.0))
-                            .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                            .inner_margin(egui::Margin::symmetric(12.0, 9.0))
                             .show(ui, |ui| {
                                 ui.vertical(|ui| {
                                     let is_expanded = self.expanded_listeners.contains(&listener.port);
@@ -482,7 +480,7 @@ impl LauncherApp {
                                         let restart = egui::Button::new(RichText::new(format!("{} Restart", crate::lucide::REFRESH_CW)).size(10.5)
                                             .color(if can_restart { p.info } else { p.text_muted }))
                                             .fill(if can_restart { p.info_subtle } else { p.bg_button })
-                                            .stroke(Stroke::NONE).rounding(Rounding::same(7.0)).min_size(egui::vec2(76.0, 26.0));
+                                            .stroke(Stroke::NONE).rounding(Rounding::same(9.0)).min_size(egui::vec2(76.0, 30.0));
                                         if ui.add_enabled(can_restart, restart).hover_tip("Restart this process")
                                             .disabled_hover_tip("Restart requires a verified process and its launch command.").clicked() {
                                             to_restart_pid = Some((*listener).clone());
@@ -490,7 +488,7 @@ impl LauncherApp {
                                         let stop = egui::Button::new(RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED)).size(10.5)
                                             .color(if identified { Color32::WHITE } else { p.danger }))
                                             .fill(if identified { p.danger } else { p.danger_subtle })
-                                            .stroke(Stroke::NONE).rounding(Rounding::same(7.0)).min_size(egui::vec2(60.0, 26.0));
+                                            .stroke(Stroke::NONE).rounding(Rounding::same(9.0)).min_size(egui::vec2(60.0, 30.0));
                                         if ui.add_enabled(identified, stop).hover_tip("Stop this process")
                                             .disabled_hover_tip("The scanner could not verify the process identity.").clicked() {
                                             to_kill_pid = Some((*listener).clone());
@@ -917,5 +915,6 @@ impl LauncherApp {
                 }
             });
         ui.spacing_mut().scroll.floating = floating_scrollbar;
+        process_table.end(workspace_ui);
     }
 }

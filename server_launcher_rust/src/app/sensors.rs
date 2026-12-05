@@ -513,33 +513,63 @@ impl LauncherApp {
         crate::modals::modal_backdrop(ctx, dialog_id);
         let mut grant = false;
         let mut dismiss = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape));
-        egui::Window::new(RichText::new("Sensor permissions").size(14.0).strong())
+        let width = (ctx.screen_rect().width() - 56.0).clamp(210.0, 310.0);
+        egui::Window::new("Sensor permissions")
             .id(dialog_id)
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .title_bar(false)
             .collapsible(false)
             .resizable(false)
-            .frame(Frame::none().fill(palette.bg_card).rounding(Rounding::same(14.0))
-                .inner_margin(egui::Margin::symmetric(16.0, 10.0)))
+            .default_size(egui::vec2(width, 0.0))
+            .max_width(width)
+            .frame(
+                Frame::none()
+                    .fill(palette.bg_card)
+                    .rounding(Rounding::same(14.0))
+                    .inner_margin(egui::Margin::same(14.0)),
+            )
             .show(ctx, |ui| {
                 use crate::remote_desktop::ui_kit as kit;
                 kit::apply_text_styles(ui);
-                ui.set_width((ctx.screen_rect().width() - 56.0).clamp(210.0, 360.0));
-                ui.label(RichText::new("Some sensor readings need sudo permissions. Do you grant access?")
-                    .color(palette.text_primary));
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
+                ui.horizontal(|ui| {
+                    Frame::none()
+                        .fill(palette.accent_subtle)
+                        .rounding(Rounding::same(7.0))
+                        .inner_margin(egui::Margin::same(5.0))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(crate::lucide::SHIELD).size(12.0).color(palette.accent));
+                        });
+                    ui.label(RichText::new("Sensor permissions").size(14.0).strong().color(palette.text_primary));
+                });
+                ui.label(RichText::new("Some hardware readings need sudo permissions. Allow Server Launcher to read them?")
+                    .color(palette.text_secondary));
                 if let Some(error) = &self.sensors_permission_error {
-                    ui.add(egui::Label::new(RichText::new(error).color(palette.danger)).wrap());
+                    ScrollArea::vertical()
+                        .id_salt("sensor_permission_error")
+                        .max_height(72.0)
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(error).color(palette.danger)).wrap());
+                        });
                 }
-                ui.add_space(8.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let button = ui.add(egui::Button::new(RichText::new("Grant sudo").color(palette.accent_text))
-                        .fill(palette.accent).stroke(Stroke::NONE).rounding(Rounding::same(9.0))
-                        .min_size(egui::vec2(84.0, 29.0)));
-                    kit::focus_ring(ui, palette, &button, button.rect, 9.0);
-                    grant = button.clicked();
-                    let button = kit::secondary_button(ui, "Don’t grant", palette);
-                    kit::focus_ring(ui, palette, &button, button.rect, 9.0);
-                    dismiss |= button.clicked();
+                ui.add_space(5.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let button = ui.add(
+                            egui::Button::new(RichText::new("Grant sudo").color(palette.accent_text))
+                                .fill(palette.accent)
+                                .stroke(Stroke::NONE)
+                                .rounding(Rounding::same(9.0))
+                                .min_size(egui::vec2(84.0, 29.0)),
+                        );
+                        kit::focus_ring(ui, palette, &button, button.rect, 9.0);
+                        grant = button.clicked();
+                        let button = kit::secondary_button(ui, "Don’t grant", palette);
+                        kit::focus_ring(ui, palette, &button, button.rect, 9.0);
+                        dismiss |= button.clicked();
+                    });
                 });
             });
         if grant || dismiss {

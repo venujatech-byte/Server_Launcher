@@ -387,9 +387,16 @@ impl LauncherApp {
                                     let uptime = s.uptime_formatted();
                                     let uptime = if is_running && !uptime.is_empty() { uptime } else { "0s".into() };
                                     let memory = if is_running { format!("{:.1} MB", s.memory_mb) } else { "—".into() };
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_top(|ui| {
                                         ui.spacing_mut().item_spacing.x = 6.0;
                                         let width = ((ui.available_width() - 18.0) / 4.0).max(0.0);
+                                        let line_spacing = 2.0;
+                                        let vertical_padding = 4.0;
+                                        let content_height = ui.fonts(|fonts| {
+                                            fonts.row_height(&egui::FontId::proportional(10.5))
+                                                + fonts.row_height(&egui::FontId::proportional(12.0))
+                                        }) + line_spacing;
+                                        let height = content_height + vertical_padding * 2.0;
                                         for (label, value) in [
                                             ("PID", pid.as_str()),
                                             ("CPU", cpu.as_str()),
@@ -397,16 +404,17 @@ impl LauncherApp {
                                             ("Uptime", uptime.as_str()),
                                         ] {
                                             ui.allocate_ui_with_layout(
-                                                egui::vec2(width, 32.0),
+                                                egui::vec2(width, height),
                                                 egui::Layout::top_down(egui::Align::Min),
                                                 |ui| {
                                                     Frame::none()
                                                         .fill(p.bg_main)
                                                         .rounding(Rounding::same(7.0))
-                                                        .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                                                        .inner_margin(egui::Margin::symmetric(6.0, vertical_padding))
                                                         .show(ui, |ui| {
                                                             ui.set_width((width - 12.0).max(0.0));
-                                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                                            ui.set_min_height(content_height);
+                                                            ui.spacing_mut().item_spacing.y = line_spacing;
                                                             ui.add(egui::Label::new(RichText::new(label).size(10.5).color(p.text_muted)).truncate());
                                                             ui.add(egui::Label::new(RichText::new(value).size(12.0).color(p.text_primary)).truncate())
                                                                 .hover_tip(value);

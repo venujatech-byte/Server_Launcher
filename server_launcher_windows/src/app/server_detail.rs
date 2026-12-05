@@ -5,6 +5,7 @@ struct ServerLogViewCache {
     logs: Arc<Vec<crate::service::LogEntry>>,
     filter: String,
     matches: Option<Arc<Vec<usize>>>,
+    line_ends: Arc<Vec<usize>>,
 }
 
 impl LauncherApp {
@@ -527,6 +528,13 @@ impl LauncherApp {
                         .collect(),
                 )
             });
+            let mut end = 0;
+            let count = cache.matches.as_ref().map_or(cache.logs.len(), |matches| matches.len());
+            cache.line_ends = Arc::new((0..count).map(|index| {
+                let index = cache.matches.as_ref().map_or(index, |matches| matches[index]);
+                end += cache.logs[index].text.split('\n').count();
+                end
+            }).collect());
             ui.ctx()
                 .data_mut(|data| data.insert_temp(cache_id, cache.clone()));
         }
@@ -535,31 +543,35 @@ impl LauncherApp {
         let dock_control_height = 24.0;
         let dock_margin = egui::Margin::symmetric(8.0, 3.0);
         let terminal_margin = egui::Margin::symmetric(8.0, 4.0);
-        let output_height = (ui.available_height() - dock_control_height
-            - dock_margin.sum().y - terminal_margin.sum().y - ui.spacing().item_spacing.y).max(32.0);
+        let available = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+        let output_height = (available.height() - dock_control_height
+            - dock_margin.sum().y - ui.spacing().item_spacing.y).max(0.0);
         let mut auto_scroll_enabled = self.auto_scroll.get(key).copied().unwrap_or(true);
-        let row_height = 17.0_f32;
-        let total_rows = cache
-            .matches
-            .as_ref()
-            .map_or(logs_vec.len(), |matches| matches.len());
+        let row_height = ui.fonts(|fonts| fonts.row_height(&egui::FontId::monospace(11.0))).max(15.0);
+        let total_rows = cache.line_ends.last().copied().unwrap_or(0);
 
+        let (_, rect) = ui.allocate_space(egui::vec2(available.width().max(0.0), output_height));
+        let mut output = ui.new_child(
+            egui::UiBuilder::new().id_salt("server_output").max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        output.set_clip_rect(ui.clip_rect().intersect(rect));
         Frame::none()
             .fill(p.terminal_bg)
             .rounding(Rounding::same(12.0))
             .inner_margin(terminal_margin)
-            .show(ui, |ui| {
-                ui.set_height(output_height);
-                ui.spacing_mut().item_spacing.y = 1.0;
-                let controls = ui.horizontal(|ui| {
+            .show(&mut output, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_height(ui.available_height());
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if render_console_switch(ui, &mut auto_scroll_enabled, "Auto-scroll", &p) {
                             self.auto_scroll.insert(key.to_string(), auto_scroll_enabled);
                         }
                     });
                 });
-                let log_height = (output_height - controls.response.rect.height()
-                    - ui.spacing().item_spacing.y).max(0.0);
+                let log_height = ui.available_height().max(0.0);
                 if total_rows == 0 {
                     ui.vertical_centered(|ui| {
                         ui.add_space(((log_height - 76.0) * 0.4).max(8.0));
@@ -586,50 +598,55 @@ impl LauncherApp {
                         ui.label(RichText::new(detail).size(11.0).color(p.text_muted));
                     });
                 } else {
+                    ui.spacing_mut().scroll.floating = false;
+                    ui.visuals_mut().clip_rect_margin = 0.0;
                     ScrollArea::both()
-                        .id_salt(format!("log_scroll_{}", key))
+                        .id_salt(("server_output_scroll", key))
                         .stick_to_bottom(auto_scroll_enabled)
                         .auto_shrink([false, false])
-                        .min_scrolled_height(log_height)
                         .max_height(log_height)
-                        .show_rows(ui, row_height, total_rows + 1, |ui, row_range| {
-                            ui.set_width(ui.available_width());
-                            for idx in row_range {
-                                if idx < total_rows {
-                                    let index =
-                                        cache.matches.as_ref().map_or(idx, |matches| matches[idx]);
-                                    if let Some(entry) = logs_vec.get(index) {
-                                        let base_color = match entry.kind {
-                                            LogKind::Launcher => p.log_launcher,
-                                            LogKind::Stdin => p.log_stdin,
-                                            LogKind::Stderr | LogKind::Error => p.log_stderr,
-                                            LogKind::Warning => p.log_warning,
-                                            LogKind::Stdout => p.log_stdout,
-                                        };
-
-                                        let contains_query =
-                                            !q.is_empty() && entry.text.to_lowercase().contains(&q);
-                                        let mut line = egui::text::LayoutJob::default();
-                                        let format = |color| egui::TextFormat {
-                                            font_id: egui::FontId::monospace(11.0), color,
-                                            ..Default::default()
-                                        };
-                                        line.append(&format!("[{}] ", entry.timestamp), 0.0, format(p.text_muted));
-                                        let mut message = format(base_color);
-                                        if matches!(entry.kind, LogKind::Stdout) && entry.text.trim_start().starts_with('✓') {
-                                            message.color = p.success;
-                                        }
-                                        if contains_query {
-                                            message.background = p.warning_subtle;
-                                            message.color = p.warning;
-                                        }
-                                        line.append(&entry.text, 0.0, message);
-                                        ui.add(egui::Label::new(line));
-                                    }
+                        .show_rows(ui, row_height, total_rows, |ui, row_range| {
+                            // Each virtual row is one displayed line, even for multiline entries.
+                            for row in row_range {
+                                let entry_index = cache.line_ends.partition_point(|&end| end <= row);
+                                let line_index = row - if entry_index == 0 { 0 } else { cache.line_ends[entry_index - 1] };
+                                let index = cache.matches.as_ref().map_or(entry_index, |matches| matches[entry_index]);
+                                let entry = &logs_vec[index];
+                                let text = entry.text.split('\n').nth(line_index).unwrap_or_default();
+                                let base_color = match entry.kind {
+                                    LogKind::Launcher => p.log_launcher,
+                                    LogKind::Stdin => p.log_stdin,
+                                    LogKind::Stderr | LogKind::Error => p.log_stderr,
+                                    LogKind::Warning => p.log_warning,
+                                    LogKind::Stdout if entry.text.trim_start().starts_with('✓') => p.success,
+                                    LogKind::Stdout => p.log_stdout,
+                                };
+                                let format = |color| egui::TextFormat {
+                                    font_id: egui::FontId::monospace(11.0), color,
+                                    ..Default::default()
+                                };
+                                let mut line = egui::text::LayoutJob::default();
+                                let timestamp = if line_index == 0 {
+                                    format!("[{}] ", entry.timestamp)
                                 } else {
-                                    // Bottom clearance spacer so the last terminal line is NEVER hidden by the horizontal scrollbar or bottom edge
-                                    ui.add_space(20.0);
+                                    "           ".to_owned()
+                                };
+                                line.append(&timestamp, 0.0, format(p.text_muted));
+                                let mut message = format(base_color);
+                                if !q.is_empty() && entry.text.to_lowercase().contains(&q) {
+                                    message.background = p.warning_subtle;
+                                    message.color = p.warning;
                                 }
+                                line.append(text, 0.0, message);
+                                let galley = ui.fonts(|fonts| fonts.layout_job(line));
+                                let (row_rect, row_response) = ui.allocate_exact_size(
+                                    egui::vec2(galley.size().x, row_height), egui::Sense::hover(),
+                                );
+                                row_response.widget_info(|| egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Label, ui.is_enabled(), &galley.job.text,
+                                ));
+                                let position = egui::pos2(row_rect.left(), row_rect.center().y - galley.size().y / 2.0);
+                                ui.painter().galley(position, galley, base_color);
                             }
                         });
                 }

@@ -342,6 +342,11 @@ fn entry_key(entry: &Entry) -> (DateTime<Utc>, u64) {
     (entry.ts, entry.id)
 }
 
+fn log_time(time: DateTime<Utc>) -> DateTime<Utc> {
+    // Live entries and their JSONL copies need the same timestamp for merging.
+    DateTime::from_timestamp_millis(time.timestamp_millis()).unwrap_or(time)
+}
+
 fn merge_snapshot(mut history: &[Arc<Entry>], mut recent: Vec<Arc<Entry>>) -> Vec<Arc<Entry>> {
     recent.sort_unstable_by_key(|entry| entry_key(entry));
     // Running commands can already be present in the live ring.
@@ -672,6 +677,7 @@ fn worker(
         };
         match operation {
             Operation::Record(mut entry) => {
+                entry.ts = log_time(entry.ts);
                 redact_entry(&mut entry);
                 let entry = Arc::new(entry);
                 if settings.saves(&entry) {
@@ -1091,7 +1097,8 @@ fn load_history(
             if reader.read_until(b'\n', &mut line)? == 0 {
                 break;
             }
-            if let Ok(entry) = serde_json::from_slice::<Entry>(&line) {
+            if let Ok(mut entry) = serde_json::from_slice::<Entry>(&line) {
+                entry.ts = log_time(entry.ts);
                 if entry.machine.as_ref() == Some(machine)
                     && since.is_none_or(|since| entry.ts >= since)
                 {
@@ -1385,6 +1392,22 @@ mod tests {
             [30, 10, 20]
         );
         assert_eq!(entries[1].message, "finished command");
+    }
+
+    #[test]
+    fn saved_and_live_copies_merge_at_the_same_precision() {
+        let mut live = (*entry(7, "original")).clone();
+        live.ts = DateTime::from_timestamp(1_800_000_000, 123_456_789).unwrap();
+        let saved: Entry = serde_json::from_str(&serde_json::to_string(&live).unwrap()).unwrap();
+        assert_ne!(live.ts, saved.ts);
+        live.ts = log_time(live.ts);
+        live.message = "updated".into();
+        let mut repeat = live.clone();
+        repeat.id = 8;
+        let merged = merge_snapshot(&[Arc::new(saved)], vec![Arc::new(live), Arc::new(repeat)]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].message, "updated");
+        assert_eq!(merged[1].id, 8);
     }
 
     #[test]

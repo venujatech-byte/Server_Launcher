@@ -7,6 +7,7 @@ use chrono::{
 };
 use egui::{Color32, Context, FontFamily, FontId, RichText, Ui, Vec2};
 use std::{
+    borrow::Cow,
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet, HashMap},
     io::{self, BufWriter, Write},
@@ -594,9 +595,9 @@ fn size_rows(rows: &[Row], results: &Results, layout: &LayoutKey) -> Vec<f32> {
             Row::Entry(_) => ROW_HEIGHT,
             Row::Group(_) => 25.0,
             Row::Command(index) => {
-                let message = &results.entries[index].message;
-                let details = if limited(message).1 { 24.0 } else { 0.0 };
-                wrapped_height(message, output_width - 15.0).max(30.0) + details
+                let message = detail_text(&results.entries[index]);
+                let details = if limited(&message).1 { 24.0 } else { 0.0 };
+                wrapped_height(&message, output_width - 15.0).max(30.0) + details
             }
             Row::OutputHeader(_) => 27.0,
             Row::OutputLine(run, index) if layout.wrap => {
@@ -856,10 +857,16 @@ impl Viewer {
     }
 
     fn render(&mut self, ctx: &Context) {
-        if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
+        let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        if ctx.input(|input| input.viewport().close_requested())
+            || (escape && self.detail.is_none())
+        {
             self.open = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
+        }
+        if escape {
+            self.detail = None;
         }
         if ctx.input(|input| input.raw_scroll_delta != Vec2::ZERO) {
             self.last_scroll = Some(Instant::now());
@@ -974,23 +981,45 @@ impl Viewer {
                 });
         }
         if let Some(detail) = &self.detail {
-            let mut open = true;
+            let screen = ctx.screen_rect();
+            let width = (screen.width() - 56.0).min(660.0);
+            let mut close = false;
             egui::Window::new("Log details")
-                .open(&mut open)
-                .default_width(660.0)
-                .frame(card(PANEL))
+                .title_bar(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .frame(card(PANEL).inner_margin(egui::Margin::same(16.0)))
                 .show(ctx, |ui| {
                     style(ui);
-                    egui::ScrollArea::vertical()
-                        .max_height(450.0)
+                    ui.set_width(width);
+                    ui.label(RichText::new("Log details").size(15.0).strong().color(TEXT));
+                    ui.add_space(6.0);
+                    card(BACKGROUND)
+                        .inner_margin(egui::Margin::same(10.0))
                         .show(ui, |ui| {
-                            ui.label(mono(detail));
+                            egui::ScrollArea::vertical()
+                                .max_height((screen.height() - 180.0).min(420.0))
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(log_line(
+                                            detail,
+                                            TEXT,
+                                            ui.available_width(),
+                                            true,
+                                        ))
+                                        .selectable(true),
+                                    );
+                                });
                         });
-                    if ui.button("Copy message").clicked() {
-                        ui.ctx().copy_text(detail.clone());
-                    }
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close = control(ui, "Close", false, [64.0, 26.0]).clicked();
+                        if control(ui, "Copy", true, [64.0, 26.0]).clicked() {
+                            ui.ctx().copy_text(detail.clone());
+                        }
+                    });
                 });
-            if !open {
+            if close {
                 self.detail = None;
             }
         }
@@ -1489,33 +1518,26 @@ impl Viewer {
                             if response
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .on_hover_ui(|ui| {
-                                    ui.set_max_width(380.0);
-                                    let end = text.char_indices().nth(320).map(|(end, _)| end);
-                                    let preview = end.map(|end| format!("{}…", &text[..end]));
-                                    let mut preview = log_line(
-                                        preview.as_deref().unwrap_or(text),
-                                        TEXT,
-                                        380.0,
-                                        true,
-                                    );
-                                    preview.wrap.max_rows = 5;
-                                    ui.label(preview);
-                                    ui.label(
-                                        RichText::new("Click to show the full command and output")
-                                            .size(10.0)
-                                            .color(MUTED),
-                                    );
+                                    log_preview(
+                                        ui,
+                                        text,
+                                        BLUE_TEXT,
+                                        Some("Click to expand command and output"),
+                                    )
                                 })
                                 .clicked()
                             {
                                 toggle = Some(run.run_id);
                                 selected = true;
                             }
-                        } else if response.on_hover_text(text).clicked() {
+                        } else if response
+                            .on_hover_ui(|ui| log_preview(ui, text, TEXT, None))
+                            .clicked()
+                        {
                             selected = true;
                         }
-                        if (long) && ui.small_button("Show more").clicked() {
-                            self.detail = Some(entry.message.clone());
+                        if long && ui.small_button("Show more").clicked() {
+                            self.detail = Some(detail_text(entry).into_owned());
                         }
                         if let Some((text, color, background)) = status {
                             ui.with_layout(
@@ -1546,7 +1568,8 @@ impl Viewer {
                 .layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(rect));
-                let (preview, long) = limited(&entry.message);
+                let command = detail_text(entry);
+                let (preview, long) = limited(&command);
                 if ui
                     .add(
                         egui::Label::new(log_line(preview, BLUE_TEXT, rect.width(), true))
@@ -1556,10 +1579,10 @@ impl Viewer {
                     .on_hover_text("Open command details")
                     .clicked()
                 {
-                    self.detail = Some(entry.message.clone());
+                    self.detail = Some(command.clone().into_owned());
                 }
                 if long && ui.small_button("Show more").clicked() {
-                    self.detail = Some(entry.message.clone());
+                    self.detail = Some(command.into_owned());
                 }
             },
         );
@@ -1649,7 +1672,7 @@ impl Viewer {
                 self.detail = Some(text.to_owned());
             }
             ui.label(log_line(preview, color, ui.available_width(), self.wrap))
-                .on_hover_text(preview);
+                .on_hover_ui(|ui| log_preview(ui, preview, color, None));
         });
     }
 
@@ -1861,6 +1884,42 @@ fn mono_family() -> FontFamily {
 
 fn mono(text: impl Into<String>) -> RichText {
     RichText::new(text).font(FontId::new(10.5, mono_family()))
+}
+
+fn detail_text(entry: &Entry) -> Cow<'_, str> {
+    let Some(command) = entry
+        .command
+        .as_ref()
+        .filter(|run| run.args.iter().any(|arg| arg.contains('\n')))
+    else {
+        return Cow::Borrowed(&entry.message);
+    };
+    let mut detail = command.cmd.clone();
+    for arg in &command.args {
+        detail.push(' ');
+        if arg.contains('\n') {
+            detail.push_str(&crate::remote::shell_quote(arg));
+        } else if arg.is_empty() || arg.chars().any(char::is_whitespace) {
+            detail.push_str(&format!("{arg:?}"));
+        } else {
+            detail.push_str(arg);
+        }
+    }
+    Cow::Owned(detail)
+}
+
+fn log_preview(ui: &mut Ui, text: &str, color: Color32, hint: Option<&str>) {
+    ui.set_max_width(360.0);
+    let shorter = text
+        .char_indices()
+        .nth(320)
+        .map(|(end, _)| format!("{}…", &text[..end]));
+    let mut preview = log_line(shorter.as_deref().unwrap_or(text), color, 360.0, true);
+    preview.wrap.max_rows = 5;
+    ui.label(preview);
+    if let Some(hint) = hint {
+        ui.label(RichText::new(hint).size(10.0).color(MUTED));
+    }
 }
 
 fn log_line(text: &str, color: Color32, width: f32, wrap: bool) -> egui::text::LayoutJob {

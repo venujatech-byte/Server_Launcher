@@ -569,8 +569,20 @@ pub const SERVER_TEMPLATES: &[ServerTemplate] = &[
     },
 ];
 
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash)]
+enum ServerFormTab {
+    #[default]
+    General,
+    Launch,
+    Advanced,
+    Actions,
+    Links,
+}
+
 #[derive(Default)]
 pub struct AddEditModalState {
+    tab: ServerFormTab,
+    editing_entry: Option<usize>,
     pub open: bool,
     pub is_edit: bool,
     pub original_key: String,
@@ -602,6 +614,8 @@ pub struct AddEditModalState {
 
 impl AddEditModalState {
     pub fn open_new(&mut self) {
+        self.tab = ServerFormTab::General;
+        self.editing_entry = None;
         self.open = true;
         self.is_edit = false;
         self.original_key.clear();
@@ -659,6 +673,8 @@ impl AddEditModalState {
     }
 
     pub fn open_edit(&mut self, cfg: &ServerConfig) {
+        self.tab = ServerFormTab::General;
+        self.editing_entry = None;
         self.open = true;
         self.is_edit = true;
         self.original_key = cfg.key.clone();
@@ -1226,226 +1242,631 @@ pub fn render_add_edit_modal(
         state.open = false;
         return ModalAction::None;
     }
-    let mut action = ModalAction::None;
+
     let title = if state.is_edit {
         "Edit Server"
     } else {
         "Add Server"
     };
     let screen = ctx.screen_rect();
-    let modal_w = 560.0_f32.min((screen.width() - 48.0).max(200.0));
-    let max_h = 640.0_f32.min((screen.height() - 60.0).max(200.0));
+    let width = 528.0_f32.min((screen.width() - 56.0).max(200.0));
+    let height = 540.0_f32.min((screen.height() - 60.0).max(200.0));
     let mut window_open = state.open;
-    let mut is_open = state.open;
+    let mut action = ModalAction::None;
     let dialog_id = egui::Id::new("add_edit_server_modal_window");
     modal_backdrop(ctx, dialog_id);
-    Window::new(RichText::new(title).size(17.0).strong())
+    Window::new(RichText::new(title).size(14.0).strong())
         .id(dialog_id)
         .order(egui::Order::Foreground)
         .open(&mut window_open)
-        .collapsible(false).resizable(false).movable(true)
-        .default_pos(screen.center()).pivot(egui::Align2::CENTER_CENTER)
-        .min_width(modal_w).max_width(modal_w)
-        .default_height(max_h).max_height(max_h)
-        .frame(egui::Frame::none().fill(palette.bg_card)
-            .stroke(Stroke::NONE).rounding(Rounding::same(14.0))
-            .shadow(egui::epaint::Shadow { offset: egui::vec2(0.0, 4.0), blur: 16.0, spread: 0.0, color: Color32::from_black_alpha(120) })
-            .inner_margin(egui::Margin::same(18.0)))
+        .collapsible(false)
+        .resizable(false)
+        .movable(true)
+        .default_pos(screen.center())
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_size(egui::vec2(width, height))
+        .frame(
+            egui::Frame::none()
+                .fill(palette.bg_main)
+                .stroke(Stroke::NONE)
+                .rounding(Rounding::same(14.0))
+                .shadow(egui::epaint::Shadow {
+                    offset: egui::vec2(0.0, 4.0),
+                    blur: 16.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(120),
+                })
+                .inner_margin(egui::Margin::same(16.0)),
+        )
         .show(ctx, |ui| {
-            ui.visuals_mut().selection.stroke = Stroke::NONE;
             *ui.visuals_mut() = palette.egui_visuals();
-            ui.spacing_mut().interact_size.y = 26.0;
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
-            ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
-            ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
-            ui.style_mut().text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(11.5));
-            ui.style_mut().text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(11.5));
-            ui.visuals_mut().widgets.inactive.weak_bg_fill = palette.bg_button;
-            ui.visuals_mut().widgets.inactive.bg_fill = palette.bg_button;
-            ui.visuals_mut().widgets.hovered.weak_bg_fill = palette.bg_card_active;
-            ui.visuals_mut().widgets.active.weak_bg_fill = palette.accent_subtle;
-            ui.label(RichText::new(if state.is_edit { "Update this server's command and launch settings." } else { "Choose a project and its start command. Required fields are marked *." }).size(11.5).color(palette.text_muted));
-            ui.add_space(8.0);
-            egui::ScrollArea::vertical().id_salt(("server_form", state.is_edit))
-                .auto_shrink([false, false]).max_width(ui.available_width())
-                .max_height((max_h - 140.0).max(80.0)).show(ui, |ui| {
-                    ui.set_max_width(ui.available_width());
-                    // Templates prefill the existing fields; nothing runs until the server is started.
-                    if !state.is_edit {
-                        egui::Frame::none().fill(palette.bg_subtle).rounding(Rounding::same(10.0))
-                            .inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new("Template").size(11.5).strong().color(palette.text_primary));
-                                    ui.label(RichText::new("Optional").size(10.5).color(palette.text_muted));
-                                });
-                                ui.add_space(4.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    let selected = state.selected_template_idx.checked_sub(1)
-                                        .and_then(|index| SERVER_TEMPLATES.get(index))
-                                        .map_or("Custom server", |template| template.name);
-                                    egui::ComboBox::from_id_salt("template_select").selected_text(selected)
-                                        .width((ui.available_width() - 104.0).max(80.0)).show_ui(ui, |ui| {
-                                            ui.selectable_value(&mut state.selected_template_idx, 0, "Custom server");
-                                            for (index, template) in SERVER_TEMPLATES.iter().enumerate() {
-                                                ui.selectable_value(&mut state.selected_template_idx, index + 1, template.name);
-                                            }
-                                        });
-                                    if ui.add_enabled(state.selected_template_idx > 0 && state.selected_template_idx <= SERVER_TEMPLATES.len(),
-                                        egui::Button::new(RichText::new("Apply").size(11.5).color(palette.accent))
-                                            .fill(palette.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(8.0))
-                                            .min_size(egui::vec2(96.0, 30.0))).clicked() {
-                                        state.apply_template(state.selected_template_idx);
-                                    }
-                                });
-                            });
-                        ui.add_space(10.0);
-                    }
-                    let columns = if ui.available_width() >= 420.0 { 2 } else { 1 };
-                    ui.columns(columns, |cols| {
-                        cols[0].vertical(|ui| {
-                            ui.label(RichText::new("Server name *").size(12.0).strong());
-                            ui.add(egui::TextEdit::singleline(&mut state.name).text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0)).hint_text(RichText::new("e.g. Frontend app").color(palette.text_muted))
-                                .clip_text(true).desired_width(ui.available_width()));
-                        });
-                        cols[columns - 1].vertical(|ui| {
-                            ui.label(RichText::new("Group").size(12.0).strong());
-                            ui.add(egui::TextEdit::singleline(&mut state.group).text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0)).hint_text(RichText::new("General").color(palette.text_muted))
-                                .clip_text(true).desired_width(ui.available_width()));
-                        });
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Quick groups").size(10.5).color(palette.text_muted));
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        for preset in ["Frontend", "Backend", "DB", "General"] {
-                            let selected = state.group == preset;
-                            let button = egui::Button::new(RichText::new(preset).size(10.5)
-                                .color(if selected { palette.accent } else { palette.text_secondary }))
-                                .fill(if selected { palette.accent_subtle } else { Color32::TRANSPARENT })
-                                .stroke(Stroke::NONE).rounding(Rounding::same(8.0));
-                            if ui.add(button).clicked() { state.group = preset.to_string(); }
-                        }
-                    });
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("Working directory *").size(12.0).strong());
+            kit::apply_text_styles(ui);
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
+            ui.spacing_mut().interact_size.y = 29.0;
+            ui.spacing_mut().button_padding = egui::vec2(9.0, 4.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new(if state.is_edit {
+                        "Update this server's command and launch settings."
+                    } else {
+                        "Choose a project and its start command. Required fields are marked *."
+                    })
+                    .size(11.0)
+                    .color(palette.text_muted),
+                );
+            });
+            ui.add_space(5.0);
+            egui::Frame::none()
+                .fill(palette.bg_card)
+                .rounding(Rounding::same(12.0))
+                .inner_margin(egui::Margin::same(3.0))
+                .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        let width = (ui.available_width() - 76.0 - ui.spacing().item_spacing.x).max(48.0);
-                        ui.add_sized([width, 30.0], egui::TextEdit::singleline(&mut state.cwd).text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0))
-                            .hint_text(RichText::new(if cfg!(windows) { r"C:\Projects\my-app" } else { "/home/you/my-app" }).color(palette.text_muted))
-                            .font(egui::TextStyle::Monospace).clip_text(true))
-                            .hover_tip("Folder where the command runs. Use . for the current directory.");
-                        if ui.add_sized([76.0, 30.0], egui::Button::new(RichText::new("Browse…").size(11.5).color(palette.text_secondary))
-                            .fill(palette.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(8.0))).clicked() {
-                            if let Some(folder) = rfd::FileDialog::new().pick_folder() { state.cwd = folder.to_string_lossy().into_owned(); }
+                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                        let tab_width = ui.available_width() / 5.0;
+                        for (tab, label, count) in [
+                            (ServerFormTab::General, "General", 0),
+                            (ServerFormTab::Launch, "Launch", 0),
+                            (ServerFormTab::Advanced, "Advanced", 0),
+                            (ServerFormTab::Actions, "Actions", state.actions.len()),
+                            (ServerFormTab::Links, "Links", state.links.len()),
+                        ] {
+                            let active = state.tab == tab;
+                            let response =
+                                server_form_tab(ui, palette, tab_width, label, count, active);
+                            if response.clicked() {
+                                state.tab = tab;
+                                state.editing_entry = None;
+                            }
                         }
-                    });
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("Start command *").size(12.0).strong());
-                    ui.add(egui::TextEdit::singleline(&mut state.command).text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0)).hint_text(RichText::new("npm run dev").color(palette.text_muted))
-                        .font(egui::TextStyle::Monospace).clip_text(true).desired_width(ui.available_width()));
-                    ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Port").size(12.0).strong());
-                        ui.add(egui::TextEdit::singleline(&mut state.port_str).text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0)).hint_text(RichText::new("0").color(palette.text_muted))
-                            .clip_text(true).desired_width(80.0));
-                        ui.label(RichText::new("Optional · 0 disables port monitoring").size(11.0).color(palette.text_muted));
-                    });
-                    ui.add_space(10.0);
-                    egui::Frame::none().fill(palette.bg_subtle).rounding(Rounding::same(10.0))
-                        .inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        egui::CollapsingHeader::new(RichText::new("Launch options").size(11.5)).id_salt("server_launch_options").show(ui, |ui| {
-                            ui.checkbox(&mut state.own_console, "Use an external terminal")
-                                .hover_tip("Launch the server in a separate system terminal window.");
-                            ui.checkbox(&mut state.auto_restart, "Restart after a crash")
-                                .hover_tip("Restart this server if its process exits unexpectedly.");
-                            ui.checkbox(&mut state.autostart, "Start when Server Launcher opens");
-                        });
-                        egui::CollapsingHeader::new(RichText::new("Advanced settings").size(11.5)).id_salt("server_advanced_settings").show(ui, |ui| {
-                            // Edit mode keeps the existing identifier immutable.
-                            ui.label(RichText::new("Identifier (optional)").size(12.0).strong());
-                            ui.add_enabled(!state.is_edit, egui::TextEdit::singleline(&mut state.key).text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0))
-                                .hint_text(RichText::new("Generated from the name if empty").color(palette.text_muted)).clip_text(true).desired_width(ui.available_width()))
-                                .hover_tip("Unique configuration key. Existing server identifiers cannot be changed here.");
-                            ui.add_space(8.0);
-                            ui.label(RichText::new("Stop command (optional)").size(12.0).strong());
-                            ui.add(egui::TextEdit::singleline(&mut state.stop_command).text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0)).font(egui::TextStyle::Monospace)
-                                .hint_text(RichText::new("Leave empty to stop the process directly").color(palette.text_muted)).clip_text(true).desired_width(ui.available_width()))
-                                .hover_tip("Runs before stopping the server.");
-                            ui.add_space(8.0);
-                            ui.label(RichText::new("Environment variables").size(12.0).strong());
-                            ui.add(egui::TextEdit::multiline(&mut state.env_text).text_color(palette.text_secondary).font(egui::TextStyle::Monospace)
-                                .hint_text(RichText::new("KEY=VALUE\nOne variable per line").color(palette.text_muted)).desired_rows(3).clip_text(true).desired_width(ui.available_width()));
-                        });
-                        egui::CollapsingHeader::new(RichText::new(format!("Actions ({})", state.actions.len())).size(11.5))
-                            .id_salt("server_extra_actions").default_open(!state.actions.is_empty()).show(ui, |ui| {
-                                ui.label(RichText::new("Commands run in this server's working directory.").size(11.0).color(palette.text_muted));
-                                let mut remove = None;
-                                for (index, (label, command)) in state.actions.iter_mut().enumerate() {
-                                    ui.push_id(index, |ui| {
-                                        ui.horizontal_wrapped(|ui| {
-                                            let command_width = (ui.available_width() - 154.0).max(100.0);
-                                            ui.add(egui::TextEdit::singleline(label).text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0)).hint_text(RichText::new("Label").color(palette.text_muted)).clip_text(true).desired_width(110.0));
-                                            ui.add(egui::TextEdit::singleline(command).text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0)).hint_text(RichText::new("npm run build").color(palette.text_muted))
-                                                .font(egui::TextStyle::Monospace).clip_text(true).desired_width(command_width));
-                                            if ui.button(RichText::new(crate::lucide::X).size(11.0).color(palette.danger))
-                                                .hover_tip("Remove action").clicked() { remove = Some(index); }
-                                        });
-                                    });
-                                }
-                                if let Some(index) = remove { state.actions.remove(index); }
-                                if ui.button("+ Add action").clicked() { state.actions.push((String::new(), String::new())); }
-                            });
-                        egui::CollapsingHeader::new(RichText::new(format!("Links ({})", state.links.len())).size(11.5))
-                            .id_salt("server_extra_links").default_open(!state.links.is_empty()).show(ui, |ui| {
-                                let mut remove = None;
-                                for (index, (label, url)) in state.links.iter_mut().enumerate() {
-                                    ui.push_id(index, |ui| {
-                                        ui.horizontal_wrapped(|ui| {
-                                            let url_width = (ui.available_width() - 154.0).max(100.0);
-                                            ui.add(egui::TextEdit::singleline(label).text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0)).hint_text(RichText::new("Label").color(palette.text_muted)).clip_text(true).desired_width(110.0));
-                                            ui.add(egui::TextEdit::singleline(url).text_color(palette.text_secondary).margin(egui::vec2(8.0, 6.0)).min_size(egui::vec2(0.0, 30.0)).hint_text(RichText::new("http://localhost:3000").color(palette.text_muted))
-                                                .clip_text(true).desired_width(url_width));
-                                            if ui.button(RichText::new(crate::lucide::X).size(11.0).color(palette.danger))
-                                                .hover_tip("Remove link").clicked() { remove = Some(index); }
-                                        });
-                                    });
-                                }
-                                if let Some(index) = remove { state.links.remove(index); }
-                                if ui.button("+ Add link").clicked() { state.links.push((String::new(), String::new())); }
-                            });
                     });
                 });
-            ui.add_space(10.0);
+            ui.add_space(7.0);
+
+            let content_height = (ui.available_height() - 65.0).max(60.0);
+            egui::ScrollArea::vertical()
+                .id_salt(("server_form", state.tab))
+                .auto_shrink([false, false])
+                .max_height(content_height)
+                .show(ui, |ui| match state.tab {
+                    ServerFormTab::General => render_server_general(ui, state, palette),
+                    ServerFormTab::Launch => {
+                        kit::card(ui, palette, crate::lucide::PLAY, "Launch options", |ui| {
+                            kit::switch(
+                                ui,
+                                &mut state.own_console,
+                                "Use an external terminal",
+                                Some("Run the command in its own terminal window."),
+                                palette,
+                            );
+                            ui.add_space(8.0);
+                            kit::switch(
+                                ui,
+                                &mut state.auto_restart,
+                                "Restart after a crash",
+                                Some("Start the server again if it exits unexpectedly."),
+                                palette,
+                            );
+                            ui.add_space(8.0);
+                            kit::switch(
+                                ui,
+                                &mut state.autostart,
+                                "Start when Server Launcher opens",
+                                Some("Start this server automatically when the app launches."),
+                                palette,
+                            );
+                        })
+                    }
+                    ServerFormTab::Advanced => render_server_advanced(ui, state, palette),
+                    ServerFormTab::Actions | ServerFormTab::Links => {
+                        let actions = state.tab == ServerFormTab::Actions;
+                        let entries = if actions {
+                            &mut state.actions
+                        } else {
+                            &mut state.links
+                        };
+                        render_server_entries(
+                            ui,
+                            entries,
+                            &mut state.editing_entry,
+                            actions,
+                            palette,
+                        );
+                    }
+                });
+
+            ui.add_space(5.0);
             if let Some(error) = &state.error_msg {
-                ui.label(RichText::new(error).size(11.5).color(palette.danger));
+                ui.label(RichText::new(error).size(11.0).color(palette.danger));
+            } else {
+                ui.allocate_space(egui::vec2(width, 14.0));
             }
             ui.horizontal(|ui| {
-                ui.set_min_height(30.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = if state.is_edit { "Save changes" } else { "Add server" };
-                    if ui.add(egui::Button::new(RichText::new(label).size(12.0).color(palette.accent_text))
-                        .fill(palette.accent).stroke(Stroke::NONE).rounding(Rounding::same(8.0)).min_size(egui::vec2(104.0, 30.0))).clicked() {
+                    let label = if state.is_edit {
+                        "Save changes"
+                    } else {
+                        "Add server"
+                    };
+                    let save = ui.add(
+                        egui::Button::new(
+                            RichText::new(label)
+                                .size(12.0)
+                                .strong()
+                                .color(palette.accent_text),
+                        )
+                        .fill(palette.accent)
+                        .stroke(Stroke::NONE)
+                        .rounding(Rounding::same(8.0))
+                        .min_size(egui::vec2(95.0, 29.0)),
+                    );
+                    kit::focus_ring(ui, palette, &save, save.rect, 8.0);
+                    if save.clicked() {
                         match state.to_server_config() {
                             Ok(config) => {
                                 let old_key = state.is_edit.then(|| state.original_key.clone());
                                 action = ModalAction::SaveServer(config, old_key);
                                 state.open = false;
-                                is_open = false;
                             }
-                            Err(error) => { state.error_msg = Some(error); }
+                            Err(error) => state.error_msg = Some(error),
                         }
                     }
-                    if ui.add(egui::Button::new(RichText::new("Cancel").size(11.5).color(palette.text_secondary))
-                        .fill(palette.bg_button).stroke(Stroke::NONE).rounding(Rounding::same(8.0)).min_size(egui::vec2(76.0, 30.0))).clicked() {
-                        is_open = false;
+                    let cancel = kit::secondary_button(ui, "Cancel", palette);
+                    kit::focus_ring(ui, palette, &cancel, cancel.rect, 8.0);
+                    if cancel.clicked() {
+                        state.open = false;
                     }
                 });
             });
         });
-    if !window_open || !is_open {
-        state.open = false;
-    }
+    state.open &= window_open;
     action
+}
+
+fn server_form_tab(
+    ui: &mut egui::Ui,
+    palette: &ThemePalette,
+    width: f32,
+    label: &str,
+    count: usize,
+    active: bool,
+) -> egui::Response {
+    let color = if active {
+        palette.accent_text
+    } else {
+        palette.text_secondary
+    };
+    let response = ui.add_sized(
+        [width, 30.0],
+        egui::Button::new("")
+            .fill(if active {
+                palette.accent
+            } else {
+                Color32::TRANSPARENT
+            })
+            .stroke(Stroke::NONE)
+            .rounding(Rounding::same(9.0)),
+    );
+    let accessible_name = if count > 0 {
+        format!("{label} ({count})")
+    } else {
+        label.to_owned()
+    };
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            active,
+            &accessible_name,
+        )
+    });
+    let painter = ui
+        .painter()
+        .with_clip_rect(ui.clip_rect().intersect(response.rect));
+    let text = painter.layout_no_wrap(label.to_owned(), egui::FontId::proportional(11.0), color);
+    let count_text =
+        painter.layout_no_wrap(count.to_string(), egui::FontId::proportional(10.0), color);
+    let badge_width = (count_text.size().x + 8.0).max(15.0);
+    let show_badge = count > 0 && text.size().x + badge_width + 9.0 <= width;
+    let group_width = text.size().x + if show_badge { badge_width + 5.0 } else { 0.0 };
+    let center = response.rect.center();
+    let left = center.x - group_width / 2.0;
+    let label_pos = egui::pos2(left, center.y - text.size().y / 2.0);
+    let label_right = left + text.size().x;
+    painter.galley(label_pos, text, color);
+    if show_badge {
+        let badge = egui::Rect::from_center_size(
+            egui::pos2(label_right + 5.0 + badge_width / 2.0, center.y),
+            egui::vec2(badge_width, 15.0),
+        );
+        let fill = if active {
+            Color32::from_white_alpha(36)
+        } else {
+            palette.bg_button
+        };
+        painter.rect_filled(badge, 8.0, fill);
+        painter.galley(badge.center() - count_text.size() / 2.0, count_text, color);
+    }
+    kit::focus_ring(ui, palette, &response, response.rect, 9.0);
+    response.on_hover_text(accessible_name)
+}
+
+fn render_server_general(ui: &mut egui::Ui, state: &mut AddEditModalState, palette: &ThemePalette) {
+    if !state.is_edit {
+        kit::card_frame(palette).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Template").size(11.0).strong());
+                ui.label(
+                    RichText::new("Optional")
+                        .size(11.0)
+                        .color(palette.text_muted),
+                );
+                let selected = state
+                    .selected_template_idx
+                    .checked_sub(1)
+                    .and_then(|index| SERVER_TEMPLATES.get(index))
+                    .map_or("Custom server", |template| template.name);
+                let combo_width = (ui.available_width() - 88.0 - 16.0).max(72.0);
+                egui::ComboBox::from_id_salt("template_select")
+                    .selected_text(selected)
+                    .width(combo_width)
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut state.selected_template_idx, 0, "Custom server");
+                        for (index, template) in SERVER_TEMPLATES.iter().enumerate() {
+                            ui.selectable_value(
+                                &mut state.selected_template_idx,
+                                index + 1,
+                                template.name,
+                            );
+                        }
+                    });
+                ui.add_enabled_ui(state.selected_template_idx != 0, |ui| {
+                    if kit::compact_button(ui, "Apply", palette).clicked() {
+                        state.apply_template(state.selected_template_idx);
+                    }
+                });
+            });
+        });
+        ui.add_space(7.0);
+    }
+
+    kit::card(ui, palette, crate::lucide::SERVER, "Server details", |ui| {
+        kit::two_fields(
+            ui,
+            |ui| {
+                kit::field_label(ui, "Server name", true, palette);
+                kit::text_field(ui, &mut state.name, "e.g. Frontend app", false, palette);
+            },
+            |ui| {
+                kit::field_label(ui, "Group", false, palette);
+                kit::text_field(ui, &mut state.group, "General", false, palette);
+            },
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("Quick groups")
+                    .size(11.0)
+                    .color(palette.text_muted),
+            );
+            for preset in ["Frontend", "Backend", "DB", "General"] {
+                let active = state.group == preset;
+                let button = egui::Button::new(RichText::new(preset).size(11.0).color(if active {
+                    palette.info
+                } else {
+                    palette.text_secondary
+                }))
+                .fill(if active {
+                    palette.info_subtle
+                } else {
+                    palette.bg_button
+                })
+                .stroke(Stroke::NONE)
+                .rounding(Rounding::same(999.0));
+                if ui.add(button).clicked() {
+                    state.group = preset.to_owned();
+                }
+            }
+        });
+
+        ui.add_space(4.0);
+        kit::field_label(ui, "Working directory", true, palette);
+        ui.horizontal(|ui| {
+            let input_width = (ui.available_width() - 84.0 - ui.spacing().item_spacing.x).max(80.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(input_width, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(input_width);
+                    let hint = if cfg!(windows) {
+                        r"C:\Projects\my-app"
+                    } else {
+                        "/home/you/my-app"
+                    };
+                    server_code_field(ui, &mut state.cwd, hint, palette);
+                },
+            );
+            if kit::secondary_button(ui, format!("{} Browse", crate::lucide::FOLDER), palette)
+                .clicked()
+            {
+                if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                    state.cwd = folder.to_string_lossy().into_owned();
+                }
+            }
+        });
+        kit::hint(
+            ui,
+            palette,
+            "Folder where the command runs. Use . for the current directory.",
+        );
+
+        ui.add_space(4.0);
+        ui.horizontal_top(|ui| {
+            let port_width = (ui.available_width() * 0.24).max(80.0);
+            let command_width =
+                (ui.available_width() - port_width - ui.spacing().item_spacing.x).max(80.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(command_width, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(command_width);
+                    kit::field_label(ui, "Start command", true, palette);
+                    server_code_field(ui, &mut state.command, "npm run dev", palette);
+                },
+            );
+            ui.vertical(|ui| {
+                ui.set_width(port_width);
+                kit::field_label(ui, "Port", false, palette);
+                kit::text_field(ui, &mut state.port_str, "0", false, palette);
+            });
+        });
+        kit::hint(ui, palette, "Port is optional · 0 disables port monitoring");
+    });
+}
+
+fn server_code_field(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    hint: &str,
+    palette: &ThemePalette,
+) -> egui::Response {
+    ui.scope(|ui| {
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        ui.style_mut().override_font_id = Some(font);
+        kit::text_field(ui, value, hint, false, palette)
+    })
+    .inner
+}
+
+fn render_server_advanced(
+    ui: &mut egui::Ui,
+    state: &mut AddEditModalState,
+    palette: &ThemePalette,
+) {
+    kit::card(
+        ui,
+        palette,
+        crate::lucide::SLIDERS,
+        "Advanced settings",
+        |ui| {
+            kit::field_label(ui, "Identifier (optional)", false, palette);
+            ui.add_enabled_ui(!state.is_edit, |ui| {
+                kit::text_field(
+                    ui,
+                    &mut state.key,
+                    "Generated from the name if empty",
+                    false,
+                    palette,
+                );
+            })
+            .response
+            .on_hover_text("Existing server identifiers cannot be changed here.");
+            ui.add_space(8.0);
+            kit::field_label(ui, "Stop command (optional)", false, palette);
+            server_code_field(
+                ui,
+                &mut state.stop_command,
+                "Leave empty to stop the process directly",
+                palette,
+            );
+            ui.add_space(8.0);
+            kit::field_label(ui, "Environment variables", false, palette);
+            egui::Frame::none()
+                .fill(palette.bg_input)
+                .rounding(Rounding::same(9.0))
+                .inner_margin(egui::Margin::symmetric(12.0, 6.0))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut state.env_text)
+                            .frame(false)
+                            .clip_text(true)
+                            .font(egui::TextStyle::Monospace)
+                            .hint_text(
+                                RichText::new("KEY=VALUE\nOne variable per line")
+                                    .color(palette.text_muted),
+                            )
+                            .desired_rows(5)
+                            .desired_width(ui.available_width()),
+                    );
+                });
+        },
+    );
+}
+
+fn render_server_entries(
+    ui: &mut egui::Ui,
+    entries: &mut Vec<(String, String)>,
+    editing: &mut Option<usize>,
+    actions: bool,
+    palette: &ThemePalette,
+) {
+    let (title, singular, icon, description, placeholder) = if actions {
+        (
+            "Actions",
+            "action",
+            crate::lucide::ZAP,
+            "Commands run in this server's working directory.",
+            "npm run build",
+        )
+    } else {
+        (
+            "Links",
+            "link",
+            crate::lucide::EXTERNAL_LINK,
+            "Quick links shown on this server.",
+            "http://localhost:3000",
+        )
+    };
+    kit::card(
+        ui,
+        palette,
+        icon,
+        &format!("{title}  {}", entries.len()),
+        |ui| {
+            ui.label(
+                RichText::new(description)
+                    .size(11.0)
+                    .color(palette.text_muted),
+            );
+            ui.add_space(6.0);
+            let mut remove = None;
+            for (index, (label, value)) in entries.iter_mut().enumerate() {
+                ui.push_id(index, |ui| {
+                    egui::Frame::none()
+                        .fill(palette.bg_main)
+                        .rounding(Rounding::same(10.0))
+                        .inner_margin(egui::Margin::same(9.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            if *editing == Some(index) {
+                                kit::field_label(ui, "Label", false, palette);
+                                kit::text_field(ui, label, "Label", false, palette);
+                                kit::field_label(
+                                    ui,
+                                    if actions { "Command" } else { "URL" },
+                                    false,
+                                    palette,
+                                );
+                                server_code_field(ui, value, placeholder, palette);
+                                if kit::secondary_button(ui, "Done", palette).clicked() {
+                                    *editing = None;
+                                }
+                            } else {
+                                ui.horizontal(|ui| {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::Vec2::splat(28.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    let (fill, color) = if actions {
+                                        (palette.warning_subtle, palette.warning)
+                                    } else {
+                                        (palette.info_subtle, palette.info)
+                                    };
+                                    ui.painter().rect_filled(rect, 8.0, fill);
+                                    ui.painter().text(
+                                        rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        icon,
+                                        egui::FontId::proportional(13.0),
+                                        color,
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            for (glyph, caption, color) in [
+                                                (crate::lucide::TRASH, "Remove", palette.danger),
+                                                (crate::lucide::PENCIL, "Edit", palette.text_muted),
+                                            ] {
+                                                let tooltip = format!("{caption} {singular}");
+                                                let button = ui.add_sized(
+                                                    [23.0, 26.0],
+                                                    egui::Button::new(
+                                                        RichText::new(glyph)
+                                                            .size(13.0)
+                                                            .color(color),
+                                                    )
+                                                    .frame(false),
+                                                );
+                                                button.widget_info(|| {
+                                                    egui::WidgetInfo::labeled(
+                                                        egui::WidgetType::Button,
+                                                        ui.is_enabled(),
+                                                        &tooltip,
+                                                    )
+                                                });
+                                                kit::focus_ring(
+                                                    ui,
+                                                    palette,
+                                                    &button,
+                                                    button.rect,
+                                                    6.0,
+                                                );
+                                                if button.on_hover_text(tooltip).clicked() {
+                                                    if caption == "Remove" {
+                                                        remove = Some(index);
+                                                    } else {
+                                                        *editing = Some(index);
+                                                    }
+                                                }
+                                            }
+                                            ui.with_layout(
+                                                egui::Layout::top_down(egui::Align::Min),
+                                                |ui| {
+                                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                                    let title = if label.is_empty() {
+                                                        "Untitled"
+                                                    } else {
+                                                        label.as_str()
+                                                    };
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(title)
+                                                                .size(11.0)
+                                                                .strong(),
+                                                        )
+                                                        .truncate(),
+                                                    )
+                                                    .on_hover_text(title);
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(value.as_str())
+                                                                .monospace()
+                                                                .color(palette.text_muted),
+                                                        )
+                                                        .truncate(),
+                                                    )
+                                                    .on_hover_text(value.as_str());
+                                                },
+                                            );
+                                        },
+                                    );
+                                });
+                            }
+                        });
+                });
+            }
+            if let Some(index) = remove {
+                entries.remove(index);
+                *editing = None;
+            }
+            if ui
+                .add_sized(
+                    [ui.available_width(), 32.0],
+                    egui::Button::new(
+                        RichText::new(format!("{} Add {singular}", crate::lucide::PLUS)).size(11.0),
+                    )
+                    .fill(palette.bg_button)
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(9.0)),
+                )
+                .clicked()
+            {
+                *editing = Some(entries.len());
+                entries.push((String::new(), String::new()));
+            }
+        },
+    );
 }
 
 pub fn render_command_palette(

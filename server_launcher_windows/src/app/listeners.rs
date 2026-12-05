@@ -1,6 +1,6 @@
 use super::*;
 
-const PROCESS_ROW_GAP: f32 = 8.0;
+const PROCESS_ROW_GAP: f32 = 3.0;
 
 // Reserve the space for offscreen cards in two batches. Unknown heights use
 // the existing per-row measurement path until the section can be indexed.
@@ -46,7 +46,7 @@ fn reserve_process_rows(ui: &mut Ui, height: f32) {
     }
 }
 
-const LISTENER_ACTIONS_WIDTH: f32 = 176.0;
+const LISTENER_ACTIONS_WIDTH: f32 = 156.0;
 const LISTENER_COLUMN_GAP: f32 = 6.0;
 
 fn listener_columns(metrics: bool) -> &'static [(&'static str, f32)] {
@@ -65,22 +65,22 @@ fn listener_name_width(available: f32, metrics: bool) -> f32 {
 }
 
 fn listener_label(ui: &mut Ui, width: f32, text: RichText) {
-    ui.add_sized([width, 20.0], egui::Label::new(text).truncate().halign(egui::Align::Min));
+    ui.add_sized([width, 18.0], egui::Label::new(text).truncate().halign(egui::Align::Min));
 }
 
 fn listener_identity(ui: &mut Ui, width: f32, name: &str, subtitle: &str, system: bool, p: &crate::theme::ThemePalette) {
-    ui.allocate_ui_with_layout(egui::vec2(width, 38.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+    ui.allocate_ui_with_layout(egui::vec2(width, 29.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_width(width);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 10.0, p.bg_button);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(27.0, 27.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 7.0, p.bg_button);
         let icon = if system { crate::lucide::SERVER } else { crate::lucide::TERMINAL };
         let color = if system { p.text_muted } else { p.info };
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(15.0), color);
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(12.0), color);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            ui.add(egui::Label::new(RichText::new(name).size(13.0).color(p.text_primary)).truncate())
+            ui.add(egui::Label::new(RichText::new(name).size(11.5).color(p.text_primary)).truncate())
                 .hover_tip(name);
-            ui.add(egui::Label::new(RichText::new(subtitle).size(11.0).color(p.text_muted)).truncate());
+            ui.add(egui::Label::new(RichText::new(subtitle).size(10.0).color(p.text_muted)).truncate());
         });
     });
 }
@@ -94,7 +94,7 @@ fn listener_status(ui: &mut Ui, running: bool, p: &crate::theme::ThemePalette) {
         } else {
             ui.painter().circle_stroke(dot.center(), 3.5, Stroke::new(1.2_f32, color));
         }
-        ui.label(RichText::new(label).size(11.5).color(color));
+        ui.label(RichText::new(label).size(10.5).color(color));
     });
 }
 
@@ -104,7 +104,7 @@ fn listener_expand(ui: &mut Ui, expanded: bool, p: &crate::theme::ThemePalette) 
     } else {
         (crate::lucide::CHEVRON_RIGHT, "Expand process details")
     };
-    ui.add_sized([28.0, 30.0], egui::Button::new(RichText::new(icon).size(12.0).color(p.text_secondary))
+    ui.add_sized([24.0, 24.0], egui::Button::new(RichText::new(icon).size(11.0).color(p.text_secondary))
         .fill(Color32::TRANSPARENT).stroke(Stroke::NONE).rounding(Rounding::same(7.0)))
         .hover_tip(tip).clicked()
 }
@@ -234,8 +234,8 @@ impl LauncherApp {
             .lock()
             .map(|value| *value)
             .unwrap_or(false);
-        let heading = RichText::new("Local Processes").size(21.0).strong().color(p.text_primary);
-        let compact_header = ui.available_width() < 470.0;
+        let heading = RichText::new("Local Processes").size(17.0).strong().color(p.text_primary);
+        let compact_header = ui.available_width() < 420.0;
         if compact_header {
             ui.label(heading.clone());
         }
@@ -254,22 +254,22 @@ impl LauncherApp {
                             .color(p.text_muted),
                     );
                 }
-                ui.add_space(10.0);
+                ui.add_space(6.0);
                 ui.label(RichText::new("Show CPU & RAM usage").size(11.5).color(p.text_secondary));
                 render_modern_toggle_switch(ui, &mut self.show_other_process_metrics, &p, "Show CPU & RAM usage");
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             let search_width =
-                (ui.available_width() - 96.0 - ui.spacing().item_spacing.x).max(60.0);
+                (ui.available_width() - 80.0 - ui.spacing().item_spacing.x).max(60.0);
             Frame::none()
                 .fill(p.bg_input)
                 .stroke(Stroke::NONE)
                 .rounding(Rounding::same(10.0))
-                .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                .inner_margin(egui::Margin::symmetric(8.0, 3.0))
                 .show(ui, |ui| {
-                    ui.set_width((search_width - 20.0).max(40.0));
+                    ui.set_width((search_width - 16.0).max(40.0));
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(crate::lucide::SEARCH)
@@ -284,9 +284,9 @@ impl LauncherApp {
                         let input_width = (ui.available_width() - clear_width).max(24.0);
                         let response = ui
                             .add_sized(
-                                [input_width, 24.0],
+                                [input_width, 22.0],
                                 egui::TextEdit::singleline(&mut self.overview_search_query)
-                                    .font(egui::FontId::proportional(13.0))
+                                    .font(egui::FontId::proportional(11.5))
                                     .hint_text(
                                         RichText::new("Search processes, ports or commands")
                                             .color(p.text_muted),
@@ -309,7 +309,7 @@ impl LauncherApp {
                         if !self.overview_search_query.is_empty()
                             && ui
                                 .add_sized(
-                                    [24.0, 24.0],
+                                    [24.0, 22.0],
                                     egui::Button::new(RichText::new(crate::lucide::X).size(12.0))
                                         .frame(false),
                                 )
@@ -337,7 +337,7 @@ impl LauncherApp {
                     .fill(p.info_subtle)
                     .stroke(Stroke::NONE)
                     .rounding(Rounding::same(10.0))
-                    .min_size(egui::vec2(96.0, 36.0)),
+                    .min_size(egui::vec2(80.0, 28.0)),
                 )
                 .hover_tip("Scan for listening processes")
                 .clicked()
@@ -346,7 +346,7 @@ impl LauncherApp {
             }
         });
 
-        ui.add_space(10.0);
+        ui.add_space(6.0);
 
         let q = self.overview_search_query.trim().to_lowercase();
 
@@ -421,17 +421,17 @@ impl LauncherApp {
         let mut process_table = Frame::none()
             .fill(p.bg_subtle)
             .rounding(Rounding::same(14.0))
-            .inner_margin(egui::Margin::same(10.0))
+            .inner_margin(egui::Margin::same(7.0))
             .begin(workspace_ui);
         let ui = &mut process_table.content_ui;
         let metrics_on = self.show_other_process_metrics;
-        let table_width = (ui.available_width() - 24.0).max(0.0);
+        let table_width = (ui.available_width() - 20.0).max(0.0);
         let wide = listener_name_width(table_width, metrics_on) >= 115.0;
         if wide && (!unmanaged_listeners.is_empty() || !visible_stopped.is_empty()) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = LISTENER_COLUMN_GAP;
-                ui.set_min_height(26.0);
-                ui.add_space(12.0 - LISTENER_COLUMN_GAP);
+                ui.set_min_height(21.0);
+                ui.add_space(10.0 - LISTENER_COLUMN_GAP);
                 let title = |text| RichText::new(text).size(10.0).color(p.text_muted);
                 listener_label(ui, listener_name_width(table_width, metrics_on), title("PROCESS"));
                 for &(label, width) in listener_columns(metrics_on) {
@@ -504,7 +504,7 @@ impl LauncherApp {
                             .fill(p.bg_card)
                             .stroke(Stroke::NONE)
                             .rounding(Rounding::same(12.0))
-                            .inner_margin(egui::Margin::symmetric(12.0, 9.0))
+                            .inner_margin(egui::Margin::symmetric(10.0, 5.0))
                             .show(ui, |ui| {
                                 ui.vertical(|ui| {
                                     let is_expanded = self.expanded_listeners.contains(&listener.port);
@@ -517,11 +517,12 @@ impl LauncherApp {
                                     let ram = metrics.map_or_else(|| "—".to_owned(), |(_, mem)| format!("{mem:.1} MB"));
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = LISTENER_COLUMN_GAP;
+                                        ui.spacing_mut().button_padding.y = 2.0;
                                         let width = table_width;
                                         let name_width = if wide {
                                             listener_name_width(width, metrics_on)
                                         } else {
-                                            (width - LISTENER_ACTIONS_WIDTH - LISTENER_COLUMN_GAP).max(36.0)
+                                            (width - LISTENER_ACTIONS_WIDTH - LISTENER_COLUMN_GAP).max(27.0)
                                         };
                                         listener_identity(ui, name_width, &listener.name, &subtitle, system, &p);
                                         if wide {
@@ -541,7 +542,7 @@ impl LauncherApp {
                                         let restart = egui::Button::new(RichText::new(format!("{} Restart", crate::lucide::REFRESH_CW)).size(10.5)
                                             .color(if can_restart { p.info } else { p.text_muted }))
                                             .fill(if can_restart { p.info_subtle } else { p.bg_button })
-                                            .stroke(Stroke::NONE).rounding(Rounding::same(9.0)).min_size(egui::vec2(76.0, 30.0));
+                                            .stroke(Stroke::NONE).rounding(Rounding::same(9.0)).min_size(egui::vec2(68.0, 24.0));
                                         if ui.add_enabled(can_restart, restart).hover_tip("Restart this process")
                                             .disabled_hover_tip("Restart requires a verified process and its launch command.").clicked() {
                                             to_restart_pid = Some((*listener).clone());
@@ -549,7 +550,7 @@ impl LauncherApp {
                                         let stop = egui::Button::new(RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED)).size(10.5)
                                             .color(if identified { Color32::WHITE } else { p.danger }))
                                             .fill(if identified { p.danger } else { p.danger_subtle })
-                                            .stroke(Stroke::NONE).rounding(Rounding::same(9.0)).min_size(egui::vec2(60.0, 30.0));
+                                            .stroke(Stroke::NONE).rounding(Rounding::same(9.0)).min_size(egui::vec2(52.0, 24.0));
                                         if ui.add_enabled(identified, stop).hover_tip("Stop this process")
                                             .disabled_hover_tip("The scanner could not verify the process identity.").clicked() {
                                             to_kill_pid = Some((*listener).clone());
@@ -726,7 +727,7 @@ impl LauncherApp {
                             .fill(p.bg_card)
                             .stroke(Stroke::NONE)
                             .rounding(Rounding::same(12.0))
-                            .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                            .inner_margin(egui::Margin::symmetric(10.0, 5.0))
                             .show(ui, |ui| {
                                 ui.vertical(|ui| {
                                     let is_expanded = self.expanded_listeners.contains(port);

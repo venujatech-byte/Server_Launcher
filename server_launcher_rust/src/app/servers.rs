@@ -11,36 +11,37 @@ impl LauncherApp {
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
             ui.set_max_width(ui.available_width());
-            ui.add_space(8.0);
+            ui.add_space(4.0);
             // Reserve the row height before laying out children so their centres stay aligned.
             // Keep filters scrollable while the Add action stays visible.
             ui.horizontal(|ui| {
-                ui.set_height(32.0);
-                ui.set_min_height(32.0);
+                ui.set_height(28.0);
+                ui.set_min_height(28.0);
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new("Group").size(11.5).color(p.text_muted));
-                let filters_width = (ui.available_width() - 72.0 - ui.spacing().item_spacing.x).max(0.0);
-                ui.allocate_ui_with_layout(egui::vec2(filters_width, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.spacing_mut().scroll.floating = true;
+                ui.label(RichText::new("Group").size(10.5).color(p.text_muted));
+                let filters_width = (ui.available_width() - 56.0 - ui.spacing().item_spacing.x).max(0.0);
+                ui.allocate_ui_with_layout(egui::vec2(filters_width, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ScrollArea::horizontal()
                         .id_salt("server_groups_hscroll")
                         .auto_shrink([false, true])
-                        .max_height(30.0)
+                        .max_height(26.0)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.set_height(30.0);
-                                ui.set_min_height(30.0);
+                                ui.set_height(26.0);
+                                ui.set_min_height(26.0);
                                 ui.spacing_mut().item_spacing.x = 4.0;
-                                ui.spacing_mut().button_padding = egui::vec2(9.0, 3.0);
+                                ui.spacing_mut().button_padding = egui::vec2(7.0, 2.0);
                                 let mut all_groups = vec!["All".to_string()];
                                 let unique_groups: BTreeSet<_> = self.services.iter().map(|service| service.config.group.clone()).collect();
                                 all_groups.extend(unique_groups);
                                 for group in all_groups {
                                     let selected = self.active_group_filter == group;
-                                    let button = egui::Button::new(RichText::new(&group).size(11.5)
+                                    let button = egui::Button::new(RichText::new(&group).size(10.5)
                                         .color(if selected { p.accent_text } else { p.text_secondary }))
                                         .fill(if selected { p.accent } else { p.bg_button })
                                         .rounding(Rounding::same(999.0)).stroke(Stroke::NONE)
-                                        .min_size(egui::vec2(38.0, 28.0));
+                                        .min_size(egui::vec2(32.0, 26.0));
                                     if ui.add(button).hover_tip(format!("Show {} servers", group)).clicked() {
                                         self.active_group_filter = group;
                                     }
@@ -48,14 +49,14 @@ impl LauncherApp {
                             });
                         });
                 });
-                let add = egui::Button::new(RichText::new(format!("{} Add", crate::lucide::PLUS)).size(11.5).strong().color(p.accent))
+                let add = egui::Button::new(RichText::new(format!("{} Add", crate::lucide::PLUS)).size(10.5).strong().color(p.accent))
                     .fill(p.info_subtle).rounding(Rounding::same(9.0)).stroke(Stroke::NONE);
-                if ui.add_sized([72.0, 30.0], add).hover_tip("Configure and add a new server").clicked() {
+                if ui.add_sized([56.0, 26.0], add).hover_tip("Configure and add a new server").clicked() {
                     self.add_edit_modal.open_new();
                 }
             });
 
-            ui.add_space(10.0);
+            ui.add_space(5.0);
 
             // 2. Scrollable list of Groups & Server Cards (NEVER shrinks, fills full height!)
             ScrollArea::vertical()
@@ -99,7 +100,7 @@ impl LauncherApp {
 
                                     if self.services.is_empty() {
                                         ui.label(RichText::new("Server Orchestration").size(16.0).strong().color(p.text_primary));
-                                        ui.add_space(6.0);
+                                        ui.add_space(3.0);
                                         ui.label(
                                             RichText::new("Servers let you launch, monitor, and manage backend services, web applications, and database processes directly from Server Launcher. Track real-time resource telemetry, stream terminal logs, configure automatic restarts, and control port bindings in one place.")
                                                 .size(11.5)
@@ -115,7 +116,7 @@ impl LauncherApp {
                                         }
                                     } else {
                                         ui.label(RichText::new(format!("No Servers in Group '{}'", self.active_group_filter)).size(15.0).strong().color(p.text_primary));
-                                        ui.add_space(6.0);
+                                        ui.add_space(3.0);
                                         ui.label(RichText::new("No configured server matches the selected group filter.").size(11.5).color(p.text_muted));
                                         ui.add_space(14.0);
                                         let reset_btn = egui::Button::new(RichText::new("Show All Servers").size(12.0).color(p.text_primary))
@@ -151,14 +152,14 @@ impl LauncherApp {
                             .fill(Color32::TRANSPARENT)
                             .stroke(Stroke::NONE)
                             .rounding(Rounding::same(999.0))
-                            .inner_margin(egui::Margin::symmetric(8.0, 6.0))
+                            .inner_margin(egui::Margin::symmetric(8.0, 4.0))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
                                     let header_text = format!("{} · {}", group_name, indices.len());
-                                    let title_w = (ui.available_width() - 174.0).max(20.0);
+                                    let title_w = (ui.available_width() - 146.0).max(20.0);
                                     ui.allocate_ui_with_layout(
-                                        egui::vec2(title_w, 28.0),
+                                        egui::vec2(title_w, 24.0),
                                         egui::Layout::left_to_right(egui::Align::Center),
                                         |ui| {
                                             ui.set_max_width(title_w);
@@ -177,23 +178,23 @@ impl LauncherApp {
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         ui.spacing_mut().item_spacing.x = 6.0;
                                         let btn_stop_grp = egui::Button::new(
-                                            RichText::new(format!("{} Stop all", crate::lucide::STOP_FILLED)).size(10.5).strong().color(Color32::WHITE),
+                                            RichText::new(format!("{} Stop all", crate::lucide::STOP_FILLED)).size(10.5).strong().color(if group_running { Color32::WHITE } else { p.danger }),
                                         )
-                                        .fill(p.danger)
+                                        .fill(if group_running { p.danger } else { p.danger_subtle })
                                         .stroke(Stroke::NONE)
                                         .rounding(Rounding::same(9.0))
-                                        .min_size(egui::vec2(80.0, 28.0));
+                                        .min_size(egui::vec2(68.0, 24.0));
                                         if ui.add_enabled(group_running, btn_stop_grp).hover_tip("Stop all servers in this group").disabled_hover_tip("No running servers in this group").clicked() {
                                             stop_grp = Some(group_name.clone());
                                         }
 
                                         let btn_start_grp = egui::Button::new(
-                                            RichText::new(format!("{} Start all", crate::lucide::PLAY_FILLED)).size(10.5).strong().color(p.accent_text),
+                                            RichText::new(format!("{} Start all", crate::lucide::PLAY_FILLED)).size(10.5).strong().color(if group_startable { p.accent_text } else { p.accent }),
                                         )
-                                        .fill(p.accent)
+                                        .fill(if group_startable { p.accent } else { p.accent_subtle })
                                         .stroke(Stroke::NONE)
                                         .rounding(Rounding::same(9.0))
-                                        .min_size(egui::vec2(80.0, 28.0));
+                                        .min_size(egui::vec2(68.0, 24.0));
                                         if ui.add_enabled(group_startable, btn_start_grp).hover_tip("Start all servers in this group").disabled_hover_tip("All servers in this group are already running").clicked() {
                                             start_grp = Some(group_name.clone());
                                         }
@@ -235,10 +236,11 @@ impl LauncherApp {
                                     .fill(card_bg)
                                     .stroke(Stroke::NONE)
                                     .rounding(Rounding::same(14.0))
-                                    .inner_margin(egui::Margin::symmetric(12.0, 9.0))
+                                    .inner_margin(egui::Margin::symmetric(10.0, 6.0))
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
-                                        ui.spacing_mut().item_spacing.y = 3.0;
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        ui.spacing_mut().button_padding.y = 2.0;
                                         ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.text_primary);
                                         ui.visuals_mut().widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
                                         ui.horizontal(|ui| {
@@ -274,7 +276,7 @@ impl LauncherApp {
                                                 let action = egui::Button::new(RichText::new(action_icon).size(11.0).color(action_fg))
                                                     .fill(action_bg)
                                                     .rounding(Rounding::same(8.0))
-                                                    .min_size(egui::vec2(28.0, 28.0));
+                                                    .min_size(egui::vec2(24.0, 24.0));
                                                 let hint = format!("{} {}", if is_running { "Stop" } else { "Start" }, s.config.name);
                                                 let response = ui.add(action).hover_tip(&hint);
                                                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &hint));
@@ -310,6 +312,8 @@ impl LauncherApp {
                                                     });
                                             });
                                         });
+                                        ui.add_space(4.0);
+                                        render_server_command_preview(ui, &s.config.command, s.config.port, false, &p);
                                     });
                             } else {
                                 // ─── Expanded Card ───────────────────────────────────
@@ -317,10 +321,11 @@ impl LauncherApp {
                                     .fill(card_bg)
                                     .stroke(Stroke::NONE)
                                     .rounding(Rounding::same(14.0))
-                                    .inner_margin(egui::Margin::symmetric(12.0, 12.0))
+                                    .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
-                                        ui.spacing_mut().item_spacing.y = 3.0;
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        ui.spacing_mut().button_padding.y = 2.0;
                                         ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.text_primary);
                                         ui.visuals_mut().widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
 
@@ -381,57 +386,7 @@ impl LauncherApp {
 
                                         ui.add_space(6.0);
 
-                                        // Row 2: Recessed Command Box
-                                        Frame::none()
-                                            .fill(p.bg_input)
-                                            .rounding(Rounding::same(10.0))
-                                            .inner_margin(egui::Margin::symmetric(8.0, 6.0))
-                                            .show(ui, |ui| {
-                                                ui.set_width(ui.available_width());
-                                                ui.spacing_mut().item_spacing.y = 3.0;
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                                    ui.label(
-                                                        RichText::new(crate::lucide::TERMINAL)
-                                                            .strong()
-                                                            .size(10.5)
-                                                            .monospace()
-                                                            .color(p.accent),
-                                                    );
-                                                    ui.add_space(4.0);
-                                                    let command_width = (ui.available_width() - if s.config.port > 0 { 92.0 } else { 30.0 }).max(0.0);
-                                                    ui.add_sized([command_width, 18.0], egui::Label::new(
-                                                        RichText::new(&s.config.command)
-                                                            .size(10.5)
-                                                            .monospace()
-                                                            .color(p.text_primary),
-                                                    ).truncate()).hover_tip(&s.config.command);
-
-                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                        let btn_copy = egui::Button::new(
-                                                            RichText::new(crate::lucide::COPY)
-                                                                .size(10.5)
-                                                                .color(p.text_muted),
-                                                        )
-                                                        .fill(Color32::TRANSPARENT)
-                                                        .stroke(Stroke::NONE);
-
-                                                        if ui.add(btn_copy).hover_tip("Copy command").clicked() {
-                                                            ui.ctx().copy_text(s.config.command.clone());
-                                                        }
-
-                                                        if s.config.port > 0 {
-                                                            ui.add_space(6.0);
-                                                            ui.label(
-                                                                RichText::new(format!(":{}", s.config.port))
-                                                                    .size(11.0)
-                                                                    .monospace()
-                                                                    .color(p.info),
-                                                            );
-                                                        }
-                                                    });
-                                                });
-                                            });
+                                        render_server_command_preview(ui, &s.config.command, s.config.port, true, &p);
 
                                         ui.add_space(4.0);
 
@@ -486,7 +441,7 @@ impl LauncherApp {
                                                 )
                                                 .fill(p.danger)
                                                 .rounding(Rounding::same(9.0))
-                                                .min_size(egui::vec2(86.0, 29.0));
+                                                .min_size(egui::vec2(72.0, 24.0));
 
                                                 if ui.add(btn_stop).hover_tip("Stop this server").clicked() {
                                                     to_stop = Some(idx);
@@ -500,7 +455,7 @@ impl LauncherApp {
                                                 )
                                                 .fill(p.info_subtle)
                                                 .rounding(Rounding::same(9.0))
-                                                .min_size(egui::vec2(86.0, 29.0));
+                                                .min_size(egui::vec2(72.0, 24.0));
 
                                                 if ui.add(btn_restart).hover_tip("Restart this server").clicked() {
                                                     to_restart = Some(idx);
@@ -522,11 +477,11 @@ impl LauncherApp {
                                             }
                                         }
 
-                                        ui.add_space(4.0);
+                                        ui.add_space(2.0);
 
                                         // Row 5: Secondary tools with a separate destructive action on the right.
                                         ui.allocate_ui_with_layout(
-                                            egui::vec2(ui.available_width(), 20.0),
+                                            egui::vec2(ui.available_width(), 18.0),
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
                                                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -598,7 +553,7 @@ impl LauncherApp {
                                                     let btn_del = egui::Button::new(
                                                         RichText::new(crate::lucide::TRASH).size(10.5).color(p.danger),
                                                     )
-                                                    .fill(p.danger_subtle)
+                                                    .fill(Color32::TRANSPARENT)
                                                     .stroke(Stroke::NONE)
                                                     .rounding(circ_rnd)
                                                     .min_size(circ_size);
@@ -610,16 +565,14 @@ impl LauncherApp {
                                             },
                                         );
 
-                                        ui.add_space(4.0);
-
-                                        ui.add_space(6.0);
+                                        ui.add_space(3.0);
 
                                         // Row 6: Modern Toggle Switches (Guaranteed full width rows)
                                         let toggle_label_color = p.text_secondary;
 
                                         // Row 1: autostart
                                         ui.allocate_ui_with_layout(
-                                            egui::vec2(ui.available_width(), 20.0),
+                                            egui::vec2(ui.available_width(), 18.0),
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
                                                 ui.label(RichText::new("autostart").size(11.0).color(toggle_label_color));
@@ -631,11 +584,11 @@ impl LauncherApp {
                                             },
                                         );
 
-                                        ui.add_space(4.0);
+                                        ui.add_space(2.0);
 
                                         // Row 2: run in external terminal
                                         ui.allocate_ui_with_layout(
-                                            egui::vec2(ui.available_width(), 20.0),
+                                            egui::vec2(ui.available_width(), 18.0),
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
                                                 ui.label(RichText::new("run in external terminal").size(11.0).color(toggle_label_color));
@@ -647,11 +600,11 @@ impl LauncherApp {
                                             },
                                         );
 
-                                        ui.add_space(4.0);
+                                        ui.add_space(2.0);
 
                                         // Row 3: auto-restart
                                         ui.allocate_ui_with_layout(
-                                            egui::vec2(ui.available_width(), 20.0),
+                                            egui::vec2(ui.available_width(), 18.0),
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
                                                 ui.label(RichText::new("auto-restart").size(11.0).color(toggle_label_color));
@@ -664,9 +617,9 @@ impl LauncherApp {
                                         );
                                     });
                             }
-                            ui.add_space(8.0);
+                            ui.add_space(4.0);
                         }
-                        ui.add_space(20.0);
+                        ui.add_space(8.0);
                     }
 
                     if to_save_config {
@@ -698,4 +651,43 @@ impl LauncherApp {
                 });
         });
     }
+}
+
+fn render_server_command_preview(
+    ui: &mut Ui,
+    command: &str,
+    port: u16,
+    expanded: bool,
+    p: &crate::theme::ThemePalette,
+) {
+    Frame::none()
+        .fill(p.bg_input)
+        .rounding(Rounding::same(10.0))
+        .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let accent = if expanded { p.accent } else { p.text_muted };
+                ui.label(RichText::new(crate::lucide::TERMINAL).size(12.0).color(accent));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if expanded && ui.add(
+                        egui::Button::new(RichText::new(crate::lucide::COPY).size(11.0).color(p.text_muted))
+                            .frame(false),
+                    ).hover_tip("Copy command").clicked() {
+                        ui.ctx().copy_text(command.to_owned());
+                    }
+                    if port > 0 {
+                        let color = if expanded { p.info } else { p.text_muted };
+                        ui.label(RichText::new(format!(":{port}")).monospace().size(11.0).color(color));
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.set_min_height(22.0);
+                        ui.add(egui::Label::new(
+                            RichText::new(command).monospace().size(11.0).color(p.text_secondary),
+                        ).truncate()).hover_tip(command);
+                    });
+                });
+            });
+        });
 }

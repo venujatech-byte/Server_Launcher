@@ -29,11 +29,10 @@ impl LauncherApp {
                 .collect();
             let mut to_switch_tab: Option<String> = None;
             let mut reorder: Option<(String, String, bool)> = None;
-            Frame::none().fill(p.bg_subtle).rounding(Rounding::same(13.0))
+            Frame::none().fill(p.bg_input).rounding(Rounding::same(12.0))
                 .inner_margin(egui::Margin::same(4.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     let (tab_width, tab_gap) = notebook_tab_metrics(ui.available_width(), ordered.len() + 1);
-                    let tab_width = tab_width.min(152.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = tab_gap;
                         let overview_active = self.active_tab == "overview";
@@ -42,7 +41,7 @@ impl LauncherApp {
                             &format!("{} Overview", crate::lucide::SERVER),
                             0.0,
                             egui::TextFormat {
-                                font_id: egui::FontId::proportional(12.0),
+                                font_id: egui::FontId::proportional(11.0),
                                 color: if overview_active {
                                     p.accent_text
                                 } else {
@@ -103,7 +102,7 @@ impl LauncherApp {
                                 &server.config.name,
                                 0.0,
                                 egui::TextFormat {
-                                    font_id: egui::FontId::proportional(12.0),
+                                    font_id: egui::FontId::proportional(11.0),
                                     color: if active {
                                         p.accent_text
                                     } else {
@@ -194,7 +193,7 @@ impl LauncherApp {
 
             // Outer Frame for the tab content (FILLS 100% OF REMAINING SPACE!)
             Frame::none()
-                .fill(if self.active_tab == "overview" { p.bg_card } else { p.bg_main })
+                .fill(p.bg_card)
                 .stroke(Stroke::NONE)
                 .rounding(Rounding {
                     nw: 0.0,
@@ -253,14 +252,13 @@ impl LauncherApp {
             ServiceState::Stopped => ("Stopped", p.text_muted),
         };
         Frame::none()
-            .fill(p.bg_card)
-            .stroke(Stroke::new(1.0_f32, p.border))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(egui::Margin::symmetric(10.0, 5.0))
+            .fill(p.bg_subtle)
+            .rounding(Rounding::same(12.0))
+            .inner_margin(egui::Margin::symmetric(12.0, 8.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
-                ui.spacing_mut().interact_size.y = 22.0;
+                ui.spacing_mut().button_padding = egui::vec2(8.0, 2.0);
+                ui.spacing_mut().interact_size.y = 26.0;
                 ui.spacing_mut().icon_width = 12.0;
                 ui.spacing_mut().icon_spacing = 4.0;
                 // Title and state share a row with the primary server actions.
@@ -268,10 +266,11 @@ impl LauncherApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if is_running {
                             let btn_stop = egui::Button::new(
-                                RichText::new("Stop").size(11.0).strong().color(Color32::WHITE),
+                                RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED)).size(11.0).strong().color(Color32::WHITE),
                             )
                             .fill(p.danger)
-                            .rounding(Rounding::same(4.0));
+                            .stroke(Stroke::NONE)
+                            .rounding(Rounding::same(8.0));
                             if ui.add(btn_stop).clicked() {
                                 if let Some(s) = self.find_service_mut(key) {
                                     s.stop();
@@ -279,10 +278,11 @@ impl LauncherApp {
                             }
 
                             let btn_restart = egui::Button::new(
-                                RichText::new("Restart").size(11.0).strong().color(Color32::WHITE),
+                                RichText::new(format!("{} Restart", crate::lucide::REFRESH_CW)).size(11.0).strong().color(p.info),
                             )
-                            .fill(p.warning)
-                            .rounding(Rounding::same(4.0));
+                            .fill(p.info_subtle)
+                            .stroke(Stroke::NONE)
+                            .rounding(Rounding::same(8.0));
                             if ui.add(btn_restart).clicked() {
                                 if let Some(s) = self.find_service_mut(key) {
                                     s.restart();
@@ -293,7 +293,8 @@ impl LauncherApp {
                                 RichText::new("Start").size(11.0).strong().color(Color32::WHITE),
                             )
                             .fill(p.success)
-                            .rounding(Rounding::same(4.0));
+                            .stroke(Stroke::NONE)
+                            .rounding(Rounding::same(8.0));
                             if ui.add(btn_start).clicked() {
                                 if let Some(s) = self.find_service_mut(key) {
                                     s.start();
@@ -309,7 +310,7 @@ impl LauncherApp {
                         )
                         .fill(if search_is_open { p.accent.gamma_multiply(0.25) } else { p.bg_button })
                         .stroke(Stroke::NONE)
-                        .rounding(Rounding::same(4.0));
+                        .rounding(Rounding::same(8.0));
                         if ui.add(find_btn).hover_tip("Find in output · Ctrl+F").clicked() {
                             self.search_open.insert(key.to_string(), !search_is_open);
                         }
@@ -366,127 +367,83 @@ impl LauncherApp {
                             title.append(&name, 0.0, egui::TextFormat {
                                 font_id: egui::FontId::proportional(14.0), color: p.text_primary, ..Default::default()
                             });
-                            title.append(&format!("  {status_label}"), 0.0, egui::TextFormat {
+                            title.append(&format!("  ● {status_label}"), 0.0, egui::TextFormat {
                                 font_id: egui::FontId::proportional(10.5), color: status_color, ..Default::default()
                             });
                             ui.add(egui::Label::new(title).truncate()).hover_tip(format!("{name} · {status_label}\nWorking directory: {cwd}"));
                         });
                     });
                 });
-                egui::CollapsingHeader::new(RichText::new("Tools & actions").size(11.0).color(p.text_secondary))
-                    .id_salt(("server_console_tools", key))
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        // Row 2: Secondary Tool Buttons & Service / Log Options
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 3.0);
-
-                            let vscode_btn = egui::Button::new(
-                                RichText::new(format!("{} VS Code", crate::lucide::CODE))
-                                    .size(11.0)
-                                    .color(p.info),
-                            )
-                            .fill(p.bg_button)
-                            .stroke(Stroke::NONE)
-                            .rounding(Rounding::same(4.0));
-                            if ui.add(vscode_btn).hover_tip("Open working directory in VS Code (code .)").clicked() {
-                                let cwd = self.find_service(key).map(|s| s.config.cwd.clone()).unwrap_or_default();
-                                crate::service::open_in_vscode(&cwd);
-                            }
-
-                            let folder_btn = egui::Button::new(
-                                RichText::new(format!("{} Folder", crate::lucide::FOLDER))
-                                    .size(11.0)
-                                    .color(p.text_secondary),
-                            )
-                            .fill(p.bg_button)
-                            .stroke(Stroke::NONE)
-                            .rounding(Rounding::same(4.0));
-                            if ui.add(folder_btn).hover_tip("Open working directory in file manager (xdg-open)").clicked() {
-                                let cwd = self.find_service(key).map(|s| s.config.cwd.clone()).unwrap_or_default();
-                                crate::service::open_folder(&cwd);
-                            }
-
-                            let console_btn = egui::Button::new(
-                                RichText::new(format!("{} Console", crate::lucide::TERMINAL))
-                                    .size(11.0)
-                                    .color(p.text_secondary),
-                            )
-                            .fill(p.bg_button)
-                            .stroke(Stroke::NONE)
-                            .rounding(Rounding::same(4.0));
-                            if ui.add(console_btn).hover_tip("Open interactive console / terminal window in working directory").clicked() {
-                                if let Some(s) = self.find_service(key) {
-                                    s.open_console();
-                                }
-                            }
-
-                            ui.separator();
-
-                            let mut auto_scroll = self.auto_scroll.get(key).copied().unwrap_or(true);
-                            if ui.checkbox(
-                                &mut auto_scroll,
-                                RichText::new("Auto-scroll").size(11.0).color(p.text_secondary),
-                            ).hover_tip("Keep pinned to bottom when new logs arrive (uncheck to scroll up smoothly without jitter)").changed() {
-                                self.auto_scroll.insert(key.to_string(), auto_scroll);
-                            }
-
-                            let mut autostart = self.find_service(key).map(|s| s.config.autostart).unwrap_or(false);
-                            if ui.checkbox(
-                                &mut autostart,
-                                RichText::new("Autostart").size(11.0).color(p.text_secondary),
-                            ).hover_tip("Automatically start this server when Server Launcher opens").changed() {
-                                if let Some(s) = self.find_service_mut(key) {
-                                    s.config.autostart = autostart;
-                                    self.persist_config();
-                                }
-                            }
-
-                            let mut auto_restart = self.find_service(key).map(|s| s.config.auto_restart).unwrap_or(false);
-                            if ui.checkbox(
-                                &mut auto_restart,
-                                RichText::new("Auto-restart").size(11.0).color(p.text_secondary),
-                            ).hover_tip("Auto-restart this server if it exits unexpectedly or crashes").changed() {
-                                if let Some(s) = self.find_service_mut(key) {
-                                    s.config.auto_restart = auto_restart;
-                                    self.persist_config();
-                                }
-                            }
-                        });
-
-                        // Quick Sub-command & Link Buttons Bar (if defined)
-                        if !actions.is_empty() || !links.is_empty() {
-                            ui.add_space(2.0);
-                            ui.horizontal_wrapped(|ui| {
-                                for act in &actions {
-                                    let act_btn = egui::Button::new(
-                                        RichText::new(format!("{} {}", crate::lucide::ZAP, act.label))
-                                            .size(10.5)
-                                            .color(p.warning),
-                                    )
-                                    .fill(p.bg_button)
-                                    .rounding(Rounding::same(4.0));
-                                    if ui.add(act_btn).clicked() {
-                                        self.run_service_action(key, &act.command);
-                                    }
-                                }
-
-                                for lnk in &links {
-                                    let lnk_btn = egui::Button::new(
-                                        RichText::new(format!("{} {}", crate::lucide::EXTERNAL_LINK, lnk.label))
-                                            .size(10.5)
-                                            .color(p.info),
-                                    )
-                                    .fill(p.bg_button)
-                                    .rounding(Rounding::same(4.0));
-                                    if ui.add(lnk_btn).clicked() {
-                                        ui.ctx().open_url(egui::OpenUrl::new_tab(&lnk.url));
-                                    }
-                                }
-                            });
+                let tools_id = ui.make_persistent_id(("server_console_tools", key));
+                let mut tools = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), tools_id, true);
+                ui.add_space(3.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    let button = |icon, label, fill, color| {
+                        egui::Button::new(RichText::new(format!("{icon} {label}")).size(11.0).color(color))
+                            .fill(fill).stroke(Stroke::NONE).rounding(Rounding::same(8.0))
+                    };
+                    if tools.is_open() {
+                        if ui.add(button(crate::lucide::CODE, "VS Code", p.bg_button, p.text_secondary)).clicked() {
+                            crate::service::open_in_vscode(&cwd);
                         }
-
-                    });
+                        if ui.add(button(crate::lucide::FOLDER, "Folder", p.bg_button, p.text_secondary)).clicked() {
+                            crate::service::open_folder(&cwd);
+                        }
+                        if ui.add(button(crate::lucide::TERMINAL, "Console", p.bg_button, p.text_secondary)).clicked() {
+                            if let Some(server) = self.find_service(key) {
+                                server.open_console();
+                            }
+                        }
+                        for action in &actions {
+                            if ui.add(button(crate::lucide::ZAP, &action.label, p.warning_subtle, p.warning)).clicked() {
+                                self.run_service_action(key, &action.command);
+                            }
+                        }
+                        for link in &links {
+                            if ui.add(button(crate::lucide::EXTERNAL_LINK, &link.label, p.info_subtle, p.info)).clicked() {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(&link.url));
+                            }
+                        }
+                        let mut autostart = self.find_service(key).is_some_and(|server| server.config.autostart);
+                        let mut auto_restart = self.find_service(key).is_some_and(|server| server.config.auto_restart);
+                        let start_changed = ui.horizontal(|ui| {
+                            let changed = render_modern_toggle_switch(ui, &mut autostart, &p, "Autostart");
+                            ui.label(RichText::new("Autostart").size(11.0).color(p.text_secondary));
+                            changed
+                        }).inner;
+                        let restart_changed = ui.horizontal(|ui| {
+                            let changed = render_modern_toggle_switch(ui, &mut auto_restart, &p, "Auto-restart");
+                            ui.label(RichText::new("Auto-restart").size(11.0).color(p.text_secondary));
+                            changed
+                        }).inner;
+                        if start_changed || restart_changed {
+                            if let Some(server) = self.find_service_mut(key) {
+                                server.config.autostart = autostart;
+                                server.config.auto_restart = auto_restart;
+                                self.persist_config();
+                            }
+                        }
+                    }
+                    let (icon, label) = if tools.is_open() {
+                        (crate::lucide::CHEVRON_UP, "Hide tools & actions")
+                    } else {
+                        (crate::lucide::CHEVRON_DOWN, "Show tools & actions")
+                    };
+                    let toggle = if tools.is_open() {
+                        egui::Button::new(RichText::new(icon).color(p.text_muted)).frame(false)
+                    } else {
+                        button(icon, "Tools & actions", p.bg_button, p.text_secondary)
+                    };
+                    let response = ui.add(toggle).hover_tip(label);
+                    response.widget_info(|| egui::WidgetInfo::selected(
+                        egui::WidgetType::Button, ui.is_enabled(), tools.is_open(), label,
+                    ));
+                    if response.clicked() {
+                        tools.set_open(!tools.is_open());
+                        tools.store(ui.ctx());
+                    }
+                });
 
                 // Collapsible Search Bar (Ctrl+F)
                 let search_is_open = self.search_open.get(key).copied().unwrap_or(false);
@@ -589,11 +546,11 @@ impl LauncherApp {
         }
         let logs_vec = &cache.logs;
 
-        let bottom_dock_reserve = 48.0;
+        let bottom_dock_reserve = 49.0;
         let terminal_available_height = (ui.available_height() - bottom_dock_reserve).max(100.0);
         let frame_v_margin = 8.0_f32;
         let inner_terminal_height = (terminal_available_height - frame_v_margin).max(80.0);
-        let auto_scroll_enabled = self.auto_scroll.get(key).copied().unwrap_or(true);
+        let mut auto_scroll_enabled = self.auto_scroll.get(key).copied().unwrap_or(true);
         let row_height = 17.0_f32;
         let total_rows = cache
             .matches
@@ -602,16 +559,29 @@ impl LauncherApp {
 
         Frame::none()
             .fill(p.terminal_bg)
-            .stroke(Stroke::new(1.0_f32, p.border.gamma_multiply(0.7)))
-            .rounding(Rounding::same(8.0))
+            .rounding(Rounding::same(12.0))
             .inner_margin(egui::Margin::symmetric(8.0, 4.0))
             .show(ui, |ui| {
                 ui.set_height(inner_terminal_height);
                 ui.set_max_height(inner_terminal_height);
                 ui.spacing_mut().item_spacing.y = 1.0;
+                let auto_scroll_row = ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        Frame::none().fill(p.bg_subtle).rounding(Rounding::same(999.0))
+                            .inner_margin(egui::Margin::symmetric(8.0, 3.0))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("Auto-scroll").size(11.0).color(p.text_secondary));
+                                if render_modern_toggle_switch(ui, &mut auto_scroll_enabled, &p, "Auto-scroll") {
+                                    self.auto_scroll.insert(key.to_string(), auto_scroll_enabled);
+                                }
+                            });
+                    });
+                });
+                let output_height = (inner_terminal_height - auto_scroll_row.response.rect.height()
+                    - ui.spacing().item_spacing.y).max(0.0);
                 if total_rows == 0 {
                     ui.vertical_centered(|ui| {
-                        ui.add_space(((inner_terminal_height - 76.0) * 0.4).max(8.0));
+                        ui.add_space(((output_height - 76.0) * 0.4).max(8.0));
                         ui.label(
                             RichText::new(crate::lucide::TERMINAL)
                                 .size(16.0)
@@ -639,8 +609,8 @@ impl LauncherApp {
                         .id_salt(format!("log_scroll_{}", key))
                         .stick_to_bottom(auto_scroll_enabled)
                         .auto_shrink([false, false])
-                        .min_scrolled_height(inner_terminal_height)
-                        .max_height(inner_terminal_height)
+                        .min_scrolled_height(output_height)
+                        .max_height(output_height)
                         .show_rows(ui, row_height, total_rows + 1, |ui, row_range| {
                             ui.set_width(ui.available_width());
                             for idx in row_range {
@@ -658,21 +628,22 @@ impl LauncherApp {
 
                                         let contains_query =
                                             !q.is_empty() && entry.text.to_lowercase().contains(&q);
-                                        let mut rt = RichText::new(format!(
-                                            "[{}] {}",
-                                            entry.timestamp, entry.text
-                                        ))
-                                        .color(base_color)
-                                        .monospace()
-                                        .size(11.0);
-
-                                        if contains_query {
-                                            rt = rt
-                                                .background_color(Color32::from_rgb(180, 80, 0))
-                                                .color(Color32::WHITE);
+                                        let mut line = egui::text::LayoutJob::default();
+                                        let format = |color| egui::TextFormat {
+                                            font_id: egui::FontId::monospace(11.0), color,
+                                            ..Default::default()
+                                        };
+                                        line.append(&format!("[{}] ", entry.timestamp), 0.0, format(p.text_muted));
+                                        let mut message = format(base_color);
+                                        if matches!(entry.kind, LogKind::Stdout) && entry.text.trim_start().starts_with('✓') {
+                                            message.color = p.success;
                                         }
-
-                                        ui.add(egui::Label::new(rt));
+                                        if contains_query {
+                                            message.background = p.warning_subtle;
+                                            message.color = p.warning;
+                                        }
+                                        line.append(&entry.text, 0.0, message);
+                                        ui.add(egui::Label::new(line));
                                     }
                                 } else {
                                     // Bottom clearance spacer so the last terminal line is NEVER hidden by the horizontal scrollbar or bottom edge
@@ -855,14 +826,14 @@ impl LauncherApp {
         ui.add_space(3.0);
 
         let resp = Frame::none()
-            .fill(p.bg_card)
-            .stroke(Stroke::new(1.0_f32, p.border))
-            .rounding(Rounding::same(8.0))
+            .fill(p.bg_subtle)
+            .rounding(Rounding::same(12.0))
             .inner_margin(egui::Margin::symmetric(8.0, 4.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
                 ui.spacing_mut().interact_size.y = 24.0;
+                ui.visuals_mut().extreme_bg_color = p.bg_input;
                 let edit_resp = ui
                     .horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -900,7 +871,7 @@ impl LauncherApp {
                             "Run a command… · / commands"
                         };
                         let input_width = (ui.available_width()
-                            - 48.0
+                            - 58.0
                             - 3.0 * 24.0
                             - 4.0 * ui.spacing().item_spacing.x)
                             .max(48.0);
@@ -921,11 +892,11 @@ impl LauncherApp {
                             .add_enabled(
                                 !input_val.trim().is_empty(),
                                 egui::Button::new(
-                                    RichText::new("Send").size(11.0).color(p.accent_text),
+                                    RichText::new(format!("{} Send", crate::lucide::SEND)).size(11.0).color(p.accent_text),
                                 )
                                 .fill(p.accent)
-                                .rounding(Rounding::same(4.0))
-                                .min_size(egui::vec2(48.0, 24.0)),
+                                .stroke(Stroke::NONE).rounding(Rounding::same(8.0))
+                                .min_size(egui::vec2(58.0, 24.0)),
                             )
                             .clicked()
                         {
@@ -937,10 +908,10 @@ impl LauncherApp {
                                 egui::Button::new(
                                     RichText::new(crate::lucide::STOP)
                                         .size(11.0)
-                                        .color(Color32::WHITE),
+                                        .color(p.danger),
                                 )
-                                .fill(p.danger)
-                                .rounding(Rounding::same(4.0))
+                                .fill(p.danger_subtle)
+                                .stroke(Stroke::NONE).rounding(Rounding::same(8.0))
                                 .min_size(egui::vec2(24.0, 24.0)),
                             )
                             .hover_tip("Send Ctrl+C to the server")
@@ -959,7 +930,7 @@ impl LauncherApp {
                                         .color(p.text_secondary),
                                 )
                                 .fill(p.bg_button)
-                                .rounding(Rounding::same(4.0))
+                                .stroke(Stroke::NONE).rounding(Rounding::same(8.0))
                                 .min_size(egui::vec2(24.0, 24.0)),
                             )
                             .hover_tip("Clear output")
@@ -978,7 +949,7 @@ impl LauncherApp {
                                         .color(p.text_secondary),
                                 )
                                 .fill(p.bg_button)
-                                .rounding(Rounding::same(4.0)),
+                                .stroke(Stroke::NONE).rounding(Rounding::same(8.0)),
                             )
                             .hover_tip("Open external console")
                             .clicked()

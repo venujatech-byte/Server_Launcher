@@ -49,7 +49,7 @@ use sysinfo::System;
 
 const MACHINE_RAIL_WIDTH: f32 = 52.0;
 const WORKSPACE_SIDEBAR_WIDTH: f32 = 380.0;
-const SERVERS_SIDEBAR_WIDTH: f32 = 340.0;
+const SERVERS_SIDEBAR_WIDTH: f32 = 318.0;
 const SENSORS_SIDEBAR_WIDTH: f32 = 240.0;
 const WORKSPACE_GAP: f32 = 8.0;
 const WORKSPACE_HEADER_HEIGHT: f32 = 38.0;
@@ -3384,7 +3384,7 @@ impl eframe::App for LauncherApp {
                 Frame::none()
                     .fill(header_fill)
                     .inner_margin(egui::Margin {
-                        left: 14.0,
+                        left: (MACHINE_RAIL_WIDTH - 30.0) / 2.0,
                         right: 14.0,
                         top: 6.0,
                         bottom: 6.0,
@@ -3393,6 +3393,8 @@ impl eframe::App for LauncherApp {
             .show(ctx, |ui| {
                 if listener_dialog_open { ui.disable(); }
                 let header_center = ui.available_rect_before_wrap().center().x;
+                let rail_left = ui.min_rect().left() - (MACHINE_RAIL_WIDTH - 30.0) / 2.0;
+                let rail_background = ui.painter().add(egui::Shape::Noop);
                 let mut tabs_bounds = None;
                 let header = ui.horizontal(|ui| {
                     let remote_host_opt = if self.selected_machine != "local" {
@@ -3402,7 +3404,7 @@ impl eframe::App for LauncherApp {
                     };
 
                     // Left: App Icon + Server Launcher / Host title & status line
-                    render_app_logo(ui, 30.0, header_fill);
+                    render_app_logo(ui, 30.0, p.bg_machines_nav);
                     ui.add_space(8.0);
 
                     if let Some(ref host) = remote_host_opt {
@@ -3769,6 +3771,11 @@ impl eframe::App for LauncherApp {
                         }
                     });
                 });
+                let rail_rect = egui::Rect::from_min_max(
+                    egui::pos2(rail_left, header.response.rect.top() - 6.0),
+                    egui::pos2(rail_left + MACHINE_RAIL_WIDTH, header.response.rect.bottom() + 6.0),
+                );
+                ui.painter().set(rail_background, egui::Shape::rect_filled(rail_rect, 0.0, p.bg_machines_nav));
                 if let Some((left, right, remote)) = tabs_bounds {
                     let tabs_width = 486.0;
                     let x = header_center - tabs_width * 0.5;
@@ -7154,7 +7161,7 @@ fn render_notebook_tab(
 ) -> egui::Response {
     // Exact geometry prevents text padding or ellipses from pushing narrow tabs out of the row.
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click_and_drag());
+        ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click_and_drag());
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::Button,
@@ -7170,12 +7177,12 @@ fn render_notebook_tab(
     } else if active { p.accent } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, Rounding::same(9.0), fill);
+    ui.painter().rect_filled(rect, Rounding::same(8.0), fill);
     let padding = (width / 8.0).min(10.0);
     label.wrap = egui::text::TextWrapping::truncate_at_width((width - padding * 2.0).max(0.0));
     let galley = ui.fonts(|fonts| fonts.layout_job(label));
     let pos = egui::pos2(
-        rect.left() + padding,
+        rect.center().x - galley.size().x / 2.0,
         rect.center().y - galley.size().y / 2.0,
     );
     ui.painter()
@@ -7183,7 +7190,7 @@ fn render_notebook_tab(
         .galley(pos, galley, p.text_primary);
     if response.has_focus() {
         ui.painter()
-            .rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0_f32, p.accent));
+            .rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.0_f32, p.accent));
     }
     response
 }
@@ -7440,21 +7447,17 @@ fn render_modern_toggle_switch(
     let fill = if *on {
         p.accent
     } else if response.hovered() {
-        p.bg_button_hover
+        p.bg_card_active
     } else {
-        p.bg_button
+        p.bg_button_hover
     };
     ui.painter().rect_filled(rect, rounding, fill);
-    if !*on {
-        ui.painter()
-            .rect_stroke(rect, rounding, Stroke::new(1.0_f32, p.text_muted));
-    }
     if response.has_focus() {
         ui.painter()
             .rect_stroke(rect.expand(2.0), rounding, Stroke::new(1.5_f32, p.accent));
     }
     let circle_x = egui::lerp((rect.left() + 8.0)..=(rect.right() - 8.0), how_on);
-    let thumb = if *on { p.accent_text } else { p.text_secondary };
+    let thumb = if *on { p.accent_text } else { p.text_muted };
     ui.painter()
         .circle_filled(egui::pos2(circle_x, rect.center().y), 5.0, thumb);
     let changed = response.changed();

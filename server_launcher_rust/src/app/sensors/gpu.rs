@@ -13,7 +13,6 @@ impl LauncherApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                self.render_sensor_hardware_access(ui, host_id);
 
                 if snap.gpus.is_empty() {
                     Frame::none()

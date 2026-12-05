@@ -438,7 +438,7 @@ impl LauncherApp {
                         },
                     );
                     ui.painter()
-                        .rect_filled(rect, 0.0, Color32::from_black_alpha(120));
+                        .rect_filled(rect, 0.0, crate::modals::MODAL_BACKDROP_TINT);
                     cancelled |= backdrop.clicked();
                 });
             egui::Area::new(pending_id.with("dialog"))

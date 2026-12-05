@@ -2648,7 +2648,7 @@ impl eframe::App for Viewer {
                             egui::Color32::WHITE,
                         );
                     }
-                    background.rect_filled(screen, 0.0, egui::Color32::from_black_alpha(175));
+                    background.rect_filled(screen, 0.0, crate::modals::MODAL_BACKDROP_TINT);
                     egui::Frame::popup(ui.style())
                         .stroke(egui::Stroke::NONE)
                         .inner_margin(egui::Margin::same(20.0))

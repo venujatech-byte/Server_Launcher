@@ -262,9 +262,25 @@ impl LauncherApp {
                 ui.spacing_mut().interact_size.y = 26.0;
                 ui.spacing_mut().icon_width = 12.0;
                 ui.spacing_mut().icon_spacing = 4.0;
+                let tools_id = ui.make_persistent_id(("server_console_tools", key));
+                let mut tools = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), tools_id, true);
                 // Title and state share a row with the primary server actions.
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (icon, label) = if tools.is_open() {
+                            (crate::lucide::CHEVRON_UP, "Hide tools & actions")
+                        } else {
+                            (crate::lucide::CHEVRON_DOWN, "Show tools & actions")
+                        };
+                        let toggle = ui.add_sized([24.0, 26.0],
+                            egui::Button::new(RichText::new(icon).color(p.text_secondary)).frame(false));
+                        toggle.widget_info(|| egui::WidgetInfo::selected(
+                            egui::WidgetType::Button, ui.is_enabled(), tools.is_open(), label,
+                        ));
+                        if toggle.hover_tip(label).clicked() {
+                            tools.set_open(!tools.is_open());
+                            tools.store(ui.ctx());
+                        }
                         if is_running {
                             let btn_stop = egui::Button::new(
                                 RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED)).size(11.0).strong().color(Color32::WHITE),
@@ -375,15 +391,13 @@ impl LauncherApp {
                         });
                     });
                 });
-                let tools_id = ui.make_persistent_id(("server_console_tools", key));
-                let mut tools = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), tools_id, true);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
-                    let button = |icon, label, fill, color| {
-                        egui::Button::new(RichText::new(format!("{icon} {label}")).size(11.0).color(color))
-                            .fill(fill).stroke(Stroke::NONE).rounding(Rounding::same(8.0))
-                    };
-                    if tools.is_open() {
+                if tools.is_open() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                        let button = |icon, label, fill, color| {
+                            egui::Button::new(RichText::new(format!("{icon} {label}")).size(11.0).color(color))
+                                .fill(fill).stroke(Stroke::NONE).rounding(Rounding::same(8.0))
+                        };
                         if ui.add(button(crate::lucide::CODE, "VS Code", p.bg_button, p.text_secondary)).clicked() {
                             crate::service::open_in_vscode(&cwd);
                         }
@@ -407,16 +421,8 @@ impl LauncherApp {
                         }
                         let mut autostart = self.find_service(key).is_some_and(|server| server.config.autostart);
                         let mut auto_restart = self.find_service(key).is_some_and(|server| server.config.auto_restart);
-                        let start_changed = ui.horizontal(|ui| {
-                            let changed = render_modern_toggle_switch(ui, &mut autostart, &p, "Autostart");
-                            ui.label(RichText::new("Autostart").size(11.0).color(p.text_secondary));
-                            changed
-                        }).inner;
-                        let restart_changed = ui.horizontal(|ui| {
-                            let changed = render_modern_toggle_switch(ui, &mut auto_restart, &p, "Auto-restart");
-                            ui.label(RichText::new("Auto-restart").size(11.0).color(p.text_secondary));
-                            changed
-                        }).inner;
+                        let start_changed = render_console_switch(ui, &mut autostart, "Autostart", &p);
+                        let restart_changed = render_console_switch(ui, &mut auto_restart, "Auto-restart", &p);
                         if start_changed || restart_changed {
                             if let Some(server) = self.find_service_mut(key) {
                                 server.config.autostart = autostart;
@@ -424,33 +430,8 @@ impl LauncherApp {
                                 self.persist_config();
                             }
                         }
-                    }
-                    let mut auto_scroll = self.auto_scroll.get(key).copied().unwrap_or(true);
-                    ui.horizontal(|ui| {
-                        if render_modern_toggle_switch(ui, &mut auto_scroll, &p, "Auto-scroll") {
-                            self.auto_scroll.insert(key.to_string(), auto_scroll);
-                        }
-                        ui.label(RichText::new("Auto-scroll").size(11.0).color(p.text_secondary));
                     });
-                    let (icon, label) = if tools.is_open() {
-                        (crate::lucide::CHEVRON_UP, "Hide tools & actions")
-                    } else {
-                        (crate::lucide::CHEVRON_DOWN, "Show tools & actions")
-                    };
-                    let toggle = if tools.is_open() {
-                        egui::Button::new(RichText::new(icon).color(p.text_muted)).frame(false)
-                    } else {
-                        button(icon, "Tools & actions", p.bg_button, p.text_secondary)
-                    };
-                    let response = ui.add(toggle).hover_tip(label);
-                    response.widget_info(|| egui::WidgetInfo::selected(
-                        egui::WidgetType::Button, ui.is_enabled(), tools.is_open(), label,
-                    ));
-                    if response.clicked() {
-                        tools.set_open(!tools.is_open());
-                        tools.store(ui.ctx());
-                    }
-                });
+                }
 
                 // Collapsible Search Bar (Ctrl+F)
                 let search_is_open = self.search_open.get(key).copied().unwrap_or(false);
@@ -556,7 +537,7 @@ impl LauncherApp {
         let terminal_margin = egui::Margin::symmetric(8.0, 4.0);
         let output_height = (ui.available_height() - dock_control_height
             - dock_margin.sum().y - terminal_margin.sum().y - ui.spacing().item_spacing.y).max(32.0);
-        let auto_scroll_enabled = self.auto_scroll.get(key).copied().unwrap_or(true);
+        let mut auto_scroll_enabled = self.auto_scroll.get(key).copied().unwrap_or(true);
         let row_height = 17.0_f32;
         let total_rows = cache
             .matches
@@ -570,9 +551,18 @@ impl LauncherApp {
             .show(ui, |ui| {
                 ui.set_height(output_height);
                 ui.spacing_mut().item_spacing.y = 1.0;
+                let controls = ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if render_console_switch(ui, &mut auto_scroll_enabled, "Auto-scroll", &p) {
+                            self.auto_scroll.insert(key.to_string(), auto_scroll_enabled);
+                        }
+                    });
+                });
+                let log_height = (output_height - controls.response.rect.height()
+                    - ui.spacing().item_spacing.y).max(0.0);
                 if total_rows == 0 {
                     ui.vertical_centered(|ui| {
-                        ui.add_space(((output_height - 76.0) * 0.4).max(8.0));
+                        ui.add_space(((log_height - 76.0) * 0.4).max(8.0));
                         ui.label(
                             RichText::new(crate::lucide::TERMINAL)
                                 .size(16.0)
@@ -600,8 +590,8 @@ impl LauncherApp {
                         .id_salt(format!("log_scroll_{}", key))
                         .stick_to_bottom(auto_scroll_enabled)
                         .auto_shrink([false, false])
-                        .min_scrolled_height(output_height)
-                        .max_height(output_height)
+                        .min_scrolled_height(log_height)
+                        .max_height(log_height)
                         .show_rows(ui, row_height, total_rows + 1, |ui, row_range| {
                             ui.set_width(ui.available_width());
                             for idx in row_range {
@@ -860,8 +850,8 @@ impl LauncherApp {
                             "Run a command… · / commands"
                         };
                         let input_width = (ui.available_width()
-                            - 58.0
-                            - 3.0 * 24.0
+                            - 62.0
+                            - 3.0 * 26.0
                             - 4.0 * ui.spacing().item_spacing.x)
                             .max(48.0);
                         let edit_resp = ui
@@ -887,7 +877,7 @@ impl LauncherApp {
                                 )
                                 .fill(p.accent)
                                 .stroke(Stroke::NONE).rounding(Rounding::same(8.0))
-                                .min_size(egui::vec2(58.0, 24.0)),
+                                .min_size(egui::vec2(62.0, 24.0)),
                             )
                             .clicked()
                         {
@@ -903,7 +893,7 @@ impl LauncherApp {
                                 )
                                 .fill(p.danger_subtle)
                                 .stroke(Stroke::NONE).rounding(Rounding::same(8.0))
-                                .min_size(egui::vec2(24.0, 24.0)),
+                                .min_size(egui::vec2(26.0, 24.0)),
                             )
                             .hover_tip("Send Ctrl+C to the server")
                             .clicked()
@@ -922,7 +912,7 @@ impl LauncherApp {
                                 )
                                 .fill(p.bg_button)
                                 .stroke(Stroke::NONE).rounding(Rounding::same(8.0))
-                                .min_size(egui::vec2(24.0, 24.0)),
+                                .min_size(egui::vec2(26.0, 24.0)),
                             )
                             .hover_tip("Clear output")
                             .clicked()
@@ -933,7 +923,7 @@ impl LauncherApp {
                         }
                         if ui
                             .add_sized(
-                                [24.0, 24.0],
+                                [26.0, 24.0],
                                 egui::Button::new(
                                     RichText::new(crate::lucide::EXTERNAL_LINK)
                                         .size(11.0)
@@ -1246,4 +1236,22 @@ impl LauncherApp {
 
         self.input_texts.insert(key.to_string(), input_val);
     }
+}
+
+
+fn render_console_switch(ui: &mut Ui, value: &mut bool, label: &str, p: &crate::theme::ThemePalette) -> bool {
+    let gap = 6.0;
+    let label_width = ui.fonts(|fonts| {
+        fonts.layout_no_wrap(label.to_owned(), egui::FontId::proportional(11.0), p.text_secondary).size().x
+    });
+    ui.allocate_ui_with_layout(
+        egui::vec2(30.0 + gap + label_width, 26.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            let changed = render_modern_toggle_switch(ui, value, p, label);
+            ui.label(RichText::new(label).size(11.0).color(p.text_secondary));
+            changed
+        },
+    ).inner
 }

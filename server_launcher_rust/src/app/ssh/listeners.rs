@@ -406,7 +406,7 @@ impl LauncherApp {
             egui::Area::new(pending_id.with("backdrop")).order(egui::Order::Foreground)
                 .fixed_pos(screen.min).movable(false).show(ctx, |ui| {
                     let (rect, backdrop) = ui.allocate_exact_size(screen.size(), egui::Sense { click: true, drag: false, focusable: false });
-                    ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(120));
+                    ui.painter().rect_filled(rect, 0.0, crate::modals::MODAL_BACKDROP_TINT);
                     cancelled |= backdrop.clicked();
                 });
             egui::Area::new(pending_id.with("dialog")).order(egui::Order::Foreground)

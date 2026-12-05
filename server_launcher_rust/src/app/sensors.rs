@@ -483,28 +483,71 @@ impl LauncherApp {
         self.cpu_core_histories.clear();
     }
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // SENSORS PAGE: CPU Dashboard (Matching media_1792113265094_cd2e3f19.png)
-    // ─────────────────────────────────────────────────────────────────────────
-    pub(in crate::app) fn render_sensor_hardware_access(&mut self, ui: &mut Ui, host_id: Option<&str>) {
-        if host_id.is_some() || !cfg!(target_os = "linux") { return; }
-        let key = PendingSudoAction::UnlockSensorAccess.key(None);
-        let busy = self.systemd_actions_in_flight.lock().unwrap().contains(&key);
-        let label = if self.sensors_snapshot.hardware_access_unlocked {
-            "Refresh protected sensors"
-        } else {
-            "Unlock hardware sensors"
-        };
-        let tooltip = self.sensors_snapshot.hardware_access_error.as_deref()
-            .or_else(|| self.service_action_msg.as_deref().filter(|message| {
-                message.starts_with("Error: Hardware probe")
-                    || message.starts_with("Error: Could not start hardware")
-            }))
-            .unwrap_or("Take a read-only snapshot of protected hardware readings.");
-        if ui.add_enabled(!busy, egui::Button::new(label)).hover_tip(tooltip).clicked() {
-            self.service_action_msg = None;
-            self.queue_systemd_action(PendingSudoAction::UnlockSensorAccess, None, None);
+    pub(in crate::app) fn render_sensor_permission(&mut self, ctx: &Context, palette: &crate::theme::ThemePalette) {
+        if !cfg!(target_os = "linux") {
+            return;
         }
-        ui.add_space(6.0);
+        if self.sensors_refresh_after_grant && !self.sensors_in_flight.load(std::sync::atomic::Ordering::SeqCst) {
+            self.sensors_refresh_after_grant = false;
+            let include_processes = matches!(self.sensors_subtab, SensorsSubTab::TopApps | SensorsSubTab::Ram);
+            self.trigger_local_sensors_query(include_processes, Some(ctx.clone()));
+        }
+        if self.selected_machine != "local" || self.active_sidebar_tab != SidebarTab::Sensors {
+            self.sensors_permission_answered = false;
+            self.sensors_permission_error = None;
+            return;
+        }
+        let snapshot = &self.sensors_snapshot;
+        let needs_protected_readings = !snapshot.hardware_access_unlocked
+            && (snapshot.cpu_power_watts.is_none() || snapshot.memory_hw.is_none()
+                || snapshot.gpus.iter().any(|gpu| matches!(gpu.driver.as_str(), "i915" | "xe") && gpu.engine_loads.is_empty()));
+        if self.sensors_permission_answered || !needs_protected_readings || self.sudo_popup.open || self.settings_modal_open {
+            return;
+        }
+        let action = PendingSudoAction::UnlockSensorAccess;
+        if self.systemd_actions_in_flight.lock().unwrap().contains(&action.key(None)) {
+            return;
+        }
+
+        let dialog_id = egui::Id::new("sensor_permission");
+        crate::modals::modal_backdrop(ctx, dialog_id);
+        let mut grant = false;
+        let mut dismiss = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape));
+        egui::Window::new(RichText::new("Sensor permissions").size(14.0).strong())
+            .id(dialog_id)
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .collapsible(false)
+            .resizable(false)
+            .frame(Frame::none().fill(palette.bg_card).rounding(Rounding::same(14.0))
+                .inner_margin(egui::Margin::symmetric(16.0, 10.0)))
+            .show(ctx, |ui| {
+                use crate::remote_desktop::ui_kit as kit;
+                kit::apply_text_styles(ui);
+                ui.set_width((ctx.screen_rect().width() - 56.0).clamp(210.0, 360.0));
+                ui.label(RichText::new("Some sensor readings need sudo permissions. Do you grant access?")
+                    .color(palette.text_primary));
+                if let Some(error) = &self.sensors_permission_error {
+                    ui.add(egui::Label::new(RichText::new(error).color(palette.danger)).wrap());
+                }
+                ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let button = ui.add(egui::Button::new(RichText::new("Grant sudo").color(palette.accent_text))
+                        .fill(palette.accent).stroke(Stroke::NONE).rounding(Rounding::same(9.0))
+                        .min_size(egui::vec2(84.0, 29.0)));
+                    kit::focus_ring(ui, palette, &button, button.rect, 9.0);
+                    grant = button.clicked();
+                    let button = kit::secondary_button(ui, "Don’t grant", palette);
+                    kit::focus_ring(ui, palette, &button, button.rect, 9.0);
+                    dismiss |= button.clicked();
+                });
+            });
+        if grant || dismiss {
+            self.sensors_permission_answered = true;
+            self.sensors_permission_error = None;
+            if grant && !dismiss {
+                self.queue_systemd_action(action, None, None);
+            }
+        }
     }
 }

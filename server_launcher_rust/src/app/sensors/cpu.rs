@@ -9,7 +9,6 @@ impl LauncherApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                self.render_sensor_hardware_access(ui, host_id);
 
                 let brand = if !snap.cpu_brand.is_empty() {
                     &snap.cpu_brand

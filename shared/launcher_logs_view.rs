@@ -28,6 +28,10 @@ const BLUE_TEXT: Color32 = Color32::from_rgb(143, 187, 245);
 const CMD_TEXT: Color32 = Color32::from_rgb(201, 176, 255);
 const DANGER: Color32 = Color32::from_rgb(42, 26, 30);
 const ROW_HEIGHT: f32 = 29.0;
+const MIN_WINDOW_WIDTH: f32 = 420.0;
+const MIN_WINDOW_HEIGHT: f32 = 400.0;
+const FILTER_SIDEBAR_MIN_WIDTH: f32 = 760.0;
+const COMPACT_LIST_WIDTH: f32 = 600.0;
 const LIVE_REFRESH: Duration = Duration::from_millis(350);
 const SCROLL_IDLE: Duration = Duration::from_millis(150);
 const LINE_LIMIT: usize = 10_000;
@@ -100,7 +104,7 @@ impl LogsWindow {
             egui::ViewportBuilder::default()
                 .with_title(title)
                 .with_inner_size([1040.0, 720.0])
-                .with_min_inner_size([800.0, 560.0])
+                .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT])
                 .with_resizable(true)
                 .with_decorations(titlebar.is_none())
                 .with_transparent(cfg!(target_os = "linux") && titlebar.is_some()),
@@ -569,8 +573,14 @@ fn size_rows(rows: &[Row], results: &Results, layout: &LayoutKey) -> Vec<f32> {
     let mut positions = Vec::with_capacity(rows.len() + 1);
     positions.push(0.0);
     let (width, timestamps, glyph_width, line_height) = layout.metrics;
-    let message_width = width - 36.0 - 66.0 - 100.0 - 16.0 - if timestamps { 104.0 } else { 0.0 };
-    let output_width = width - 18.0 - 24.0 - 32.0 - if timestamps { 272.0 } else { 170.0 };
+    let compact = width < COMPACT_LIST_WIDTH;
+    let padding = if compact { 10.0 } else { 18.0 };
+    let metadata_width: f32 = log_columns(width, timestamps)
+        .map(|(_, width)| if width > 0.0 { width + 6.0 } else { 0.0 })
+        .into_iter()
+        .sum();
+    let message_width = width - padding * 2.0 - metadata_width;
+    let output_width = width - padding - output_indent(width, timestamps) - 24.0 - 32.0;
     // A conservative width estimate keeps large wrapped histories virtualized.
     let wrapped_height = |message: &str, width: f32| {
         let (preview, truncated) = limited(message);
@@ -589,7 +599,13 @@ fn size_rows(rows: &[Row], results: &Results, layout: &LayoutKey) -> Vec<f32> {
         end += match *row {
             Row::Entry(index) if layout.wrap => {
                 let entry = &results.entries[index];
-                let width = message_width - if entry.command.is_some() { 145.0 } else { 0.0 };
+                let command_controls = if compact { 103.0 } else { 145.0 };
+                let width = message_width
+                    - if entry.command.is_some() {
+                        command_controls
+                    } else {
+                        0.0
+                    };
                 ROW_HEIGHT.max(wrapped_height(&entry.message, width))
             }
             Row::Entry(_) => ROW_HEIGHT,
@@ -653,6 +669,7 @@ struct Viewer {
     applied: Option<Filters>,
     task: Option<mpsc::Receiver<FilterReply>>,
     next_poll: Instant,
+    refresh_requested: bool,
     last_scroll: Option<Instant>,
     last_filter: DateTime<Local>,
     new_logs: bool,
@@ -695,6 +712,7 @@ impl Default for Viewer {
             applied: None,
             task: None,
             next_poll: Instant::now(),
+            refresh_requested: false,
             last_scroll: None,
             last_filter: Local::now(),
             new_logs: true,
@@ -792,7 +810,8 @@ impl Viewer {
         let filter_changed = self.applied.as_ref() != Some(&self.filters);
         let layout = self.layout_key();
         let layout_changed = self.laid_out.as_ref() != Some(&layout);
-        let refresh_due = !self.paused && now >= self.next_poll;
+        let manual_refresh = std::mem::take(&mut self.refresh_requested);
+        let refresh_due = manual_refresh || (!self.paused && now >= self.next_poll);
         if refresh_due {
             self.next_poll = now
                 + if self.entries.len() >= 30_000 {
@@ -817,7 +836,7 @@ impl Viewer {
             Range::Custom => false,
             _ => wall_now.signed_duration_since(self.last_filter) >= ChronoDuration::seconds(5),
         };
-        let refilter = filter_changed || (refresh_due && (changed || expired));
+        let refilter = manual_refresh || filter_changed || (refresh_due && (changed || expired));
         if !refilter && (!layout_changed || self.error.is_some()) {
             return;
         }
@@ -825,7 +844,7 @@ impl Viewer {
         let revision = self.revision;
         let entries = self.entries.clone();
         let results = self.results.clone();
-        let paused = self.paused;
+        let fetch_entries = !self.paused || manual_refresh;
         let machine = self.machine.clone();
         let filters = self.filters.clone();
         let ctx = ctx.clone();
@@ -835,7 +854,8 @@ impl Viewer {
         }
         std::thread::spawn(move || {
             let (revision, entries) =
-                if refilter && !paused && launcher_logs::revision(&machine) != Some(revision) {
+                if refilter && fetch_entries && launcher_logs::revision(&machine) != Some(revision)
+                {
                     let (revision, entries) = launcher_logs::snapshot(&machine);
                     (revision, Arc::new(entries))
                 } else {
@@ -882,35 +902,38 @@ impl Viewer {
             ctx.request_repaint_after(scroll_idle);
         }
 
+        let compact = ctx.screen_rect().width() < FILTER_SIDEBAR_MIN_WIDTH;
+        let side_margin = if compact { 12.0 } else { 20.0 };
         egui::TopBottomPanel::top("logs-toolbar")
             .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin {
-                left: 20.0,
-                right: 20.0,
-                top: 11.0,
-                bottom: 16.0,
+                left: side_margin,
+                right: side_margin,
+                top: 8.0,
+                bottom: if compact { 6.0 } else { 12.0 },
             }))
             .show(ctx, |ui| {
                 style(ui);
-                self.header(ui);
-                ui.add_space(8.0);
+                self.header(ui, compact);
+                ui.add_space(4.0);
                 self.search_row(ui);
                 if let Some(error) = &self.error {
-                    ui.label(RichText::new(error).color(RED));
+                    ui.add(egui::Label::new(RichText::new(error).color(RED)).truncate())
+                        .on_hover_text(error);
                 }
                 if let Some(warning) = launcher_logs::warning() {
                     ui.label(RichText::new(warning).color(AMBER));
                 }
-                ui.add_space(8.0);
+                ui.add_space(4.0);
                 self.levels(ui);
             });
         egui::TopBottomPanel::bottom("logs-footer")
-            .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin::symmetric(20.0, 10.0)))
+            .frame(panel_frame(BACKGROUND).inner_margin(egui::Margin::symmetric(side_margin, 6.0)))
             .show(ctx, |ui| {
                 style(ui);
                 self.footer(ui);
             });
 
-        if self.show_filters {
+        if self.show_filters && !compact {
             egui::SidePanel::left("logs-filters")
                 .exact_width(184.0)
                 .resizable(false)
@@ -1054,31 +1077,71 @@ impl Viewer {
         }
     }
 
-    fn header(&mut self, ui: &mut Ui) {
+    fn header(&mut self, ui: &mut Ui, compact: bool) {
         let mut next = None;
         ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("logs-machine")
-                .selected_text(&self.caption)
-                .show_ui(ui, |ui| {
-                    for (index, (machine, label, _)) in self.machines.iter().enumerate() {
-                        if ui
-                            .selectable_label(machine == &self.machine, label)
-                            .clicked()
-                            && machine != &self.machine
-                        {
-                            next = Some(index);
-                        }
-                    }
-                });
-            let filter_label = if self.show_filters {
-                "Hide filters"
+            let machine_width = ui.available_width().min(176.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(machine_width, 24.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    egui::ComboBox::from_id_salt("logs-machine")
+                        .width(machine_width)
+                        .truncate()
+                        .selected_text(&self.caption)
+                        .show_ui(ui, |ui| {
+                            for (index, (machine, label, _)) in self.machines.iter().enumerate() {
+                                if ui
+                                    .selectable_label(machine == &self.machine, label)
+                                    .clicked()
+                                    && machine != &self.machine
+                                {
+                                    next = Some(index);
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(&self.caption);
+                },
+            );
+            if compact {
+                let button = control(ui, "Filters", false, [0.0, 24.0]);
+                let popup = button.id.with("filters");
+                if button.clicked() {
+                    ui.memory_mut(|memory| memory.toggle_popup(popup));
+                }
+                egui::popup::popup_below_widget(
+                    ui,
+                    popup,
+                    &button,
+                    egui::popup::PopupCloseBehavior::CloseOnClickOutside,
+                    |ui| {
+                        style(ui);
+                        ui.set_width(208.0);
+                        let height = (ui.ctx().screen_rect().height() - 108.0).max(140.0);
+                        egui::ScrollArea::vertical()
+                            .max_height(height)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| self.sidebar(ui));
+                    },
+                );
             } else {
-                "Show filters"
-            };
-            if control(ui, filter_label, self.show_filters, [0.0, 24.0]).clicked() {
-                self.show_filters = !self.show_filters;
+                let text = if self.show_filters {
+                    "Hide filters"
+                } else {
+                    "Show filters"
+                };
+                if control(ui, text, self.show_filters, [0.0, 24.0]).clicked() {
+                    self.show_filters = !self.show_filters;
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let refresh =
+                    icon_button(ui, lucide::REFRESH_CW, "Refresh logs", None, [26.0, 24.0]);
+                if refresh.clicked() {
+                    self.refresh_requested = true;
+                    ui.ctx().request_repaint();
+                }
                 ui.label(RichText::new(if self.paused { "Paused" } else { "Live" }).color(MUTED));
                 ui.label(
                     RichText::new("●")
@@ -1110,8 +1173,9 @@ impl Viewer {
     }
 
     fn search_row(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            let search_width = (ui.available_width() - 367.0).max(150.0);
+        ui.horizontal_wrapped(|ui| {
+            let stacked = ui.available_width() < 590.0;
+            let search_width = ui.available_width() - if stacked { 0.0 } else { 367.0 };
             let search = ui.add_sized(
                 [search_width, 28.0],
                 egui::TextEdit::singleline(&mut self.draft)
@@ -1128,6 +1192,9 @@ impl Viewer {
             }
             if search.changed() {
                 self.edited = Some(Instant::now());
+            }
+            if stacked {
+                ui.end_row();
             }
             let case = control(ui, "Aa", self.filters.match_case, [30.0, 30.0])
                 .on_hover_text("Match case");
@@ -1182,15 +1249,19 @@ impl Viewer {
         if self.filters.range == Range::Custom {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Local time").color(MUTED));
-                let from = ui.add(
+                let width =
+                    ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).clamp(80.0, 165.0);
+                let from = ui.add_sized(
+                    [width, 24.0],
                     egui::TextEdit::singleline(&mut self.filters.from)
-                        .desired_width(165.0)
-                        .hint_text("From YYYY-MM-DD HH:MM"),
+                        .hint_text("From YYYY-MM-DD HH:MM")
+                        .vertical_align(egui::Align::Center),
                 );
-                let until = ui.add(
+                let until = ui.add_sized(
+                    [width, 24.0],
                     egui::TextEdit::singleline(&mut self.filters.until)
-                        .desired_width(165.0)
-                        .hint_text("To YYYY-MM-DD HH:MM"),
+                        .hint_text("To YYYY-MM-DD HH:MM")
+                        .vertical_align(egui::Align::Center),
                 );
                 if from.changed() || until.changed() {
                     self.request_range();
@@ -1221,10 +1292,19 @@ impl Viewer {
                     self.filters.chip = chip;
                 }
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                select(ui, "logs-group", &mut self.filters.group, &GROUPS, 106.0);
-                ui.label(RichText::new("Group by").color(MUTED));
-            });
+            let trailing_space =
+                ui.available_size_before_wrap().x - 174.0 - ui.spacing().item_spacing.x;
+            if trailing_space > 0.0 {
+                ui.add_space(trailing_space);
+            }
+            ui.allocate_ui_with_layout(
+                Vec2::new(174.0, 26.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(RichText::new("Group by").color(MUTED));
+                    select(ui, "logs-group", &mut self.filters.group, &GROUPS, 106.0);
+                },
+            );
         });
     }
 
@@ -1324,8 +1404,12 @@ impl Viewer {
             Vec2::new(width, 28.0),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.add_space(18.0);
-                columns(ui, self.timestamps, |ui, column| {
+                ui.add_space(if width < COMPACT_LIST_WIDTH {
+                    10.0
+                } else {
+                    18.0
+                });
+                columns(ui, width, self.timestamps, |ui, column| {
                     ui.label(
                         RichText::new(column.to_uppercase())
                             .small()
@@ -1411,16 +1495,18 @@ impl Viewer {
                 match self.rows[row] {
                     Row::Group(index) => {
                         row_ui.add_space(18.0);
-                        row_ui.label(
-                            RichText::new(group_label(
-                                &self.results.entries[index],
-                                self.applied
-                                    .as_ref()
-                                    .map_or(Group::None, |filters| filters.group),
-                            ))
-                            .strong()
-                            .color(ACCENT),
+                        let label = group_label(
+                            &self.results.entries[index],
+                            self.applied
+                                .as_ref()
+                                .map_or(Group::None, |filters| filters.group),
                         );
+                        row_ui
+                            .add(
+                                egui::Label::new(RichText::new(&label).strong().color(ACCENT))
+                                    .truncate(),
+                            )
+                            .on_hover_text(label);
                     }
                     Row::Entry(index) => {
                         if let Some(run) = self.entry_row(&mut row_ui, index, row_height) {
@@ -1464,12 +1550,14 @@ impl Viewer {
         if self.selected == Some(entry.id) || expanded {
             ui.painter().rect_filled(rect, 0.0, RAISED);
         }
-        let rect = rect.shrink2(Vec2::new(18.0, 0.0));
+        let width = self.wrap_metrics.0;
+        let compact = width < COMPACT_LIST_WIDTH;
+        let rect = rect.shrink2(Vec2::new(if compact { 10.0 } else { 18.0 }, 0.0));
         ui.push_id(entry.id, |ui| {
             ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(rect));
                 ui.set_max_width(rect.width());
-                columns(ui, self.timestamps, |ui, column| match column {
+                columns(ui, width, self.timestamps, |ui, column| match column {
                     "Time" => {
                         ui.label(mono(local_time(entry.ts)).color(MUTED));
                     }
@@ -1507,8 +1595,10 @@ impl Viewer {
                             text
                         };
                         let status = entry.command.as_ref().map(status_text);
-                        let reserved = if status.is_some() { 110.0 } else { 0.0 }
-                            + if long { 73.0 } else { 0.0 };
+                        let status_width = if compact { 69.0 } else { 110.0 };
+                        let more_width = if compact { 30.0 } else { 73.0 };
+                        let reserved = if status.is_some() { status_width } else { 0.0 }
+                            + if long { more_width } else { 0.0 };
                         let width = (ui.available_width() - reserved).max(16.0);
                         let color = if entry.command.is_some() {
                             BLUE_TEXT
@@ -1541,14 +1631,27 @@ impl Viewer {
                         {
                             selected = true;
                         }
-                        if long && ui.small_button("Show more").clicked() {
-                            self.detail = Some(detail_text(entry).into_owned());
+                        if long {
+                            let more = if compact {
+                                icon_button(ui, lucide::MAXIMIZE, "Show more", None, [22.0, 22.0])
+                            } else {
+                                ui.small_button("Show more")
+                            };
+                            if more.clicked() {
+                                self.detail = Some(detail_text(entry).into_owned());
+                            }
                         }
                         if let Some((text, color, background)) = status {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    badge(ui, &text, color, background, true);
+                                    let label = if compact {
+                                        text.split_once(" · ")
+                                            .map_or(text.as_str(), |(label, _)| label)
+                                    } else {
+                                        &text
+                                    };
+                                    badge(ui, label, color, background, true).on_hover_text(&text);
                                 },
                             );
                         }
@@ -1594,10 +1697,14 @@ impl Viewer {
     }
 
     fn output_rect(&self, ui: &Ui) -> egui::Rect {
-        let indent: f32 = if self.timestamps { 272.0 } else { 170.0 };
         let mut rect = ui.available_rect_before_wrap();
-        rect.min.x += indent.min((rect.width() - 120.0).max(0.0));
-        rect.max.x -= 18.0;
+        let width = rect.width();
+        rect.min.x += output_indent(width, self.timestamps);
+        rect.max.x -= if width < COMPACT_LIST_WIDTH {
+            10.0
+        } else {
+            18.0
+        };
         rect
     }
 
@@ -1621,11 +1728,6 @@ impl Viewer {
         ui.allocate_new_ui(
             egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(12.0, 0.0))),
             |ui| {
-                ui.label(
-                    RichText::new(format!("Output · {count} lines · stdout + stderr"))
-                        .color(MUTED)
-                        .size(11.0),
-                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .link(RichText::new("Copy output").color(MUTED).size(11.0))
@@ -1633,6 +1735,14 @@ impl Viewer {
                     {
                         self.copy(ui.ctx(), None, Some(run));
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let label = format!("Output · {count} lines · stdout + stderr");
+                        ui.add(
+                            egui::Label::new(RichText::new(&label).color(MUTED).size(11.0))
+                                .truncate(),
+                        )
+                        .on_hover_text(label);
+                    });
                 });
             },
         );
@@ -1710,7 +1820,8 @@ impl Viewer {
 
     fn footer(&mut self, ui: &mut Ui) {
         if let Some(notice) = &self.notice {
-            ui.label(RichText::new(notice).color(MUTED));
+            ui.add(egui::Label::new(RichText::new(notice).color(MUTED)).truncate())
+                .on_hover_text(notice);
         }
         let filters_ready = self.applied.as_ref() == Some(&self.filters)
             && self.edited.is_none()
@@ -1725,24 +1836,27 @@ impl Viewer {
         if ui.available_width() >= 960.0 {
             ui.horizontal(|ui| {
                 ui.label(summary);
-                ui.add_space((ui.available_width() - 650.0).max(0.0));
-                self.footer_controls(ui, filters_ready);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(590.0, 30.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            self.footer_toggles(ui);
+                            self.footer_actions(ui, filters_ready);
+                        },
+                    );
+                });
             });
         } else {
             ui.label(summary);
-            ui.horizontal(|ui| self.footer_controls(ui, filters_ready));
+            ui.horizontal_wrapped(|ui| {
+                self.footer_toggles(ui);
+                if ui.available_size_before_wrap().x < 330.0 {
+                    ui.end_row();
+                }
+                self.footer_actions(ui, filters_ready);
+            });
         }
-    }
-
-    fn footer_controls(&mut self, ui: &mut Ui, filters_ready: bool) {
-        self.footer_toggles(ui);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.allocate_ui_with_layout(
-                Vec2::new(345.0, 30.0),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| self.footer_actions(ui, filters_ready),
-            );
-        });
     }
 
     fn footer_toggles(&mut self, ui: &mut Ui) {
@@ -1817,10 +1931,38 @@ fn group_label(entry: &Entry, group: Group) -> String {
     }
 }
 
-fn columns(ui: &mut Ui, timestamps: bool, mut cell: impl FnMut(&mut Ui, &str)) {
+fn log_columns(width: f32, timestamps: bool) -> [(&'static str, f32); 3] {
+    let compact = width < COMPACT_LIST_WIDTH;
+    [
+        (
+            "Time",
+            if !timestamps {
+                0.0
+            } else if compact {
+                78.0
+            } else {
+                96.0
+            },
+        ),
+        ("Level", if compact { 52.0 } else { 66.0 }),
+        ("Server", if compact { 69.0 } else { 100.0 }),
+    ]
+}
+
+fn output_indent(width: f32, timestamps: bool) -> f32 {
+    if width < COMPACT_LIST_WIDTH {
+        10.0
+    } else if timestamps {
+        272.0
+    } else {
+        170.0
+    }
+}
+
+fn columns(ui: &mut Ui, width: f32, timestamps: bool, mut cell: impl FnMut(&mut Ui, &str)) {
     let height = ui.available_height();
-    for (name, width) in [("Time", 96.0), ("Level", 66.0), ("Server", 100.0)] {
-        if timestamps || name != "Time" {
+    for (name, width) in log_columns(width, timestamps) {
+        if width > 0.0 {
             ui.allocate_ui_with_layout(
                 Vec2::new(width, height),
                 egui::Layout::left_to_right(egui::Align::Center),
@@ -2034,11 +2176,11 @@ fn control(ui: &mut Ui, label: &str, selected: bool, size: [f32; 2]) -> egui::Re
     )
 }
 
-fn badge(ui: &mut Ui, label: &str, color: Color32, fill: Color32, pill: bool) {
+fn badge(ui: &mut Ui, label: &str, color: Color32, fill: Color32, pill: bool) -> egui::Response {
     let font = FontId::new(if pill { 11.0 } else { 10.0 }, ui_family());
     let text = ui.painter().layout_no_wrap(label.to_owned(), font, color);
     let height = if pill { 19.0 } else { 17.0 };
-    let (rect, _) = ui.allocate_exact_size(
+    let (rect, response) = ui.allocate_exact_size(
         Vec2::new(text.size().x + if pill { 18.0 } else { 14.0 }, height),
         egui::Sense::hover(),
     );
@@ -2048,6 +2190,7 @@ fn badge(ui: &mut Ui, label: &str, color: Color32, fill: Color32, pill: bool) {
         ui.painter()
             .galley(rect.center() - text.size() * 0.5, text, color);
     }
+    response
 }
 
 fn danger_button(label: &str) -> egui::Button<'_> {

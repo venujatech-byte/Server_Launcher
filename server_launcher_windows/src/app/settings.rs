@@ -1,4 +1,18 @@
 use super::*;
+use crate::remote_desktop::ui_kit as kit;
+
+fn settings_card(ui: &mut Ui, palette: &crate::theme::ThemePalette, contents: impl FnOnce(&mut Ui)) {
+    let width = ui.available_width();
+    Frame::none()
+        .fill(palette.bg_subtle)
+        .rounding(Rounding::same(12.0))
+        .inner_margin(egui::Margin::same(14.0))
+        .show(ui, |ui| {
+            ui.set_width((width - 28.0).max(0.0));
+            contents(ui);
+        });
+}
+
 
 impl LauncherApp {
     pub(in crate::app) fn render_sudo_popup(
@@ -33,8 +47,10 @@ impl LauncherApp {
         let drag_offset = ctx
             .data(|d| d.get_temp::<egui::Vec2>(window_id.with("modal_drag_offset")))
             .unwrap_or_default();
+        crate::modals::modal_backdrop(ctx, window_id);
         egui::Window::new(title)
             .id(window_id)
+            .order(egui::Order::Foreground)
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
@@ -201,7 +217,7 @@ impl LauncherApp {
         let mut is_open = self.settings_modal_open;
         let screen = ctx.screen_rect();
         let modal_w = 640.0_f32.min((screen.width() - 76.0).max(0.0));
-        let max_h = (screen.height() - 72.0).max(0.0);
+        let modal_h = 550.0_f32.min((screen.height() - 56.0).max(0.0));
 
         let mut change_theme: Option<ThemeMode> = None;
         let mut change_accent: Option<Option<String>> = None;
@@ -223,7 +239,7 @@ impl LauncherApp {
             .pivot(egui::Align2::CENTER_CENTER)
             .min_width(modal_w)
             .max_width(modal_w)
-            .fixed_size(egui::vec2(modal_w, max_h.min(580.0)))
+            .fixed_size(egui::vec2(modal_w, modal_h))
             .frame(
                 egui::Frame::none()
                     .fill(palette.bg_card)
@@ -239,10 +255,11 @@ impl LauncherApp {
             )
             .show(ctx, |ui| {
                 *ui.visuals_mut() = palette.egui_visuals();
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                ui.set_width(modal_w);
+                ui.set_min_height(modal_h);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
                 ui.spacing_mut().interact_size.y = 26.0;
-                ui.style_mut().text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(12.0));
-                ui.style_mut().text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(11.5));
+                kit::apply_text_styles(ui);
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = palette.bg_button;
                 // Header with Modal Icon Pill, Title & Close Button
                 ui.horizontal(|ui| {
@@ -258,10 +275,8 @@ impl LauncherApp {
                         });
                     ui.add_space(4.0);
                     let title_width = (ui.available_width() - 34.0).max(0.0);
-                    ui.allocate_ui_with_layout(egui::vec2(title_width, 38.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.allocate_ui_with_layout(egui::vec2(title_width, 38.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(egui::Label::new(RichText::new("Settings & Preferences").size(15.0).strong().color(palette.text_primary)).truncate());
-                        ui.add(egui::Label::new(RichText::new("Appearance, startup and backups").size(10.5).color(palette.text_muted)).truncate());
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let btn_close = egui::Button::new(RichText::new(crate::lucide::X).size(12.0).color(palette.text_muted))
@@ -277,70 +292,52 @@ impl LauncherApp {
 
                 ui.add_space(10.0);
 
-                // Segmented Tab Navigation Bar
-                Frame::none()
-                    .fill(palette.bg_input)
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(12.0))
-                    .inner_margin(egui::Margin::symmetric(5.0, 5.0))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            let tabs = SettingsTab::all();
-                            let avail_w = ui.available_width() - ((tabs.len() - 1) as f32 * 4.0);
-                            let tab_w = (avail_w / tabs.len() as f32).max(0.0);
-
-                            for &tab in tabs {
-                                let is_active = self.settings_active_tab == tab;
-                                let (bg, fg) = if is_active {
-                                    (palette.accent, palette.accent_text)
-                                } else {
-                                    (Color32::TRANSPARENT, palette.text_secondary)
-                                };
-
-                                let btn = egui::Button::new(
-                                    RichText::new(if tab_w >= 108.0 { format!("{} {}", tab.icon(), tab.label()) }
-                                        else if tab == SettingsTab::Backup { "Backup".to_string() }
-                                        else { tab.label().to_string() })
-                                        .size(11.0)
-                                        .strong()
-                                        .color(fg),
-                                )
-                                .fill(bg)
-                                .stroke(Stroke::NONE)
-                                .rounding(Rounding::same(8.0))
-                                .wrap_mode(egui::TextWrapMode::Truncate);
-                                let (rect, _) = ui.allocate_exact_size(egui::vec2(tab_w, 28.0), egui::Sense::hover());
-                                if ui.put(rect, btn).hover_tip(tab.label()).clicked() {
-                                    self.settings_active_tab = tab;
-                                }
+                kit::segmented_track(palette).show(ui, |ui| {
+                    ui.set_width((modal_w - 8.0).max(0.0));
+                    ui.horizontal(|ui| {
+                        let gap = 4.0;
+                        ui.spacing_mut().item_spacing.x = gap;
+                        let tabs = SettingsTab::all();
+                        let available = (ui.available_width() - (tabs.len() - 1) as f32 * gap).max(0.0);
+                        let tab_width = available / (tabs.len() as f32 + 0.35);
+                        for &tab in tabs {
+                            let (label, width) = match tab {
+                                SettingsTab::Backup => ("Backup", tab_width),
+                                SettingsTab::RemoteDesktop => (tab.label(), tab_width * 1.35),
+                                _ => (tab.label(), tab_width),
+                            };
+                            if kit::segmented_tab(ui, palette, width, label, 0, self.settings_active_tab == tab).clicked() {
+                                self.settings_active_tab = tab;
                             }
-                        });
+                        }
                     });
+                });
 
-                ui.add_space(10.0);
-
-                // Tab Content inside ScrollArea
+                ui.add_space(6.0);
+                let body_height = (ui.available_height() - 43.0).max(0.0);
+                let (_, body_rect) = ui.allocate_space(egui::vec2(modal_w, body_height));
+                let mut body = ui.new_child(
+                    egui::UiBuilder::new().id_salt("settings_body").max_rect(body_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                );
+                body.set_clip_rect(ui.clip_rect().intersect(body_rect));
+                body.spacing_mut().scroll.floating = true;
                 ScrollArea::vertical()
                     .id_salt(("settings_tab_content_scroll", self.settings_active_tab.label()))
                     .auto_shrink([false, false])
-                    .max_height((ui.available_height() - 42.0 - 2.0 * ui.spacing().item_spacing.y).max(0.0))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 12.0;
+                    .max_height(body_height)
+                    .show(&mut body, |ui| {
+                        ui.spacing_mut().item_spacing.y = 8.0;
 
                         match self.settings_active_tab {
                             SettingsTab::Appearance => {
                                 // Base theme selection
-                                Frame::none()
-                                    .fill(palette.bg_subtle)
-                                    .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::same(14.0))
-                                    .show(ui, |ui| {
+                                settings_card(ui, palette,
+                                    |ui| {
                                         ui.label(RichText::new(format!("{} Base theme", crate::lucide::PALETTE)).size(13.0).strong().color(palette.text_primary));
 
                                         ui.add_space(2.0);
-                                        ui.label(RichText::new("Select obsidian dark, catppuccin, dracula, nord, light, or dynamic GTK4 system theme.").size(10.5).color(palette.text_muted));
+                                        ui.label(RichText::new("Choose a theme for the app.").size(10.5).color(palette.text_muted));
                                         ui.add_space(8.0);
 
                                         // Theme Pills
@@ -366,12 +363,8 @@ impl LauncherApp {
                                     });
 
                                 // Accent colour selection
-                                Frame::none()
-                                    .fill(palette.bg_subtle)
-                                    .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::same(14.0))
-                                    .show(ui, |ui| {
+                                settings_card(ui, palette,
+                                    |ui| {
                                         ui.label(RichText::new(format!("{} Accent colour", crate::lucide::SPARKLES)).size(13.0).strong().color(palette.text_primary));
 
                                         ui.add_space(2.0);
@@ -563,19 +556,15 @@ impl LauncherApp {
                             }
                             SettingsTab::Autostart => {
                                 // AUTOSTART CARD
-                                Frame::none()
-                                    .fill(palette.bg_subtle)
-                                    .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::same(16.0))
-                                    .show(ui, |ui| {
+                                settings_card(ui, palette,
+                                    |ui| {
                                         let is_boot = crate::autostart::is_app_autostart_enabled();
 
                                         ui.horizontal(|ui| {
-                                            ui.label(RichText::new(format!("{} Start at login", crate::lucide::ROCKET)).size(14.0).strong().color(palette.text_primary));
+                                            ui.label(RichText::new(format!("{} Start at login", crate::lucide::ROCKET)).size(13.0).strong().color(palette.text_primary));
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                 let mut boot_toggle = is_boot;
-                                                if render_custom_toggle_switch(ui, &mut boot_toggle, palette.accent) {
+                                                if render_modern_toggle_switch(ui, &mut boot_toggle, palette, "Start at login") {
                                                     toggle_boot = true;
                                                 }
                                             });
@@ -600,13 +589,12 @@ impl LauncherApp {
                                                 ui.label(RichText::new(status_txt).size(11.0).strong().color(status_fg));
                                             });
                                     });
-                                ui.add_space(12.0);
                                 let previous = (self.ssh_idle, self.ssh_probe_timeouts);
-                                Frame::none().fill(palette.bg_subtle).rounding(12.0)
-                                    .inner_margin(16.0).show(ui, |ui| {
+                                settings_card(ui, palette,
+                                    |ui| {
                                         use crate::config::SshIdleMode;
-                                        ui.label(RichText::new("SSH command timeout").size(14.0).strong().color(palette.text_primary));
-                                        ui.label("Applies to commands launched from the SSH Servers page.");
+                                        ui.label(RichText::new("SSH command timeout").size(13.0).strong().color(palette.text_primary));
+                                        ui.label(RichText::new("Applies to commands launched from the SSH Servers page.").size(10.5).color(palette.text_muted));
                                         let modes = [
                                             (SshIdleMode::PageOrWindowInactive, "When the SSH page or window is inactive"),
                                             (SshIdleMode::WindowInactive, "When the window is inactive"),
@@ -623,8 +611,8 @@ impl LauncherApp {
                                             self.ssh_idle.mode != SshIdleMode::Never,
                                             egui::DragValue::new(&mut self.ssh_idle.minutes).range(1..=120).suffix(" min"),
                                         ).hover_tip("Continuous time inactive before closing the local SSH connection");
-                                        ui.separator();
-                                        ui.label(RichText::new("SSH probe timeouts").size(14.0).strong().color(palette.text_primary));
+                                        ui.add_space(5.0);
+                                        ui.label(RichText::new("SSH probe timeouts").size(13.0).strong().color(palette.text_primary));
                                         ui.horizontal_wrapped(|ui| {
                                             ui.label("Connection test");
                                             ui.add(egui::DragValue::new(&mut self.ssh_probe_timeouts.connection_test_seconds)
@@ -633,7 +621,7 @@ impl LauncherApp {
                                             ui.add(egui::DragValue::new(&mut self.ssh_probe_timeouts.port_scan_seconds)
                                                 .range(5..=120).suffix(" s"));
                                         });
-                                        ui.label("Applies the next time a test or scan starts.");
+                                        ui.label(RichText::new("Applies the next time a test or scan starts.").size(10.5).color(palette.text_muted));
                                     });
                                 if previous != (self.ssh_idle, self.ssh_probe_timeouts) {
                                     self.persist_config();
@@ -641,13 +629,9 @@ impl LauncherApp {
                             }
                             SettingsTab::Backup => {
                                 // SERVERS IMPORT / EXPORT CARD
-                                Frame::none()
-                                    .fill(palette.bg_subtle)
-                                    .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::same(16.0))
-                                    .show(ui, |ui| {
-                                        ui.label(RichText::new(format!("{} Configuration Data & Backups", crate::lucide::PACKAGE)).size(14.0).strong().color(palette.text_primary));
+                                settings_card(ui, palette,
+                                    |ui| {
+                                        ui.label(RichText::new(format!("{} Configuration Data & Backups", crate::lucide::PACKAGE)).size(13.0).strong().color(palette.text_primary));
                                         ui.add_space(4.0);
                                         ui.label(RichText::new("Export or import a complete backup including servers, SSH hosts, ADB devices, scripts, saved commands, and preferences.").size(11.0).color(palette.text_muted));
                                         ui.add_space(14.0);
@@ -690,13 +674,9 @@ impl LauncherApp {
                             }
                             SettingsTab::Shortcuts => {
                                 // KEYBOARD SHORTCUTS MATRIX
-                                Frame::none()
-                                    .fill(palette.bg_subtle)
-                                    .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::same(16.0))
-                                    .show(ui, |ui| {
-                                        ui.label(RichText::new(format!("{} Keyboard shortcuts", crate::lucide::KEYBOARD)).size(14.0).strong().color(palette.text_primary));
+                                settings_card(ui, palette,
+                                    |ui| {
+                                        ui.label(RichText::new(format!("{} Keyboard shortcuts", crate::lucide::KEYBOARD)).size(13.0).strong().color(palette.text_primary));
                                         ui.add_space(4.0);
                                         ui.label(RichText::new("Shortcuts for navigation and server controls.").size(11.0).color(palette.text_muted));
                                         ui.add_space(12.0);
@@ -713,7 +693,7 @@ impl LauncherApp {
                                         for (keys, desc) in shortcuts {
                                             ui.horizontal_top(|ui| {
                                                 Frame::none()
-                                                    .fill(palette.bg_subtle)
+                                                    .fill(palette.bg_input)
                                                     .stroke(Stroke::NONE)
                                                     .rounding(Rounding::same(6.0))
                                                     .inner_margin(egui::Margin::symmetric(8.0, 3.0))
@@ -735,13 +715,9 @@ impl LauncherApp {
                                     &self.ssh_hosts,
                                 );
                                 let mut remove_pin = None;
-                                Frame::none()
-                                    .fill(palette.bg_subtle)
-                                    .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::same(16.0))
-                                    .show(ui, |ui| {
-                                        ui.label(RichText::new("Remote desktop viewer").size(14.0).strong().color(palette.text_primary));
+                                settings_card(ui, palette,
+                                    |ui| {
+                                        ui.label(RichText::new(format!("{} Remote desktop viewer", SettingsTab::RemoteDesktop.icon())).size(13.0).strong().color(palette.text_primary));
                                         ui.add_space(4.0);
                                         ui.checkbox(&mut self.remote_desktop_settings.show_live_fps, "Show remote update rates by default");
                                         ui.label(RichText::new("Shows received update batches and texture uploads per second in viewer windows.").size(10.5).color(palette.text_muted));
@@ -751,7 +727,7 @@ impl LauncherApp {
                                         {
                                             ui.checkbox(&mut self.remote_desktop_settings.send_windows_system_keys, "Send Windows system keys to remote session");
                                             let key = &mut self.remote_desktop_settings.windows_capture_release_function_key;
-                                            ui.horizontal(|ui| {
+                                            ui.horizontal_wrapped(|ui| {
                                                 ui.label("Release capture with Ctrl+Alt+Shift");
                                                 egui::ComboBox::from_id_salt("windows_capture_release")
                                                     .selected_text(format!("F{}", (*key).clamp(10, 12)))
@@ -762,8 +738,11 @@ impl LauncherApp {
                                                     });
                                             });
                                         }
-                                        ui.add_space(8.0);
-                                        ui.horizontal(|ui| {
+                                    });
+                                settings_card(ui, palette,
+                                    |ui| {
+                                        ui.label(RichText::new("New connection profiles").size(13.0).strong().color(palette.text_primary));
+                                        ui.horizontal_wrapped(|ui| {
                                             ui.label("New RDP/VNC profile quality");
                                             egui::ComboBox::from_id_salt("remote_desktop_default_quality")
                                                 .selected_text(match self.remote_desktop_settings.default_quality {
@@ -787,7 +766,7 @@ impl LauncherApp {
                                                     }
                                                 });
                                         });
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             ui.label("New RDP/VNC profile clipboard");
                                             egui::ComboBox::from_id_salt("remote_desktop_default_clipboard")
                                                 .selected_text(match self.remote_desktop_settings.default_clipboard {
@@ -811,7 +790,7 @@ impl LauncherApp {
                                                     }
                                                 });
                                         });
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             ui.label("Clipboard image size limit");
                                             ui.add(egui::Slider::new(
                                                 &mut self.remote_desktop_settings.clipboard_image_limit_mb,
@@ -819,7 +798,7 @@ impl LauncherApp {
                                             ).suffix(" MB"));
                                         });
                                         ui.label(RichText::new("Limits images sent or received through RDP clipboard sharing.").size(10.5).color(palette.text_muted));
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             ui.label("New viewer scaling");
                                             egui::ComboBox::from_id_salt("remote_desktop_default_scaling")
                                                 .selected_text(match self.remote_desktop_settings.default_scaling {
@@ -846,9 +825,12 @@ impl LauncherApp {
                                             "Auto-reconnect new RDP/VNC profiles",
                                         );
                                         ui.label(RichText::new("These apply only when creating new host protocol profiles.").size(10.5).color(palette.text_muted));
-                                        ui.add_space(8.0);
+                                    });
+                                settings_card(ui, palette,
+                                    |ui| {
+                                        ui.label(RichText::new("Decoding and capture").size(13.0).strong().color(palette.text_primary));
                                         ui.label(RichText::new("RDP H.264 decoder").size(12.0).strong().color(palette.text_primary));
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             if ui.button("Choose Cisco OpenH264 library…").clicked() {
                                                 if let Some(path) = rfd::FileDialog::new().pick_file() {
                                                     self.remote_desktop_settings.h264_library_path = Some(path);
@@ -875,7 +857,7 @@ impl LauncherApp {
                                         ui.label(RichText::new("Direct classic VNC does not encrypt screen updates or input. The warning offers an SSH tunnel before connecting.").size(10.5).color(palette.text_muted));
                                         ui.add_space(8.0);
                                         ui.label(RichText::new("Screenshot folder").size(12.0).strong().color(palette.text_primary));
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             if ui.button("Choose folder…").clicked() {
                                                 if let Some(path) = rfd::FileDialog::new().pick_folder() {
                                                     self.remote_desktop_settings.screenshot_folder = Some(path);
@@ -894,7 +876,7 @@ impl LauncherApp {
                                         );
                                         ui.add_space(8.0);
                                         ui.label(RichText::new("Recording folder").size(12.0).strong().color(palette.text_primary));
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             if ui.button("Choose folder…").clicked() {
                                                 if let Some(path) = rfd::FileDialog::new().pick_folder() {
                                                     self.remote_desktop_settings.recording_folder = Some(path);
@@ -911,7 +893,7 @@ impl LauncherApp {
                                                 .map_or_else(|| "Default: Pictures/ServerLauncher".to_owned(), |path| path.display().to_string()))
                                                 .size(10.5).monospace().color(palette.text_muted),
                                         );
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             ui.label(RichText::new("Recording frame rate").size(12.0).strong().color(palette.text_primary));
                                             egui::ComboBox::from_id_salt("remote_recording_fps")
                                                 .selected_text(format!("{} FPS", self.remote_desktop_settings.recording_fps))
@@ -925,7 +907,7 @@ impl LauncherApp {
                                                     }
                                                 });
                                         });
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             ui.label(RichText::new("Recording format").size(12.0).strong().color(palette.text_primary));
                                             egui::ComboBox::from_id_salt("remote_recording_format")
                                                 .selected_text(match self.remote_desktop_settings.recording_format {
@@ -951,7 +933,7 @@ impl LauncherApp {
                                                     );
                                                 });
                                         });
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             if ui.button("Choose FFmpeg executable…").clicked() {
                                                 if let Some(path) =
                                                     rfd::FileDialog::new().pick_file()
@@ -979,7 +961,9 @@ impl LauncherApp {
                                             .monospace()
                                             .color(palette.text_muted),
                                         );
-                                        ui.add_space(12.0);
+                                    });
+                                settings_card(ui, palette,
+                                    |ui| {
                                         ui.label(RichText::new("Trusted RDP certificates").size(13.0).strong().color(palette.text_primary));
                                         match &saved_pins {
                                             Ok(pins) if pins.is_empty() => {
@@ -992,7 +976,7 @@ impl LauncherApp {
                                                         .rounding(Rounding::same(8.0))
                                                         .inner_margin(egui::Margin::symmetric(10.0, 7.0))
                                                         .show(ui, |ui| {
-                                                            ui.horizontal(|ui| {
+                                                            ui.horizontal_wrapped(|ui| {
                                                                 ui.vertical(|ui| {
                                                                     ui.label(RichText::new(&pin.name).size(11.5).color(palette.text_primary));
                                                                     ui.add(egui::Label::new(RichText::new(&pin.fingerprint).size(9.5).monospace().color(palette.text_muted)).wrap());
@@ -1022,37 +1006,38 @@ impl LauncherApp {
                             }
                             SettingsTab::Logs => {
                                 let previous = self.log_settings.clone();
-                                Frame::none()
-                                    .fill(palette.bg_subtle)
-                                    .rounding(Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::same(16.0))
-                                    .show(ui, |ui| {
-                                        ui.label(RichText::new("Logs").size(14.0).strong());
+                                settings_card(ui, palette,
+                                    |ui| {
+                                        ui.label(RichText::new(format!("{} Log storage", SettingsTab::Logs.icon()))
+                                            .size(13.0).strong().color(palette.text_primary));
                                         ui.checkbox(&mut self.log_settings.save_to_file, "Save logs to file");
                                         if !self.log_settings.save_to_file {
                                             ui.label(RichText::new("New logs are kept until the app closes.").color(palette.text_muted));
                                         }
                                         ui.add_enabled_ui(self.log_settings.save_to_file, |ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.label("Max file size");
-                                                ui.add(egui::DragValue::new(&mut self.log_settings.max_file_mb)
-                                                    .range(1..=100).suffix(" MB"));
-                                            });
-                                            ui.horizontal(|ui| {
-                                                ui.label("Files to keep");
-                                                ui.add(egui::DragValue::new(&mut self.log_settings.files_to_keep)
-                                                    .range(1..=20));
-                                            });
-                                            ui.horizontal(|ui| {
-                                                ui.label("Minimum level to save");
-                                                egui::ComboBox::from_id_salt("logs_min_level")
-                                                    .selected_text(self.log_settings.min_level.label())
-                                                    .show_ui(ui, |ui| {
-                                                        for level in crate::launcher_logs::Level::ALL {
-                                                            ui.selectable_value(&mut self.log_settings.min_level, level, level.label());
-                                                        }
-                                                    });
-                                            });
+                                            egui::Grid::new("settings_log_limits")
+                                                .spacing([14.0, 5.0])
+                                                .show(ui, |ui| {
+                                                    ui.label("Max file size");
+                                                    ui.add(egui::DragValue::new(&mut self.log_settings.max_file_mb)
+                                                        .range(1..=100).suffix(" MB"));
+                                                    ui.end_row();
+
+                                                    ui.label("Files to keep");
+                                                    ui.add(egui::DragValue::new(&mut self.log_settings.files_to_keep)
+                                                        .range(1..=20));
+                                                    ui.end_row();
+
+                                                    ui.label("Minimum level to save");
+                                                    egui::ComboBox::from_id_salt("logs_min_level")
+                                                        .selected_text(self.log_settings.min_level.label())
+                                                        .show_ui(ui, |ui| {
+                                                            for level in crate::launcher_logs::Level::ALL {
+                                                                ui.selectable_value(&mut self.log_settings.min_level, level, level.label());
+                                                            }
+                                                        });
+                                                    ui.end_row();
+                                                });
                                             crate::launcher_logs_view::persistence_filters(ui, &mut self.log_settings);
                                         });
                                         ui.add_space(8.0);
@@ -1080,7 +1065,7 @@ impl LauncherApp {
                                                     });
                                                 }
                                             }
-                                            let delete = ui.button(RichText::new("Delete saved logs").color(palette.danger));
+                                            let delete = kit::destructive_button(ui, "Delete saved logs", palette);
                                             let popup = delete.id.with("confirm_delete");
                                             if delete.clicked() {
                                                 ui.memory_mut(|memory| memory.open_popup(popup));
@@ -1112,16 +1097,10 @@ impl LauncherApp {
                             }
                             SettingsTab::About => {
                                 crate::updater::render(ui, palette);
-                                ui.add_space(12.0);
                                 // DIAGNOSTICS & SYSTEM INFO
-                                Frame::none()
-                                    .fill(palette.bg_subtle)
-                                    .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::same(16.0))
-                                    .show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
-                                        ui.label(RichText::new(format!("{} System Diagnostics", crate::lucide::INFO)).size(14.0).strong().color(palette.text_primary));
+                                settings_card(ui, palette,
+                                    |ui| {
+                                        ui.label(RichText::new(format!("{} System Diagnostics", crate::lucide::INFO)).size(13.0).strong().color(palette.text_primary));
                                         ui.add_space(10.0);
 
                                         ui.horizontal_wrapped(|ui| {
@@ -1142,7 +1121,7 @@ impl LauncherApp {
                         }
                     });
 
-                ui.add_space(12.0);
+                ui.add_space(3.0);
 
                 // Footer Done Button
                 ui.horizontal(|ui| {

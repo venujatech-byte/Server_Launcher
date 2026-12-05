@@ -3393,8 +3393,6 @@ impl eframe::App for LauncherApp {
             .show(ctx, |ui| {
                 if listener_dialog_open { ui.disable(); }
                 let header_center = ui.available_rect_before_wrap().center().x;
-                let rail_left = ui.min_rect().left() - (MACHINE_RAIL_WIDTH - 30.0) / 2.0;
-                let rail_background = ui.painter().add(egui::Shape::Noop);
                 let mut tabs_bounds = None;
                 let header = ui.horizontal(|ui| {
                     let remote_host_opt = if self.selected_machine != "local" {
@@ -3404,7 +3402,7 @@ impl eframe::App for LauncherApp {
                     };
 
                     // Left: App Icon + Server Launcher / Host title & status line
-                    render_app_logo(ui, 30.0, p.bg_machines_nav);
+                    render_app_logo(ui, 30.0, header_fill);
                     ui.add_space(8.0);
 
                     if let Some(ref host) = remote_host_opt {
@@ -3771,11 +3769,6 @@ impl eframe::App for LauncherApp {
                         }
                     });
                 });
-                let rail_rect = egui::Rect::from_min_max(
-                    egui::pos2(rail_left, header.response.rect.top() - 6.0),
-                    egui::pos2(rail_left + MACHINE_RAIL_WIDTH, header.response.rect.bottom() + 6.0),
-                );
-                ui.painter().set(rail_background, egui::Shape::rect_filled(rail_rect, 0.0, p.bg_machines_nav));
                 if let Some((left, right, remote)) = tabs_bounds {
                     let tabs_width = 486.0;
                     let x = header_center - tabs_width * 0.5;

@@ -762,3 +762,82 @@ pub(crate) fn apply_text_styles(ui: &mut Ui) {
         .text_styles
         .insert(TextStyle::Monospace, egui::FontId::monospace(11.0));
 }
+
+pub(crate) fn segmented_track(palette: &ThemePalette) -> Frame {
+    Frame::none()
+        .fill(palette.bg_input)
+        .rounding(Rounding::same(12.0))
+        .inner_margin(egui::Margin::same(4.0))
+}
+
+pub(crate) fn segmented_tab(
+    ui: &mut egui::Ui,
+    palette: &ThemePalette,
+    width: f32,
+    label: &str,
+    count: usize,
+    active: bool,
+) -> egui::Response {
+    let color = if active {
+        palette.accent_text
+    } else {
+        palette.text_secondary
+    };
+    let response = ui.add_sized(
+        [width, 28.0],
+        egui::Button::new("")
+            .fill(if active {
+                palette.accent
+            } else {
+                Color32::TRANSPARENT
+            })
+            .stroke(Stroke::NONE)
+            .rounding(Rounding::same(8.0)),
+    );
+    let accessible_name = if count > 0 {
+        format!("{label} ({count})")
+    } else {
+        label.to_owned()
+    };
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            active,
+            &accessible_name,
+        )
+    });
+    let painter = ui
+        .painter()
+        .with_clip_rect(ui.clip_rect().intersect(response.rect));
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        label.to_owned(), egui::FontId::proportional(11.0), color,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width((width - 8.0).max(0.0));
+    let text = painter.layout_job(job);
+    let count_text =
+        painter.layout_no_wrap(count.to_string(), egui::FontId::proportional(10.0), color);
+    let badge_width = (count_text.size().x + 8.0).max(15.0);
+    let show_badge = count > 0 && text.size().x + badge_width + 9.0 <= width;
+    let group_width = text.size().x + if show_badge { badge_width + 5.0 } else { 0.0 };
+    let center = response.rect.center();
+    let left = center.x - group_width / 2.0;
+    let label_pos = egui::pos2(left, center.y - text.size().y / 2.0);
+    let label_right = left + text.size().x;
+    painter.galley(label_pos, text, color);
+    if show_badge {
+        let badge = egui::Rect::from_center_size(
+            egui::pos2(label_right + 5.0 + badge_width / 2.0, center.y),
+            egui::vec2(badge_width, 15.0),
+        );
+        let fill = if active {
+            Color32::from_white_alpha(36)
+        } else {
+            palette.bg_button
+        };
+        painter.rect_filled(badge, 8.0, fill);
+        painter.galley(badge.center() - count_text.size() / 2.0, count_text, color);
+    }
+    focus_ring(ui, palette, &response, response.rect, 9.0);
+    response.on_hover_text(accessible_name)
+}

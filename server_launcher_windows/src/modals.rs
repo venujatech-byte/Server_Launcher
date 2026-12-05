@@ -1077,6 +1077,8 @@ pub struct CommandPaletteState {
     pub selected_idx: usize,
 }
 
+pub(crate) const MODAL_BACKDROP_TINT: Color32 = Color32::from_black_alpha(185);
+
 pub(crate) fn modal_backdrop(ctx: &Context, dialog_id: egui::Id) -> egui::Response {
     let screen = ctx.screen_rect();
     egui::Area::new(dialog_id.with("backdrop"))
@@ -1084,7 +1086,7 @@ pub(crate) fn modal_backdrop(ctx: &Context, dialog_id: egui::Id) -> egui::Respon
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             let (rect, response) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-            ui.painter().rect_filled(rect, Rounding::ZERO, Color32::from_black_alpha(150));
+            ui.painter().rect_filled(rect, Rounding::ZERO, MODAL_BACKDROP_TINT);
             response
         })
         .inner
@@ -1230,6 +1232,13 @@ pub fn render_modal_titlebar(ui: &mut egui::Ui, title: &str, is_open: &mut bool)
     }
 }
 
+fn editor_dialog_size(screen: egui::Rect) -> egui::Vec2 {
+    egui::vec2(
+        528.0_f32.min((screen.width() - 56.0).max(200.0)),
+        440.0_f32.min((screen.height() - 88.0).max(200.0)),
+    )
+}
+
 pub fn render_add_edit_modal(
     ctx: &Context,
     state: &mut AddEditModalState,
@@ -1249,8 +1258,7 @@ pub fn render_add_edit_modal(
         "Add Server"
     };
     let screen = ctx.screen_rect();
-    let width = 528.0_f32.min((screen.width() - 56.0).max(200.0));
-    let height = 440.0_f32.min((screen.height() - 88.0).max(200.0));
+    let egui::Vec2 { x: width, y: height } = editor_dialog_size(screen);
     let mut window_open = state.open;
     let mut action = ModalAction::None;
     let dialog_id = egui::Id::new("add_edit_server_modal_window");
@@ -1297,14 +1305,11 @@ pub fn render_add_edit_modal(
                 );
             });
             ui.add_space(5.0);
-            egui::Frame::none()
-                .fill(palette.bg_card)
-                .rounding(Rounding::same(12.0))
-                .inner_margin(egui::Margin::same(3.0))
+            kit::segmented_track(palette)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                        let tab_width = ui.available_width() / 5.0;
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let tab_width = ((ui.available_width() - 16.0) / 5.0).max(0.0);
                         for (tab, label, count) in [
                             (ServerFormTab::General, "General", 0),
                             (ServerFormTab::Launch, "Launch", 0),
@@ -1314,7 +1319,7 @@ pub fn render_add_edit_modal(
                         ] {
                             let active = state.tab == tab;
                             let response =
-                                server_form_tab(ui, palette, tab_width, label, count, active);
+                                kit::segmented_tab(ui, palette, tab_width, label, count, active);
                             if response.clicked() {
                                 state.tab = tab;
                                 state.editing_entry = None;
@@ -1437,74 +1442,6 @@ pub fn render_add_edit_modal(
         });
     state.open &= window_open;
     action
-}
-
-fn server_form_tab(
-    ui: &mut egui::Ui,
-    palette: &ThemePalette,
-    width: f32,
-    label: &str,
-    count: usize,
-    active: bool,
-) -> egui::Response {
-    let color = if active {
-        palette.accent_text
-    } else {
-        palette.text_secondary
-    };
-    let response = ui.add_sized(
-        [width, 30.0],
-        egui::Button::new("")
-            .fill(if active {
-                palette.accent
-            } else {
-                Color32::TRANSPARENT
-            })
-            .stroke(Stroke::NONE)
-            .rounding(Rounding::same(9.0)),
-    );
-    let accessible_name = if count > 0 {
-        format!("{label} ({count})")
-    } else {
-        label.to_owned()
-    };
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
-            ui.is_enabled(),
-            active,
-            &accessible_name,
-        )
-    });
-    let painter = ui
-        .painter()
-        .with_clip_rect(ui.clip_rect().intersect(response.rect));
-    let text = painter.layout_no_wrap(label.to_owned(), egui::FontId::proportional(11.0), color);
-    let count_text =
-        painter.layout_no_wrap(count.to_string(), egui::FontId::proportional(10.0), color);
-    let badge_width = (count_text.size().x + 8.0).max(15.0);
-    let show_badge = count > 0 && text.size().x + badge_width + 9.0 <= width;
-    let group_width = text.size().x + if show_badge { badge_width + 5.0 } else { 0.0 };
-    let center = response.rect.center();
-    let left = center.x - group_width / 2.0;
-    let label_pos = egui::pos2(left, center.y - text.size().y / 2.0);
-    let label_right = left + text.size().x;
-    painter.galley(label_pos, text, color);
-    if show_badge {
-        let badge = egui::Rect::from_center_size(
-            egui::pos2(label_right + 5.0 + badge_width / 2.0, center.y),
-            egui::vec2(badge_width, 15.0),
-        );
-        let fill = if active {
-            Color32::from_white_alpha(36)
-        } else {
-            palette.bg_button
-        };
-        painter.rect_filled(badge, 8.0, fill);
-        painter.galley(badge.center() - count_text.size() / 2.0, count_text, color);
-    }
-    kit::focus_ring(ui, palette, &response, response.rect, 9.0);
-    response.on_hover_text(accessible_name)
 }
 
 fn render_server_general(ui: &mut egui::Ui, state: &mut AddEditModalState, palette: &ThemePalette) {
@@ -1990,7 +1927,11 @@ pub fn render_command_palette(
     let max_h = (screen.height() - 100.0).max(300.0);
 
     let mut is_open = state.open;
+    let dialog_id = egui::Id::new("quick_launch_dialog");
+    modal_backdrop(ctx, dialog_id);
     Window::new("Quick Launch")
+        .id(dialog_id)
+        .order(egui::Order::Foreground)
         .title_bar(false)
         .open(&mut is_open)
         .collapsible(false)
@@ -2502,16 +2443,12 @@ pub fn render_ssh_host_modal(
                 ui.add_space(4.0);
 
                 // Pinned segmented tab row.
-                egui::Frame::none()
-                    .fill(palette.bg_card)
-                    .rounding(Rounding::same(12.0))
-                    .stroke(Stroke::NONE)
-                    .inner_margin(egui::Margin::symmetric(3.0, 3.0))
+                kit::segmented_track(palette)
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                        ui.set_width(column_width - 6.0);
+                        ui.set_width(column_width - 8.0);
                         ui.horizontal(|ui| {
-                            let tab_width = ui.available_width() / 4.0;
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let tab_width = ((ui.available_width() - 12.0) / 4.0).max(0.0);
                             let detection_host = state.remote_detection_host();
                             for (tab, label) in [
                                 (RemotePcTab::General, "General"),
@@ -2520,22 +2457,7 @@ pub fn render_ssh_host_modal(
                                 (RemotePcTab::Vnc, "VNC"),
                             ] {
                                 let active = state.tab == tab;
-                                let label = if active {
-                                    RichText::new(label).size(11.0).strong().color(palette.accent_text)
-                                } else {
-                                    RichText::new(label).size(11.0).color(palette.text_secondary)
-                                };
-                                let response = ui.add(
-                                    egui::Button::new(label)
-                                    .fill(if active {
-                                        palette.accent
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    })
-                                    .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(9.0))
-                                    .min_size(egui::vec2(tab_width, 30.0)),
-                                );
+                                let response = kit::segmented_tab(ui, palette, tab_width, label, 0, active);
                                 if response.clicked() {
                                     state.tab = tab;
                                     state.scroll_to_top = true;
@@ -2566,7 +2488,6 @@ pub fn render_ssh_host_modal(
                                         color,
                                     );
                                 }
-                                kit::focus_ring(ui, palette, &response, response.rect, 9.0);
                             }
                         });
                     });
@@ -3645,8 +3566,11 @@ pub fn render_close_confirmation_modal(
     let screen = ctx.screen_rect();
     let modal_w = 460.0_f32.min(screen.width() - 40.0).max(320.0);
 
+    let dialog_id = egui::Id::new("exit_confirmation_modal_dialog");
+    modal_backdrop(ctx, dialog_id);
     Window::new(RichText::new("Exit Server Launcher").size(17.0).strong())
-        .id(egui::Id::new("exit_confirmation_modal_dialog"))
+        .id(dialog_id)
+        .order(egui::Order::Foreground)
         .open(&mut is_open)
         .collapsible(false).resizable(false)
         .default_pos(screen.center()).pivot(egui::Align2::CENTER_CENTER)
@@ -3797,13 +3721,12 @@ pub fn render_script_modal(
         "New script"
     };
     let screen = ctx.screen_rect();
-    let modal_w = 560.0_f32.min((screen.width() - 64.0).max(200.0));
-    let max_h = 560.0_f32.min((screen.height() - 96.0).max(200.0));
+    let size = editor_dialog_size(screen);
     let mut window_open = state.open;
     let mut is_open = state.open;
     let dialog_id = egui::Id::new("script_modal_dialog");
     modal_backdrop(ctx, dialog_id);
-    Window::new(RichText::new(title).size(17.0).strong())
+    Window::new(RichText::new(title).size(14.0).strong())
         .id(dialog_id)
         .order(egui::Order::Foreground)
         .open(&mut window_open)
@@ -3812,9 +3735,7 @@ pub fn render_script_modal(
         .movable(true)
         .default_pos(screen.center())
         .pivot(egui::Align2::CENTER_CENTER)
-        .min_width(modal_w)
-        .max_width(modal_w)
-        .fixed_size(egui::vec2(modal_w, max_h))
+        .fixed_size(size)
         .frame(
             egui::Frame::none()
                 .fill(palette.bg_card)
@@ -3826,11 +3747,12 @@ pub fn render_script_modal(
                     spread: 0.0,
                     color: Color32::from_black_alpha(120),
                 })
-                .inner_margin(egui::Margin::same(18.0)),
+                .inner_margin(egui::Margin::symmetric(16.0, 10.0)),
         )
         .show(ctx, |ui| {
             *ui.visuals_mut() = palette.egui_visuals();
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+            ui.set_width(size.x);
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
             ui.spacing_mut().interact_size.y = 26.0;
             ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
             ui.style_mut()
@@ -3848,15 +3770,22 @@ pub fn render_script_modal(
                     .size(11.5)
                     .color(palette.text_muted),
             );
-            ui.add_space(8.0);
-            let body_height =
-                (ui.available_height() - 40.0 - 2.0 * ui.spacing().item_spacing.y).max(0.0);
+            ui.add_space(4.0);
+            let body_height = (ui.available_height() - 37.0).max(40.0);
+            let (_, viewport) = ui.allocate_space(egui::vec2(size.x, body_height));
+            let mut body = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("script_form")
+                    .max_rect(viewport)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            body.set_clip_rect(ui.clip_rect().intersect(viewport));
             egui::ScrollArea::vertical()
                 .id_salt(("script_modal_body", &state.id))
                 .max_height(body_height)
                 .auto_shrink([false, false])
                 .drag_to_scroll(false)
-                .show(ui, |ui| {
+                .show(&mut body, |ui| {
                     if let Some(error) = &state.error {
                         ui.label(RichText::new(error).size(11.5).color(palette.danger));
                     }
@@ -3874,7 +3803,7 @@ pub fn render_script_modal(
                                     .color(palette.text_muted),
                             ),
                     );
-                    ui.add_space(8.0);
+                    ui.add_space(4.0);
                     // Shell / interpreter selection preserves the saved interpreter when editing.
                     ui.horizontal(|ui| {
                         ui.set_min_height(30.0);
@@ -3899,7 +3828,7 @@ pub fn render_script_modal(
                                 }
                             });
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(4.0);
                     // The directory gets a full row so long paths cannot displace Browse.
                     ui.label(RichText::new("Working directory").size(12.0).strong());
                     ui.horizontal(|ui| {
@@ -3932,7 +3861,7 @@ pub fn render_script_modal(
                             }
                         }
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(4.0);
                     // Startup behaviour stays explicit and separate from the code editor.
                     egui::Frame::none()
                         .fill(palette.bg_subtle)
@@ -3954,9 +3883,9 @@ pub fn render_script_modal(
                                 .color(palette.text_muted),
                             );
                         });
-                    ui.add_space(8.0);
+                    ui.add_space(4.0);
                     ui.label(RichText::new("Script content *").size(12.0).strong());
-                    let editor_height = (body_height - 300.0).clamp(120.0, 280.0);
+                    let editor_height = (body_height - 245.0).clamp(90.0, 180.0);
                     egui::Frame::none()
                         .fill(palette.terminal_bg)
                         .rounding(Rounding::same(8.0))
@@ -3985,7 +3914,7 @@ pub fn render_script_modal(
                                 });
                         });
                 });
-            ui.add_space(10.0);
+            ui.add_space(4.0);
             // Save and Cancel stay outside the scrolling form.
             ui.horizontal(|ui| {
                 ui.set_min_height(30.0);
@@ -4825,8 +4754,10 @@ pub fn render_sudo_modal(
         is_open = false;
     }
 
+    modal_backdrop(ctx, window_id);
     Window::new(&title)
         .id(window_id)
+        .order(egui::Order::Foreground)
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
@@ -5098,8 +5029,10 @@ pub fn render_remote_reboot_modal(
         is_open = false;
     }
 
+    modal_backdrop(ctx, window_id);
     Window::new(&title)
         .id(window_id)
+        .order(egui::Order::Foreground)
         .title_bar(false)
         .collapsible(false)
         .resizable(false)
@@ -5330,8 +5263,10 @@ pub fn render_remote_shutdown_modal(
         is_open = false;
     }
 
+    modal_backdrop(ctx, window_id);
     Window::new(&title)
         .id(window_id)
+        .order(egui::Order::Foreground)
         .title_bar(false)
         .collapsible(false)
         .resizable(false)

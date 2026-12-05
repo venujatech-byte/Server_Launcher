@@ -38,7 +38,7 @@ impl LauncherApp {
                                         ui.spacing_mut().button_padding = egui::vec2(7.0, 2.0);
                                         let groups: BTreeSet<_> = self.services.iter()
                                             .map(|service| service.config.group.as_str()).collect();
-                                        for group in std::iter::once("All").chain(groups) {
+                                        for group in std::iter::once("All").chain(groups.into_iter().filter(|&group| group != "All")) {
                                             let selected = self.active_group_filter == group;
                                             let button = egui::Button::new(RichText::new(group).size(10.5)
                                                 .color(if selected { p.accent_text } else { p.text_secondary }))
@@ -65,7 +65,52 @@ impl LauncherApp {
 
             ui.add_space(5.0);
 
-            // 2. Scrollable list of Groups & Server Cards (NEVER shrinks, fills full height!)
+            let group = self.active_group_filter.clone();
+            let all = group == "All";
+            let indices: Vec<_> = self.services.iter().enumerate()
+                .filter_map(|(index, service)| (all || service.config.group == group).then_some(index))
+                .collect();
+            let running = indices.iter().any(|&index| {
+                let service = &self.services[index];
+                matches!(service.state, ServiceState::Running | ServiceState::Starting)
+                    || service.restart_at.is_some()
+            });
+            let startable = indices.iter().any(|&index| {
+                let service = &self.services[index];
+                !matches!(service.state, ServiceState::Running | ServiceState::Starting)
+                    && service.restart_at.is_none()
+            });
+            let scope = if all { "all servers".to_owned() } else { format!("all servers in {group}") };
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let stop = egui::Button::new(
+                        RichText::new(format!("{} Stop all", crate::lucide::STOP_FILLED))
+                            .size(10.5).strong().color(if running { Color32::WHITE } else { p.danger }),
+                    )
+                    .fill(if running { p.danger } else { p.danger_subtle })
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(9.0))
+                    .min_size(egui::vec2(68.0, 24.0));
+                    if ui.add_enabled(running, stop).hover_tip(format!("Stop {scope}")).clicked() {
+                        if all { self.stop_all(); } else { self.stop_group(&group); }
+                    }
+
+                    let start = egui::Button::new(
+                        RichText::new(format!("{} Start all", crate::lucide::PLAY_FILLED))
+                            .size(10.5).strong().color(if startable { p.accent_text } else { p.accent }),
+                    )
+                    .fill(if startable { p.accent } else { p.accent_subtle })
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(9.0))
+                    .min_size(egui::vec2(68.0, 24.0));
+                    if ui.add_enabled(startable, start).hover_tip(format!("Start {scope}")).clicked() {
+                        if all { self.start_all(); } else { self.start_group(&group); }
+                    }
+                });
+            });
+            ui.add_space(5.0);
+
+            // Keep group filters and bulk actions pinned above the flat list.
             ScrollArea::vertical()
                 .id_salt("left_cards_scroll")
                 .auto_shrink([false, false])
@@ -74,17 +119,7 @@ impl LauncherApp {
                     ui.set_width(list_width);
                     ui.set_max_width(list_width);
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-                    for (idx, s) in self.services.iter().enumerate() {
-                        if self.active_group_filter == "All" || self.active_group_filter == s.config.group {
-                            groups
-                                .entry(s.config.group.clone())
-                                .or_default()
-                                .push(idx);
-                        }
-                    }
-
-                    if groups.is_empty() {
+                    if indices.is_empty() {
                         ui.add_space(20.0);
                         Frame::none()
                             .fill(p.bg_card)
@@ -145,496 +180,439 @@ impl LauncherApp {
                     let mut to_delete = None;
                     let mut to_switch_tab = None;
                     let mut to_toggle_collapse = None;
-                    let mut start_grp = None;
-                    let mut stop_grp = None;
                     let mut to_save_config = false;
 
-                    for (group_name, indices) in groups {
-                        let group_running = indices.iter().any(|&i| matches!(self.services[i].state, ServiceState::Running | ServiceState::Starting)
-                            || self.services[i].restart_at.is_some());
-                        let group_startable = indices.iter().any(|&i| !matches!(self.services[i].state, ServiceState::Running | ServiceState::Starting)
-                            && self.services[i].restart_at.is_none());
-                        // Quiet group heading; filled emphasis belongs to the group action.
-                        Frame::none()
-                            .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::NONE)
-                            .rounding(Rounding::same(999.0))
-                            .inner_margin(egui::Margin::symmetric(8.0, 4.0))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    let header_text = format!("{} · {}", group_name, indices.len());
-                                    let title_w = (ui.available_width() - 146.0).max(20.0);
-                                    ui.allocate_ui_with_layout(
-                                        egui::vec2(title_w, 24.0),
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            ui.set_max_width(title_w);
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(header_text)
-                                                        .size(11.5)
-                                                        .strong()
-                                                        .color(p.text_secondary),
-                                                )
-                                                .truncate(),
-                                            );
-                                        },
-                                    );
+                    for idx in indices {
+                        let s = &mut self.services[idx];
+                        let key = s.config.key.clone();
+                        let is_running = s.state == ServiceState::Running || s.state == ServiceState::Starting;
+                        let is_selected_tab = self.active_tab == key;
+                        let is_collapsed = !self.expanded_server_cards.contains(&key);
 
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let card_bg = if is_selected_tab {
+                            p.bg_card_active
+                        } else {
+                            p.bg_card
+                        };
+                        let card_shadow = egui::epaint::Shadow {
+                            offset: egui::vec2(0.0, 2.0),
+                            blur: 5.0,
+                            spread: 0.0,
+                            color: Color32::from_black_alpha(95),
+                        };
+
+                        let (chip_dot, chip_text, status_label) = if s.restart_at.is_some() {
+                            (p.warning, p.warning, "Restarting")
+                        } else if s.state == ServiceState::Starting {
+                            (p.warning, p.warning, "Starting")
+                        } else if is_running {
+                            (p.success, p.success, "Running")
+                        } else if s.state == ServiceState::Errored {
+                            (p.danger, p.danger, "Errored")
+                        } else {
+                            (p.text_muted, p.text_muted, "Stopped")
+                        };
+
+                        if is_collapsed {
+                            // ─── Collapsed / Minimized Card ───────────────────────
+                            Frame::none()
+                                .fill(card_bg)
+                                .shadow(card_shadow)
+                                .stroke(Stroke::NONE)
+                                .rounding(Rounding::same(14.0))
+                                .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    ui.spacing_mut().button_padding.y = 2.0;
+                                    ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.text_primary);
+                                    ui.visuals_mut().widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
+                                    ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 6.0;
-                                        let btn_stop_grp = egui::Button::new(
-                                            RichText::new(format!("{} Stop all", crate::lucide::STOP_FILLED)).size(10.5).strong().color(if group_running { Color32::WHITE } else { p.danger }),
-                                        )
-                                        .fill(if group_running { p.danger } else { p.danger_subtle })
-                                        .stroke(Stroke::NONE)
-                                        .rounding(Rounding::same(9.0))
-                                        .min_size(egui::vec2(68.0, 24.0));
-                                        if ui.add_enabled(group_running, btn_stop_grp).hover_tip("Stop all servers in this group").disabled_hover_tip("No running servers in this group").clicked() {
-                                            stop_grp = Some(group_name.clone());
+
+                                        let title_width = (ui.available_width() - 144.0).max(0.0);
+                                        let title_resp = render_server_card_title(ui, &s.config.name, title_width, 24.0, is_selected_tab, &p);
+
+                                        if title_resp.clicked() {
+                                            to_switch_tab = Some(key.clone());
                                         }
 
-                                        let btn_start_grp = egui::Button::new(
-                                            RichText::new(format!("{} Start all", crate::lucide::PLAY_FILLED)).size(10.5).strong().color(if group_startable { p.accent_text } else { p.accent }),
-                                        )
-                                        .fill(if group_startable { p.accent } else { p.accent_subtle })
-                                        .stroke(Stroke::NONE)
-                                        .rounding(Rounding::same(9.0))
-                                        .min_size(egui::vec2(68.0, 24.0));
-                                        if ui.add_enabled(group_startable, btn_start_grp).hover_tip("Start all servers in this group").disabled_hover_tip("All servers in this group are already running").clicked() {
-                                            start_grp = Some(group_name.clone());
-                                        }
-                                    });
-                                });
-                            });
-
-                        ui.add_space(2.0);
-
-                        // Theme-aware server cards with minimize/expand support.
-                        for idx in indices {
-                            let s = &mut self.services[idx];
-                            let key = s.config.key.clone();
-                            let is_running = s.state == ServiceState::Running || s.state == ServiceState::Starting;
-                            let is_selected_tab = self.active_tab == key;
-                            let is_collapsed = !self.expanded_server_cards.contains(&key);
-
-                            let card_bg = if is_selected_tab {
-                                p.bg_card_active
-                            } else {
-                                p.bg_subtle
-                            };
-
-                            let (chip_dot, chip_text, status_label) = if s.restart_at.is_some() {
-                                (p.warning, p.warning, "Restarting")
-                            } else if s.state == ServiceState::Starting {
-                                (p.warning, p.warning, "Starting")
-                            } else if is_running {
-                                (p.success, p.success, "Running")
-                            } else if s.state == ServiceState::Errored {
-                                (p.danger, p.danger, "Errored")
-                            } else {
-                                (p.text_muted, p.text_muted, "Stopped")
-                            };
-
-                            if is_collapsed {
-                                // ─── Collapsed / Minimized Card ───────────────────────
-                                Frame::none()
-                                    .fill(card_bg)
-                                    .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(14.0))
-                                    .inner_margin(egui::Margin::symmetric(10.0, 6.0))
-                                    .show(ui, |ui| {
-                                        ui.set_width(ui.available_width());
-                                        ui.spacing_mut().item_spacing.y = 2.0;
-                                        ui.spacing_mut().button_padding.y = 2.0;
-                                        ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.text_primary);
-                                        ui.visuals_mut().widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
-                                        ui.horizontal(|ui| {
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             ui.spacing_mut().item_spacing.x = 6.0;
 
-                                            let title_width = (ui.available_width() - 144.0).max(0.0);
-                                            let title_resp = render_server_card_title(ui, &s.config.name, title_width, 24.0, is_selected_tab, &p);
+                                            let btn_chevron = egui::Button::new(
+                                                RichText::new(crate::lucide::CHEVRON_DOWN)
+                                                    .size(11.0)
+                                                    .color(p.text_secondary),
+                                            )
+                                            .fill(Color32::TRANSPARENT)
+                                            .min_size(egui::vec2(22.0, 22.0));
 
-                                            if title_resp.clicked() {
-                                                to_switch_tab = Some(key.clone());
+                                            if ui.add(btn_chevron).hover_tip("Expand card").clicked() {
+                                                to_toggle_collapse = Some(key.clone());
                                             }
 
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                ui.spacing_mut().item_spacing.x = 6.0;
+                                            let (action_icon, action_fg, action_bg) = if is_running {
+                                                (crate::lucide::STOP_FILLED, Color32::WHITE, p.danger)
+                                            } else {
+                                                (crate::lucide::PLAY_FILLED, p.accent_text, p.accent)
+                                            };
+                                            let action = egui::Button::new(RichText::new(action_icon).size(11.0).color(action_fg))
+                                                .fill(action_bg)
+                                                .rounding(Rounding::same(8.0))
+                                                .min_size(egui::vec2(24.0, 24.0));
+                                            let hint = format!("{} {}", if is_running { "Stop" } else { "Start" }, s.config.name);
+                                            let response = ui.add(action).hover_tip(&hint);
+                                            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &hint));
+                                            if response.clicked() {
+                                                if is_running { to_stop = Some(idx); } else { to_start = Some(idx); }
+                                            }
 
-                                                let btn_chevron = egui::Button::new(
-                                                    RichText::new(crate::lucide::CHEVRON_DOWN)
-                                                        .size(11.0)
-                                                        .color(p.text_secondary),
-                                                )
+                                            // Status Chip Pill (strictly dot on left, text on right)
+                                            Frame::none()
                                                 .fill(Color32::TRANSPARENT)
-                                                .min_size(egui::vec2(22.0, 22.0));
-
-                                                if ui.add(btn_chevron).hover_tip("Expand card").clicked() {
-                                                    to_toggle_collapse = Some(key.clone());
-                                                }
-
-                                                let (action_icon, action_fg, action_bg) = if is_running {
-                                                    (crate::lucide::STOP_FILLED, Color32::WHITE, p.danger)
-                                                } else {
-                                                    (crate::lucide::PLAY_FILLED, p.accent_text, p.accent)
-                                                };
-                                                let action = egui::Button::new(RichText::new(action_icon).size(11.0).color(action_fg))
-                                                    .fill(action_bg)
-                                                    .rounding(Rounding::same(8.0))
-                                                    .min_size(egui::vec2(24.0, 24.0));
-                                                let hint = format!("{} {}", if is_running { "Stop" } else { "Start" }, s.config.name);
-                                                let response = ui.add(action).hover_tip(&hint);
-                                                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &hint));
-                                                if response.clicked() {
-                                                    if is_running { to_stop = Some(idx); } else { to_start = Some(idx); }
-                                                }
-
-                                                // Status Chip Pill (strictly dot on left, text on right)
-                                                Frame::none()
-                                                    .fill(Color32::TRANSPARENT)
-                                                    .rounding(Rounding::same(999.0))
-                                                    .inner_margin(egui::Margin::symmetric(6.0, 2.0))
-                                                    .show(ui, |ui| {
-                                                        ui.allocate_ui_with_layout(
-                                                            egui::vec2(64.0, 14.0),
-                                                            egui::Layout::left_to_right(egui::Align::Center),
-                                                            |ui| {
-                                                                ui.spacing_mut().item_spacing.x = 6.0;
-                                                                let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
-                                                                if status_label == "Stopped" {
-                                                                    ui.painter().circle_stroke(dot_rect.center(), 3.0, Stroke::new(1.2_f32, chip_dot));
-                                                                } else {
-                                                                    ui.painter().circle_filled(dot_rect.center(), 3.0, chip_dot);
-                                                                }
-                                                                ui.label(
-                                                                    RichText::new(status_label)
-                                                                        .size(10.5)
-                                                                        .strong()
-                                                                        .color(chip_text),
-                                                                );
-                                                            },
-                                                        );
-                                                    });
-                                            });
+                                                .rounding(Rounding::same(999.0))
+                                                .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                                                .show(ui, |ui| {
+                                                    ui.allocate_ui_with_layout(
+                                                        egui::vec2(64.0, 14.0),
+                                                        egui::Layout::left_to_right(egui::Align::Center),
+                                                        |ui| {
+                                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                                            let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                                                            if status_label == "Stopped" {
+                                                                ui.painter().circle_stroke(dot_rect.center(), 3.0, Stroke::new(1.2_f32, chip_dot));
+                                                            } else {
+                                                                ui.painter().circle_filled(dot_rect.center(), 3.0, chip_dot);
+                                                            }
+                                                            ui.label(
+                                                                RichText::new(status_label)
+                                                                    .size(10.5)
+                                                                    .strong()
+                                                                    .color(chip_text),
+                                                            );
+                                                        },
+                                                    );
+                                                });
                                         });
-                                        ui.add_space(4.0);
-                                        render_server_command_preview(ui, &s.config.command, s.config.port, false, &p);
                                     });
-                            } else {
-                                // ─── Expanded Card ───────────────────────────────────
-                                Frame::none()
-                                    .fill(card_bg)
-                                    .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(14.0))
-                                    .inner_margin(egui::Margin::symmetric(10.0, 8.0))
-                                    .show(ui, |ui| {
-                                        ui.set_width(ui.available_width());
-                                        ui.spacing_mut().item_spacing.y = 2.0;
-                                        ui.spacing_mut().button_padding.y = 2.0;
-                                        ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.text_primary);
-                                        ui.visuals_mut().widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
+                                    ui.add_space(4.0);
+                                    render_server_command_preview(ui, &s.config.command, s.config.port, false, &p);
+                                });
+                        } else {
+                            // ─── Expanded Card ───────────────────────────────────
+                            Frame::none()
+                                .fill(card_bg)
+                                .shadow(card_shadow)
+                                .stroke(Stroke::NONE)
+                                .rounding(Rounding::same(14.0))
+                                .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    ui.spacing_mut().button_padding.y = 2.0;
+                                    ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.text_primary);
+                                    ui.visuals_mut().widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
 
-                                        // Row 1: Header (Title on left, Chevron Up + Status Chip on right)
+                                    // Row 1: Header (Title on left, Chevron Up + Status Chip on right)
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+
+                                        let title_width = (ui.available_width() - 120.0).max(0.0);
+                                        let title_resp = render_server_card_title(ui, &s.config.name, title_width, 20.0, is_selected_tab, &p);
+
+                                        if title_resp.clicked() {
+                                            to_switch_tab = Some(key.clone());
+                                        }
+
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.spacing_mut().item_spacing.x = 8.0;
+
+                                            let btn_chevron = egui::Button::new(
+                                                RichText::new(crate::lucide::CHEVRON_UP)
+                                                    .size(11.0)
+                                                    .color(p.text_secondary),
+                                            )
+                                            .fill(Color32::TRANSPARENT)
+                                            .min_size(egui::vec2(22.0, 22.0));
+
+                                            if ui.add(btn_chevron).hover_tip("Minimize card").clicked() {
+                                                to_toggle_collapse = Some(key.clone());
+                                            }
+
+                                            // Status Chip Pill (strictly dot on left, text on right)
+                                            Frame::none()
+                                                .fill(Color32::TRANSPARENT)
+                                                .rounding(Rounding::same(999.0))
+                                                .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                                                .show(ui, |ui| {
+                                                    ui.allocate_ui_with_layout(
+                                                        egui::vec2(64.0, 14.0),
+                                                        egui::Layout::left_to_right(egui::Align::Center),
+                                                        |ui| {
+                                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                                            let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                                                            if status_label == "Stopped" {
+                                                                ui.painter().circle_stroke(dot_rect.center(), 3.0, Stroke::new(1.2_f32, chip_dot));
+                                                            } else {
+                                                                ui.painter().circle_filled(dot_rect.center(), 3.0, chip_dot);
+                                                            }
+                                                            ui.label(
+                                                                RichText::new(status_label)
+                                                                    .size(10.5)
+                                                                    .strong()
+                                                                    .color(chip_text),
+                                                            );
+                                                        },
+                                                    );
+                                                });
+                                        });
+                                    });
+
+                                    ui.add_space(6.0);
+
+                                    render_server_command_preview(ui, &s.config.command, s.config.port, true, &p);
+
+                                    ui.add_space(4.0);
+
+                                    // Keep telemetry on one aligned baseline.
+                                    let pid = if is_running {
+                                        s.pid.map_or_else(|| "—".into(), |pid| pid.to_string())
+                                    } else if s.config.port > 0 {
+                                        format!(":{}", s.config.port)
+                                    } else {
+                                        "—".into()
+                                    };
+                                    let cpu = if is_running { format!("{:.1}%", s.cpu_usage) } else { "0.0%".into() };
+                                    let uptime = s.uptime_formatted();
+                                    let uptime = if is_running && !uptime.is_empty() { uptime } else { "0s".into() };
+                                    let memory = if is_running { format!("{:.1} MB", s.memory_mb) } else { "—".into() };
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        let width = ((ui.available_width() - 18.0) / 4.0).max(0.0);
+                                        for (label, value) in [
+                                            ("PID", pid.as_str()),
+                                            ("CPU", cpu.as_str()),
+                                            ("Memory", memory.as_str()),
+                                            ("Uptime", uptime.as_str()),
+                                        ] {
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(width, 32.0),
+                                                egui::Layout::top_down(egui::Align::Min),
+                                                |ui| {
+                                                    Frame::none()
+                                                        .fill(p.bg_main)
+                                                        .rounding(Rounding::same(7.0))
+                                                        .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                                                        .show(ui, |ui| {
+                                                            ui.set_width((width - 12.0).max(0.0));
+                                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                                            ui.add(egui::Label::new(RichText::new(label).size(10.5).color(p.text_muted)).truncate());
+                                                            ui.add(egui::Label::new(RichText::new(value).size(12.0).color(p.text_primary)).truncate())
+                                                                .hover_tip(value);
+                                                        });
+                                                },
+                                            );
+                                        }
+                                    });
+                                    ui.add_space(6.0);
+
+                                    // Row 4: Primary Action Buttons
+                                    if is_running {
                                         ui.horizontal(|ui| {
                                             ui.spacing_mut().item_spacing.x = 8.0;
 
-                                            let title_width = (ui.available_width() - 120.0).max(0.0);
-                                            let title_resp = render_server_card_title(ui, &s.config.name, title_width, 20.0, is_selected_tab, &p);
-
-                                            if title_resp.clicked() {
-                                                to_switch_tab = Some(key.clone());
-                                            }
-
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                ui.spacing_mut().item_spacing.x = 8.0;
-
-                                                let btn_chevron = egui::Button::new(
-                                                    RichText::new(crate::lucide::CHEVRON_UP)
-                                                        .size(11.0)
-                                                        .color(p.text_secondary),
-                                                )
-                                                .fill(Color32::TRANSPARENT)
-                                                .min_size(egui::vec2(22.0, 22.0));
-
-                                                if ui.add(btn_chevron).hover_tip("Minimize card").clicked() {
-                                                    to_toggle_collapse = Some(key.clone());
-                                                }
-
-                                                // Status Chip Pill (strictly dot on left, text on right)
-                                                Frame::none()
-                                                    .fill(Color32::TRANSPARENT)
-                                                    .rounding(Rounding::same(999.0))
-                                                    .inner_margin(egui::Margin::symmetric(6.0, 2.0))
-                                                    .show(ui, |ui| {
-                                                        ui.allocate_ui_with_layout(
-                                                            egui::vec2(64.0, 14.0),
-                                                            egui::Layout::left_to_right(egui::Align::Center),
-                                                            |ui| {
-                                                                ui.spacing_mut().item_spacing.x = 6.0;
-                                                                let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
-                                                                if status_label == "Stopped" {
-                                                                    ui.painter().circle_stroke(dot_rect.center(), 3.0, Stroke::new(1.2_f32, chip_dot));
-                                                                } else {
-                                                                    ui.painter().circle_filled(dot_rect.center(), 3.0, chip_dot);
-                                                                }
-                                                                ui.label(
-                                                                    RichText::new(status_label)
-                                                                        .size(10.5)
-                                                                        .strong()
-                                                                        .color(chip_text),
-                                                                );
-                                                            },
-                                                        );
-                                                    });
-                                            });
-                                        });
-
-                                        ui.add_space(6.0);
-
-                                        render_server_command_preview(ui, &s.config.command, s.config.port, true, &p);
-
-                                        ui.add_space(4.0);
-
-                                        // Keep telemetry on one aligned baseline.
-                                        let pid = if is_running {
-                                            s.pid.map_or_else(|| "—".into(), |pid| pid.to_string())
-                                        } else if s.config.port > 0 {
-                                            format!(":{}", s.config.port)
-                                        } else {
-                                            "—".into()
-                                        };
-                                        let cpu = if is_running { format!("{:.1}%", s.cpu_usage) } else { "0.0%".into() };
-                                        let uptime = s.uptime_formatted();
-                                        let uptime = if is_running && !uptime.is_empty() { uptime } else { "0s".into() };
-                                        let memory = is_running.then(|| format!("{:.1} MB", s.memory_mb));
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 6.0;
-                                            let count = if memory.is_some() { 4.0 } else { 3.0 };
-                                            let width = ((ui.available_width() - (count - 1.0) * 6.0) / count).max(0.0);
-                                            for (label, value) in [
-                                                ("PID", Some(pid.as_str())),
-                                                ("CPU", Some(cpu.as_str())),
-                                                ("Memory", memory.as_deref()),
-                                                ("Uptime", Some(uptime.as_str())),
-                                            ] {
-                                                let Some(value) = value else { continue };
-                                                ui.allocate_ui_with_layout(
-                                                    egui::vec2(width, 32.0),
-                                                    egui::Layout::top_down(egui::Align::Min),
-                                                    |ui| {
-                                                        ui.set_width(width);
-                                                        ui.spacing_mut().item_spacing.y = 2.0;
-                                                        ui.label(RichText::new(label).size(10.5).color(p.text_muted));
-                                                        ui.add(egui::Label::new(RichText::new(value).size(12.0).color(p.text_primary)).truncate())
-                                                            .hover_tip(value);
-                                                    },
-                                                );
-                                            }
-                                        });
-                                        ui.add_space(6.0);
-
-                                        // Row 4: Primary Action Buttons
-                                        if is_running {
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 8.0;
-
-                                                let btn_stop = egui::Button::new(
-                                                    RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED))
-                                                        .size(10.5)
-                                                        .strong()
-                                                        .color(Color32::WHITE),
-                                                )
-                                                .fill(p.danger)
-                                                .rounding(Rounding::same(9.0))
-                                                .min_size(egui::vec2(72.0, 24.0));
-
-                                                if ui.add(btn_stop).hover_tip("Stop this server").clicked() {
-                                                    to_stop = Some(idx);
-                                                }
-
-                                                let btn_restart = egui::Button::new(
-                                                    RichText::new(format!("{} Restart", crate::lucide::REFRESH_CW))
-                                                        .size(10.5)
-                                                        .strong()
-                                                        .color(p.info),
-                                                )
-                                                .fill(p.info_subtle)
-                                                .rounding(Rounding::same(9.0))
-                                                .min_size(egui::vec2(72.0, 24.0));
-
-                                                if ui.add(btn_restart).hover_tip("Restart this server").clicked() {
-                                                    to_restart = Some(idx);
-                                                }
-                                            });
-                                        } else {
-                                            let btn_start = egui::Button::new(
-                                                RichText::new(format!("{} Start", crate::lucide::PLAY_FILLED))
+                                            let btn_stop = egui::Button::new(
+                                                RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED))
                                                     .size(10.5)
                                                     .strong()
-                                                    .color(p.accent_text),
+                                                    .color(Color32::WHITE),
                                             )
-                                            .fill(p.accent)
-                                            .rounding(Rounding::same(999.0))
-                                            .min_size(egui::vec2(80.0, 24.0));
+                                            .fill(p.danger)
+                                            .rounding(Rounding::same(9.0))
+                                            .min_size(egui::vec2(72.0, 24.0));
 
-                                            if ui.add(btn_start).hover_tip("Start this server").clicked() {
-                                                to_start = Some(idx);
+                                            if ui.add(btn_stop).hover_tip("Stop this server").clicked() {
+                                                to_stop = Some(idx);
                                             }
+
+                                            let btn_restart = egui::Button::new(
+                                                RichText::new(format!("{} Restart", crate::lucide::REFRESH_CW))
+                                                    .size(10.5)
+                                                    .strong()
+                                                    .color(p.info),
+                                            )
+                                            .fill(p.info_subtle)
+                                            .rounding(Rounding::same(9.0))
+                                            .min_size(egui::vec2(72.0, 24.0));
+
+                                            if ui.add(btn_restart).hover_tip("Restart this server").clicked() {
+                                                to_restart = Some(idx);
+                                            }
+                                        });
+                                    } else {
+                                        let btn_start = egui::Button::new(
+                                            RichText::new(format!("{} Start", crate::lucide::PLAY_FILLED))
+                                                .size(10.5)
+                                                .strong()
+                                                .color(p.accent_text),
+                                        )
+                                        .fill(p.accent)
+                                        .rounding(Rounding::same(999.0))
+                                        .min_size(egui::vec2(80.0, 24.0));
+
+                                        if ui.add(btn_start).hover_tip("Start this server").clicked() {
+                                            to_start = Some(idx);
                                         }
+                                    }
 
-                                        ui.add_space(2.0);
+                                    ui.add_space(2.0);
 
-                                        // Row 5: Secondary tools with a separate destructive action on the right.
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2(ui.available_width(), 18.0),
-                                            egui::Layout::left_to_right(egui::Align::Center),
-                                            |ui| {
-                                                ui.spacing_mut().item_spacing.x = 6.0;
+                                    // Row 5: Secondary tools with a separate destructive action on the right.
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(ui.available_width(), 18.0),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
 
-                                                let circ_bg = Color32::TRANSPARENT;
-                                                let circ_size = egui::vec2(24.0, 24.0);
-                                                let circ_rnd = Rounding::same(999.0);
-                                                let tool_icon_col = p.text_secondary;
+                                            let circ_bg = Color32::TRANSPARENT;
+                                            let circ_size = egui::vec2(24.0, 24.0);
+                                            let circ_rnd = Rounding::same(999.0);
+                                            let tool_icon_col = p.text_secondary;
 
-                                                let btn_console = egui::Button::new(
-                                                    RichText::new(crate::lucide::TERMINAL).size(11.0).color(tool_icon_col),
+                                            let btn_console = egui::Button::new(
+                                                RichText::new(crate::lucide::TERMINAL).size(11.0).color(tool_icon_col),
+                                            )
+                                            .fill(circ_bg)
+                                            .rounding(circ_rnd)
+                                            .min_size(circ_size);
+                                            if ui.add(btn_console).hover_tip("Open in console / terminal window").clicked() {
+                                                s.open_console();
+                                            }
+
+                                            let btn_edit = egui::Button::new(
+                                                RichText::new(crate::lucide::PENCIL).size(11.0).color(tool_icon_col),
+                                            )
+                                            .fill(circ_bg)
+                                            .rounding(circ_rnd)
+                                            .min_size(circ_size);
+                                            if ui.add(btn_edit).hover_tip("Edit server configuration").clicked() {
+                                                to_edit = Some(s.config.clone());
+                                            }
+
+                                            let btn_vscode = egui::Button::new(
+                                                RichText::new(crate::lucide::CODE).size(11.0).color(tool_icon_col),
+                                            )
+                                            .fill(circ_bg)
+                                            .rounding(circ_rnd)
+                                            .min_size(circ_size);
+                                            if ui.add(btn_vscode).hover_tip("Open working directory in VS Code (code .)").clicked() {
+                                                crate::service::open_in_vscode(&s.config.cwd);
+                                            }
+
+                                            let btn_folder = egui::Button::new(
+                                                RichText::new(crate::lucide::FOLDER).size(11.0).color(tool_icon_col),
+                                            )
+                                            .fill(circ_bg)
+                                            .rounding(circ_rnd)
+                                            .min_size(circ_size);
+                                            if ui.add(btn_folder).hover_tip("Open working directory in file manager").clicked() {
+                                                crate::service::open_folder(&s.config.cwd);
+                                            }
+
+                                            if (is_running && s.config.port > 0) || s.config.url.is_some() {
+                                                let target_url = if let Some(u) = &s.config.url {
+                                                    u.clone()
+                                                } else {
+                                                    format!("http://localhost:{}", s.config.port)
+                                                };
+                                                let btn_browser = egui::Button::new(
+                                                    RichText::new(crate::lucide::EXTERNAL_LINK).size(11.0).strong().color(p.accent),
                                                 )
                                                 .fill(circ_bg)
                                                 .rounding(circ_rnd)
                                                 .min_size(circ_size);
-                                                if ui.add(btn_console).hover_tip("Open in console / terminal window").clicked() {
-                                                    s.open_console();
+                                                if ui.add(btn_browser).hover_tip(format!("Open {} in browser", target_url)).clicked() {
+                                                    ui.ctx().open_url(egui::OpenUrl::new_tab(target_url));
                                                 }
+                                            }
 
-                                                let btn_edit = egui::Button::new(
-                                                    RichText::new(crate::lucide::PENCIL).size(11.0).color(tool_icon_col),
+                                            // Dedicated Delete action pinned to the right.
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                let btn_del = egui::Button::new(
+                                                    RichText::new(crate::lucide::TRASH).size(10.5).color(p.danger),
                                                 )
-                                                .fill(circ_bg)
+                                                .fill(Color32::TRANSPARENT)
+                                                .stroke(Stroke::NONE)
                                                 .rounding(circ_rnd)
                                                 .min_size(circ_size);
-                                                if ui.add(btn_edit).hover_tip("Edit server configuration").clicked() {
-                                                    to_edit = Some(s.config.clone());
+
+                                                if ui.add(btn_del).hover_tip("Delete server").clicked() {
+                                                    to_delete = Some(key.clone());
                                                 }
+                                            });
+                                        },
+                                    );
 
-                                                let btn_vscode = egui::Button::new(
-                                                    RichText::new(crate::lucide::CODE).size(11.0).color(tool_icon_col),
-                                                )
-                                                .fill(circ_bg)
-                                                .rounding(circ_rnd)
-                                                .min_size(circ_size);
-                                                if ui.add(btn_vscode).hover_tip("Open working directory in VS Code (code .)").clicked() {
-                                                    crate::service::open_in_vscode(&s.config.cwd);
+                                    ui.add_space(3.0);
+
+                                    // Row 6: Modern Toggle Switches (Guaranteed full width rows)
+                                    let toggle_label_color = p.text_secondary;
+
+                                    // Row 1: autostart
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(ui.available_width(), 18.0),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(RichText::new("autostart").size(11.0).color(toggle_label_color));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if render_modern_toggle_switch(ui, &mut s.config.autostart, &p, "Start automatically") {
+                                                    to_save_config = true;
                                                 }
+                                            });
+                                        },
+                                    );
 
-                                                let btn_folder = egui::Button::new(
-                                                    RichText::new(crate::lucide::FOLDER).size(11.0).color(tool_icon_col),
-                                                )
-                                                .fill(circ_bg)
-                                                .rounding(circ_rnd)
-                                                .min_size(circ_size);
-                                                if ui.add(btn_folder).hover_tip("Open working directory in file manager").clicked() {
-                                                    crate::service::open_folder(&s.config.cwd);
+                                    ui.add_space(2.0);
+
+                                    // Row 2: run in external terminal
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(ui.available_width(), 18.0),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(RichText::new("run in external terminal").size(11.0).color(toggle_label_color));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if render_modern_toggle_switch(ui, &mut s.config.own_console, &p, "Run in external terminal") {
+                                                    to_save_config = true;
                                                 }
+                                            });
+                                        },
+                                    );
 
-                                                if (is_running && s.config.port > 0) || s.config.url.is_some() {
-                                                    let target_url = if let Some(u) = &s.config.url {
-                                                        u.clone()
-                                                    } else {
-                                                        format!("http://localhost:{}", s.config.port)
-                                                    };
-                                                    let btn_browser = egui::Button::new(
-                                                        RichText::new(crate::lucide::EXTERNAL_LINK).size(11.0).strong().color(p.accent),
-                                                    )
-                                                    .fill(circ_bg)
-                                                    .rounding(circ_rnd)
-                                                    .min_size(circ_size);
-                                                    if ui.add(btn_browser).hover_tip(format!("Open {} in browser", target_url)).clicked() {
-                                                        ui.ctx().open_url(egui::OpenUrl::new_tab(target_url));
-                                                    }
+                                    ui.add_space(2.0);
+
+                                    // Row 3: auto-restart
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(ui.available_width(), 18.0),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(RichText::new("auto-restart").size(11.0).color(toggle_label_color));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if render_modern_toggle_switch(ui, &mut s.config.auto_restart, &p, "Restart automatically") {
+                                                    to_save_config = true;
                                                 }
-
-                                                // Dedicated Delete action pinned to the right.
-                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                    let btn_del = egui::Button::new(
-                                                        RichText::new(crate::lucide::TRASH).size(10.5).color(p.danger),
-                                                    )
-                                                    .fill(Color32::TRANSPARENT)
-                                                    .stroke(Stroke::NONE)
-                                                    .rounding(circ_rnd)
-                                                    .min_size(circ_size);
-
-                                                    if ui.add(btn_del).hover_tip("Delete server").clicked() {
-                                                        to_delete = Some(key.clone());
-                                                    }
-                                                });
-                                            },
-                                        );
-
-                                        ui.add_space(3.0);
-
-                                        // Row 6: Modern Toggle Switches (Guaranteed full width rows)
-                                        let toggle_label_color = p.text_secondary;
-
-                                        // Row 1: autostart
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2(ui.available_width(), 18.0),
-                                            egui::Layout::left_to_right(egui::Align::Center),
-                                            |ui| {
-                                                ui.label(RichText::new("autostart").size(11.0).color(toggle_label_color));
-                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                    if render_modern_toggle_switch(ui, &mut s.config.autostart, &p, "Start automatically") {
-                                                        to_save_config = true;
-                                                    }
-                                                });
-                                            },
-                                        );
-
-                                        ui.add_space(2.0);
-
-                                        // Row 2: run in external terminal
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2(ui.available_width(), 18.0),
-                                            egui::Layout::left_to_right(egui::Align::Center),
-                                            |ui| {
-                                                ui.label(RichText::new("run in external terminal").size(11.0).color(toggle_label_color));
-                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                    if render_modern_toggle_switch(ui, &mut s.config.own_console, &p, "Run in external terminal") {
-                                                        to_save_config = true;
-                                                    }
-                                                });
-                                            },
-                                        );
-
-                                        ui.add_space(2.0);
-
-                                        // Row 3: auto-restart
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2(ui.available_width(), 18.0),
-                                            egui::Layout::left_to_right(egui::Align::Center),
-                                            |ui| {
-                                                ui.label(RichText::new("auto-restart").size(11.0).color(toggle_label_color));
-                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                    if render_modern_toggle_switch(ui, &mut s.config.auto_restart, &p, "Restart automatically") {
-                                                        to_save_config = true;
-                                                    }
-                                                });
-                                            },
-                                        );
-                                    });
-                            }
-                            ui.add_space(4.0);
+                                            });
+                                        },
+                                    );
+                                });
                         }
-                        ui.add_space(8.0);
+                        ui.add_space(4.0);
                     }
 
                     if to_save_config {
                         self.persist_config();
                     }
 
-                    if let Some(g) = start_grp { self.start_group(&g); }
-                    if let Some(g) = stop_grp { self.stop_group(&g); }
                     if let Some(idx) = to_start { self.services[idx].start(); }
                     if let Some(idx) = to_stop { self.services[idx].stop(); }
                     if let Some(idx) = to_restart { self.services[idx].restart(); }

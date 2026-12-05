@@ -149,7 +149,7 @@ fn subdialog_backdrop(
             ui.painter().rect_filled(
                 response.rect,
                 Rounding::ZERO,
-                Color32::from_black_alpha(130),
+                crate::modals::MODAL_BACKDROP_TINT,
             );
             if allow_cancel && response.clicked() {
                 *cancel = true;

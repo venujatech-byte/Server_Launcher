@@ -602,6 +602,9 @@ pub struct LauncherApp {
     pub sensors_shared_snapshot: Arc<Mutex<Arc<crate::sensors::SystemSensorsSnapshot>>>,
     pub sensors_snapshot: Arc<crate::sensors::SystemSensorsSnapshot>,
     pub sensors_refresh_interval: u32,
+    sensors_permission_answered: bool,
+    sensors_permission_error: Option<String>,
+    sensors_refresh_after_grant: bool,
     pub last_sensors_refresh: Instant,
     pub remote_sensors_snapshots: Arc<Mutex<HashMap<String, Arc<crate::sensors::SystemSensorsSnapshot>>>>,
     pub remote_sensors_in_flight: Arc<Mutex<HashSet<String>>>,
@@ -778,13 +781,6 @@ pub(crate) fn render_titlebar(ctx: &Context, title: &str, p: &crate::theme::Them
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
 
-                // Window caption stays neutral; server state is shown in the server tabs.
-                ui.label(
-                    RichText::new(title)
-                        .size(11.5)
-                        .color(p.text_muted),
-                );
-
                 // Right window controls: only Minimize, Maximize, and Close
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -804,6 +800,10 @@ pub(crate) fn render_titlebar(ctx: &Context, title: &str, p: &crate::theme::Them
                     if render_window_button(ui, WindowButtonKind::Minimize, p) {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(title).size(11.5).color(p.text_muted)).truncate())
+                            .hover_tip(title);
+                    });
                 });
             });
         });
@@ -1178,6 +1178,9 @@ impl LauncherApp {
             sensors_shared_snapshot: Arc::new(Mutex::new(Arc::new(crate::sensors::SystemSensorsSnapshot::default()))),
             sensors_snapshot: Arc::new(crate::sensors::SystemSensorsSnapshot::default()),
             sensors_refresh_interval: 1,
+            sensors_permission_answered: false,
+            sensors_permission_error: None,
+            sensors_refresh_after_grant: false,
             last_sensors_refresh: Instant::now() - Duration::from_secs(10),
             remote_sensors_snapshots: Arc::new(Mutex::new(HashMap::new())),
             remote_sensors_in_flight: Arc::new(Mutex::new(HashSet::new())),
@@ -3067,8 +3070,6 @@ impl eframe::App for LauncherApp {
             .show(ctx, |ui| {
                 if listener_dialog_open { ui.disable(); }
                 let header_center = ui.available_rect_before_wrap().center().x;
-                let rail_left = ui.min_rect().left() - (MACHINE_RAIL_WIDTH - 30.0) / 2.0;
-                let rail_background = ui.painter().add(egui::Shape::Noop);
                 let mut tabs_bounds = None;
                 let header = ui.horizontal(|ui| {
                     let remote_host_opt = if self.selected_machine != "local" {
@@ -3078,7 +3079,7 @@ impl eframe::App for LauncherApp {
                     };
 
                     // Left: App Icon + Server Launcher / Host title & status line
-                    render_app_logo(ui, 30.0, p.bg_machines_nav);
+                    render_app_logo(ui, 30.0, header_fill);
                     ui.add_space(8.0);
 
                     if let Some(ref host) = remote_host_opt {
@@ -3445,11 +3446,6 @@ impl eframe::App for LauncherApp {
                         }
                     });
                 });
-                let rail_rect = egui::Rect::from_min_max(
-                    egui::pos2(rail_left, header.response.rect.top() - 6.0),
-                    egui::pos2(rail_left + MACHINE_RAIL_WIDTH, header.response.rect.bottom() + 6.0),
-                );
-                ui.painter().set(rail_background, egui::Shape::rect_filled(rail_rect, 0.0, p.bg_machines_nav));
                 if let Some((left, right, remote)) = tabs_bounds {
                     let tabs_width = 486.0;
                     let x = header_center - tabs_width * 0.5;
@@ -3925,6 +3921,7 @@ impl eframe::App for LauncherApp {
             ));
         }
 
+        self.render_sensor_permission(ctx, &p);
         self.render_sudo_popup(ctx, &p);
         self.render_settings_modal(ctx, &p);
         self.render_proc_properties_modal(ctx, &p);
@@ -6390,6 +6387,20 @@ impl LauncherApp {
                 }
                 continue;
             };
+            if matches!(action, PendingSudoAction::UnlockSensorAccess) {
+                match result.result {
+                    Ok(_) => {
+                        self.sensors_permission_answered = true;
+                        self.sensors_permission_error = None;
+                        self.sensors_refresh_after_grant = true;
+                    }
+                    Err(error) => {
+                        self.sensors_permission_error = Some(error);
+                        self.sensors_permission_answered = false;
+                    }
+                }
+                continue;
+            }
             let action_scope = match &action {
                 PendingSudoAction::UnlockSensorAccess | PendingSudoAction::SetChargeLimit { .. } => false,
                 PendingSudoAction::CreateService { def } => def.is_user,
@@ -6425,7 +6436,7 @@ impl LauncherApp {
                         if result.host_id.is_some() { *self.remote_service_action_msg.lock().unwrap() = Some(format!("Error: {}", error)); }
                         else { self.service_action_msg = Some(format!("Error: {}", error)); }
                     }
-                    if !matches!(action, PendingSudoAction::UnlockSensorAccess) && crate::systemd::needs_sudo_password(&error) {
+                    if crate::systemd::needs_sudo_password(&error) {
                         if let Some(id) = &result.host_id { self.remote_sudo_passwords.remove(id); } else { self.local_sudo_password.clear(); }
                         if (!result.from_popup || matching_popup) && (!self.sudo_popup.open || matching_popup) {
                             self.sudo_popup.open = true;
@@ -6435,9 +6446,6 @@ impl LauncherApp {
                             self.sudo_popup.error = result.from_popup.then_some(error);
                             self.sudo_popup.just_opened = true;
                         }
-                    } else if matching_popup && matches!(action, PendingSudoAction::UnlockSensorAccess) {
-                        self.sudo_popup.error = Some(error);
-                        self.sudo_popup.password_input.clear();
                     } else if matching_popup {
                         self.sudo_popup.open = false;
                         self.sudo_popup.pending = None;
@@ -6484,7 +6492,6 @@ impl LauncherApp {
                             }
                             let mut refresh = None;
                             match &action {
-                                PendingSudoAction::UnlockSensorAccess => self.trigger_local_sensors_query(false, None),
                                 PendingSudoAction::SetChargeLimit { .. } => { if current_host { self.power_status_msg = Some((message.clone(), false, Instant::now())); if let Some(host) = host.clone() { self.trigger_remote_sensors_query(host); } else { self.trigger_local_sensors_query(false, None); } } },
                                 PendingSudoAction::ServiceAction { unit, user_mode, .. } => { refresh = Some((unit.clone(), *user_mode)); }
                                 PendingSudoAction::CreateService { def } => {

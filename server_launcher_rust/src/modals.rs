@@ -1250,7 +1250,7 @@ pub fn render_add_edit_modal(
     };
     let screen = ctx.screen_rect();
     let width = 528.0_f32.min((screen.width() - 56.0).max(200.0));
-    let height = 540.0_f32.min((screen.height() - 60.0).max(200.0));
+    let height = 440.0_f32.min((screen.height() - 88.0).max(200.0));
     let mut window_open = state.open;
     let mut action = ModalAction::None;
     let dialog_id = egui::Id::new("add_edit_server_modal_window");
@@ -1276,13 +1276,13 @@ pub fn render_add_edit_modal(
                     spread: 0.0,
                     color: Color32::from_black_alpha(120),
                 })
-                .inner_margin(egui::Margin::same(16.0)),
+                .inner_margin(egui::Margin::symmetric(16.0, 10.0)),
         )
         .show(ctx, |ui| {
             *ui.visuals_mut() = palette.egui_visuals();
             kit::apply_text_styles(ui);
             ui.set_width(width);
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
             ui.spacing_mut().interact_size.y = 29.0;
             ui.spacing_mut().button_padding = egui::vec2(9.0, 4.0);
             ui.vertical_centered(|ui| {
@@ -1324,12 +1324,21 @@ pub fn render_add_edit_modal(
                 });
             ui.add_space(7.0);
 
-            let content_height = (ui.available_height() - 65.0).max(60.0);
+            let content_height = (ui.available_height() - 54.0).max(40.0);
+            let (_, viewport) = ui.allocate_space(egui::vec2(width, content_height));
+            let mut body = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("server_form_body")
+                    .max_rect(viewport)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            body.set_clip_rect(ui.clip_rect().intersect(viewport));
             egui::ScrollArea::vertical()
                 .id_salt(("server_form", state.tab))
                 .auto_shrink([false, false])
+                .max_width(width)
                 .max_height(content_height)
-                .show(ui, |ui| match state.tab {
+                .show(&mut body, |ui| match state.tab {
                     ServerFormTab::General => render_server_general(ui, state, palette),
                     ServerFormTab::Launch => {
                         kit::card(ui, palette, crate::lucide::PLAY, "Launch options", |ui| {
@@ -1378,9 +1387,15 @@ pub fn render_add_edit_modal(
 
             ui.add_space(5.0);
             if let Some(error) = &state.error_msg {
-                ui.label(RichText::new(error).size(11.0).color(palette.danger));
+                ui.add_sized(
+                    [width, 13.0],
+                    egui::Label::new(RichText::new(error).size(11.0).color(palette.danger))
+                        .truncate()
+                        .halign(egui::Align::Min),
+                )
+                .on_hover_text(error);
             } else {
-                ui.allocate_space(egui::vec2(width, 14.0));
+                ui.allocate_space(egui::vec2(width, 13.0));
             }
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1494,45 +1509,33 @@ fn server_form_tab(
 
 fn render_server_general(ui: &mut egui::Ui, state: &mut AddEditModalState, palette: &ThemePalette) {
     if !state.is_edit {
-        kit::card_frame(palette).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Template").size(11.0).strong());
-                ui.label(
-                    RichText::new("Optional")
-                        .size(11.0)
-                        .color(palette.text_muted),
-                );
-                let selected = state
-                    .selected_template_idx
-                    .checked_sub(1)
-                    .and_then(|index| SERVER_TEMPLATES.get(index))
-                    .map_or("Custom server", |template| template.name);
-                let combo_width = (ui.available_width() - 88.0 - 16.0).max(72.0);
-                egui::ComboBox::from_id_salt("template_select")
-                    .selected_text(selected)
-                    .width(combo_width)
-                    .truncate()
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut state.selected_template_idx, 0, "Custom server");
-                        for (index, template) in SERVER_TEMPLATES.iter().enumerate() {
-                            ui.selectable_value(
-                                &mut state.selected_template_idx,
-                                index + 1,
-                                template.name,
-                            );
-                        }
-                    });
-                ui.add_enabled_ui(state.selected_template_idx != 0, |ui| {
-                    if kit::compact_button(ui, "Apply", palette).clicked() {
-                        state.apply_template(state.selected_template_idx);
+        kit::card_frame(palette)
+            .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+            .show(ui, |ui| {
+                let compact = ui.available_width() < 300.0;
+                let labels = |ui: &mut egui::Ui| {
+                    ui.label(RichText::new("Template").size(11.0).strong());
+                    ui.label(
+                        RichText::new("Optional")
+                            .size(11.0)
+                            .color(palette.text_muted),
+                    );
+                };
+                if compact {
+                    ui.horizontal(labels);
+                }
+                ui.horizontal(|ui| {
+                    if !compact {
+                        labels(ui);
                     }
+                    render_server_template_controls(ui, state, palette);
                 });
             });
-        });
         ui.add_space(7.0);
     }
 
     kit::card(ui, palette, crate::lucide::SERVER, "Server details", |ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
         kit::two_fields(
             ui,
             |ui| {
@@ -1575,7 +1578,7 @@ fn render_server_general(ui: &mut egui::Ui, state: &mut AddEditModalState, palet
         ui.horizontal(|ui| {
             let input_width = (ui.available_width() - 84.0 - ui.spacing().item_spacing.x).max(80.0);
             ui.allocate_ui_with_layout(
-                egui::vec2(input_width, 0.0),
+                egui::vec2(input_width, 29.0),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(input_width);
@@ -1623,6 +1626,70 @@ fn render_server_general(ui: &mut egui::Ui, state: &mut AddEditModalState, palet
         });
         kit::hint(ui, palette, "Port is optional · 0 disables port monitoring");
     });
+}
+
+fn render_server_template_controls(
+    ui: &mut egui::Ui,
+    state: &mut AddEditModalState,
+    palette: &ThemePalette,
+) {
+    let apply_size = egui::vec2(72.0, 29.0);
+    let combo_width = (ui.available_width() - apply_size.x - ui.spacing().item_spacing.x).max(40.0);
+    let selected = state
+        .selected_template_idx
+        .checked_sub(1)
+        .and_then(|index| SERVER_TEMPLATES.get(index))
+        .map_or("Custom server", |template| template.name);
+    ui.allocate_ui_with_layout(
+        egui::vec2(combo_width, apply_size.y),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            for visuals in [
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
+                &mut widgets.open,
+            ] {
+                visuals.weak_bg_fill = palette.bg_button;
+                visuals.rounding = Rounding::same(9.0);
+                visuals.bg_stroke = Stroke::NONE;
+            }
+            let dropdown = egui::ComboBox::from_id_salt("template_select")
+                .selected_text(selected)
+                .width(combo_width)
+                .truncate()
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut state.selected_template_idx, 0, "Custom server");
+                    for (index, template) in SERVER_TEMPLATES.iter().enumerate() {
+                        ui.selectable_value(
+                            &mut state.selected_template_idx,
+                            index + 1,
+                            template.name,
+                        );
+                    }
+                });
+            kit::focus_ring(ui, palette, &dropdown.response, dropdown.response.rect, 9.0);
+        },
+    );
+    let enabled = state.selected_template_idx != 0;
+    let apply = ui.add_enabled(
+        enabled,
+        egui::Button::new(RichText::new("Apply").color(if enabled {
+            palette.text_primary
+        } else {
+            palette.text_muted
+        }))
+        .fill(palette.bg_button)
+        .stroke(Stroke::NONE)
+        .rounding(Rounding::same(9.0))
+        .min_size(apply_size)
+        .wrap_mode(egui::TextWrapMode::Extend),
+    );
+    kit::focus_ring(ui, palette, &apply, apply.rect, 9.0);
+    if apply.clicked() {
+        state.apply_template(state.selected_template_idx);
+    }
 }
 
 fn server_code_field(

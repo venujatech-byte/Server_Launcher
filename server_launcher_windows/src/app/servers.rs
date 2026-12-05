@@ -12,49 +12,56 @@ impl LauncherApp {
             ui.set_width(ui.available_width());
             ui.set_max_width(ui.available_width());
             ui.add_space(4.0);
-            // Reserve the row height before laying out children so their centres stay aligned.
-            // Keep filters scrollable while the Add action stays visible.
-            ui.horizontal(|ui| {
-                ui.set_height(28.0);
-                ui.set_min_height(28.0);
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.spacing_mut().scroll.floating = true;
-                ui.label(RichText::new("Group").size(10.5).color(p.text_muted));
-                let filters_width = (ui.available_width() - 56.0 - ui.spacing().item_spacing.x).max(0.0);
-                ui.allocate_ui_with_layout(egui::vec2(filters_width, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ScrollArea::horizontal()
-                        .id_salt("server_groups_hscroll")
-                        .auto_shrink([false, true])
-                        .max_height(26.0)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.set_height(26.0);
-                                ui.set_min_height(26.0);
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                ui.spacing_mut().button_padding = egui::vec2(7.0, 2.0);
-                                let mut all_groups = vec!["All".to_string()];
-                                let unique_groups: BTreeSet<_> = self.services.iter().map(|service| service.config.group.clone()).collect();
-                                all_groups.extend(unique_groups);
-                                for group in all_groups {
-                                    let selected = self.active_group_filter == group;
-                                    let button = egui::Button::new(RichText::new(&group).size(10.5)
-                                        .color(if selected { p.accent_text } else { p.text_secondary }))
-                                        .fill(if selected { p.accent } else { p.bg_button })
-                                        .rounding(Rounding::same(999.0)).stroke(Stroke::NONE)
-                                        .min_size(egui::vec2(32.0, 26.0));
-                                    if ui.add(button).hover_tip(format!("Show {} servers", group)).clicked() {
-                                        self.active_group_filter = group;
-                                    }
-                                }
-                            });
-                        });
-                });
-                let add = egui::Button::new(RichText::new(format!("{} Add", crate::lucide::PLUS)).size(10.5).strong().color(p.accent))
-                    .fill(p.info_subtle).rounding(Rounding::same(9.0)).stroke(Stroke::NONE);
-                if ui.add_sized([56.0, 26.0], add).hover_tip("Configure and add a new server").clicked() {
-                    self.add_edit_modal.open_new();
-                }
-            });
+            let row_height = 26.0;
+            // Give the scroll viewport and its siblings the same center line.
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), row_height),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().scroll.floating = true;
+                    ui.label(RichText::new("Group").size(10.5).color(p.text_muted));
+                    let add_width = 56.0;
+                    let filters_width = (ui.available_width() - add_width - ui.spacing().item_spacing.x).max(0.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(filters_width, row_height),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ScrollArea::horizontal()
+                                .id_salt("server_groups_hscroll")
+                                .auto_shrink([false, false])
+                                .max_height(row_height)
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().interact_size.y = row_height;
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        ui.spacing_mut().button_padding = egui::vec2(7.0, 2.0);
+                                        let groups: BTreeSet<_> = self.services.iter()
+                                            .map(|service| service.config.group.as_str()).collect();
+                                        for group in std::iter::once("All").chain(groups) {
+                                            let selected = self.active_group_filter == group;
+                                            let button = egui::Button::new(RichText::new(group).size(10.5)
+                                                .color(if selected { p.accent_text } else { p.text_secondary }))
+                                                .fill(if selected { p.accent } else { p.bg_button })
+                                                .rounding(Rounding::same(999.0)).stroke(Stroke::NONE)
+                                                .min_size(egui::vec2(32.0, row_height));
+                                            if ui.add(button).hover_tip(format!("Show {group} servers")).clicked() {
+                                                self.active_group_filter = group.to_owned();
+                                            }
+                                        }
+                                    });
+                                });
+                        },
+                    );
+                    let add = egui::Button::new(RichText::new(format!("{} Add", crate::lucide::PLUS))
+                        .size(10.5).strong().color(p.accent))
+                        .fill(p.info_subtle).rounding(Rounding::same(9.0)).stroke(Stroke::NONE);
+                    if ui.add_sized([add_width, row_height], add)
+                        .hover_tip("Configure and add a new server").clicked() {
+                        self.add_edit_modal.open_new();
+                    }
+                },
+            );
 
             ui.add_space(5.0);
 

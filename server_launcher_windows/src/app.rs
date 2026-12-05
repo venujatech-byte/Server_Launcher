@@ -3851,7 +3851,7 @@ impl eframe::App for LauncherApp {
             egui::CentralPanel::default()
                 .frame(
                     Frame::none()
-                        .fill(if self.active_sidebar_tab == SidebarTab::Servers { p.bg_card } else { p.bg_main })
+                        .fill(p.bg_main)
                         .stroke(Stroke::NONE)
                         .inner_margin(egui::Margin {
                             left: 0.0,
@@ -3876,7 +3876,7 @@ impl eframe::App for LauncherApp {
 
                         // LEFT SIDEBAR
                         Frame::none()
-                            .fill(if self.active_sidebar_tab == SidebarTab::Servers { p.bg_card } else { p.bg_sidebar })
+                            .fill(if self.active_sidebar_tab == SidebarTab::Servers { p.bg_main } else { p.bg_sidebar })
                             .stroke(Stroke::NONE)
                             .inner_margin(WORKSPACE_SIDEBAR_MARGIN)
                             .show(ui, |ui| {

@@ -438,7 +438,7 @@ pub(crate) fn switch(
     if let Some(text) = helper {
         ui.horizontal_top(|ui| {
             ui.add_space(track.x + 8.0);
-            ui.label(RichText::new(text).size(11.0).color(hint_color));
+            ui.add(Label::new(RichText::new(text).size(11.0).color(hint_color)).wrap());
         });
     }
     response

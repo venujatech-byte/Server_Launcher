@@ -152,7 +152,7 @@ impl LauncherApp {
                         }
                     });
                 });
-            ui.add_space(4.0);
+            ui.add_space(1.0);
             if let Some(payload) = egui::DragAndDrop::payload::<ServerTabDrag>(ui.ctx()) {
                 if let (Some(pos), Some(server)) = (
                     ui.input(|i| i.pointer.interact_pos()),
@@ -193,7 +193,7 @@ impl LauncherApp {
 
             // Outer Frame for the tab content (FILLS 100% OF REMAINING SPACE!)
             Frame::none()
-                .fill(p.bg_card)
+                .fill(p.bg_main)
                 .stroke(Stroke::NONE)
                 .rounding(Rounding {
                     nw: 0.0,
@@ -251,10 +251,11 @@ impl LauncherApp {
             ServiceState::Errored => ("Failed", p.danger),
             ServiceState::Stopped => ("Stopped", p.text_muted),
         };
+        ui.spacing_mut().item_spacing.y = 4.0;
         Frame::none()
             .fill(p.bg_subtle)
             .rounding(Rounding::same(12.0))
-            .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+            .inner_margin(egui::Margin::symmetric(10.0, 5.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().button_padding = egui::vec2(8.0, 2.0);
@@ -376,7 +377,6 @@ impl LauncherApp {
                 });
                 let tools_id = ui.make_persistent_id(("server_console_tools", key));
                 let mut tools = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), tools_id, true);
-                ui.add_space(3.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
                     let button = |icon, label, fill, color| {
@@ -425,6 +425,13 @@ impl LauncherApp {
                             }
                         }
                     }
+                    let mut auto_scroll = self.auto_scroll.get(key).copied().unwrap_or(true);
+                    ui.horizontal(|ui| {
+                        if render_modern_toggle_switch(ui, &mut auto_scroll, &p, "Auto-scroll") {
+                            self.auto_scroll.insert(key.to_string(), auto_scroll);
+                        }
+                        ui.label(RichText::new("Auto-scroll").size(11.0).color(p.text_secondary));
+                    });
                     let (icon, label) = if tools.is_open() {
                         (crate::lucide::CHEVRON_UP, "Hide tools & actions")
                     } else {
@@ -485,8 +492,6 @@ impl LauncherApp {
                 }
             });
 
-        ui.add_space(3.0);
-
         // ─────────────────────────────────────────────────────────────────────
         // Section B: Terminal Output Area (Recessed Monospace Code Well)
         // ─────────────────────────────────────────────────────────────────────
@@ -546,11 +551,12 @@ impl LauncherApp {
         }
         let logs_vec = &cache.logs;
 
-        let bottom_dock_reserve = 49.0;
-        let terminal_available_height = (ui.available_height() - bottom_dock_reserve).max(100.0);
-        let frame_v_margin = 8.0_f32;
-        let inner_terminal_height = (terminal_available_height - frame_v_margin).max(80.0);
-        let mut auto_scroll_enabled = self.auto_scroll.get(key).copied().unwrap_or(true);
+        let dock_control_height = 24.0;
+        let dock_margin = egui::Margin::symmetric(8.0, 3.0);
+        let terminal_margin = egui::Margin::symmetric(8.0, 4.0);
+        let output_height = (ui.available_height() - dock_control_height
+            - dock_margin.sum().y - terminal_margin.sum().y - ui.spacing().item_spacing.y).max(32.0);
+        let auto_scroll_enabled = self.auto_scroll.get(key).copied().unwrap_or(true);
         let row_height = 17.0_f32;
         let total_rows = cache
             .matches
@@ -560,25 +566,10 @@ impl LauncherApp {
         Frame::none()
             .fill(p.terminal_bg)
             .rounding(Rounding::same(12.0))
-            .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+            .inner_margin(terminal_margin)
             .show(ui, |ui| {
-                ui.set_height(inner_terminal_height);
-                ui.set_max_height(inner_terminal_height);
+                ui.set_height(output_height);
                 ui.spacing_mut().item_spacing.y = 1.0;
-                let auto_scroll_row = ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        Frame::none().fill(p.bg_subtle).rounding(Rounding::same(999.0))
-                            .inner_margin(egui::Margin::symmetric(8.0, 3.0))
-                            .show(ui, |ui| {
-                                ui.label(RichText::new("Auto-scroll").size(11.0).color(p.text_secondary));
-                                if render_modern_toggle_switch(ui, &mut auto_scroll_enabled, &p, "Auto-scroll") {
-                                    self.auto_scroll.insert(key.to_string(), auto_scroll_enabled);
-                                }
-                            });
-                    });
-                });
-                let output_height = (inner_terminal_height - auto_scroll_row.response.rect.height()
-                    - ui.spacing().item_spacing.y).max(0.0);
                 if total_rows == 0 {
                     ui.vertical_centered(|ui| {
                         ui.add_space(((output_height - 76.0) * 0.4).max(8.0));
@@ -823,16 +814,14 @@ impl LauncherApp {
         // ─────────────────────────────────────────────────────────────────────
         // Section C: Bottom Command & Shortcuts Dock (Card)
         // ─────────────────────────────────────────────────────────────────────
-        ui.add_space(3.0);
-
         let resp = Frame::none()
             .fill(p.bg_subtle)
             .rounding(Rounding::same(12.0))
-            .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+            .inner_margin(dock_margin)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().button_padding = egui::vec2(6.0, 2.0);
-                ui.spacing_mut().interact_size.y = 24.0;
+                ui.spacing_mut().interact_size.y = dock_control_height;
                 ui.visuals_mut().extreme_bg_color = p.bg_input;
                 let edit_resp = ui
                     .horizontal(|ui| {
@@ -877,8 +866,10 @@ impl LauncherApp {
                             .max(48.0);
                         let edit_resp = ui
                             .add_sized(
-                                [input_width, 24.0],
+                                [input_width, dock_control_height],
                                 egui::TextEdit::singleline(&mut input_val)
+                                    .vertical_align(egui::Align::Center)
+                                    .min_size(egui::vec2(0.0, dock_control_height))
                                     .font(egui::FontId::monospace(11.5))
                                     .hint_text(hint)
                                     .desired_width(input_width),

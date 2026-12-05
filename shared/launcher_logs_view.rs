@@ -1676,9 +1676,11 @@ impl Viewer {
             if (long) && ui.small_button("Show more").clicked() {
                 self.detail = Some(text.to_owned());
             }
-            ui.label(log_line(preview, color, ui.available_width(), self.wrap))
-                .on_hover_ui(|ui| log_preview(ui, preview, color, None));
+            ui.label(log_line(preview, color, ui.available_width(), self.wrap));
         });
+        // Give the visible row a stable hit area even when its text is clipped.
+        let response = ui.interact(rect, ui.id().with("output-preview"), egui::Sense::hover());
+        response.on_hover_ui_at_pointer(|ui| log_preview(ui, text, color, None));
     }
 
     fn copy(&mut self, ctx: &Context, entry: Option<Arc<Entry>>, run: Option<u64>) {

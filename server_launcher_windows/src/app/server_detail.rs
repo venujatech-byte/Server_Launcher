@@ -564,13 +564,9 @@ impl LauncherApp {
                 ui.set_width(ui.available_width());
                 ui.set_height(ui.available_height());
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if render_console_switch(ui, &mut auto_scroll_enabled, "Auto-scroll", &p) {
-                            self.auto_scroll.insert(key.to_string(), auto_scroll_enabled);
-                        }
-                    });
-                });
+                let mut overlay_rect = ui.available_rect_before_wrap();
+                overlay_rect.max.y = overlay_rect.top() + 26.0;
+                overlay_rect.max.x -= ui.spacing().scroll.bar_width + ui.spacing().scroll.bar_inner_margin;
                 let log_height = ui.available_height().max(0.0);
                 if total_rows == 0 {
                     ui.vertical_centered(|ui| {
@@ -650,6 +646,19 @@ impl LauncherApp {
                             }
                         });
                 }
+                let mut controls = ui.new_child(
+                    egui::UiBuilder::new().id_salt("console_overlay").max_rect(overlay_rect)
+                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                );
+                Frame::none()
+                    .fill(p.terminal_bg)
+                    .rounding(Rounding::same(7.0))
+                    .inner_margin(egui::Margin::symmetric(6.0, 0.0))
+                    .show(&mut controls, |ui| {
+                        if render_console_switch(ui, &mut auto_scroll_enabled, "Auto-scroll", &p) {
+                            self.auto_scroll.insert(key.to_string(), auto_scroll_enabled);
+                        }
+                    });
             });
 
         // Build available slash commands

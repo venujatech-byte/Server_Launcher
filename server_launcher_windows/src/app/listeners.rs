@@ -539,17 +539,19 @@ impl LauncherApp {
                                         }
                                         let identified = listener.pid.is_some() && listener.start_marker.is_some();
                                         let can_restart = identified && cfg!(target_os = "linux") && !cmd_str.is_empty();
+                                        // Keep egui’s disabled tint local to this process card.
+                                        ui.visuals_mut().widgets.noninteractive.weak_bg_fill = p.bg_card;
                                         let restart = egui::Button::new(RichText::new(format!("{} Restart", crate::lucide::REFRESH_CW)).size(10.5)
-                                            .color(if can_restart { p.info } else { p.text_muted }))
-                                            .fill(if can_restart { p.info_subtle } else { p.bg_button })
+                                            .color(if can_restart { p.info } else { p.info.lerp_to_gamma(p.text_primary, 0.85) }))
+                                            .fill(if can_restart { p.info_subtle } else { p.bg_button_hover.lerp_to_gamma(p.info, 0.12) })
                                             .stroke(Stroke::NONE).rounding(Rounding::same(9.0)).min_size(egui::vec2(68.0, 24.0));
                                         if ui.add_enabled(can_restart, restart).hover_tip("Restart this process")
                                             .disabled_hover_tip("Restart requires a verified process and its launch command.").clicked() {
                                             to_restart_pid = Some((*listener).clone());
                                         }
                                         let stop = egui::Button::new(RichText::new(format!("{} Stop", crate::lucide::STOP_FILLED)).size(10.5)
-                                            .color(if identified { Color32::WHITE } else { p.danger }))
-                                            .fill(if identified { p.danger } else { p.danger_subtle })
+                                            .color(if identified { Color32::WHITE } else { p.danger.lerp_to_gamma(p.text_primary, 0.45) }))
+                                            .fill(if identified { p.danger } else { p.bg_button_hover.lerp_to_gamma(p.danger, 0.27) })
                                             .stroke(Stroke::NONE).rounding(Rounding::same(9.0)).min_size(egui::vec2(52.0, 24.0));
                                         if ui.add_enabled(identified, stop).hover_tip("Stop this process")
                                             .disabled_hover_tip("The scanner could not verify the process identity.").clicked() {

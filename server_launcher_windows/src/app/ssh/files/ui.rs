@@ -84,7 +84,7 @@ impl Action {
     }
 
     fn enabled(self, files: &RemoteFiles) -> bool {
-        if files.worker.is_some() {
+        if files.worker.is_some() || files.prompt.is_some() || matches!(files.notice, Some((_, true))) {
             return false;
         }
         let listing = files.listing.as_ref();
@@ -151,7 +151,8 @@ pub(super) fn explorer(
         )
         .show_inside(ui, |ui| status(ui, p, files));
 
-    ui.add_enabled_ui(files.prompt.is_none(), |ui| {
+    let dialog_open = files.prompt.is_some() || matches!(files.notice, Some((_, true)));
+    ui.scope(|ui| {
         Frame::none()
             .fill(p.bg_card)
             .rounding(Rounding::same(8.0))
@@ -215,6 +216,7 @@ pub(super) fn explorer(
                                 ui.add_sized(
                                     [145.0, 21.0],
                                     egui::TextEdit::singleline(&mut files.filter)
+                                        .interactive(!dialog_open)
                                         .hint_text(
                                             RichText::new("Filter this folder").color(p.text_muted),
                                         )
@@ -236,7 +238,7 @@ pub(super) fn explorer(
 
         ui.add_space(8.0);
         details(ui, id, focus, p, files, &mut action);
-        if ui.is_enabled() && files.directory().is_some() && files.worker.is_none() {
+        if !dialog_open && ui.is_enabled() && files.directory().is_some() && files.worker.is_none() {
             dropped = ui.input(|input| {
                 input
                     .raw
@@ -249,10 +251,10 @@ pub(super) fn explorer(
     });
 
     let keyboard = ui.is_enabled()
-        && files.prompt.is_none()
+        && !dialog_open
         && ui.memory(|memory| memory.focused().is_none() || memory.has_focus(focus));
     if ui.is_enabled()
-        && files.prompt.is_none()
+        && !dialog_open
         && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::L))
     {
         files.address = Some((files.directory().unwrap_or(".").to_owned(), true));
@@ -292,7 +294,7 @@ pub(super) fn explorer(
                 Job::Transfer(Transfer::Dropped(directory.to_owned(), dropped)),
             );
         }
-    } else if let Some(path) = navigate {
+    } else if let Some(path) = navigate.filter(|_| !dialog_open) {
         files.start(host, &ctx, Job::List(path));
     } else if let Some(action) = action.filter(|item| item.enabled(files)) {
         activate(files, host, &ctx, action);
@@ -301,8 +303,11 @@ pub(super) fn explorer(
         let mut open = true;
         let mut dismissed = false;
         if let Some((message, true)) = &files.notice {
+            let dialog_id = id.with("operation_error");
+            crate::modals::modal_backdrop(&ctx, dialog_id);
             egui::Window::new("File operation failed")
-                .id(id.with("operation_error"))
+                .id(dialog_id)
+                .order(egui::Order::Foreground)
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
@@ -365,11 +370,11 @@ fn command_button(
     .rounding(Rounding::same(5.0))
     .stroke(Stroke::NONE)
     .min_size(egui::vec2(26.0, 24.0));
-    if ui
-        .add_enabled(enabled, button)
-        .hover_tip(item.label())
-        .clicked()
-    {
+    let response = ui.scope(|ui| {
+        ui.visuals_mut().widgets.noninteractive.weak_bg_fill = p.bg_card;
+        ui.add_enabled(enabled, button)
+    }).inner;
+    if response.hover_tip(item.label()).clicked() {
         *action = Some(item);
     }
 }
@@ -427,18 +432,20 @@ fn address(ui: &mut Ui, files: &mut RemoteFiles, navigate: &mut Option<String>, 
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().interact_size.y = 21.0;
+            let dialog_open = files.prompt.is_some() || matches!(files.notice, Some((_, true)));
             if let Some((text, focus)) = files.address.as_mut() {
                 let response = ui.add(
                     egui::TextEdit::singleline(text)
+                        .interactive(!dialog_open)
                         .desired_width(f32::INFINITY)
                         .font(egui::FontId::proportional(11.5))
                         .frame(false),
                 );
-                if *focus {
+                if *focus && !dialog_open {
                     response.request_focus();
                     *focus = false;
                 }
-                if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                if !dialog_open && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                     files.address = None;
                 } else if response.lost_focus()
                     && ui.input(|input| input.key_pressed(egui::Key::Enter))
@@ -935,7 +942,10 @@ fn prompt(
     let mut submit = false;
     let destructive = matches!(prompt, Prompt::Delete(_));
     let compact = destructive || matches!(prompt, Prompt::RunShell(_));
+    let dialog_id = id.with("prompt");
+    crate::modals::modal_backdrop(ctx, dialog_id);
     egui::Window::new(title)
+        .order(egui::Order::Foreground)
         .default_height(0.0)
         .title_bar(false)
         .frame(
@@ -944,7 +954,7 @@ fn prompt(
                 .rounding(Rounding::same(12.0))
                 .inner_margin(egui::Margin::same(if compact { 12.0 } else { 16.0 })),
         )
-        .id(id.with("prompt"))
+        .id(dialog_id)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)

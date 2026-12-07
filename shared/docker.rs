@@ -2,6 +2,8 @@
 mod archives;
 #[path = "docker/builds.rs"]
 mod builds;
+#[path = "docker/compose.rs"]
+mod compose;
 #[path = "docker/containers.rs"]
 mod containers;
 #[path = "docker/context_upload.rs"]

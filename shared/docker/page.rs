@@ -22,9 +22,10 @@ enum View {
     Containers,
     Images,
     Builds,
+    Compose,
 }
 
-const VIEWS: &[View] = &[View::Containers, View::Images, View::Builds];
+const VIEWS: &[View] = &[View::Containers, View::Images, View::Builds, View::Compose];
 
 enum Connection {
     Online(String, Engine),
@@ -43,6 +44,7 @@ pub struct DockerPage {
     images: super::images::Images,
     image_actions: super::image_actions::ImageActions,
     builds: super::builds::Builds,
+    compose: super::compose::Compose,
     lifecycle: super::lifecycle::Lifecycle,
     jobs: super::jobs::JobQueue,
     create: super::create::Create,
@@ -86,6 +88,7 @@ impl DockerPage {
                 self.events = Some(Events::start(engine.clone(), ui.ctx().clone()));
                 self.containers.invalidate();
                 self.images.invalidate();
+                self.compose.invalidate();
             }
         }
         let stale = self
@@ -160,6 +163,22 @@ impl DockerPage {
                     {
                         self.builds.open = true;
                     }
+                    if self.view == View::Compose {
+                        if let Some(Connection::Online(_, engine)) = &self.connection {
+                            let ready = self.compose.available(engine);
+                            for (label, create) in [("Open Project", false), ("New", true)] {
+                                if ui
+                                    .add_enabled(ready, egui::Button::new(label))
+                                    .on_disabled_hover_text(
+                                        "Docker Compose must be available on the selected machine.",
+                                    )
+                                    .clicked()
+                                {
+                                    self.compose.open_editor(create);
+                                }
+                            }
+                        }
+                    }
                     let button = egui::Button::new(RichText::new("Refresh").color(TEXT))
                         .fill(BUTTON)
                         .stroke(egui::Stroke::NONE)
@@ -192,6 +211,7 @@ impl DockerPage {
                         View::Containers => ("Containers", self.containers.count()),
                         View::Images => ("Images", self.images.count()),
                         View::Builds => ("Builds", Some(self.builds.count(engine))),
+                        View::Compose => ("Compose", self.compose.count(engine)),
                     };
                     let label =
                         count.map_or_else(|| label.to_owned(), |count| format!("{label}  {count}"));
@@ -215,6 +235,7 @@ impl DockerPage {
                         self.create = Default::default();
                         self.image_actions.close_review();
                         self.builds.reset_editor();
+                        self.compose.close_editor();
                     }
                 }
             });
@@ -289,6 +310,7 @@ impl DockerPage {
                 View::Builds => self
                     .builds
                     .render(ui, engine, &engine_name, &mut self.jobs, stale),
+                View::Compose => self.compose.render(ui, engine, &engine_name, revision),
             }
         }
         (next != selected).then_some(next)
@@ -297,6 +319,7 @@ impl DockerPage {
     pub fn stop_events(&mut self) {
         self.events = None;
         self.builds.reset_editor();
+        self.compose.close_editor();
         self.image_actions.close_review();
         self.containers.close_streams();
         self.create = Default::default();

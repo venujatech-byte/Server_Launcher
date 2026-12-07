@@ -1,0 +1,1133 @@
+use super::{
+    containers::{chip, poll, spawn},
+    image_actions::valid_reference,
+    jobs::JobTarget,
+    page, parse_json_lines, DockerCommand, Engine,
+};
+use egui::{RichText, Ui};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+    net::IpAddr,
+    path::Path,
+    process::{Command, Stdio},
+    sync::mpsc::{self, Receiver, TryRecvError},
+    time::{Duration, Instant},
+};
+
+const COMPOSE_ENV: &[&str] = &[
+    "COMPOSE_FILE",
+    "COMPOSE_PROJECT_NAME",
+    "COMPOSE_PROFILES",
+    "COMPOSE_ENV_FILES",
+    "COMPOSE_PATH_SEPARATOR",
+    "COMPOSE_IGNORE_ORPHANS",
+    "COMPOSE_REMOVE_ORPHANS",
+];
+const CONFIG_LIMIT: u64 = 1024 * 1024;
+
+#[derive(Clone, Eq, PartialEq)]
+pub(super) struct Project {
+    pub(super) name: String,
+    pub(super) directory: String,
+    pub(super) files: Vec<String>,
+}
+
+impl Project {
+    fn validate(&self, engine: &Engine) -> Result<(), String> {
+        if !valid_name(&self.name, false) {
+            return Err("Use a lowercase Compose project name with letters, digits, hyphens or underscores.".into());
+        }
+        if !absolute(engine, &self.directory)
+            || self.files.is_empty()
+            || self.files.iter().any(|file| !absolute(engine, file))
+        {
+            return Err("Enter an absolute project directory and at least one absolute Compose file path on this engine’s machine.".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn docker(&self, engine: &Engine, operation: &str) -> DockerCommand {
+        let mut command = DockerCommand::new(engine.target(), "compose").args([
+            "--project-directory",
+            &self.directory,
+            "-p",
+            &self.name,
+        ]);
+        for file in &self.files {
+            command = command.args(["-f", file.as_str()]);
+        }
+        command.arg(operation)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ConfigFiles {
+    String(String),
+    Files(Vec<String>),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Listed {
+    name: String,
+    status: String,
+    config_files: ConfigFiles,
+}
+
+struct ProjectRow {
+    project: Project,
+    status: String,
+    running: bool,
+}
+
+enum Inventory {
+    Available(Vec<ProjectRow>),
+    PluginUnavailable,
+}
+
+fn list(engine: Engine) -> Result<Inventory, String> {
+    if capture(
+        compose_command(
+            &engine,
+            DockerCommand::new(engine.target(), "compose").arg("version"),
+        ),
+        "Could not check Docker Compose.",
+    )
+    .is_err()
+    {
+        return Ok(Inventory::PluginUnavailable);
+    }
+    let output = capture(
+        compose_command(
+            &engine,
+            DockerCommand::new(engine.target(), "compose")
+                .args(["ls", "--all", "--format", "json"]),
+        ),
+        "Could not list Compose projects on the selected engine. Verify engine access and refresh.",
+    )?;
+    let rows: Vec<Listed> = rows(&output)?;
+    let projects = rows
+        .into_iter()
+        .filter_map(|row| {
+            let files: Vec<String> = match row.config_files {
+                ConfigFiles::String(raw) => raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|path| !path.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+                ConfigFiles::Files(paths) => paths,
+            };
+            let first = files.first()?;
+            let directory = parent(&engine, first)?;
+            let project = Project {
+                name: row.name,
+                directory,
+                files,
+            };
+            if project.validate(&engine).is_err() {
+                return None;
+            }
+            let running = row
+                .status
+                .split(',')
+                .any(|status| status.trim_start().starts_with("running"));
+            let status = if row
+                .status
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || " (),_-".contains(ch))
+            {
+                row.status
+            } else {
+                "Unavailable".into()
+            };
+            Some(ProjectRow {
+                project,
+                status,
+                running,
+            })
+        })
+        .collect();
+    Ok(Inventory::Available(projects))
+}
+
+fn rows<T: serde::de::DeserializeOwned>(text: &str) -> Result<Vec<T>, String> {
+    if text.trim_start().starts_with('[') {
+        return serde_json::from_str(text)
+            .map_err(|_| "Docker Compose returned an unreadable list.".into());
+    }
+    parse_json_lines(text)
+        .map_err(|_| "Docker Compose returned an unreadable list.".to_owned())?
+        .into_iter()
+        .map(|item| {
+            serde_json::from_value(item)
+                .map_err(|_| "Docker Compose returned an unreadable list entry.".to_owned())
+        })
+        .collect()
+}
+
+pub(super) fn compose_command(engine: &Engine, docker: DockerCommand) -> Command {
+    match engine {
+        Engine::Local(_) => {
+            let mut command = engine.command(docker);
+            for name in COMPOSE_ENV {
+                command.env_remove(name);
+            }
+            command
+        }
+        Engine::Remote(ssh) => {
+            let script = format!(
+                "unset {}; {}",
+                COMPOSE_ENV.join(" "),
+                super::remote_docker_command(&docker)
+            );
+            super::remote_binary_command(ssh, &script)
+        }
+    }
+}
+
+// Compose errors can contain interpolated values, so discard stderr and hold bounded stdout in memory.
+fn capture(mut command: Command, failure: &str) -> Result<String, String> {
+    command
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn().map_err(|_| failure.to_owned())?;
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let (tx, rx) = mpsc::channel();
+    if std::thread::Builder::new()
+        .name("compose-output".into())
+        .spawn(move || {
+            let mut bytes = Vec::new();
+            let result = stdout
+                .take(CONFIG_LIMIT + 1)
+                .read_to_end(&mut bytes)
+                .map(|_| bytes);
+            let _ = tx.send(result);
+        })
+        .is_err()
+    {
+        super::stop_stream(&mut child);
+        return Err(failure.into());
+    }
+    let start = Instant::now();
+    let mut output = None;
+    let status = loop {
+        if output.is_none() {
+            match rx.try_recv() {
+                Ok(Ok(bytes)) if bytes.len() as u64 <= CONFIG_LIMIT => output = Some(bytes),
+                Err(TryRecvError::Empty) => {}
+                _ => {
+                    super::stop_stream(&mut child);
+                    return Err(failure.into());
+                }
+            }
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if start.elapsed() < Duration::from_secs(20) => {
+                std::thread::sleep(Duration::from_millis(50))
+            }
+            _ => {
+                super::stop_stream(&mut child);
+                return Err(failure.into());
+            }
+        }
+    };
+    if !status.success() {
+        return Err(failure.into());
+    }
+    let bytes = output
+        .or_else(|| rx.recv_timeout(Duration::from_secs(1)).ok()?.ok())
+        .filter(|bytes| bytes.len() as u64 <= CONFIG_LIMIT)
+        .ok_or_else(|| failure.to_owned())?;
+    String::from_utf8(bytes).map_err(|_| failure.to_owned())
+}
+
+fn review(engine: Engine, project: &Project) -> Result<Review, String> {
+    project.validate(&engine)?;
+    let help = capture(
+        compose_command(&engine, project.docker(&engine, "config").arg("--help")),
+        "Could not check Compose config support.",
+    )?;
+    if !help.contains("--no-env-resolution") || !help.contains("--no-interpolate") {
+        return Err("Update Docker Compose to a version that supports review without interpolation and env-file resolution.".into());
+    }
+    let output = capture(
+        compose_command(&engine, project.docker(&engine, "config").args([
+            "--format", "json", "--no-interpolate", "--no-env-resolution",
+        ])),
+        "Compose could not review this project. Check the file paths and Compose syntax. Raw diagnostics can include secrets.",
+    )?;
+    let model: Value = serde_json::from_str(&output)
+        .map_err(|_| "Compose returned an unreadable config.".to_owned())?;
+    drop(output);
+    let mut review = Review::from_model(&model);
+    drop(model);
+    review.summary = summaries(&engine, project);
+    let status = capture(
+        compose_command(
+            &engine,
+            project
+                .docker(&engine, "ps")
+                .args(["--all", "--format", "json"]),
+        ),
+        "Compose service status is unavailable.",
+    )
+    .and_then(|output| rows::<ServiceStatus>(&output));
+    if let Ok(status) = status {
+        for service in &mut review.services {
+            let count = status
+                .iter()
+                .filter(|entry| entry.service == service.name)
+                .count();
+            let running = status
+                .iter()
+                .filter(|entry| entry.service == service.name && entry.state == "running")
+                .count();
+            service.status = Some(if count == 0 {
+                "Not created".into()
+            } else if running == 0 {
+                format!("Stopped · 0/{count}")
+            } else {
+                format!("Running {running}/{count}")
+            });
+        }
+    }
+    Ok(review)
+}
+
+fn summaries(engine: &Engine, project: &Project) -> [Option<usize>; 4] {
+    std::thread::scope(|scope| {
+        let workers = ["--services", "--images", "--volumes", "--networks"].map(|flag| {
+            scope.spawn(move || {
+                let command = project.docker(engine, "config").args([
+                    "--no-interpolate",
+                    "--no-env-resolution",
+                    flag,
+                ]);
+                let output = capture(
+                    compose_command(engine, command),
+                    "Compose summary unavailable.",
+                )
+                .ok()?;
+                let items = output
+                    .lines()
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .collect::<std::collections::BTreeSet<_>>();
+                items
+                    .iter()
+                    .all(|item| {
+                        if flag == "--images" {
+                            valid_reference(item)
+                        } else {
+                            valid_name(item, true)
+                        }
+                    })
+                    .then_some(items.len())
+            })
+        });
+        workers.map(|worker| worker.join().ok().flatten())
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ServiceStatus {
+    service: String,
+    state: String,
+}
+
+struct Service {
+    name: String,
+    source: String,
+    ports: Vec<Port>,
+    status: Option<String>,
+}
+
+struct Port {
+    label: String,
+    public: bool,
+}
+
+struct Review {
+    services: Vec<Service>,
+    config: String,
+    summary: [Option<usize>; 4],
+}
+
+impl Review {
+    fn from_model(model: &Value) -> Self {
+        let mut services = Vec::new();
+        let mut projection = BTreeMap::new();
+        for (name, value) in model["services"].as_object().into_iter().flatten() {
+            if !valid_name(name, true) {
+                continue;
+            }
+            let image = value["image"]
+                .as_str()
+                .filter(|image| valid_reference(image));
+            let build = !value["build"].is_null();
+            let ports = value["ports"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(port)
+                .collect::<Vec<_>>();
+            let mut safe = json!({
+                "image": image,
+                "build": build,
+                "ports": ports.iter().map(|port| &port.label).collect::<Vec<_>>(),
+            });
+            for sensitive in [
+                "environment",
+                "env_file",
+                "secrets",
+                "configs",
+                "labels",
+                "command",
+                "entrypoint",
+            ] {
+                if value.get(sensitive).is_some() {
+                    safe[sensitive] = json!("[redacted]");
+                }
+            }
+            projection.insert(name, safe);
+            services.push(Service {
+                name: name.clone(),
+                source: image.map(str::to_owned).unwrap_or_else(|| {
+                    if build {
+                        "Build from project".into()
+                    } else {
+                        "Unavailable".into()
+                    }
+                }),
+                ports,
+                status: None,
+            });
+        }
+        let names = |field: &str| {
+            model[field]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(name, _)| name)
+                .filter(|name| valid_name(name, true))
+                .collect::<Vec<_>>()
+        };
+        let config = serde_json::to_string_pretty(&json!({
+            "services": projection,
+            "networks": names("networks"),
+            "volumes": names("volumes"),
+        }))
+        .unwrap_or_default();
+        Self {
+            services,
+            config,
+            summary: [None; 4],
+        }
+    }
+}
+
+fn port(value: &Value) -> Option<Port> {
+    let target = value["target"]
+        .as_u64()
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|port| *port > 0)?;
+    let published = value["published"]
+        .as_str()
+        .and_then(|port| port.parse::<u16>().ok())
+        .or_else(|| {
+            value["published"]
+                .as_u64()
+                .and_then(|port| u16::try_from(port).ok())
+        });
+    let host = value["host_ip"].as_str().filter(|host| !host.is_empty());
+    let ip = host.map(str::parse::<IpAddr>).transpose().ok()?;
+    let protocol = match value["protocol"].as_str().unwrap_or("tcp") {
+        protocol @ ("tcp" | "udp" | "sctp") => protocol,
+        _ => return None,
+    };
+    if value.get("published").is_some() && published.is_none() {
+        return None;
+    }
+    let label = if let Some(host_port) = published {
+        let address = match ip {
+            Some(IpAddr::V6(ip)) => format!("[{ip}]"),
+            Some(IpAddr::V4(ip)) => ip.to_string(),
+            None => "0.0.0.0".into(),
+        };
+        format!("{address}:{host_port} → {target}/{protocol}")
+    } else {
+        format!("Dynamic host port → {target}/{protocol}")
+    };
+    Some(Port {
+        label,
+        public: ip.is_none_or(|ip| !ip.is_loopback()),
+    })
+}
+
+fn valid_name(name: &str, service: bool) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name.bytes().all(|byte| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || b"_-".contains(&byte)
+                || (service && (byte.is_ascii_uppercase() || byte == b'.'))
+        })
+}
+
+fn absolute(engine: &Engine, path: &str) -> bool {
+    !path.chars().any(char::is_control)
+        && match engine {
+            Engine::Local(_) => Path::new(path).is_absolute(),
+            Engine::Remote(_) => path.starts_with('/') && !path.contains('\\'),
+        }
+}
+
+fn parent(engine: &Engine, path: &str) -> Option<String> {
+    match engine {
+        Engine::Local(_) => Some(Path::new(path).parent()?.to_str()?.to_owned()),
+        Engine::Remote(_) => Some(path.rsplit_once('/')?.0.to_owned()).map(|parent| {
+            if parent.is_empty() {
+                "/".into()
+            } else {
+                parent
+            }
+        }),
+    }
+}
+
+fn create(
+    engine: Engine,
+    project: Project,
+    service: String,
+    image: String,
+) -> Result<Project, String> {
+    project.validate(&engine)?;
+    if !valid_name(&service, true) || !valid_reference(&image) {
+        return Err("Enter a valid service name and image reference.".into());
+    }
+    let file = project.files.first().ok_or("Enter the new file path.")?;
+    let directory = parent(&engine, file).ok_or("Choose an existing folder for the new file.")?;
+    if directory != project.directory {
+        return Err("Create the file directly inside the chosen project directory.".into());
+    }
+    let content = format!("services:\n  {service:?}:\n    image: {image:?}\n");
+    match &engine {
+        Engine::Local(_) => {
+            let mut temporary =
+                tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
+            temporary
+                .write_all(content.as_bytes())
+                .and_then(|()| temporary.as_file().sync_all())
+                .map_err(|error| error.to_string())?;
+            temporary.persist_noclobber(file).map_err(|_| {
+                "Could not create the Compose file. The destination may already exist.".to_owned()
+            })?;
+        }
+        Engine::Remote(ssh) => {
+            let temp =
+                super::quote_posix(&format!("{directory}/.server-launcher-compose.XXXXXXXX"));
+            let script = format!(
+                r#"umask 077
+temp=$(mktemp -- {temp}) || exit 1
+trap 'rm -f -- "$temp"' 0
+trap 'exit 125' HUP INT TERM
+printf '%s' {} > "$temp" || exit 1
+ln -T -- "$temp" {}
+"#,
+                super::quote_posix(&content),
+                super::quote_posix(file)
+            );
+            capture(super::remote_binary_command(ssh, &script),
+                "Could not confirm creation of the remote Compose file. Check the path and whether the file already exists.")?;
+        }
+    }
+    Ok(project)
+}
+
+#[derive(Default, PartialEq)]
+enum Filter {
+    #[default]
+    All,
+    Running,
+    Stopped,
+}
+
+#[derive(Default, PartialEq)]
+enum Detail {
+    #[default]
+    Services,
+    Config,
+}
+
+#[derive(Default)]
+struct Editor {
+    create: bool,
+    name: String,
+    directory: String,
+    files: String,
+    service: String,
+    image: String,
+    error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Compose {
+    target: Option<JobTarget>,
+    opened: Vec<(JobTarget, Project)>,
+    rows: Vec<ProjectRow>,
+    list_request: Option<Receiver<Result<Inventory, String>>>,
+    list_error: Option<String>,
+    list_loaded: bool,
+    unavailable: bool,
+    list_at: Option<Instant>,
+    list_revision: u64,
+    filter: Filter,
+    search: String,
+    selected: Option<Project>,
+    editor: Option<Editor>,
+    pending_create: Option<Receiver<Result<Project, String>>>,
+    review: Option<Result<Review, String>>,
+    pending_review: Option<Receiver<Result<Review, String>>>,
+    validation: Option<Result<(), String>>,
+    pending_validation: Option<Receiver<Result<(), String>>>,
+    detail: Detail,
+}
+
+impl Compose {
+    pub fn count(&self, engine: &Engine) -> Option<usize> {
+        (self.target.as_ref() == Some(&engine.job_target()) && self.list_loaded)
+            .then_some(self.rows.len())
+    }
+
+    pub fn invalidate(&mut self) {
+        self.list_at = None;
+    }
+
+    pub fn close_editor(&mut self) {
+        if self.pending_create.is_none() {
+            self.editor = None;
+        }
+    }
+
+    pub fn available(&self, engine: &Engine) -> bool {
+        self.target.as_ref() == Some(&engine.job_target()) && self.list_loaded && !self.unavailable
+    }
+
+    pub fn open_editor(&mut self, create: bool) {
+        if self.pending_create.is_none() {
+            self.editor = Some(Editor {
+                create,
+                ..Editor::default()
+            });
+        }
+    }
+
+    pub fn render(&mut self, ui: &mut Ui, engine: &Engine, engine_name: &str, revision: u64) {
+        let target = engine.job_target();
+        if self.target.as_ref() != Some(&target) {
+            let opened = std::mem::take(&mut self.opened);
+            *self = Self {
+                target: Some(target.clone()),
+                opened,
+                ..Self::default()
+            };
+        }
+        if let Some(result) = poll(&mut self.list_request) {
+            match result {
+                Ok(Inventory::Available(projects)) => {
+                    self.rows = projects;
+                    self.list_loaded = true;
+                    self.unavailable = false;
+                    self.list_error = None;
+                }
+                Ok(Inventory::PluginUnavailable) => {
+                    self.unavailable = true;
+                    self.list_loaded = false;
+                }
+                Err(error) => self.list_error = Some(error),
+            }
+        }
+        if let Some(result) = poll(&mut self.pending_review) {
+            self.review = Some(result);
+        }
+        if let Some(result) = poll(&mut self.pending_validation) {
+            self.validation = Some(result);
+        }
+        if let Some(result) = poll(&mut self.pending_create) {
+            match result {
+                Ok(project) => {
+                    self.editor = None;
+                    self.open_project(ui, engine, project);
+                }
+                Err(error) => {
+                    if let Some(editor) = &mut self.editor {
+                        editor.error = Some(error);
+                    }
+                }
+            }
+        }
+        if self.list_request.is_none()
+            && (self.list_at.is_none() || (!self.unavailable && self.list_revision != revision))
+        {
+            let wait = self.list_at.map_or(Duration::ZERO, |time| {
+                Duration::from_secs(2).saturating_sub(time.elapsed())
+            });
+            if wait.is_zero() {
+                self.list_revision = revision;
+                self.list_at = Some(Instant::now());
+                self.list_request = Some(spawn(ui, engine, list));
+            } else {
+                ui.ctx().request_repaint_after(wait);
+            }
+        }
+        if self.unavailable {
+            frame(ui, |ui| {
+                ui.colored_label(page::WARNING, "Docker Compose plugin unavailable");
+                ui.label("Install or update the Docker Compose plugin on this engine’s machine, then refresh.");
+            });
+            return;
+        }
+        if self.editor.is_some() {
+            self.render_editor(ui, engine, engine_name);
+        }
+        let height = ui.available_height().max(140.0);
+        let chosen;
+        if ui.available_width() >= 800.0 {
+            let width = ui.available_width() * 0.42;
+            chosen = ui
+                .horizontal_top(|ui| {
+                    let choice = ui
+                        .vertical(|ui| {
+                            ui.set_min_width(width);
+                            ui.set_max_width(width);
+                            self.projects(ui, &target, height)
+                        })
+                        .inner;
+                    ui.vertical(|ui| self.details(ui, engine, engine_name, height));
+                    choice
+                })
+                .inner;
+        } else {
+            chosen = self.projects(ui, &target, height * 0.49);
+            self.details(ui, engine, engine_name, height * 0.51);
+        }
+        if let Some(project) = chosen {
+            self.select(ui, engine, project);
+        }
+    }
+
+    fn open_project(&mut self, ui: &Ui, engine: &Engine, project: Project) {
+        let target = engine.job_target();
+        if !self
+            .opened
+            .iter()
+            .any(|(existing, item)| *existing == target && *item == project)
+        {
+            self.opened.push((target, project.clone()));
+        }
+        self.select(ui, engine, project);
+    }
+
+    fn select(&mut self, ui: &Ui, engine: &Engine, project: Project) {
+        self.selected = Some(project.clone());
+        self.validation = None;
+        self.pending_validation = None;
+        self.review = None;
+        self.pending_review = Some(spawn(ui, engine, move |engine| review(engine, &project)));
+    }
+
+    fn projects(&mut self, ui: &mut Ui, target: &JobTarget, height: f32) -> Option<Project> {
+        let mut chosen = None;
+        frame(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.search)
+                        .hint_text("Search projects")
+                        .desired_width(150.0),
+                );
+                ui.selectable_value(&mut self.filter, Filter::All, "All");
+                ui.selectable_value(&mut self.filter, Filter::Running, "Running");
+                ui.selectable_value(&mut self.filter, Filter::Stopped, "Stopped");
+            });
+            if let Some(error) = &self.list_error {
+                ui.colored_label(page::DANGER, error);
+            }
+            if !self.list_loaded && self.list_request.is_some() {
+                ui.spinner();
+            }
+            let query = self.search.trim().to_lowercase();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("PROJECT").color(page::MUTED));
+                ui.label(RichText::new("STATUS").color(page::MUTED));
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("compose-projects")
+                .max_height((height - 83.0).max(55.0))
+                .show(ui, |ui| {
+                    let mut index = 0;
+                    let mut record =
+                        |ui: &mut Ui, project: &Project, status: &str, running: Option<bool>| {
+                            if (self.filter == Filter::Running && running != Some(true))
+                                || (self.filter == Filter::Stopped && running != Some(false))
+                                || !(project.name.contains(&query)
+                                    || project.directory.to_lowercase().contains(&query))
+                            {
+                                return;
+                            }
+                            let selected = self.selected.as_ref() == Some(project);
+                            let fill = if selected {
+                                super::containers::SELECTED
+                            } else if index % 2 == 0 {
+                                super::containers::ALTERNATE
+                            } else {
+                                page::PANEL
+                            };
+                            index += 1;
+                            egui::Frame::none()
+                                .fill(fill)
+                                .rounding(7.0)
+                                .inner_margin(7.0)
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.horizontal_wrapped(|ui| {
+                                        if ui.selectable_label(selected, &project.name).clicked() {
+                                            chosen = Some(project.clone());
+                                        }
+                                        chip(
+                                            ui,
+                                            status,
+                                            if running == Some(true) {
+                                                page::ONLINE
+                                            } else {
+                                                page::MUTED
+                                            },
+                                        );
+                                    });
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&project.directory).color(page::MUTED),
+                                        )
+                                        .truncate(),
+                                    );
+                                });
+                        };
+                    for row in &self.rows {
+                        record(ui, &row.project, &row.status, Some(row.running));
+                    }
+                    for (engine, project) in &self.opened {
+                        if engine == target && !self.rows.iter().any(|row| &row.project == project)
+                        {
+                            record(ui, project, "Opened", None);
+                        }
+                    }
+                    if index == 0 && self.list_loaded {
+                        ui.label("No Compose projects match these filters.");
+                    }
+                });
+        });
+        chosen
+    }
+
+    fn details(&mut self, ui: &mut Ui, engine: &Engine, engine_name: &str, height: f32) {
+        frame(ui, |ui| {
+            let Some(project) = self.selected.clone() else {
+                ui.label("Open or select a Compose project to review it.");
+                return;
+            };
+            ui.label(
+                RichText::new(&project.name)
+                    .size(19.0)
+                    .strong()
+                    .color(page::TEXT),
+            );
+            ui.label(RichText::new(engine_name).color(page::MUTED));
+            for file in &project.files {
+                ui.add(egui::Label::new(RichText::new(file).color(page::MUTED)).truncate())
+                    .on_hover_text(file);
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(self.pending_review.is_none(), egui::Button::new("Review config"))
+                    .on_disabled_hover_text("A config review is running.").clicked() {
+                    let project = project.clone();
+                    self.pending_review = Some(spawn(ui, engine, move |engine| review(engine, &project)));
+                }
+                if ui.add_enabled(self.pending_validation.is_none(), egui::Button::new("Validate config"))
+                    .on_disabled_hover_text("Validation is running.").clicked() {
+                    self.validation = None;
+                    self.pending_validation = Some(spawn(ui, engine, move |engine| {
+                        capture(compose_command(&engine, project.docker(&engine, "config").arg("--quiet")),
+                            "Compose could not validate the config. Check the YAML, required variables and related files.").map(|_| ())
+                    }));
+                }
+                match &self.validation {
+                    Some(Ok(())) => chip(ui, "Config valid", page::ONLINE),
+                    Some(Err(error)) => { ui.colored_label(page::DANGER, error); }
+                    None if self.pending_validation.is_some() => { ui.spinner(); }
+                    None => {}
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.detail, Detail::Services, "Services");
+                ui.selectable_value(&mut self.detail, Detail::Config, "Config");
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("compose-details")
+                .max_height((height - 130.0).max(55.0))
+                .show(ui, |ui| match &self.review {
+                    Some(Ok(review)) if self.detail == Detail::Config => {
+                        ui.horizontal_wrapped(|ui| {
+                            for (name, count) in ["Services", "Images", "Volumes", "Networks"]
+                                .into_iter()
+                                .zip(review.summary)
+                            {
+                                if let Some(count) = count {
+                                    chip(ui, &format!("{name} {count}"), page::MUTED);
+                                }
+                            }
+                        });
+                        ui.label(
+                            RichText::new(
+                                "Redacted config summary · variables are not interpolated",
+                            )
+                            .color(page::MUTED),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&review.config).monospace().color(page::TEXT),
+                            )
+                            .selectable(true),
+                        );
+                    }
+                    Some(Ok(review)) => {
+                        if review.services.is_empty() {
+                            ui.label("The config has no available service definitions.");
+                        } else {
+                            service_rows(ui, &review.services);
+                        }
+                    }
+                    Some(Err(error)) => {
+                        ui.colored_label(page::DANGER, error);
+                    }
+                    None => {
+                        ui.spinner();
+                    }
+                });
+        });
+    }
+
+    fn render_editor(&mut self, ui: &Ui, engine: &Engine, engine_name: &str) {
+        let editor = self.editor.as_mut().expect("editor open");
+        let mut dismiss = false;
+        let mut opened = None;
+        egui::Window::new(if editor.create { "New Compose Project" } else { "Open Compose Project" })
+            .id(egui::Id::new("compose-project-editor")).collapsible(false).default_width(460.0)
+            .show(ui.ctx(), |ui| {
+                ui.label(engine_name);
+                field(ui, "Project name", "my-project", &mut editor.name);
+                field(ui, "Project directory on this machine", "Absolute path", &mut editor.directory);
+                ui.label(if editor.create { "New Compose file path" } else { "Compose files on this machine, one absolute path per line" });
+                ui.add(egui::TextEdit::multiline(&mut editor.files).desired_width(420.0).desired_rows(2));
+                if !editor.create && matches!(engine, Engine::Local(_)) && ui.button("Browse files").clicked() {
+                    if let Some(files) = rfd::FileDialog::new().add_filter("Compose YAML", &["yaml", "yml"]).pick_files() {
+                        if let Some(first) = files.first().and_then(|path| path.parent()) {
+                            editor.directory = first.to_string_lossy().into_owned();
+                        }
+                        editor.files = files.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>().join("\n");
+                    }
+                }
+                if editor.create {
+                    field(ui, "Service name", "web", &mut editor.service);
+                    field(ui, "Service image", "nginx:alpine", &mut editor.image);
+                    ui.label(RichText::new("Creates one Compose file in an existing directory. Existing files are preserved.").color(page::MUTED));
+                }
+                if let Some(error) = &editor.error { ui.colored_label(page::DANGER, error); }
+                if self.pending_create.is_some() { ui.spinner(); }
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(self.pending_create.is_none(), egui::Button::new("Cancel")).clicked() { dismiss = true; }
+                    let button = egui::Button::new(if editor.create { "Create file" } else { "Open project" });
+                    if ui.add_enabled(self.pending_create.is_none(), button).clicked() {
+                        let project = Project {
+                            name: editor.name.trim().into(),
+                            directory: editor.directory.trim().into(),
+                            files: editor.files.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect(),
+                        };
+                        if let Err(error) = project.validate(engine) {
+                            editor.error = Some(error);
+                        } else if editor.create && project.files.len() != 1 {
+                            editor.error = Some("Enter exactly one new Compose file path.".into());
+                        } else if editor.create {
+                            let service = editor.service.trim().to_owned();
+                            let image = editor.image.trim().to_owned();
+                            editor.error = None;
+                            self.pending_create = Some(spawn(ui, engine, move |engine| create(engine, project, service, image)));
+                        } else {
+                            opened = Some(project);
+                            dismiss = true;
+                        }
+                    }
+                });
+            });
+        if dismiss {
+            self.editor = None;
+        }
+        if let Some(project) = opened {
+            self.open_project(ui, engine, project);
+        }
+    }
+}
+
+fn frame(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    egui::Frame::none()
+        .fill(page::PANEL)
+        .rounding(12.0)
+        .inner_margin(12.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            content(ui);
+        });
+}
+
+fn field(ui: &mut Ui, name: &str, hint: &str, value: &mut String) {
+    ui.label(name);
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .hint_text(hint)
+            .desired_width(420.0),
+    );
+}
+
+fn service_rows(ui: &mut Ui, services: &[Service]) {
+    let widths = [
+        ui.available_width() * 0.27,
+        ui.available_width() * 0.32,
+        ui.available_width() * 0.28,
+    ];
+    ui.horizontal(|ui| {
+        for (width, label) in widths.into_iter().zip(["SERVICE", "IMAGE", "STATUS"]) {
+            super::containers::cell(ui, label, width, page::MUTED);
+        }
+    });
+    let mut public = false;
+    for (index, service) in services.iter().enumerate() {
+        let fill = if index % 2 == 0 {
+            super::containers::ALTERNATE
+        } else {
+            page::PANEL
+        };
+        egui::Frame::none()
+            .fill(fill)
+            .rounding(7.0)
+            .inner_margin(6.0)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    super::containers::cell(ui, &service.name, widths[0], page::TEXT);
+                    super::containers::cell(ui, &service.source, widths[1], page::TEXT);
+                    let status = service.status.as_deref().unwrap_or("Unavailable");
+                    chip(
+                        ui,
+                        status,
+                        if status.starts_with("Running") {
+                            page::ONLINE
+                        } else {
+                            page::MUTED
+                        },
+                    );
+                });
+                for port in &service.ports {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(&port.label);
+                        if port.public {
+                            public = true;
+                            chip(ui, "Public", page::WARNING);
+                        }
+                    });
+                }
+            });
+    }
+    if public {
+        ui.colored_label(
+            page::WARNING,
+            "Published ports can bypass host firewall rules.",
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_projects_only_safe_fields() {
+        let model = json!({
+            "services": {
+                "app": {
+                    "image": "nginx:alpine",
+                    "environment": {"PASSWORD": "never-display"},
+                    "build": {"args": {"TOKEN": "never-display"}},
+                    "command": "never-display",
+                    "ports": [{"target": 80, "published": "8080", "host_ip": "127.0.0.1"}]
+                }
+            },
+            "volumes": {"cache": {"driver_opts": {"secret": "never-display"}}},
+            "networks": {"public": {}}
+        });
+        let review = Review::from_model(&model);
+        assert!(!review.config.contains("never-display"));
+        assert!(review.config.contains("[redacted]"));
+        assert!(review.config.contains("cache"));
+        assert!(!review.services[0].ports[0].public);
+        assert!(
+            port(&json!({"target": 80, "published": "8080"}))
+                .unwrap()
+                .public
+        );
+    }
+
+    #[test]
+    fn compose_list_accepts_array_and_line_formats() {
+        let item = r#"{"Name":"fixture","Status":"running(1)","ConfigFiles":"/tmp/compose.yaml"}"#;
+        assert_eq!(rows::<Listed>(item).unwrap().len(), 1);
+        assert_eq!(
+            rows::<Listed>(&format!("[{item}]")).unwrap()[0].name,
+            "fixture"
+        );
+    }
+
+    #[test]
+    fn compose_command_pins_explicit_file_directory_and_project() {
+        let engine = Engine::Local(super::super::EngineTarget::new("default").unwrap());
+        let project = Project {
+            name: "test".into(),
+            directory: "/tmp/my project".into(),
+            files: vec!["/tmp/my project/compose.yaml".into()],
+        };
+        assert_eq!(
+            project.docker(&engine, "config").argv(),
+            [
+                "--context",
+                "default",
+                "compose",
+                "--project-directory",
+                "/tmp/my project",
+                "-p",
+                "test",
+                "-f",
+                "/tmp/my project/compose.yaml",
+                "config"
+            ]
+        );
+    }
+}

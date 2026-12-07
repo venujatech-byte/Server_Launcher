@@ -1,9 +1,15 @@
 use super::{
+    builds::{self, ReviewedContext},
     context_upload::Manifest,
     dockerize::{self, Facts, LockStatus},
+    dockerize_files::{Asset, WriteReview},
     dockerize_templates::{self as templates, Compose, Mode, Recipe},
-    page,
+    jobs::{Job, JobState},
+    page::{self, BuiltImageHandoff, DockerPage, ImageHandoff},
+    Engine,
 };
+
+pub use super::builds::ServerConsole;
 use crate::config::SshRemoteHost;
 use egui::{Color32, Context, RichText, Ui};
 use std::{
@@ -62,6 +68,26 @@ enum Preview {
     Steps,
 }
 
+struct BuildPlan {
+    engine: Engine,
+    context: ReviewedContext,
+}
+
+struct BuildResult {
+    job: Job,
+    machine: String,
+    binding: Option<String>,
+    image: String,
+    create: ImageHandoff,
+}
+
+struct SaveFile {
+    asset: Asset,
+    review: WriteReview,
+    approved: bool,
+    saved: bool,
+}
+
 pub struct ProjectReview {
     source: String,
     directory: String,
@@ -70,8 +96,8 @@ pub struct ProjectReview {
     target_binding: Option<String>,
     facts: Option<Facts>,
     detecting: Option<ReviewTask<Facts>>,
-    uploading: Option<ReviewTask<Manifest>>,
-    upload: Option<Manifest>,
+    preparing: Option<ReviewTask<BuildPlan>>,
+    plan: Option<BuildPlan>,
     production: bool,
     spa: bool,
     node: String,
@@ -85,10 +111,14 @@ pub struct ProjectReview {
     allow_unlocked: bool,
     preview: Option<Preview>,
     error: Option<String>,
+    console: ServerConsole,
+    last_build: Option<BuildResult>,
+    handoff_machine: Option<String>,
+    save: Vec<SaveFile>,
 }
 
 impl ProjectReview {
-    pub fn new(source: String, directory: String) -> Self {
+    pub fn new(source: String, directory: String, console: ServerConsole) -> Self {
         Self {
             target: source.clone(),
             source,
@@ -97,8 +127,8 @@ impl ProjectReview {
             target_binding: None,
             facts: None,
             detecting: None,
-            uploading: None,
-            upload: None,
+            preparing: None,
+            plan: None,
             production: true,
             spa: false,
             node: templates::DEFAULT_NODE.into(),
@@ -112,10 +142,19 @@ impl ProjectReview {
             allow_unlocked: false,
             preview: None,
             error: None,
+            console,
+            last_build: None,
+            handoff_machine: None,
+            save: Vec::new(),
         }
     }
 
-    pub fn render(&mut self, ctx: &Context, hosts: &[SshRemoteHost]) -> bool {
+    pub fn render(
+        &mut self,
+        ctx: &Context,
+        hosts: &[SshRemoteHost],
+        docker: &mut DockerPage,
+    ) -> bool {
         self.invalidate_for_host_change(hosts);
         if let Some(result) = self.detecting.as_ref().and_then(ReviewTask::poll) {
             self.detecting = None;
@@ -131,10 +170,10 @@ impl ProjectReview {
                 Err(error) => self.error = Some(error),
             }
         }
-        if let Some(result) = self.uploading.as_ref().and_then(ReviewTask::poll) {
-            self.uploading = None;
+        if let Some(result) = self.preparing.as_ref().and_then(ReviewTask::poll) {
+            self.preparing = None;
             match result {
-                Ok(upload) => self.upload = Some(upload),
+                Ok(plan) => self.plan = Some(plan),
                 Err(error) => self.error = Some(error),
             }
         }
@@ -166,22 +205,27 @@ impl ProjectReview {
                                 ui.allocate_ui(egui::vec2(left, 0.0), |ui| self.form(ui, hosts));
                                 cancel = ui
                                     .allocate_ui(egui::vec2(available - left, 0.0), |ui| {
-                                        self.summary(ui, hosts)
+                                        self.summary(ui, hosts, docker)
                                     })
                                     .inner;
                             });
                         } else {
                             self.form(ui, hosts);
                             ui.add_space(8.0);
-                            cancel = self.summary(ui, hosts);
+                            cancel = self.summary(ui, hosts, docker);
                         }
                         if let Some(error) = &self.error {
                             ui.colored_label(page::DANGER, error);
                         }
-                        self.show_preview(ui, hosts);
+                        self.show_preview(ui, hosts, docker);
+                        self.show_result(ui, hosts, docker);
                     });
             });
-        open && !cancel
+        open && !cancel && self.handoff_machine.is_none()
+    }
+
+    pub fn take_handoff_machine(&mut self) -> Option<String> {
+        self.handoff_machine.take()
     }
 
     fn invalidate_for_host_change(&mut self, hosts: &[SshRemoteHost]) {
@@ -212,8 +256,9 @@ impl ProjectReview {
 
     fn clear_preview(&mut self) {
         self.preview = None;
-        self.uploading = None;
-        self.upload = None;
+        self.preparing = None;
+        self.plan = None;
+        self.save.clear();
         self.error = None;
     }
 
@@ -388,7 +433,7 @@ impl ProjectReview {
         });
     }
 
-    fn summary(&mut self, ui: &mut Ui, hosts: &[SshRemoteHost]) -> bool {
+    fn summary(&mut self, ui: &mut Ui, hosts: &[SshRemoteHost], docker: &mut DockerPage) -> bool {
         card(Color32::from_rgb(29, 33, 51)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.heading("What will happen");
@@ -403,16 +448,20 @@ impl ProjectReview {
             ui.monospace(format!("{address}:{} → {container_port}", self.published_port));
             if self.needs_upload() {
                 ui.label("Upload the reviewed snapshot with common credential files and .git excluded.");
-                if self.uploading.is_some() {
-                    ui.spinner();
-                    ui.label("Preparing upload review");
-                } else if let Some(upload) = &self.upload {
+                if let Some(BuildPlan { context: ReviewedContext::Snapshot(upload), .. }) = &self.plan {
                     ui.label(format!("{} files · {} bytes to upload · {} entries excluded", upload.files.len(), upload.archive_bytes, upload.excluded));
                 }
             }
             let recipe = self.recipe();
             if let Err(reason) = &recipe {
                 ui.colored_label(page::WARNING, reason);
+            }
+            if let Some(facts) = self.facts.as_ref().filter(|facts| facts.manual_reason.is_some() || facts.existing_dockerfile) {
+                let label = if facts.existing_dockerfile { "Use existing Dockerfile in Builds" } else { "Open Builds for a manual Dockerfile" };
+                if ui.button(label).clicked() {
+                    docker.queue_existing_build(self.source.clone(), self.directory.clone(), self.image.clone());
+                    self.handoff_machine = Some(self.source.clone());
+                }
             }
             let target = self.target_allowed(hosts);
             if let Err(reason) = &target {
@@ -424,15 +473,8 @@ impl ProjectReview {
             }
             if ui.add_enabled(recipe.is_ok() && target.is_ok(), egui::Button::new("Preview build steps")).clicked() {
                 self.preview = Some(Preview::Steps);
-                if self.needs_upload() && self.upload.is_none() && self.uploading.is_none() {
-                    let directory = self.directory.clone();
-                    let task = recipe.and_then(|recipe| ReviewTask::start(ui.ctx(), move |cancel| {
-                        Manifest::review_recipe(Path::new(&directory), &recipe, cancel)
-                    }));
-                    match task {
-                        Ok(task) => self.uploading = Some(task),
-                        Err(error) => self.error = Some(error),
-                    }
+                if self.plan.is_none() && self.preparing.is_none() {
+                    self.error = recipe.and_then(|recipe| self.prepare_build(ui.ctx(), hosts, recipe)).err();
                 }
             }
             ui.colored_label(page::MUTED, "Saving files and building the image are separate steps. Building never starts the app.");
@@ -442,6 +484,46 @@ impl ProjectReview {
 
     fn needs_upload(&self) -> bool {
         self.source == "local" && self.target != "local"
+    }
+
+    fn prepare_build(
+        &mut self,
+        ctx: &Context,
+        hosts: &[SshRemoteHost],
+        recipe: Recipe,
+    ) -> Result<(), String> {
+        let directory = self.directory.clone();
+        let local_source = self.source == "local";
+        let host = hosts.iter().find(|host| host.id == self.target).cloned();
+        let facts = self.facts.clone().ok_or("Detect the project again.")?;
+        self.preparing = Some(ReviewTask::start(ctx, move |cancel| {
+            let context = if local_source {
+                let root = Path::new(&directory);
+                let context = Manifest::review_recipe(root, &recipe, cancel)?;
+                if dockerize::detect_local(root)? != facts {
+                    return Err(
+                        "Project metadata changed. Detect the project and review it again.".into(),
+                    );
+                }
+                ReviewedContext::Snapshot(Arc::new(context))
+            } else {
+                let host = host.as_ref().ok_or("Choose the build machine.")?;
+                if dockerize::detect_remote(host, &directory, cancel)? != facts {
+                    return Err(
+                        "Project metadata changed. Detect the project and review it again.".into(),
+                    );
+                }
+                ReviewedContext::SshFolder(recipe)
+            };
+            if cancel.load(Ordering::Acquire) {
+                return Err("Build review canceled.".into());
+            }
+            Ok(BuildPlan {
+                engine: page::discover_build_engine(host)?,
+                context,
+            })
+        })?);
+        Ok(())
     }
 
     fn target_allowed(&self, hosts: &[SshRemoteHost]) -> Result<(), &'static str> {
@@ -514,7 +596,7 @@ impl ProjectReview {
         Ok(())
     }
 
-    fn show_preview(&self, ui: &mut Ui, hosts: &[SshRemoteHost]) {
+    fn show_preview(&mut self, ui: &mut Ui, hosts: &[SshRemoteHost], docker: &mut DockerPage) {
         match self.preview {
             Some(Preview::Dockerfile) => {
                 if let Ok(recipe) = self.recipe() {
@@ -523,6 +605,54 @@ impl ProjectReview {
                     ui.collapsing(".dockerignore", |ui| show_code(ui, &recipe.ignore));
                     if let Some(compose) = &recipe.compose {
                         ui.collapsing("compose.yaml", |ui| show_code(ui, compose));
+                    }
+                    let caption = if self.source == "local" {
+                        "Review files to save"
+                    } else {
+                        "Review files to save on This PC"
+                    };
+                    if ui.button(caption).clicked() {
+                        let root = if self.source == "local" {
+                            Some(std::path::PathBuf::from(&self.directory))
+                        } else {
+                            rfd::FileDialog::new().pick_folder()
+                        };
+                        if let Some(root) = root {
+                            self.save.clear();
+                            self.error = self.prepare_save(&root, recipe).err();
+                        }
+                    }
+                    for file in &mut self.save {
+                        ui.group(|ui| {
+                            ui.label(file.asset.name());
+                            if file.saved {
+                                ui.colored_label(page::ONLINE, "Saved");
+                                return;
+                            }
+                            let diff = file.review.diff();
+                            if let Some(diff) = &diff {
+                                ui.collapsing("File changes", |ui| show_code(ui, diff));
+                                ui.checkbox(
+                                    &mut file.approved,
+                                    "Replace this file with the reviewed version",
+                                );
+                            }
+                            if ui
+                                .add_enabled(
+                                    diff.is_none() || file.approved,
+                                    egui::Button::new("Save file"),
+                                )
+                                .clicked()
+                            {
+                                match file.review.apply(file.approved) {
+                                    Ok(()) => {
+                                        file.saved = true;
+                                        self.error = None;
+                                    }
+                                    Err(error) => self.error = Some(error),
+                                }
+                            }
+                        });
                     }
                 }
             }
@@ -533,9 +663,14 @@ impl ProjectReview {
                     self.directory,
                     machine_name(&self.source, hosts)
                 ));
-                if let Some(upload) = &self.upload {
+                if self.preparing.is_some() {
+                    ui.spinner();
+                    ui.label("Checking the build engine and reviewing the context.");
+                }
+                let Some(plan) = &self.plan else { return };
+                if let ReviewedContext::Snapshot(upload) = &plan.context {
                     ui.collapsing(
-                        format!("Review {} upload paths", upload.files.len()),
+                        format!("Review {} context paths", upload.files.len()),
                         |ui| {
                             egui::ScrollArea::vertical()
                                 .id_salt("dockerize-upload-paths")
@@ -547,15 +682,156 @@ impl ProjectReview {
                                 });
                         },
                     );
+                } else {
+                    ui.label("Buildx will read the SSH project folder when the job runs, using its effective ignore rules and the generated exclusions.");
                 }
                 ui.label(format!(
-                    "Build and load {} on {}.",
+                    "Build and load {} on {} · {}.",
                     self.image,
-                    machine_name(&self.target, hosts)
+                    machine_name(&self.target, hosts),
+                    plan.engine.target().context()
                 ));
+                let busy = self.last_build.as_ref().is_some_and(|build| {
+                    matches!(
+                        build.job.snapshot().state,
+                        JobState::Queued | JobState::Running
+                    )
+                });
+                if ui
+                    .add_enabled(!busy, egui::Button::new("Build Image"))
+                    .on_disabled_hover_text("A Dockerize build is already active.")
+                    .clicked()
+                {
+                    match docker.submit_dockerize(
+                        plan.engine.clone(),
+                        self.directory.clone(),
+                        self.image.clone(),
+                        plan.context.clone(),
+                        self.console.clone(),
+                    ) {
+                        Ok(job) => {
+                            self.last_build = Some(BuildResult {
+                                job,
+                                machine: self.target.clone(),
+                                binding: self.target_binding.clone(),
+                                image: self.image.clone(),
+                                create: ImageHandoff::Create {
+                                    published: self.published_port,
+                                    container: if self.production {
+                                        80
+                                    } else {
+                                        self.container_port
+                                    },
+                                    exposed: self.exposed,
+                                },
+                            });
+                            self.error = None;
+                        }
+                        Err(error) => self.error = Some(error),
+                    }
+                }
             }
             None => {}
         }
+    }
+
+    fn prepare_save(&mut self, root: &Path, recipe: Recipe) -> Result<(), String> {
+        let ignore = if root
+            .join(Asset::RecipeIgnore.name())
+            .symlink_metadata()
+            .is_ok()
+        {
+            Asset::RecipeIgnore
+        } else {
+            Asset::Ignore
+        };
+        let mut files = vec![
+            (Asset::Dockerfile, recipe.dockerfile),
+            (ignore, recipe.ignore),
+        ];
+        if let Some(compose) = recipe.compose {
+            if !root.join(Asset::Compose.name()).exists()
+                && ["compose.yml", "docker-compose.yaml", "docker-compose.yml"]
+                    .iter()
+                    .any(|name| root.join(name).symlink_metadata().is_ok())
+            {
+                return Err("This folder already has a Compose file under another name. Review the generated compose.yaml and merge it into the existing file manually.".into());
+            }
+            files.push((Asset::Compose, compose));
+        }
+        self.save = files
+            .into_iter()
+            .map(|(asset, text)| {
+                Ok(SaveFile {
+                    asset,
+                    review: WriteReview::prepare(root, asset, text)?,
+                    approved: false,
+                    saved: false,
+                })
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(())
+    }
+
+    fn show_result(&mut self, ui: &mut Ui, hosts: &[SshRemoteHost], docker: &mut DockerPage) {
+        let Some(build) = &self.last_build else {
+            return;
+        };
+        let snapshot = build.job.snapshot();
+        ui.heading("Build result");
+        ui.label(format!(
+            "{} · {} · {}",
+            build.image,
+            snapshot.target.label(),
+            builds::state(snapshot.state)
+        ));
+        if matches!(snapshot.state, JobState::Queued | JobState::Running) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
+            if let Some(progress) = build.job.build_progress() {
+                ui.label(progress);
+            }
+            if ui.button("Cancel Build").clicked() {
+                build.job.cancel();
+            }
+        } else if !snapshot.output.is_empty() {
+            show_code(ui, &snapshot.output);
+        }
+        let Some(id) = build.job.built_image() else {
+            return;
+        };
+        ui.monospace(&id);
+        let binding = hosts
+            .iter()
+            .find(|host| host.id == build.machine)
+            .map(crate::ssh_credentials::binding);
+        let available = build.machine == "local" || binding.is_some() && binding == build.binding;
+        ui.horizontal_wrapped(|ui| {
+            for (label, action) in [
+                ("View Image", ImageHandoff::View),
+                ("Create Container", build.create),
+                ("Tag", ImageHandoff::Tag),
+                ("Push", ImageHandoff::Push),
+            ] {
+                if ui
+                    .add_enabled(available, egui::Button::new(label))
+                    .on_disabled_hover_text(
+                        "The original SSH profile is unavailable or has changed.",
+                    )
+                    .clicked()
+                {
+                    docker.queue_image_handoff(BuiltImageHandoff {
+                        machine: build.machine.clone(),
+                        binding: build.binding.clone(),
+                        target: snapshot.target.clone(),
+                        id: id.clone(),
+                        tag: build.image.clone(),
+                        action,
+                    });
+                    self.handoff_machine = Some(build.machine.clone());
+                }
+            }
+        });
     }
 }
 

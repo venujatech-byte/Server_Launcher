@@ -109,9 +109,17 @@ pub struct Images {
     history_pending: Option<Receiver<Result<Vec<Value>, String>>>,
     updated: Option<Instant>,
     revision: u64,
+    focus: Option<(String, String)>,
 }
 
 impl Images {
+    pub(super) fn focus(&mut self, id: String, tag: String) {
+        self.filter = Filter::All;
+        self.tab = Tab::default();
+        self.query.clear();
+        self.focus = Some((id, tag));
+        self.invalidate();
+    }
     pub fn count(&self) -> Option<usize> {
         self.current
             .as_ref()
@@ -138,8 +146,30 @@ impl Images {
                     }) {
                         self.select(ui, engine, None);
                     }
-                    self.current = Some(inventory);
                     self.error = None;
+                    if let Some((id, tag)) = self.focus.take() {
+                        let mut matching = inventory.images.iter().filter(|image| image.id == id);
+                        let preferred = matching
+                            .clone()
+                            .find(|image| format!("{}:{}", image.repository, image.tag) == tag)
+                            .or_else(|| matching.next());
+                        self.select(
+                            ui,
+                            engine,
+                            preferred.map(|image| {
+                                (
+                                    image.id.clone(),
+                                    image.repository.clone(),
+                                    image.tag.clone(),
+                                )
+                            }),
+                        );
+                        if preferred.is_none() {
+                            self.error =
+                                Some(format!("Built image {id} is unavailable on this engine."));
+                        }
+                    }
+                    self.current = Some(inventory);
                 }
                 Err(error) => self.error = Some(error),
             }

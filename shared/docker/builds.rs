@@ -91,14 +91,17 @@ impl BuildSpec {
     }
 
     fn command(&self, engine: &Engine, progress: &str, check: bool) -> DockerCommand {
+        self.command_base(engine, progress, check)
+            .args(["--file", self.dockerfile.trim()])
+    }
+
+    fn command_base(&self, engine: &Engine, progress: &str, check: bool) -> DockerCommand {
         let mut command = DockerCommand::new(engine.target(), "buildx").args([
             "build",
             "--builder",
             "default",
             "--progress",
             progress,
-            "--file",
-            self.dockerfile.trim(),
             "--tag",
             self.tag.trim(),
         ]);
@@ -138,6 +141,33 @@ pub(super) struct Progress {
     log: String,
     dockerfile: String,
     image_id: Option<String>,
+    console: Option<ServerConsole>,
+}
+
+pub type ServerConsole =
+    std::sync::Weak<Mutex<std::collections::VecDeque<crate::service::LogEntry>>>;
+
+#[derive(Clone)]
+pub(super) enum ReviewedContext {
+    Snapshot(Arc<super::context_upload::Manifest>),
+    SshFolder(super::dockerize_templates::Recipe),
+}
+
+impl Progress {
+    pub(super) fn image_id(&self) -> Option<String> {
+        self.image_id.clone()
+    }
+
+    pub(super) fn mirror(&self, text: &str) {
+        if let Some(console) = self.console.as_ref().and_then(ServerConsole::upgrade) {
+            crate::service::push_log_line(
+                &format!("[Dockerize] {text}"),
+                &console,
+                2000,
+                crate::service::LogKind::Launcher,
+            );
+        }
+    }
 }
 
 pub struct Request {
@@ -146,6 +176,7 @@ pub struct Request {
     progress: Arc<Mutex<Progress>>,
     check: bool,
     upload: Option<Arc<super::context_upload::Manifest>>,
+    recipe: Option<super::dockerize_templates::Recipe>,
 }
 
 impl Request {
@@ -195,14 +226,22 @@ impl Request {
     }
 
     fn local(&self, format: &str, cancel: &AtomicBool, timeout: Duration) -> io::Result<Output> {
-        let root = Path::new(self.spec.directory.trim()).canonicalize()?;
-        let dockerfile = root.join(self.spec.dockerfile.trim()).canonicalize()?;
-        if !root.is_dir() || !dockerfile.starts_with(&root) || !dockerfile.is_file() {
-            return Err(invalid(
-                "The Dockerfile must be a regular file inside the selected build context.",
-            ));
-        }
-        let preview = read_preview(File::open(&dockerfile)?, PREVIEW_LIMIT)?;
+        let (preview, root, input) = if let Some(manifest) = &self.upload {
+            (manifest.preview.clone(), None, Some(manifest.open()?))
+        } else {
+            let root = Path::new(self.spec.directory.trim()).canonicalize()?;
+            let dockerfile = root.join(self.spec.dockerfile.trim()).canonicalize()?;
+            if !root.is_dir() || !dockerfile.starts_with(&root) || !dockerfile.is_file() {
+                return Err(invalid(
+                    "The Dockerfile must be a regular file inside the selected build context.",
+                ));
+            }
+            (
+                read_preview(File::open(&dockerfile)?, PREVIEW_LIMIT)?,
+                Some(root),
+                None,
+            )
+        };
         self.progress.lock().unwrap().dockerfile = preview;
         let stage = tempfile::tempdir()?;
         let iid = stage.path().join("iid");
@@ -216,12 +255,16 @@ impl Request {
                 path_str(&metadata)?,
             ]);
         }
-        let mut command = self.engine.command(docker.args(["--", "."]));
+        let mut command = self
+            .engine
+            .command(docker.args(["--", if input.is_some() { "-" } else { "." }]));
+        if let Some(root) = root {
+            command.current_dir(root);
+        }
         command
-            .current_dir(root)
             .env_remove("BUILDX_BUILDER")
             .env_remove("DOCKER_DEFAULT_PLATFORM");
-        let output = run_progress(command, None, false, &self.progress, cancel, timeout)?;
+        let output = run_progress(command, input, false, &self.progress, cancel, timeout)?;
         if output.status.success() && !self.check {
             let iid = read_preview(File::open(iid)?, 256)?;
             let metadata = read_preview(File::open(metadata)?, PREVIEW_LIMIT)?;
@@ -242,6 +285,12 @@ impl Request {
             (
                 super::context_upload::remote_prefix(&upload.digest),
                 Some(upload.open()?),
+            )
+        } else if let Some(recipe) = &self.recipe {
+            self.progress.lock().unwrap().dockerfile = recipe.dockerfile.clone();
+            (
+                remote_recipe_setup(self.spec.directory.trim_end_matches('/'), recipe),
+                None,
             )
         } else {
             let directory = super::quote_posix(self.spec.directory.trim());
@@ -274,10 +323,18 @@ trap 'exit 125' HUP INT TERM
             }
             (setup, None)
         };
-        let docker = self
-            .spec
-            .command(&self.engine, format, self.check)
-            .to_posix_shell();
+        let docker = if self.recipe.is_some() {
+            format!(
+                "{} --file \"$stage/Dockerfile\"",
+                self.spec
+                    .command_base(&self.engine, format, self.check)
+                    .to_posix_shell()
+            )
+        } else {
+            self.spec
+                .command(&self.engine, format, self.check)
+                .to_posix_shell()
+        };
         let action = if self.check {
             format!("{docker} -- . >&2")
         } else {
@@ -333,6 +390,34 @@ cat -- "$stage/metadata.json"
         self.progress.lock().unwrap().image_id = Some(expected.into());
         Ok(())
     }
+}
+
+fn remote_recipe_setup(directory: &str, recipe: &super::dockerize_templates::Recipe) -> String {
+    use super::quote_posix;
+    format!(
+        r#"project={}
+[ ! -L "$project" ] && cd -P -- "$project" || exit 1
+case "$(pwd -P)" in /|/tmp) exit 1;; esac
+umask 077
+stage=$(mktemp -d /tmp/server-launcher-recipe.XXXXXXXX) || exit 1
+trap 'rm -f -- "$stage/Dockerfile" "$stage/Dockerfile.dockerignore" "$stage/iid" "$stage/metadata.json"; rmdir -- "$stage"' 0
+trap 'exit 125' HUP INT TERM
+printf '%s' {} > "$stage/Dockerfile" || exit 1
+ignore=.dockerignore
+if [ -e Dockerfile.dockerignore ] || [ -L Dockerfile.dockerignore ]; then ignore=Dockerfile.dockerignore; fi
+if [ -L "$ignore" ]; then exit 1; fi
+if [ -e "$ignore" ]; then
+    [ -f "$ignore" ] && [ "$(stat -c '%s' -- "$ignore")" -le 65536 ] || exit 1
+    head -c 65536 -- "$ignore" > "$stage/Dockerfile.dockerignore" || exit 1
+fi
+printf '\n%s\n%s\n' {} 'Dockerfile
+Dockerfile.dockerignore
+.dockerignore' >> "$stage/Dockerfile.dockerignore" || exit 1
+"#,
+        quote_posix(directory),
+        quote_posix(&recipe.dockerfile),
+        quote_posix(&recipe.ignore)
+    )
 }
 
 fn path_str(path: &Path) -> io::Result<&str> {
@@ -473,10 +558,25 @@ fn update_progress(progress: &Arc<Mutex<Progress>>, text: &str) {
     }
     if !steps.is_empty() {
         let complete = steps.values().filter(|complete| **complete).count();
-        progress.summary = Some(format!(
+        let summary = format!(
             "{complete} of {} reported build steps completed",
             steps.len()
-        ));
+        );
+        if progress.summary.as_deref() != Some(&summary) {
+            progress.mirror(&summary);
+            progress.summary = Some(summary);
+        }
+    } else if let Some(last) = progress
+        .job_output
+        .as_deref()
+        .filter(|_| progress.console.is_some())
+        .and_then(|log| log.lines().rfind(|line| !line.trim().is_empty()))
+    {
+        let last: String = last.chars().take(240).collect();
+        if progress.summary.as_ref() != Some(&last) {
+            progress.mirror(&last);
+            progress.summary = Some(last);
+        }
     }
 }
 
@@ -579,6 +679,13 @@ pub struct Builds {
 }
 
 impl Builds {
+    pub(super) fn open_existing(&mut self, directory: String, tag: String) {
+        self.reset_editor();
+        self.draft.directory = directory;
+        self.draft.tag = tag;
+        self.open = true;
+    }
+
     pub fn count(&self, engine: &Engine) -> usize {
         let target = engine.job_target();
         self.history
@@ -888,42 +995,106 @@ impl Builds {
         } else {
             None
         };
+        self.enqueue(
+            engine_name,
+            queue,
+            Request {
+                engine: engine.clone(),
+                spec: self.draft.clone(),
+                progress: Arc::new(Mutex::new(Progress {
+                    show_job_output: self.draft.secret_file.trim().is_empty(),
+                    ..Progress::default()
+                })),
+                check,
+                upload,
+                recipe: None,
+            },
+        )
+        .map(|_| ())
+    }
+
+    pub(super) fn submit_dockerize(
+        &mut self,
+        queue: &mut JobQueue,
+        engine: Engine,
+        directory: String,
+        tag: String,
+        context: ReviewedContext,
+        console: ServerConsole,
+    ) -> Result<Job, String> {
+        let (upload, recipe) = match context {
+            ReviewedContext::Snapshot(manifest) => (Some(manifest), None),
+            ReviewedContext::SshFolder(recipe) => (None, Some(recipe)),
+        };
+        let engine_name = engine.job_target().label();
+        let spec = BuildSpec {
+            upload: upload.is_some() && matches!(engine, Engine::Remote(_)),
+            directory,
+            tag,
+            ..Default::default()
+        };
+        let progress = Progress {
+            show_job_output: true,
+            console: Some(console),
+            ..Default::default()
+        };
+        let job = self.enqueue(
+            &engine_name,
+            queue,
+            Request {
+                engine,
+                spec,
+                progress: Arc::new(Mutex::new(progress)),
+                check: false,
+                upload,
+                recipe,
+            },
+        )?;
+        Ok(job)
+    }
+
+    fn enqueue(
+        &mut self,
+        engine_name: &str,
+        queue: &mut JobQueue,
+        request: Request,
+    ) -> Result<Job, String> {
+        request.spec.validate(&request.engine)?;
+        let Request {
+            engine,
+            spec,
+            progress,
+            check,
+            upload,
+            ..
+        } = &request;
         let totals = upload
             .as_ref()
             .map(|manifest| (manifest.files.len(), manifest.bytes));
-        let progress = Arc::new(Mutex::new(Progress {
-            show_job_output: self.draft.secret_file.trim().is_empty(),
-            ..Progress::default()
-        }));
-        let request = Request {
-            engine: engine.clone(),
-            spec: self.draft.clone(),
-            progress: Arc::clone(&progress),
-            check,
-            upload,
-        };
-        let adapter = match engine {
+        let engine = engine.clone();
+        let adapter = match &engine {
             Engine::Local(target) => JobEngine::Local(target),
             Engine::Remote(engine) => JobEngine::Ssh(engine),
         };
+        let (spec, progress, check) = (spec.clone(), progress.clone(), *check);
         let job = queue
             .submit_build(adapter, request, check)
             .map_err(|error| error.to_string())?;
         self.selected = Some(self.history.len());
         self.history.push(Record {
-            spec: self.draft.clone(),
+            spec,
             engine_name: engine_name.into(),
-            job,
+            job: job.clone(),
             progress,
             check,
             upload: totals,
         });
         self.tab = Tab::Log;
-        Ok(())
+        Ok(job)
     }
 }
 
-fn state(state: JobState) -> &'static str {
+pub(super) fn state(state: JobState) -> &'static str {
     match state {
         JobState::Queued => "Queued",
         JobState::Running => "Running",
@@ -963,5 +1134,55 @@ mod tests {
             summarize("{\"vertexes\":[{\"name\":\"COPY . .\",\"cached\":true}]}\nplain"),
             "Cached · COPY . .\nplain\n"
         );
+    }
+
+    #[test]
+    fn dockerize_progress_only_reaches_the_bound_console() {
+        let owner = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let other = Arc::new(Mutex::new(std::collections::VecDeque::<
+            crate::service::LogEntry,
+        >::new()));
+        let progress = Arc::new(Mutex::new(Progress {
+            show_job_output: true,
+            console: Some(Arc::downgrade(&owner)),
+            ..Progress::default()
+        }));
+        let text = r#"{"vertexes":[{"digest":"fixture","cached":true}]}"#;
+        update_progress(&progress, text);
+        update_progress(&progress, text);
+        assert_eq!(owner.lock().unwrap().len(), 1);
+        assert!(other.lock().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ssh_recipe_uses_a_private_stage_and_preserves_project_files() {
+        let root = tempfile::Builder::new()
+            .prefix("project's files ")
+            .tempdir()
+            .unwrap();
+        let existing = root.path().join("Dockerfile");
+        std::fs::write(&existing, "original\n").unwrap();
+        std::fs::write(root.path().join(".dockerignore"), "custom.txt\n").unwrap();
+        let recipe = super::super::dockerize_templates::Recipe {
+            dockerfile: "FROM scratch\n# $HOME and quotes ' \"\n".into(),
+            ignore: "**/.env*\n".into(),
+            compose: None,
+            warning: None,
+        };
+        let script = format!("{}\nprintf '%s\\n' \"$stage\"; cat -- \"$stage/Dockerfile\" \"$stage/Dockerfile.dockerignore\"", remote_recipe_setup(root.path().to_str().unwrap(), &recipe));
+        let output = Command::new("sh").args(["-c", &script]).output().unwrap();
+        assert!(output.status.success());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (stage, files) = stdout.split_once('\n').unwrap();
+        assert_eq!(
+            files,
+            format!(
+                "{}custom.txt\n\n{}\nDockerfile\nDockerfile.dockerignore\n.dockerignore\n",
+                recipe.dockerfile, recipe.ignore
+            )
+        );
+        assert!(!Path::new(stage).exists());
+        assert_eq!(std::fs::read_to_string(existing).unwrap(), "original\n");
     }
 }

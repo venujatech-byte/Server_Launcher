@@ -84,6 +84,24 @@ pub struct ImageActions {
 }
 
 impl ImageActions {
+    pub(super) fn open_tag(&mut self, id: String, source: String) {
+        self.review = Some(Review {
+            action: Action::Tag { id, source },
+            input: String::new(),
+            secret: Default::default(),
+            error: None,
+        });
+    }
+
+    pub(super) fn open_push(&mut self, id: String, destination: String) {
+        self.review = Some(Review {
+            action: Action::Push { id, destination },
+            input: String::new(),
+            secret: Default::default(),
+            error: None,
+        });
+    }
+
     pub fn open_pull(&mut self) {
         self.review = Some(Review {
             action: Action::Pull,
@@ -163,15 +181,10 @@ impl ImageActions {
                 .on_disabled_hover_text("A verified online image is required.")
                 .clicked()
             {
-                self.review = Some(Review {
-                    action: Action::Tag {
-                        id: view.id.into(),
-                        source: reference.clone().unwrap_or_else(|| view.id.into()),
-                    },
-                    input: String::new(),
-                    secret: Default::default(),
-                    error: None,
-                });
+                self.open_tag(
+                    view.id.into(),
+                    reference.clone().unwrap_or_else(|| view.id.into()),
+                );
             }
             if let Some(reference) = reference
                 .filter(|reference| super::registry::Destination::parse(reference).is_some())
@@ -181,15 +194,7 @@ impl ImageActions {
                     .on_disabled_hover_text("Wait for the engine connection.")
                     .clicked()
                 {
-                    self.review = Some(Review {
-                        action: Action::Push {
-                            id: view.id.into(),
-                            destination: reference.clone(),
-                        },
-                        input: String::new(),
-                        secret: Default::default(),
-                        error: None,
-                    });
+                    self.open_push(view.id.into(), reference.clone());
                 }
                 if ui
                     .add_enabled(!stale, egui::Button::new("Registry login"))

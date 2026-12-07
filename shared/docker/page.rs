@@ -44,6 +44,42 @@ enum Connection {
     Unavailable(&'static str, String),
 }
 
+pub(super) fn discover_build_engine(host: Option<SshRemoteHost>) -> Result<Engine, String> {
+    let connection = match host {
+        Some(host) => remote_connection(host),
+        None => match discover_local_engine() {
+            LocalEngineDiscovery::Online(info) => return Ok(Engine::Local(info.target)),
+            LocalEngineDiscovery::Blocked(reason) => Connection::Blocked(reason),
+            LocalEngineDiscovery::Unavailable(failure) => show_failure(failure),
+        },
+    };
+    match connection {
+        Connection::Online(_, engine) => Ok(engine),
+        Connection::Blocked(reason) | Connection::Unavailable(_, reason) => Err(reason),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ImageHandoff {
+    View,
+    Create {
+        published: u16,
+        container: u16,
+        exposed: bool,
+    },
+    Tag,
+    Push,
+}
+
+pub(super) struct BuiltImageHandoff {
+    pub(super) machine: String,
+    pub(super) binding: Option<String>,
+    pub(super) target: super::jobs::JobTarget,
+    pub(super) id: String,
+    pub(super) tag: String,
+    pub(super) action: ImageHandoff,
+}
+
 #[derive(Default)]
 pub struct DockerPage {
     target: String,
@@ -64,9 +100,38 @@ pub struct DockerPage {
     maintenance: super::maintenance::Maintenance,
     create: super::create::Create,
     creation_jobs: Vec<(super::jobs::Job, super::jobs::JobState)>,
+    dockerize_handoff: Option<BuiltImageHandoff>,
+    dockerize_existing: Option<(String, String, String)>,
 }
 
 impl DockerPage {
+    pub(super) fn submit_dockerize(
+        &mut self,
+        engine: Engine,
+        directory: String,
+        image: String,
+        context: super::builds::ReviewedContext,
+        console: super::builds::ServerConsole,
+    ) -> Result<super::jobs::Job, String> {
+        self.builds
+            .submit_dockerize(&mut self.jobs, engine, directory, image, context, console)
+    }
+
+    pub(super) fn queue_image_handoff(&mut self, handoff: BuiltImageHandoff) {
+        self.dockerize_handoff = Some(handoff);
+        self.target.clear();
+    }
+
+    pub(super) fn queue_existing_build(
+        &mut self,
+        machine: String,
+        directory: String,
+        image: String,
+    ) {
+        self.dockerize_existing = Some((machine, directory, image));
+        self.target.clear();
+    }
+
     pub fn render(
         &mut self,
         ui: &mut Ui,
@@ -118,6 +183,51 @@ impl DockerPage {
             _ => None,
         };
         self.jobs_view.reconcile(ui, &self.jobs, connection);
+        if let Some(Connection::Online(_, engine)) = &self.connection {
+            if let Some((machine, directory, image)) = self.dockerize_existing.take() {
+                if machine == selected {
+                    self.view = View::Builds;
+                    self.builds.open_existing(directory, image);
+                }
+            }
+            if let Some(BuiltImageHandoff {
+                machine,
+                binding,
+                target,
+                id,
+                tag,
+                action,
+            }) = self.dockerize_handoff.take()
+            {
+                if machine == selected
+                    && binding == host.map(crate::ssh_credentials::binding)
+                    && target == engine.job_target()
+                {
+                    self.view = View::Images;
+                    self.images.focus(id.clone(), tag.clone());
+                    match action {
+                        ImageHandoff::View => {}
+                        ImageHandoff::Create {
+                            published,
+                            container,
+                            exposed,
+                        } => {
+                            self.view = View::Containers;
+                            self.create = super::create::Create::from_image(id, tag);
+                            self.create
+                                .set_published_port(published, container, exposed);
+                        }
+                        ImageHandoff::Tag => self.image_actions.open_tag(id, tag),
+                        ImageHandoff::Push => self.image_actions.open_push(id, tag),
+                    }
+                } else {
+                    ui.colored_label(
+                        WARNING,
+                        "The selected engine changed since the build. Image action canceled.",
+                    );
+                }
+            }
+        }
         let target_label = |host: &SshRemoteHost| format!("{} · SSH", host.name);
         let mut next = selected.to_owned();
         Frame::none()

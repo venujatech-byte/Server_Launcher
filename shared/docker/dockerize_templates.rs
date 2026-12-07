@@ -22,7 +22,7 @@ pub(super) struct Compose<'a> {
     pub(super) expose_on_network: bool,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Recipe {
     pub(super) dockerfile: String,
     pub(super) ignore: String,

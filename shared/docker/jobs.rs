@@ -250,12 +250,27 @@ impl Job {
         self.build.as_ref()?.lock().ok()?.job_output.clone()
     }
 
+    pub(super) fn built_image(&self) -> Option<String> {
+        if self.snapshot().state != JobState::Succeeded {
+            return None;
+        }
+        self.build.as_ref()?.lock().ok()?.image_id()
+    }
+
+    fn mirror_build(&self, text: &str) {
+        if let Some(progress) = &self.build {
+            progress.lock().unwrap().mirror(text);
+        }
+    }
+
     pub fn cancel(&self) {
         let mut data = self.data.lock().unwrap();
         match data.state {
             JobState::Queued => {
                 data.state = JobState::Canceled;
                 data.finished_at = Some(SystemTime::now());
+                drop(data);
+                self.mirror_build("Canceled before the build started.");
             }
             JobState::Running => self.cancel.store(true, Ordering::Release),
             _ => {}
@@ -486,6 +501,10 @@ impl Pending {
             data.state = JobState::Running;
             data.started_at = Some(SystemTime::now());
         }
+        self.job.mirror_build(&format!(
+            "Building on {}",
+            self.job.snapshot().target.label()
+        ));
         self.job.live.lock().unwrap().stage = "Checking prerequisites";
         let check = self.preflight.map_or(Ok(()), |check| check());
         if check.is_err() || self.job.cancel.load(Ordering::Acquire) {
@@ -497,6 +516,9 @@ impl Pending {
                 data.state = JobState::Failed;
                 data.output = redact(error.as_bytes(), &[]).into();
             }
+            let state = data.state;
+            drop(data);
+            self.job.mirror_build(super::builds::state(state));
             return;
         }
         self.job.live.lock().unwrap().stage = "Starting engine command";
@@ -581,6 +603,8 @@ impl Pending {
         };
         data.state = state;
         data.output = output.into();
+        drop(data);
+        self.job.mirror_build(super::builds::state(state));
     }
 }
 

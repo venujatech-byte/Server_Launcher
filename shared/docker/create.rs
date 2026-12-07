@@ -124,6 +124,15 @@ impl Restart {
 }
 
 impl Create {
+    pub(super) fn set_published_port(&mut self, published: u16, container: u16, exposed: bool) {
+        self.ports = vec![Port {
+            bind: if exposed { "0.0.0.0" } else { "127.0.0.1" }.into(),
+            host: published.to_string(),
+            container: container.to_string(),
+            udp: false,
+        }];
+    }
+
     pub fn from_image(id: String, label: String) -> Self {
         Self {
             open: true,

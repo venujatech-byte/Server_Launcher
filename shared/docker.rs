@@ -12,6 +12,8 @@ mod containers;
 mod context_upload;
 #[path = "docker/create.rs"]
 mod create;
+#[path = "docker/dockerize.rs"]
+mod dockerize;
 #[path = "docker/events.rs"]
 mod events;
 #[path = "docker/exec.rs"]

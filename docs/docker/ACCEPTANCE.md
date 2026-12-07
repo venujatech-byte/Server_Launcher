@@ -35,7 +35,7 @@ it must not be reported as passed.
 | S25 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | System-network protection, configured attachments, and operand validation tests compile. Live network operations and native UI checks require disposable fixtures. |
 | S26 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | Cancellation, redaction, and read-only reconciliation tests compile. Live disconnect, cancel, and native UI verification require disposable fixtures. |
 | S27 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | Disk usage parsing and cache-only age scope tests compile. Live usage and cleanup checks require disposable Docker and Buildx. |
-| S28a | Not run | Not run | N/A | N/A | |
+| S28a | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | N/A | N/A | Metadata fixtures compile for locked, unlocked, conflicting, unsupported, and dynamic Vite paths. |
 | S28b | Not run | Not run | N/A | N/A | |
 | S28c | Not run | Not run | N/A | N/A | |
 | S28d | Not run | Not run | N/A | Not run | |

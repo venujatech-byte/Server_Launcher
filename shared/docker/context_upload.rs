@@ -404,7 +404,7 @@ fn contains_private_key(bytes: &[u8]) -> bool {
     })
 }
 
-fn is_link(metadata: &Metadata) -> bool {
+pub(super) fn is_link(metadata: &Metadata) -> bool {
     if metadata.file_type().is_symlink() {
         return true;
     }
@@ -418,7 +418,7 @@ fn is_link(metadata: &Metadata) -> bool {
     false
 }
 
-fn open_regular(path: &Path, original: &Metadata) -> io::Result<File> {
+pub(super) fn open_regular(path: &Path, original: &Metadata) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]

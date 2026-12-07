@@ -28,7 +28,7 @@ it must not be reported as passed.
 | S18 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | No-overwrite and checksum-order tests compile. Live archive round trip and SSH transfer require fixtures. |
 | S19 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Digest hand-off test compiles. Live creation from a selected image requires a fixture. |
 | S20 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | Build arguments and progress tests compile. Native build, check and image verification need disposable Buildx engines. |
-| S21 | Not run | Not run | Not run | Not run | |
+| S21 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | Local staging shell smoke check passed extraction, checksum rejection, and cleanup. No disposable SSH Docker fixture for a full upload and build. |
 | S22 | Not run | Not run | Not run | Not run | |
 | S23 | Not run | Not run | Not run | Not run | |
 | S24 | Not run | Not run | Not run | Not run | |

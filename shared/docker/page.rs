@@ -214,7 +214,7 @@ impl DockerPage {
                         self.containers.close_streams();
                         self.create = Default::default();
                         self.image_actions.close_review();
-                        self.builds.open = false;
+                        self.builds.reset_editor();
                     }
                 }
             });

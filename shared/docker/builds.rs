@@ -30,6 +30,7 @@ struct BuildSpec {
     no_cache: bool,
     secret_id: String,
     secret_file: String,
+    upload: bool,
 }
 
 impl Default for BuildSpec {
@@ -42,6 +43,7 @@ impl Default for BuildSpec {
             no_cache: false,
             secret_id: String::new(),
             secret_file: String::new(),
+            upload: false,
         }
     }
 }
@@ -52,6 +54,7 @@ impl BuildSpec {
         let dockerfile = self.dockerfile.trim();
         let absolute = match engine {
             Engine::Local(_) => Path::new(directory).is_absolute(),
+            Engine::Remote(_) if self.upload => Path::new(directory).is_absolute(),
             Engine::Remote(_) => directory.starts_with('/'),
         };
         if !absolute || directory.chars().any(char::is_control) {
@@ -139,6 +142,7 @@ pub struct Request {
     spec: BuildSpec,
     progress: Arc<Mutex<Progress>>,
     check: bool,
+    upload: Option<Arc<super::context_upload::Manifest>>,
 }
 
 impl Request {
@@ -193,7 +197,7 @@ impl Request {
             .current_dir(root)
             .env_remove("BUILDX_BUILDER")
             .env_remove("DOCKER_DEFAULT_PLATFORM");
-        let output = run_progress(command, false, &self.progress, cancel, timeout)?;
+        let output = run_progress(command, None, false, &self.progress, cancel, timeout)?;
         if output.status.success() && !self.check {
             let iid = read_preview(File::open(iid)?, 256)?;
             let metadata = read_preview(File::open(metadata)?, PREVIEW_LIMIT)?;
@@ -209,49 +213,65 @@ impl Request {
         cancel: &AtomicBool,
         timeout: Duration,
     ) -> io::Result<Output> {
-        let directory = super::quote_posix(self.spec.directory.trim());
-        let file = super::quote_posix(self.spec.dockerfile.trim());
-        let preview =
-            format!("cd -- {directory} && test -f {file} && head -c {PREVIEW_LIMIT} -- {file}");
-        let command = super::remote_binary_command(ssh, &preview);
-        let file_output = crate::remote::docker_process_output(
-            command,
-            Duration::from_secs(15),
-            Some(cancel),
-            None,
-        )?;
-        if !file_output.status.success() {
-            return Err(invalid(
-                "Could not read the Dockerfile on the selected SSH machine.",
-            ));
-        }
-        self.progress.lock().unwrap().dockerfile =
-            String::from_utf8_lossy(&file_output.stdout).into_owned();
+        let (setup, input) = if let Some(upload) = &self.upload {
+            self.progress.lock().unwrap().dockerfile = upload.preview.clone();
+            (
+                super::context_upload::remote_prefix(&upload.digest),
+                Some(upload.open()?),
+            )
+        } else {
+            let directory = super::quote_posix(self.spec.directory.trim());
+            let file = super::quote_posix(self.spec.dockerfile.trim());
+            let preview =
+                format!("cd -- {directory} && test -f {file} && head -c {PREVIEW_LIMIT} -- {file}");
+            let command = super::remote_binary_command(ssh, &preview);
+            let file_output = crate::remote::docker_process_output(
+                command,
+                Duration::from_secs(15),
+                Some(cancel),
+                None,
+            )?;
+            if !file_output.status.success() {
+                return Err(invalid(
+                    "Could not read the Dockerfile on the selected SSH machine.",
+                ));
+            }
+            self.progress.lock().unwrap().dockerfile =
+                String::from_utf8_lossy(&file_output.stdout).into_owned();
+            let mut setup = format!("cd -- {directory} || exit 1\n");
+            if !self.check {
+                setup.push_str(
+                    r#"umask 077
+stage=$(mktemp -d "${TMPDIR:-/tmp}/server-launcher-build.XXXXXXXX") || exit 1
+trap 'rm -f -- "$stage/iid" "$stage/metadata.json"; rmdir -- "$stage"' 0
+trap 'exit 125' HUP INT TERM
+"#,
+                );
+            }
+            (setup, None)
+        };
         let docker = self
             .spec
             .command(&self.engine, format, self.check)
             .to_posix_shell();
-        let script = format!(
-            "unset {} BUILDX_BUILDER DOCKER_DEFAULT_PLATFORM\ncd -- {directory} || exit 1\n{}",
-            super::CLEARED_DOCKER_ENV.join(" "),
-            if self.check {
-                format!("{docker} -- . >&2")
-            } else {
-                format!(
-                    r#"umask 077
-stage=$(mktemp -d "${{TMPDIR:-/tmp}}/server-launcher-build.XXXXXXXX") || exit 1
-trap 'rm -f -- "$stage/iid" "$stage/metadata.json"; rmdir -- "$stage"' 0
-trap 'exit 125' HUP INT TERM
-{docker} --iidfile "$stage/iid" --metadata-file "$stage/metadata.json" -- . >&2 || exit "$?"
+        let action = if self.check {
+            format!("{docker} -- . >&2")
+        } else {
+            format!(
+                r#"{docker} --iidfile "$stage/iid" --metadata-file "$stage/metadata.json" -- . >&2 || exit "$?"
 cat -- "$stage/iid" || exit 1
 printf '\n'
 cat -- "$stage/metadata.json"
 "#
-                )
-            },
+            )
+        };
+        let script = format!(
+            "unset {} BUILDX_BUILDER DOCKER_DEFAULT_PLATFORM\n{setup}{action}",
+            super::CLEARED_DOCKER_ENV.join(" "),
         );
         let output = run_progress(
             super::remote_binary_command(ssh, &script),
+            input,
             true,
             &self.progress,
             cancel,
@@ -308,6 +328,7 @@ fn read_preview(file: File, limit: u64) -> io::Result<String> {
 
 fn run_progress(
     mut command: Command,
+    input: Option<File>,
     structured_stdout: bool,
     progress: &Arc<Mutex<Progress>>,
     cancel: &AtomicBool,
@@ -317,7 +338,7 @@ fn run_progress(
     let mut progress_reader = capture.reopen()?;
     let result = tempfile::tempfile()?;
     command
-        .stdin(Stdio::null())
+        .stdin(input.map_or_else(Stdio::null, Stdio::from))
         .stdout(Stdio::from(if structured_stdout {
             result.try_clone()?
         } else {
@@ -471,12 +492,24 @@ enum Tab {
     Log,
 }
 
+struct UploadReview {
+    receive: std::sync::mpsc::Receiver<Result<super::context_upload::Manifest, String>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for UploadReview {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+
 struct Record {
     spec: BuildSpec,
     engine_name: String,
     job: Job,
     progress: Arc<Mutex<Progress>>,
     check: bool,
+    upload: Option<(usize, u64)>,
 }
 
 #[derive(Default)]
@@ -487,6 +520,8 @@ pub struct Builds {
     selected: Option<usize>,
     tab: Tab,
     error: Option<String>,
+    manifest: Option<Arc<super::context_upload::Manifest>>,
+    preparing: Option<UploadReview>,
 }
 
 impl Builds {
@@ -502,6 +537,8 @@ impl Builds {
         self.open = false;
         self.draft = BuildSpec::default();
         self.error = None;
+        self.manifest = None;
+        self.preparing = None;
     }
 
     pub fn render(
@@ -599,6 +636,9 @@ impl Builds {
                     Tab::Context => {
                         ui.label(format!("Project folder: {}", record.spec.directory));
                         ui.label(format!("Dockerfile: {}", record.spec.dockerfile));
+                        if let Some((count, bytes)) = record.upload {
+                            ui.label(format!("Reviewed local snapshot: {count} files · {bytes} bytes"));
+                        }
                         ui.label("Docker applies the project’s .dockerignore when reading the context.");
                     }
                     Tab::Log => { ui.monospace(if progress.log.is_empty() { "No build output yet." } else { &progress.log }); }
@@ -614,25 +654,95 @@ impl Builds {
         queue: &mut JobQueue,
         stale: bool,
     ) {
+        if let Some(pending) = &self.preparing {
+            let result = match pending.receive.try_recv() {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("The upload review stopped unexpectedly.".into()))
+                }
+            };
+            if let Some(result) = result {
+                self.preparing = None;
+                match result {
+                    Ok(manifest) => self.manifest = Some(Arc::new(manifest)),
+                    Err(error) => self.error = Some(error),
+                }
+            }
+        }
         let mut close = false;
         egui::Window::new("New Build")
             .collapsible(false)
             .show(ui.ctx(), |ui| {
                 ui.label(engine_name);
-                ui.label(if matches!(engine, Engine::Remote(_)) {
+                let remote = matches!(engine, Engine::Remote(_));
+                if remote {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .selectable_value(&mut self.draft.upload, false, "SSH project folder")
+                            .changed()
+                            || ui
+                                .selectable_value(
+                                    &mut self.draft.upload,
+                                    true,
+                                    "Upload from This PC",
+                                )
+                                .changed()
+                        {
+                            self.manifest = None;
+                            self.preparing = None;
+                            self.draft.directory.clear();
+                        }
+                    });
+                }
+                ui.label(if remote && !self.draft.upload {
                     "Project folder on the SSH machine"
                 } else {
-                    "Project folder on this PC"
+                    "Project folder on This PC"
                 });
-                ui.add(egui::TextEdit::singleline(&mut self.draft.directory).desired_width(360.0));
+                let changed = ui
+                    .add(egui::TextEdit::singleline(&mut self.draft.directory).desired_width(360.0))
+                    .changed();
                 ui.label("Dockerfile relative to the project folder");
-                ui.text_edit_singleline(&mut self.draft.dockerfile);
+                if ui
+                    .text_edit_singleline(&mut self.draft.dockerfile)
+                    .changed()
+                    || changed
+                {
+                    self.manifest = None;
+                    self.preparing = None;
+                }
+                if self.draft.upload {
+                    if self.preparing.is_some() {
+                        ui.spinner();
+                        ui.label("Preparing an upload snapshot locally.");
+                    } else if ui.button("Review Upload").clicked() {
+                        self.error = self.prepare_upload(ui, engine).err();
+                    }
+                    if let Some(manifest) = &self.manifest {
+                        ui.label(format!(
+                            "Upload: {} files · {} bytes · {} entries excluded",
+                            manifest.files.len(),
+                            manifest.bytes,
+                            manifest.excluded
+                        ));
+                        ui.label("Review every included path. Only this snapshot will be sent.");
+                        egui::ScrollArea::vertical()
+                            .id_salt("docker-upload-manifest")
+                            .max_height(145.0)
+                            .show_rows(ui, 16.0, manifest.files.len(), |ui, rows| {
+                                for path in &manifest.files[rows] {
+                                    ui.monospace(path);
+                                }
+                            });
+                    }
+                }
                 ui.label("Image tag");
                 ui.add(egui::TextEdit::singleline(&mut self.draft.tag).hint_text("my-app:dev"));
                 ui.checkbox(&mut self.draft.pull, "Pull updated base images");
                 ui.checkbox(&mut self.draft.no_cache, "Ignore the build cache");
                 ui.collapsing("BuildKit secret", |ui| {
-                    ui.label("The build reads this file on the selected machine.");
+                    ui.label("The build reads this file on the selected engine’s machine.");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.draft.secret_id)
                             .hint_text("Secret ID"),
@@ -653,7 +763,16 @@ impl Builds {
                         close = true;
                     }
                     for (caption, check) in [("Check Dockerfile", true), ("Build Image", false)] {
-                        if ui.add_enabled(!stale, egui::Button::new(caption)).clicked() {
+                        if ui
+                            .add_enabled(
+                                !stale && (!self.draft.upload || self.manifest.is_some()),
+                                egui::Button::new(caption),
+                            )
+                            .on_disabled_hover_text(
+                                "Review the upload and wait for the engine connection.",
+                            )
+                            .clicked()
+                        {
                             match self.submit(engine, engine_name, queue, check) {
                                 Ok(()) => close = true,
                                 Err(error) => self.error = Some(error),
@@ -665,7 +784,36 @@ impl Builds {
         if close {
             self.open = false;
             self.error = None;
+            self.manifest = None;
+            self.preparing = None;
         }
+    }
+
+    fn prepare_upload(&mut self, ui: &Ui, engine: &Engine) -> Result<(), String> {
+        if !matches!(engine, Engine::Remote(_)) || !self.draft.upload {
+            return Err("Select an SSH engine for a context upload.".into());
+        }
+        let root = PathBuf::from(self.draft.directory.trim());
+        let dockerfile = self.draft.dockerfile.trim().to_owned();
+        if !root.is_absolute() || !valid_dockerfile(&dockerfile) {
+            return Err("Enter an absolute local folder and a relative Dockerfile path.".into());
+        }
+        self.manifest = None;
+        let (send, receive) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let ctx = ui.ctx().clone();
+        std::thread::Builder::new()
+            .name("docker-context-review".into())
+            .spawn(move || {
+                let result =
+                    super::context_upload::Manifest::review(&root, &dockerfile, &worker_cancel);
+                let _ = send.send(result);
+                ctx.request_repaint();
+            })
+            .map_err(|error| error.to_string())?;
+        self.preparing = Some(UploadReview { receive, cancel });
+        Ok(())
     }
 
     fn submit(
@@ -676,12 +824,26 @@ impl Builds {
         check: bool,
     ) -> Result<(), String> {
         self.draft.validate(engine)?;
+        let upload = if self.draft.upload {
+            let manifest = self
+                .manifest
+                .as_ref()
+                .filter(|manifest| manifest.dockerfile == self.draft.dockerfile.trim())
+                .ok_or("Review the upload before starting the build.")?;
+            Some(Arc::clone(manifest))
+        } else {
+            None
+        };
+        let totals = upload
+            .as_ref()
+            .map(|manifest| (manifest.files.len(), manifest.bytes));
         let progress = Arc::new(Mutex::new(Progress::default()));
         let request = Request {
             engine: engine.clone(),
             spec: self.draft.clone(),
             progress: Arc::clone(&progress),
             check,
+            upload,
         };
         let adapter = match engine {
             Engine::Local(target) => JobEngine::Local(target),
@@ -697,6 +859,7 @@ impl Builds {
             job,
             progress,
             check,
+            upload: totals,
         });
         self.tab = Tab::Log;
         Ok(())

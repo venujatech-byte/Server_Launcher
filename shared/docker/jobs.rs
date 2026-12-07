@@ -133,12 +133,15 @@ impl JobOutput {
     }
 }
 
+pub(super) type Preflight = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
 struct Pending {
     job: Job,
     command: Command,
     timeout: Duration,
     remote: bool,
     output: JobOutput,
+    preflight: Option<Preflight>,
 }
 
 impl Pending {
@@ -150,6 +153,19 @@ impl Pending {
             }
             data.state = JobState::Running;
             data.started_at = Some(SystemTime::now());
+        }
+        let check = self.preflight.map_or(Ok(()), |check| check());
+        if check.is_err() || self.job.cancel.load(Ordering::Acquire) {
+            let mut data = self.job.data.lock().unwrap();
+            data.finished_at = Some(SystemTime::now());
+            match check {
+                Ok(()) => data.state = JobState::Canceled,
+                Err(error) => {
+                    data.state = JobState::Failed;
+                    data.output = error;
+                }
+            }
+            return;
         }
         let result = crate::remote::docker_process_output(
             self.command,
@@ -211,12 +227,24 @@ impl JobQueue {
         timeout: Duration,
         output: JobOutput,
     ) -> io::Result<Job> {
+        self.submit_checked(engine, operation, args, timeout, output, None)
+    }
+
+    pub(super) fn submit_checked(
+        &mut self,
+        engine: JobEngine<'_>,
+        operation: &'static str,
+        args: &[&str],
+        timeout: Duration,
+        output: JobOutput,
+        preflight: Option<Preflight>,
+    ) -> io::Result<Job> {
         let remote = matches!(engine, JobEngine::Ssh(_));
         let (target, command) = engine.prepare(operation, args);
         let job = Job {
             data: Arc::new(Mutex::new(JobSnapshot {
                 target: target.clone(),
-                operation: if operation == "container" {
+                operation: if matches!(operation, "container" | "image") {
                     args.first().copied().unwrap_or(operation).into()
                 } else {
                     operation.into()
@@ -247,6 +275,7 @@ impl JobQueue {
                 timeout,
                 remote,
                 output,
+                preflight,
             })
             .map_err(|_| io::Error::other("Docker job queue is full or unavailable"))?;
         Ok(job)

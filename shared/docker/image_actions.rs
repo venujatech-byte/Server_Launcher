@@ -1,0 +1,392 @@
+use super::{
+    images::{dependents, inspect_image, validate_id},
+    jobs::{Job, JobEngine, JobOutput, JobQueue, JobState, Preflight},
+    page, Engine,
+};
+use egui::{RichText, Ui};
+use std::time::Duration;
+
+pub struct Selection<'a> {
+    pub id: &'a str,
+    pub repository: &'a str,
+    pub tag: &'a str,
+    pub inspect: Option<&'a serde_json::Value>,
+    pub dependents: Option<&'a [String]>,
+}
+
+impl Selection<'_> {
+    fn reference(&self) -> Option<String> {
+        let reference = format!("{}:{}", self.repository, self.tag);
+        if valid_reference(&reference) {
+            Some(reference)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Action {
+    Pull,
+    Tag {
+        id: String,
+        source: String,
+    },
+    Remove {
+        id: String,
+        reference: Option<String>,
+        tag_only: bool,
+    },
+}
+
+impl Action {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Pull => "Pull Image",
+            Self::Tag { .. } => "Tag Image",
+            Self::Remove { tag_only: true, .. } => "Remove tag only",
+            Self::Remove { .. } => "Remove Image",
+        }
+    }
+}
+
+struct Review {
+    action: Action,
+    input: String,
+    error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct ImageActions {
+    review: Option<Review>,
+    jobs: Vec<(Job, JobState)>,
+}
+
+impl ImageActions {
+    pub fn open_pull(&mut self) {
+        self.review = Some(Review {
+            action: Action::Pull,
+            input: String::new(),
+            error: None,
+        });
+    }
+
+    pub fn close_review(&mut self) {
+        self.review = None;
+    }
+
+    pub fn controls(&mut self, ui: &mut Ui, view: Selection<'_>, stale: bool) {
+        let id_ok = validate_id(view.id).is_ok();
+        let reference = view.reference();
+        let tags = view.inspect.and_then(image_tags);
+        let count = tags.map(<[_]>::len);
+        let tag_only = count.is_some_and(|count| count > 1);
+        let in_use = view.dependents.is_some_and(|names| !names.is_empty());
+        let action = Action::Remove {
+            id: view.id.into(),
+            reference: reference.clone(),
+            tag_only,
+        };
+        let remove_block = if stale {
+            Some("Wait for the engine connection.")
+        } else if !id_ok || count.is_none() || view.dependents.is_none() {
+            Some("Wait for verified image details and container dependencies.")
+        } else if count.is_some_and(|count| count > 0)
+            && !tags.is_some_and(|tags| {
+                tags.iter()
+                    .any(|tag| tag.as_str() == reference.as_deref() && reference.is_some())
+            })
+        {
+            Some("Select a tag on this image.")
+        } else if in_use && !tag_only {
+            Some("This image is in use and its last tag must be kept.")
+        } else {
+            None
+        };
+        if let Some(names) = view.dependents.filter(|names| !names.is_empty()) {
+            ui.colored_label(page::WARNING, format!("In use by {}", names.join(", ")));
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(id_ok && !stale, egui::Button::new("Tag"))
+                .on_disabled_hover_text("A verified online image is required.")
+                .clicked()
+            {
+                self.review = Some(Review {
+                    action: Action::Tag {
+                        id: view.id.into(),
+                        source: reference.unwrap_or_else(|| view.id.into()),
+                    },
+                    input: String::new(),
+                    error: None,
+                });
+            }
+            if ui
+                .add_enabled(remove_block.is_none(), egui::Button::new(action.label()))
+                .on_disabled_hover_text(remove_block.unwrap_or_default())
+                .clicked()
+            {
+                self.review = Some(Review {
+                    action,
+                    input: String::new(),
+                    error: None,
+                });
+            }
+        });
+    }
+
+    /// Returns true when a job on this engine reaches a new terminal state.
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        engine_name: &str,
+        queue: &mut JobQueue,
+        stale: bool,
+    ) -> bool {
+        let target = engine.job_target();
+        let mut refreshed = false;
+        let mut latest = None;
+        for (job, prior) in &mut self.jobs {
+            let snapshot = job.snapshot();
+            if snapshot.target != target {
+                continue;
+            }
+            if matches!(snapshot.state, JobState::Queued | JobState::Running) {
+                ui.ctx().request_repaint_after(Duration::from_millis(250));
+            } else if snapshot.state != *prior {
+                refreshed = true;
+            }
+            *prior = snapshot.state;
+            latest = Some(snapshot);
+        }
+        if let Some(job) = latest {
+            let status = match job.state {
+                JobState::Queued => "Queued",
+                JobState::Running => "Running",
+                JobState::Succeeded => "Succeeded",
+                JobState::Failed => "Failed",
+                JobState::Canceled => "Canceled",
+                JobState::Unknown => "Outcome unknown. Refresh before retrying.",
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Image {} · {status}", job.operation));
+                if job.state == JobState::Failed && !job.output.is_empty() {
+                    ui.colored_label(
+                        page::DANGER,
+                        job.output
+                            .lines()
+                            .last()
+                            .unwrap_or("Docker reported an error."),
+                    );
+                }
+            });
+        }
+        let Some(review) = &mut self.review else {
+            return refreshed;
+        };
+        let mut close = false;
+        let mut job = None;
+        egui::Window::new(review.action.label())
+            .id(egui::Id::new("docker-image-action"))
+            .collapsible(false)
+            .show(ui.ctx(), |ui| {
+                ui.label(RichText::new(engine_name).color(page::MUTED));
+                match &review.action {
+                    Action::Pull => {
+                        ui.label("Image reference");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut review.input).hint_text("nginx:alpine"),
+                        );
+                    }
+                    Action::Tag { source, .. } => {
+                        ui.label(format!("Source image: {source}"));
+                        ui.label("New repository and tag");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut review.input)
+                                .hint_text("my-image:latest"),
+                        );
+                    }
+                    Action::Remove {
+                        id,
+                        reference,
+                        tag_only,
+                    } => {
+                        ui.label(reference.as_deref().unwrap_or(id));
+                        if *tag_only {
+                            ui.label("Docker will keep the other tags and image layers.");
+                        } else {
+                            ui.colored_label(
+                                page::WARNING,
+                                "This removes the image from the selected engine.",
+                            );
+                        }
+                    }
+                }
+                if let Some(error) = &review.error {
+                    ui.colored_label(page::DANGER, error);
+                }
+                if stale {
+                    ui.colored_label(page::WARNING, "Wait for the engine connection.");
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                    if ui
+                        .add_enabled(!stale, egui::Button::new(review.action.label()))
+                        .clicked()
+                    {
+                        match submit(engine, queue, &review.action, review.input.trim()) {
+                            Ok(queued) => {
+                                job = Some(queued);
+                                close = true;
+                            }
+                            Err(error) => review.error = Some(error),
+                        }
+                    }
+                });
+            });
+        if close {
+            self.review = None;
+        }
+        if let Some(job) = job {
+            self.jobs.push((job, JobState::Queued));
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        }
+        refreshed
+    }
+}
+
+fn submit(
+    engine: &Engine,
+    queue: &mut JobQueue,
+    action: &Action,
+    input: &str,
+) -> Result<Job, String> {
+    let mut check: Option<Preflight> = None;
+    let args = match action {
+        Action::Pull if valid_reference(input) => vec!["pull", "--", input],
+        Action::Tag { id, .. } if valid_reference(input) && !input.contains('@') => {
+            vec!["tag", "--", id, input]
+        }
+        Action::Remove {
+            id,
+            reference,
+            tag_only,
+        } => {
+            let engine = engine.clone();
+            let selected_id = id.clone();
+            let selected_reference = reference.clone();
+            let tag_only = *tag_only;
+            check = Some(Box::new(move || {
+                verify_removal(
+                    &engine,
+                    &selected_id,
+                    selected_reference.as_deref(),
+                    tag_only,
+                )
+            }));
+            vec![
+                "rm",
+                "--no-prune",
+                "--",
+                if tag_only {
+                    reference.as_deref().ok_or("Select a tag to remove.")?
+                } else {
+                    id
+                },
+            ]
+        }
+        _ => return Err("Enter a valid image reference.".into()),
+    };
+    queue
+        .submit_checked(
+            match engine {
+                Engine::Local(target) => JobEngine::Local(target),
+                Engine::Remote(engine) => JobEngine::Ssh(engine),
+            },
+            "image",
+            &args,
+            Duration::from_secs(300),
+            JobOutput::Redact(Vec::new()),
+            check,
+        )
+        .map_err(|error| error.to_string())
+}
+
+fn verify_removal(
+    engine: &Engine,
+    id: &str,
+    reference: Option<&str>,
+    tag_only: bool,
+) -> Result<(), String> {
+    validate_id(id)?;
+    if !tag_only {
+        let uses = dependents(engine)
+            .map_err(|_| "Could not verify the image’s container dependencies.".to_owned())?;
+        if let Some(names) = uses.get(id) {
+            return Err(format!("Image is in use by {}.", names.join(", ")));
+        }
+    }
+    let selector = if tag_only {
+        reference.ok_or("Select a tag to remove.")?
+    } else {
+        id
+    };
+    let image = inspect_image(engine, selector)?;
+    if image["Id"].as_str() != Some(id) {
+        return Err("The tag changed. Refresh and review the image again.".into());
+    }
+    let tags = image_tags(&image).ok_or("Could not verify the image’s tags.")?;
+    let matches_review = if tag_only {
+        tags.len() > 1 && tags.iter().any(|tag| tag.as_str() == reference)
+    } else {
+        match reference {
+            Some(reference) => tags.len() == 1 && tags[0].as_str() == Some(reference),
+            None => tags.is_empty(),
+        }
+    };
+    if !matches_review {
+        return Err("The image’s tags changed. Refresh and review it again.".into());
+    }
+    // shortcut: Docker CLI cannot lock a tag across inspect and rm, use a conditional engine operation if one becomes available.
+    Ok(())
+}
+
+fn image_tags(image: &serde_json::Value) -> Option<&[serde_json::Value]> {
+    match image.get("RepoTags")? {
+        serde_json::Value::Null => Some(&[]),
+        serde_json::Value::Array(tags)
+            if tags
+                .iter()
+                .all(|tag| tag.as_str().is_some_and(valid_reference)) =>
+        {
+            Some(tags)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn valid_reference(input: &str) -> bool {
+    input.len() <= 512
+        && input
+            .as_bytes()
+            .first()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        && input
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".-_/+@[]:".contains(&byte))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_operands_cannot_be_cli_options_or_multiword() {
+        assert!(valid_reference("registry.example:5000/team/app:v1"));
+        assert!(!valid_reference("--force"));
+        assert!(!valid_reference("app v1"));
+    }
+}

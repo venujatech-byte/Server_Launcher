@@ -40,6 +40,7 @@ pub struct DockerPage {
     view: View,
     containers: super::containers::Containers,
     images: super::images::Images,
+    image_actions: super::image_actions::ImageActions,
     lifecycle: super::lifecycle::Lifecycle,
     jobs: super::jobs::JobQueue,
     create: super::create::Create,
@@ -139,6 +140,12 @@ impl DockerPage {
                     {
                         self.create.open = true;
                     }
+                    if self.view == View::Images
+                        && matches!(&self.connection, Some(Connection::Online(..)))
+                        && ui.button("Pull Image").clicked()
+                    {
+                        self.image_actions.open_pull();
+                    }
                     let button = egui::Button::new(RichText::new("Refresh").color(TEXT))
                         .fill(BUTTON)
                         .stroke(egui::Stroke::NONE)
@@ -191,6 +198,7 @@ impl DockerPage {
                         self.view = *view;
                         self.containers.close_streams();
                         self.create = Default::default();
+                        self.image_actions.close_review();
                     }
                 }
             });
@@ -246,7 +254,16 @@ impl DockerPage {
                         stale,
                     );
                 }
-                View::Images => self.images.render(ui, engine, revision),
+                View::Images => {
+                    if self
+                        .image_actions
+                        .render(ui, engine, &engine_name, &mut self.jobs, stale)
+                    {
+                        self.images.invalidate();
+                    }
+                    self.images
+                        .render(ui, engine, revision, &mut self.image_actions, stale);
+                }
             }
         }
         (next != selected).then_some(next)
@@ -254,6 +271,7 @@ impl DockerPage {
 
     pub fn stop_events(&mut self) {
         self.events = None;
+        self.image_actions.close_review();
         self.containers.close_streams();
         self.create = Default::default();
     }

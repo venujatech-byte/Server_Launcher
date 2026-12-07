@@ -6,6 +6,8 @@ mod create;
 mod events;
 #[path = "docker/exec.rs"]
 mod exec;
+#[path = "docker/image_actions.rs"]
+mod image_actions;
 #[path = "docker/images.rs"]
 mod images;
 #[path = "docker/jobs.rs"]

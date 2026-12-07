@@ -48,7 +48,7 @@ fn inventory(engine: Engine) -> Result<Inventory, String> {
     Ok(Inventory { images, dependents })
 }
 
-fn dependents(engine: &Engine) -> Result<HashMap<String, Vec<String>>, String> {
+pub(super) fn dependents(engine: &Engine) -> Result<HashMap<String, Vec<String>>, String> {
     let rows = engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"])?;
     let ids = parse_json_lines(&rows)?;
     let mut result: HashMap<String, Vec<String>> = HashMap::new();
@@ -122,7 +122,14 @@ impl Images {
         self.updated = None;
     }
 
-    pub fn render(&mut self, ui: &mut Ui, engine: &Engine, revision: u64) {
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        revision: u64,
+        actions: &mut super::image_actions::ImageActions,
+        stale: bool,
+    ) {
         if let Some(result) = poll(&mut self.pending) {
             match result {
                 Ok(inventory) => {
@@ -171,14 +178,14 @@ impl Images {
                         .inner;
                     ui.vertical(|ui| {
                         ui.set_width(ui.available_width());
-                        self.details(ui, engine, room);
+                        self.details(ui, engine, room, actions, stale);
                     });
                     choice
                 })
                 .inner;
         } else {
             chosen = self.list(ui, room * 0.55);
-            self.details(ui, engine, room * 0.45);
+            self.details(ui, engine, room * 0.45, actions, stale);
         }
         if chosen.is_some() {
             self.select(ui, engine, chosen);
@@ -193,10 +200,7 @@ impl Images {
             let id = id.clone();
             spawn(ui, engine, move |engine| {
                 validate_id(&id)?;
-                parse_inspect(&engine.read("image", &["inspect", "--", &id])?)?
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| "Docker returned no image details.".into())
+                inspect_image(&engine, &id)
             })
         });
         self.selected = key;
@@ -343,7 +347,14 @@ impl Images {
         chosen
     }
 
-    fn details(&mut self, ui: &mut Ui, engine: &Engine, height: f32) {
+    fn details(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        height: f32,
+        actions: &mut super::image_actions::ImageActions,
+        stale: bool,
+    ) {
         panel(ui, |ui| {
             let Some((id, repo, tag)) = &self.selected else {
                 ui.label("Select an image to inspect it.");
@@ -354,6 +365,25 @@ impl Images {
                     .size(19.0)
                     .strong()
                     .color(page::TEXT),
+            );
+            let dependents = self
+                .current
+                .as_ref()
+                .and_then(|inventory| inventory.dependents.as_ref())
+                .map(|deps| deps.get(id).map_or(&[][..], Vec::as_slice));
+            actions.controls(
+                ui,
+                super::image_actions::Selection {
+                    id,
+                    repository: repo,
+                    tag,
+                    inspect: self
+                        .inspect
+                        .as_ref()
+                        .and_then(|result| result.as_ref().ok()),
+                    dependents,
+                },
+                stale || self.error.is_some(),
             );
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Overview, "Overview");
@@ -424,16 +454,6 @@ impl Images {
                             if let Some(size) = info["Size"].as_u64() {
                                 tile(ui, "Size", &format!("{:.1} MiB", size as f64 / 1_048_576.0));
                             }
-                            if let Some(names) = self
-                                .current
-                                .as_ref()
-                                .and_then(|inventory| inventory.dependents.as_ref()?.get(id))
-                            {
-                                ui.colored_label(
-                                    page::WARNING,
-                                    format!("In use by {}", names.join(", ")),
-                                );
-                            }
                         }
                         Some(Err(error)) => {
                             ui.colored_label(page::DANGER, error);
@@ -447,11 +467,18 @@ impl Images {
     }
 }
 
+pub(super) fn inspect_image(engine: &Engine, selector: &str) -> Result<Value, String> {
+    parse_inspect(&engine.read("image", &["inspect", "--", selector])?)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "Docker returned no image details.".into())
+}
+
 fn matches_key(image: &Image, key: &(String, String, String)) -> bool {
     image.id == key.0 && image.repository == key.1 && image.tag == key.2
 }
 
-fn validate_id(id: &str) -> Result<(), String> {
+pub(super) fn validate_id(id: &str) -> Result<(), String> {
     if id
         .strip_prefix("sha256:")
         .is_some_and(super::valid_container_id)

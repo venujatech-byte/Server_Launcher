@@ -14,6 +14,8 @@ mod context_upload;
 mod create;
 #[path = "docker/dockerize.rs"]
 mod dockerize;
+#[path = "docker/dockerize_templates.rs"]
+mod dockerize_templates;
 #[path = "docker/events.rs"]
 mod events;
 #[path = "docker/exec.rs"]

@@ -36,6 +36,7 @@ enum DetailTab {
     Overview,
     Logs,
     Stats,
+    Exec,
 }
 
 #[derive(Default)]
@@ -52,6 +53,7 @@ pub struct Containers {
     revision: u64,
     tab: DetailTab,
     stats: super::stats::Stats,
+    exec_error: Option<String>,
     logs: super::logs::Logs,
 }
 
@@ -187,6 +189,7 @@ impl Containers {
 
     fn select(&mut self, ui: &Ui, engine: &Engine, id: String) {
         if self.selected.as_deref() != Some(&id) {
+            self.exec_error = None;
             self.close_streams();
         }
         self.selected = Some(id.clone());
@@ -347,6 +350,7 @@ impl Containers {
                 ui.selectable_value(&mut self.tab, DetailTab::Overview, "Overview");
                 ui.selectable_value(&mut self.tab, DetailTab::Logs, "Logs");
                 ui.selectable_value(&mut self.tab, DetailTab::Stats, "Stats");
+                ui.selectable_value(&mut self.tab, DetailTab::Exec, "Exec");
             });
             if self.tab != DetailTab::Stats { self.stats.close(); }
             if self.tab == DetailTab::Logs {
@@ -365,6 +369,11 @@ impl Containers {
                 } else {
                     ui.label("Select a running container to view its stats.");
                 }
+                return;
+            }
+            if self.tab == DetailTab::Exec {
+                let info = self.overview.as_ref().and_then(|value| value.as_ref().ok());
+                super::exec::render(ui, engine, engine_name, info, stale || self.inventory_error.is_some(), &mut self.exec_error);
                 return;
             }
             egui::ScrollArea::vertical().id_salt("docker-overview").max_height((height - 55.0).max(45.0)).show(ui, |ui| {

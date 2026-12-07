@@ -19,7 +19,7 @@ it must not be reported as passed.
 | S9 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Lifecycle tests compile. A disposable engine is required to verify mutations and data preservation. |
 | S10 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Log buffer test compiles. No disposable engine for recent logs, follow, or log driver checks. |
 | S11 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Stats parser test compiles. No disposable engine to verify samples or visibility transitions. |
-| S12 | Not run | Not run | Not run | Not run | |
+| S12 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | Native terminal and SSH PTY sessions require a disposable container. |
 | S13 | Not run | Not run | Not run | Not run | |
 | S14 | Not run | Not run | Not run | Not run | |
 | S15 | Not run | Not run | Not run | Not run | |

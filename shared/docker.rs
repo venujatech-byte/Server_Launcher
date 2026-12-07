@@ -2,6 +2,8 @@
 mod containers;
 #[path = "docker/events.rs"]
 mod events;
+#[path = "docker/exec.rs"]
+mod exec;
 #[path = "docker/jobs.rs"]
 pub mod jobs;
 #[path = "docker/lifecycle.rs"]

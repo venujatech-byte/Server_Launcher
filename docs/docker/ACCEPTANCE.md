@@ -37,7 +37,7 @@ it must not be reported as passed.
 | S27 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | Disk usage parsing and cache-only age scope tests compile. Live usage and cleanup checks require disposable Docker and Buildx. |
 | S28a | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | N/A | N/A | Metadata fixtures compile for locked, unlocked, conflicting, unsupported, and dynamic Vite paths. |
 | S28b | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | N/A | N/A | Template fixtures compile for static and development output, Node version conflicts, unlocked opt-in and loopback Compose ports. Docker CLI unavailable for live builds. |
-| S28c | Not run | Not run | N/A | N/A | |
+| S28c | Passed: `cargo check --tests` | Passed: `cargo check --tests --target x86_64-pc-windows-gnu` | N/A | N/A | Local file-write fixtures compile for exclusive creation, replacement approval, changes after review, symlink rejection and temporary cleanup. Fixtures were not executed. |
 | S28d | Not run | Not run | N/A | Not run | |
 | S28e | Not run | Not run | Not run | Not run | |
 | S28f | Not run | Not run | Not run | Not run | |

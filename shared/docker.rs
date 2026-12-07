@@ -16,6 +16,8 @@ mod create;
 mod dockerize;
 #[path = "docker/dockerize_templates.rs"]
 mod dockerize_templates;
+#[path = "docker/dockerize_files.rs"]
+mod dockerize_files;
 #[path = "docker/events.rs"]
 mod events;
 #[path = "docker/exec.rs"]

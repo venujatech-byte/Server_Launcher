@@ -28,8 +28,26 @@ impl Logs {
             ui.label("Select a container to view its logs.");
             return;
         }
+        let engine = engine.clone();
+        let id = id.to_owned();
+        self.render_with(ui, height, move |follow| {
+            let mut args = vec!["logs", "--tail", "200", "--timestamps"];
+            if follow {
+                args.push("--follow");
+            }
+            args.extend(["--", id.as_str()]);
+            Ok(engine.command(DockerCommand::new(engine.target(), "container").args(args)))
+        });
+    }
+
+    pub(super) fn render_with(
+        &mut self,
+        ui: &mut Ui,
+        height: f32,
+        make_command: impl Fn(bool) -> Result<std::process::Command, String> + Send + Clone + 'static,
+    ) {
         if self.session.is_none() {
-            self.session = Some(Session::start(ui, engine, id, false));
+            self.session = Some(Session::start(ui, make_command.clone(), false));
             self.auto_scroll = true;
         }
         let session = self.session.as_ref().unwrap();
@@ -71,7 +89,7 @@ impl Logs {
             }
         });
         if let Some(follow) = restart {
-            self.session = Some(Session::start(ui, engine, id, follow));
+            self.session = Some(Session::start(ui, make_command, follow));
         }
         if let Some(error) = error {
             ui.colored_label(super::page::DANGER, error);
@@ -134,22 +152,25 @@ impl Drop for Session {
 }
 
 impl Session {
-    fn start(ui: &Ui, engine: &Engine, id: &str, follow: bool) -> Self {
+    fn start(
+        ui: &Ui,
+        make_command: impl FnOnce(bool) -> Result<std::process::Command, String> + Send + 'static,
+        follow: bool,
+    ) -> Self {
         let output = Arc::new(Mutex::new(Output::default()));
         let cancel = Arc::new(AtomicBool::new(false));
-        let mut args = vec!["logs", "--tail", "200", "--timestamps"];
-        if follow {
-            args.push("--follow");
-        }
-        args.extend(["--", id]);
-        let command = engine.command(DockerCommand::new(engine.target(), "container").args(args));
         let ctx = ui.ctx().clone();
         let worker_output = Arc::clone(&output);
         let worker_cancel = Arc::clone(&cancel);
         let worker = std::thread::Builder::new()
             .name("docker-logs".into())
             .spawn(move || {
-                let result = collect(command, &worker_output, &worker_cancel, &ctx, follow);
+                let result = make_command(follow).and_then(|command| {
+                    if worker_cancel.load(Ordering::Acquire) {
+                        return Err("Log request canceled.".into());
+                    }
+                    collect(command, &worker_output, &worker_cancel, &ctx, follow)
+                });
                 let mut output = worker_output.lock().unwrap();
                 output.done = true;
                 if !worker_cancel.load(Ordering::Acquire) {
@@ -177,7 +198,7 @@ fn collect(
     ctx: &egui::Context,
     follow: bool,
 ) -> Result<(), String> {
-    let open = |error: io::Error| format!("Could not read container logs: {error}");
+    let open = |error: io::Error| format!("Could not read Docker logs: {error}");
     let (mut reader, writer) = io::pipe().map_err(open)?;
     command
         .stdin(Stdio::null())
@@ -209,7 +230,7 @@ fn collect(
             || drain.is_err()
         {
             super::stop_stream(&mut child);
-            break Err("Reading recent container logs timed out or was interrupted.".into());
+            break Err("Reading recent logs timed out or was interrupted.".into());
         }
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
@@ -235,11 +256,9 @@ fn collect(
     if lower.contains("logging driver")
         && (lower.contains("does not support reading") || lower.contains("doesn't support reading"))
     {
-        return Err(
-            "This container’s logging driver does not support reading logs through Docker.".into(),
-        );
+        return Err("The logging driver does not support reading logs through Docker.".into());
     }
-    Err("Docker could not read the container’s logs. See the output for details.".into())
+    Err("Docker could not read the logs. See the output for details.".into())
 }
 
 #[cfg(test)]

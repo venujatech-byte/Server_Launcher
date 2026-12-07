@@ -4,6 +4,8 @@ mod archives;
 mod builds;
 #[path = "docker/compose.rs"]
 mod compose;
+#[path = "docker/compose_actions.rs"]
+mod compose_actions;
 #[path = "docker/containers.rs"]
 mod containers;
 #[path = "docker/context_upload.rs"]

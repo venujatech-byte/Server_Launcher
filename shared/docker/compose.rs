@@ -36,7 +36,7 @@ pub(super) struct Project {
 }
 
 impl Project {
-    fn validate(&self, engine: &Engine) -> Result<(), String> {
+    pub(super) fn validate(&self, engine: &Engine) -> Result<(), String> {
         if !valid_name(&self.name, false) {
             return Err("Use a lowercase Compose project name with letters, digits, hyphens or underscores.".into());
         }
@@ -191,7 +191,7 @@ pub(super) fn compose_command(engine: &Engine, docker: DockerCommand) -> Command
 }
 
 // Compose errors can contain interpolated values, so discard stderr and hold bounded stdout in memory.
-fn capture(mut command: Command, failure: &str) -> Result<String, String> {
+pub(super) fn capture(mut command: Command, failure: &str) -> Result<String, String> {
     command
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -569,6 +569,7 @@ enum Detail {
     #[default]
     Services,
     Config,
+    Logs,
 }
 
 #[derive(Default)]
@@ -603,6 +604,8 @@ pub struct Compose {
     validation: Option<Result<(), String>>,
     pending_validation: Option<Receiver<Result<(), String>>>,
     detail: Detail,
+    actions: super::compose_actions::Actions,
+    logs: super::logs::Logs,
 }
 
 impl Compose {
@@ -616,6 +619,8 @@ impl Compose {
     }
 
     pub fn close_editor(&mut self) {
+        self.actions.close();
+        self.logs.close();
         if self.pending_create.is_none() {
             self.editor = None;
         }
@@ -634,13 +639,24 @@ impl Compose {
         }
     }
 
-    pub fn render(&mut self, ui: &mut Ui, engine: &Engine, engine_name: &str, revision: u64) {
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        engine_name: &str,
+        revision: u64,
+        queue: &mut super::jobs::JobQueue,
+        stale: bool,
+    ) {
         let target = engine.job_target();
         if self.target.as_ref() != Some(&target) {
             let opened = std::mem::take(&mut self.opened);
+            self.actions.close();
+            let actions = std::mem::take(&mut self.actions);
             *self = Self {
                 target: Some(target.clone()),
                 opened,
+                actions,
                 ..Self::default()
             };
         }
@@ -661,6 +677,13 @@ impl Compose {
         }
         if let Some(result) = poll(&mut self.pending_review) {
             self.review = Some(result);
+        }
+        if self.actions.tick(ui.ctx(), engine) {
+            self.invalidate();
+            if let Some(project) = self.selected.clone() {
+                self.pending_review =
+                    Some(spawn(ui, engine, move |engine| review(engine, &project)));
+            }
         }
         if let Some(result) = poll(&mut self.pending_validation) {
             self.validation = Some(result);
@@ -715,17 +738,19 @@ impl Compose {
                             self.projects(ui, &target, height)
                         })
                         .inner;
-                    ui.vertical(|ui| self.details(ui, engine, engine_name, height));
+                    ui.vertical(|ui| self.details(ui, engine, engine_name, height, stale));
                     choice
                 })
                 .inner;
         } else {
             chosen = self.projects(ui, &target, height * 0.49);
-            self.details(ui, engine, engine_name, height * 0.51);
+            self.details(ui, engine, engine_name, height * 0.51, stale);
         }
         if let Some(project) = chosen {
             self.select(ui, engine, project);
         }
+        self.actions
+            .show_confirm(ui, engine, engine_name, queue, stale);
     }
 
     fn open_project(&mut self, ui: &Ui, engine: &Engine, project: Project) {
@@ -741,6 +766,8 @@ impl Compose {
     }
 
     fn select(&mut self, ui: &Ui, engine: &Engine, project: Project) {
+        self.logs.close();
+        self.actions.close();
         self.selected = Some(project.clone());
         self.validation = None;
         self.pending_validation = None;
@@ -840,7 +867,14 @@ impl Compose {
         chosen
     }
 
-    fn details(&mut self, ui: &mut Ui, engine: &Engine, engine_name: &str, height: f32) {
+    fn details(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        engine_name: &str,
+        height: f32,
+        stale: bool,
+    ) {
         frame(ui, |ui| {
             let Some(project) = self.selected.clone() else {
                 ui.label("Open or select a Compose project to review it.");
@@ -857,6 +891,14 @@ impl Compose {
                 ui.add(egui::Label::new(RichText::new(file).color(page::MUTED)).truncate())
                     .on_hover_text(file);
             }
+            self.actions.controls(
+                ui,
+                engine,
+                &project,
+                stale,
+                self.review.as_ref().is_some_and(Result::is_ok),
+            );
+            self.actions.show_status(ui, engine, &project);
             ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(self.pending_review.is_none(), egui::Button::new("Review config"))
                     .on_disabled_hover_text("A config review is running.").clicked() {
@@ -866,6 +908,7 @@ impl Compose {
                 if ui.add_enabled(self.pending_validation.is_none(), egui::Button::new("Validate config"))
                     .on_disabled_hover_text("Validation is running.").clicked() {
                     self.validation = None;
+                    let project = project.clone();
                     self.pending_validation = Some(spawn(ui, engine, move |engine| {
                         capture(compose_command(&engine, project.docker(&engine, "config").arg("--quiet")),
                             "Compose could not validate the config. Check the YAML, required variables and related files.").map(|_| ())
@@ -881,7 +924,24 @@ impl Compose {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.detail, Detail::Services, "Services");
                 ui.selectable_value(&mut self.detail, Detail::Config, "Config");
+                ui.selectable_value(&mut self.detail, Detail::Logs, "Logs");
             });
+            if self.detail == Detail::Logs {
+                if stale {
+                    self.logs.close();
+                    ui.colored_label(
+                        page::WARNING,
+                        "Waiting for the engine connection before reading logs.",
+                    );
+                } else {
+                    let engine = engine.clone();
+                    self.logs.render_with(ui, height - 80.0, move |follow| {
+                        super::compose_actions::logs_command(&engine, &project, follow)
+                    });
+                }
+                return;
+            }
+            self.logs.close();
             egui::ScrollArea::vertical()
                 .id_salt("compose-details")
                 .max_height((height - 130.0).max(55.0))

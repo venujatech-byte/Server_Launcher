@@ -310,7 +310,10 @@ impl DockerPage {
                 View::Builds => self
                     .builds
                     .render(ui, engine, &engine_name, &mut self.jobs, stale),
-                View::Compose => self.compose.render(ui, engine, &engine_name, revision),
+                View::Compose => {
+                    self.compose
+                        .render(ui, engine, &engine_name, revision, &mut self.jobs, stale)
+                }
             }
         }
         (next != selected).then_some(next)

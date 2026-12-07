@@ -335,14 +335,51 @@ impl JobQueue {
     ) -> io::Result<Job> {
         let remote = matches!(engine, JobEngine::Ssh(_));
         let (target, command) = engine.prepare(operation, args);
+        let label = if matches!(operation, "container" | "image") {
+            args.first().copied().unwrap_or(operation)
+        } else {
+            operation
+        };
+        self.enqueue_prepared(
+            target, remote, command, label, timeout, output, preflight, input,
+        )
+    }
+
+    pub(super) fn submit_compose(
+        &mut self,
+        engine: &super::Engine,
+        command: Command,
+        operation: &str,
+        timeout: Duration,
+        preflight: Preflight,
+    ) -> io::Result<Job> {
+        self.enqueue_prepared(
+            engine.job_target(),
+            matches!(engine, super::Engine::Remote(_)),
+            command,
+            operation,
+            timeout,
+            JobOutput::Hidden,
+            Some(preflight),
+            Input::None,
+        )
+    }
+
+    fn enqueue_prepared(
+        &mut self,
+        target: JobTarget,
+        remote: bool,
+        command: Command,
+        operation: &str,
+        timeout: Duration,
+        output: JobOutput,
+        preflight: Option<Preflight>,
+        input: Input,
+    ) -> io::Result<Job> {
         let job = Job {
             data: Arc::new(Mutex::new(JobSnapshot {
                 target: target.clone(),
-                operation: if matches!(operation, "container" | "image") {
-                    args.first().copied().unwrap_or(operation).into()
-                } else {
-                    operation.into()
-                },
+                operation: operation.into(),
                 state: JobState::Queued,
                 queued_at: SystemTime::now(),
                 started_at: None,

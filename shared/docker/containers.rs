@@ -57,7 +57,16 @@ impl Containers {
         self.last_refresh = None;
     }
 
-    pub fn render(&mut self, ui: &mut Ui, engine: &Engine, revision: u64) {
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        revision: u64,
+        lifecycle: &mut super::lifecycle::Lifecycle,
+        queue: &mut super::jobs::JobQueue,
+        engine_name: &str,
+        stale: bool,
+    ) {
         if let Some(result) = poll(&mut self.inventory) {
             match result {
                 Ok(rows) => {
@@ -103,6 +112,7 @@ impl Containers {
             }
         }
 
+        let mut finished = false;
         let chosen;
         let wide = ui.available_width() >= 780.0;
         let available_height = ui.available_height().max(120.0);
@@ -124,16 +134,36 @@ impl Containers {
                         .inner;
                     ui.vertical(|ui| {
                         ui.set_width(ui.available_width());
-                        self.details(ui, available_height);
+                        finished = self.details(
+                            ui,
+                            available_height,
+                            engine,
+                            lifecycle,
+                            queue,
+                            engine_name,
+                            stale,
+                        );
                     });
                     chosen
                 })
                 .inner;
         } else {
             chosen = self.list(ui, list_height);
-            self.details(ui, available_height * 0.40);
+            finished = self.details(
+                ui,
+                available_height * 0.40,
+                engine,
+                lifecycle,
+                queue,
+                engine_name,
+                stale,
+            );
+        }
+        if finished {
+            self.invalidate();
         }
         if let Some(id) = chosen {
+            lifecycle.clear_review();
             self.select(ui, engine, id);
         }
     }
@@ -280,13 +310,24 @@ impl Containers {
         chosen
     }
 
-    fn details(&self, ui: &mut Ui, height: f32) {
+    fn details(
+        &self,
+        ui: &mut Ui,
+        height: f32,
+        engine: &Engine,
+        lifecycle: &mut super::lifecycle::Lifecycle,
+        queue: &mut super::jobs::JobQueue,
+        engine_name: &str,
+        stale: bool,
+    ) -> bool {
+        let mut finished = false;
         egui::Frame::none().fill(super::page::PANEL).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(RichText::new("Overview").size(17.0).strong().color(super::page::TEXT));
             egui::ScrollArea::vertical().id_salt("docker-overview").max_height((height - 55.0).max(45.0)).show(ui, |ui| {
                 match &self.overview {
                     Some(Ok(info)) => {
+                            finished = lifecycle.render(ui, engine, engine_name, info, queue, stale || self.inventory_error.is_some());
                         for (label, value) in [
                             ("Name", info["Name"].as_str().map(|value| value.trim_start_matches('/'))),
                             ("Image", info["Config"]["Image"].as_str()),
@@ -327,6 +368,7 @@ impl Containers {
                 }
             });
         });
+        finished
     }
 }
 

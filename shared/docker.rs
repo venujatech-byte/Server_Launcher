@@ -4,6 +4,8 @@ mod containers;
 mod events;
 #[path = "docker/jobs.rs"]
 pub mod jobs;
+#[path = "docker/lifecycle.rs"]
+mod lifecycle;
 #[path = "docker/page.rs"]
 pub mod page;
 

@@ -36,6 +36,8 @@ pub struct DockerPage {
     connection: Option<Connection>,
     events: Option<Events>,
     containers: super::containers::Containers,
+    lifecycle: super::lifecycle::Lifecycle,
+    jobs: super::jobs::JobQueue,
 }
 
 impl DockerPage {
@@ -172,7 +174,17 @@ impl DockerPage {
                 .events
                 .as_ref()
                 .map_or(0, |events| events.state().revision);
-            self.containers.render(ui, engine, revision);
+            let name = host.map(target_label).unwrap_or_else(|| "This PC".into());
+            let engine_name = format!("{name} · {}", engine.target().context());
+            self.containers.render(
+                ui,
+                engine,
+                revision,
+                &mut self.lifecycle,
+                &mut self.jobs,
+                &engine_name,
+                stale,
+            );
         }
         (next != selected).then_some(next)
     }
@@ -185,6 +197,7 @@ impl DockerPage {
         self.connection = None;
         self.stop_events();
         self.containers = Default::default();
+        self.lifecycle.clear_review();
         let local = selected == "local";
         let host = host.cloned();
         let ctx = ui.ctx().clone();

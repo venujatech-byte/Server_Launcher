@@ -16,7 +16,7 @@ it must not be reported as passed.
 | S6 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | No Docker fixture or native Windows desktop. The workspace permits Rust compilation checks only. |
 | S7 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Event revision requests refresh on reconnect. Inventory consumes it from S8. Docker and SSH fixture unavailable. |
 | S8 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | No disposable engine. No native launch or screenshots. |
-| S9 | Not run | Not run | Not run | Not run | |
+| S9 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Lifecycle tests compile. A disposable engine is required to verify mutations and data preservation. |
 | S10 | Not run | Not run | Not run | Not run | |
 | S11 | Not run | Not run | Not run | Not run | |
 | S12 | Not run | Not run | Not run | Not run | |

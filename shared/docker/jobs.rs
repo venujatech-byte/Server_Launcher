@@ -17,6 +17,26 @@ pub struct JobTarget {
     endpoint: String,
 }
 
+impl super::Engine {
+    pub(super) fn job_target(&self) -> JobTarget {
+        match self {
+            Self::Local(target) => JobTarget {
+                machine: "This PC".into(),
+                endpoint: target.context().into(),
+            },
+            Self::Remote(engine) => remote_target(engine),
+        }
+    }
+}
+
+fn remote_target(engine: &SshEngine) -> JobTarget {
+    let host = &engine.host;
+    JobTarget {
+        machine: format!("{}@{}:{}", host.user.trim(), host.host.trim(), host.port),
+        endpoint: engine.endpoint.context().into(),
+    }
+}
+
 pub enum JobEngine<'a> {
     Local(&'a EngineTarget),
     Ssh(&'a SshEngine),
@@ -41,15 +61,7 @@ impl JobEngine<'_> {
                     &engine.host,
                     &super::remote_docker_command(&docker),
                 );
-                let host = &engine.host;
-                let machine = format!("{}@{}:{}", host.user.trim(), host.host.trim(), host.port);
-                (
-                    JobTarget {
-                        machine,
-                        endpoint: engine.endpoint.context().into(),
-                    },
-                    command,
-                )
+                (remote_target(engine), command)
             }
         }
     }
@@ -204,7 +216,11 @@ impl JobQueue {
         let job = Job {
             data: Arc::new(Mutex::new(JobSnapshot {
                 target: target.clone(),
-                operation: operation.into(),
+                operation: if operation == "container" {
+                    args.first().copied().unwrap_or(operation).into()
+                } else {
+                    operation.into()
+                },
                 state: JobState::Queued,
                 queued_at: SystemTime::now(),
                 started_at: None,

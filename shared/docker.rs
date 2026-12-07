@@ -34,6 +34,8 @@ mod registry;
 mod stats;
 #[path = "docker/tunnel.rs"]
 mod tunnel;
+#[path = "docker/volumes.rs"]
+mod volumes;
 
 use crate::config::SshRemoteHost;
 use std::process::{Command, Output};

@@ -189,6 +189,12 @@ impl Containers {
         }
     }
 
+    pub(super) fn view_container(&mut self, ui: &Ui, engine: &Engine, id: String) {
+        self.close_streams();
+        self.tab = DetailTab::Overview;
+        self.select(ui, engine, id);
+    }
+
     fn select(&mut self, ui: &Ui, engine: &Engine, id: String) {
         if self.selected.as_deref() != Some(&id) {
             self.exec_error = None;

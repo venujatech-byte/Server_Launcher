@@ -23,9 +23,16 @@ enum View {
     Images,
     Builds,
     Compose,
+    Volumes,
 }
 
-const VIEWS: &[View] = &[View::Containers, View::Images, View::Builds, View::Compose];
+const VIEWS: &[View] = &[
+    View::Containers,
+    View::Images,
+    View::Builds,
+    View::Compose,
+    View::Volumes,
+];
 
 enum Connection {
     Online(String, Engine),
@@ -45,6 +52,7 @@ pub struct DockerPage {
     image_actions: super::image_actions::ImageActions,
     builds: super::builds::Builds,
     compose: super::compose::Compose,
+    volumes: super::volumes::Volumes,
     lifecycle: super::lifecycle::Lifecycle,
     jobs: super::jobs::JobQueue,
     create: super::create::Create,
@@ -89,6 +97,7 @@ impl DockerPage {
                 self.containers.invalidate();
                 self.images.invalidate();
                 self.compose.invalidate();
+                self.volumes.invalidate();
             }
         }
         let stale = self
@@ -179,6 +188,17 @@ impl DockerPage {
                             }
                         }
                     }
+                    if self.view == View::Volumes {
+                        if let Some(Connection::Online(_, engine)) = &self.connection {
+                            if ui
+                                .add_enabled(!stale, egui::Button::new("Create Volume"))
+                                .on_disabled_hover_text("Wait for the engine connection.")
+                                .clicked()
+                            {
+                                self.volumes.open_create(engine);
+                            }
+                        }
+                    }
                     let button = egui::Button::new(RichText::new("Refresh").color(TEXT))
                         .fill(BUTTON)
                         .stroke(egui::Stroke::NONE)
@@ -212,6 +232,7 @@ impl DockerPage {
                         View::Images => ("Images", self.images.count()),
                         View::Builds => ("Builds", Some(self.builds.count(engine))),
                         View::Compose => ("Compose", self.compose.count(engine)),
+                        View::Volumes => ("Volumes", self.volumes.count(engine)),
                     };
                     let label =
                         count.map_or_else(|| label.to_owned(), |count| format!("{label}  {count}"));
@@ -236,6 +257,7 @@ impl DockerPage {
                         self.image_actions.close_review();
                         self.builds.reset_editor();
                         self.compose.close_editor();
+                        self.volumes.close_form();
                     }
                 }
             });
@@ -314,6 +336,22 @@ impl DockerPage {
                     self.compose
                         .render(ui, engine, &engine_name, revision, &mut self.jobs, stale)
                 }
+                View::Volumes => {
+                    if let Some(id) = self.volumes.render(
+                        ui,
+                        engine,
+                        &engine_name,
+                        revision,
+                        &mut self.jobs,
+                        stale,
+                    ) {
+                        self.volumes.close_form();
+                        self.view = View::Containers;
+                        self.lifecycle.clear_review();
+                        self.containers.view_container(ui, engine, id);
+                        ui.ctx().request_repaint();
+                    }
+                }
             }
         }
         (next != selected).then_some(next)
@@ -323,6 +361,7 @@ impl DockerPage {
         self.events = None;
         self.builds.reset_editor();
         self.compose.close_editor();
+        self.volumes.close_form();
         self.image_actions.close_review();
         self.containers.close_streams();
         self.create = Default::default();

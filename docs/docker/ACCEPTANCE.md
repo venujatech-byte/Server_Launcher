@@ -9,7 +9,7 @@ it must not be reported as passed.
 | --- | --- | --- | --- | --- | --- |
 | S0 | Passed: `cargo check` | Passed: `cargo check` | Not run | N/A | Docker CLI/socket and disposable SSH fixture unavailable; Windows GUI unavailable |
 | S1 | Passed: `cargo check --tests` | Passed: `cargo check --tests` | N/A | N/A | Unit tests compile but were not executed; workspace Rust verification is restricted to `cargo check` |
-| S2 | Not run | Not run | Not run | N/A | |
+| S2 | Passed: `cargo check --tests` | Passed: `cargo check --tests` | Not run | N/A | Classification tests compile but were not executed; live CLI/daemon/plugin probe blocked because Docker is not installed |
 | S3 | Not run | Not run | Not run | N/A | |
 | S4 | N/A | Not run | Not run | N/A | |
 | S5 | Not run | Not run | Not run | N/A | |

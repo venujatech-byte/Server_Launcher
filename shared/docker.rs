@@ -1,4 +1,4 @@
-use std::process::Command;
+use std::process::{Command, Output};
 
 const CLEARED_DOCKER_ENV: [&str; 5] = [
     "DOCKER_HOST",
@@ -164,6 +164,160 @@ pub fn parse_formatted_percent(raw: impl Into<String>) -> FormattedValue<f64> {
     FormattedValue { raw, value }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProbeFailure {
+    CliMissing,
+    PermissionDenied(String),
+    DaemonUnavailable(String),
+    CommandFailed(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EngineCapabilities {
+    pub target: EngineTarget,
+    pub docker_version: String,
+    pub api_version: Option<String>,
+    pub os: String,
+    pub architecture: String,
+    pub rootless: Option<bool>,
+    pub buildx_version: Option<String>,
+    pub compose_version: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LocalEngineDiscovery {
+    Online(EngineCapabilities),
+    Unavailable(ProbeFailure),
+}
+
+pub fn classify_probe_failure(message: &str) -> ProbeFailure {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("permission denied") || lower.contains("access is denied") {
+        ProbeFailure::PermissionDenied(message.into())
+    } else if lower.contains("cannot connect")
+        || lower.contains("connection refused")
+        || lower.contains("is the docker daemon running")
+        || lower.contains("error during connect")
+    {
+        ProbeFailure::DaemonUnavailable(message.into())
+    } else {
+        ProbeFailure::CommandFailed(message.into())
+    }
+}
+
+fn output_text(output: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.trim().is_empty() {
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    } else {
+        stderr.trim().to_owned()
+    }
+}
+
+fn run_probe(command: &mut Command) -> Result<Vec<u8>, ProbeFailure> {
+    let output = command.output().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            ProbeFailure::CliMissing
+        } else {
+            classify_probe_failure(&error.to_string())
+        }
+    })?;
+    if !output.status.success() {
+        return Err(classify_probe_failure(&output_text(&output)));
+    }
+    Ok(bound_output(&output.stdout, 1024 * 1024))
+}
+
+fn parse_json_output(bytes: &[u8]) -> Result<serde_json::Value, ProbeFailure> {
+    serde_json::from_slice(bytes)
+        .map_err(|error| ProbeFailure::CommandFailed(format!("Invalid Docker JSON: {error}")))
+}
+
+pub fn discover_local_engine() -> LocalEngineDiscovery {
+    let mut context_command = Command::new("docker");
+    context_command.arg("context").arg("show");
+    for name in CLEARED_DOCKER_ENV {
+        context_command.env_remove(name);
+    }
+    let context = match run_probe(&mut context_command) {
+        Ok(output) => String::from_utf8_lossy(&output).trim().to_owned(),
+        Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
+    };
+    let target = match EngineTarget::new(context) {
+        Ok(target) => target,
+        Err(error) => {
+            return LocalEngineDiscovery::Unavailable(ProbeFailure::CommandFailed(error.into()))
+        }
+    };
+
+    let version = match run_probe(
+        &mut DockerCommand::new(&target, "version")
+            .arg("--format")
+            .arg("{{json .}}")
+            .to_command(),
+    )
+    .and_then(|bytes| parse_json_output(&bytes))
+    {
+        Ok(value) => value,
+        Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
+    };
+    let info = match run_probe(
+        &mut DockerCommand::new(&target, "info")
+            .arg("--format")
+            .arg("{{json .}}")
+            .to_command(),
+    )
+    .and_then(|bytes| parse_json_output(&bytes))
+    {
+        Ok(value) => value,
+        Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
+    };
+
+    let server = &version["Server"];
+    let docker_version = server["Version"]
+        .as_str()
+        .or_else(|| version["Client"]["Version"].as_str())
+        .unwrap_or("unknown")
+        .to_owned();
+    let security_options = info["SecurityOptions"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let buildx_version = plugin_version(&target, &["buildx", "version"]);
+    let compose_version = plugin_version(&target, &["compose", "version"]);
+    LocalEngineDiscovery::Online(EngineCapabilities {
+        target,
+        docker_version,
+        api_version: server["ApiVersion"].as_str().map(str::to_owned),
+        os: info["OSType"].as_str().unwrap_or("unknown").to_owned(),
+        architecture: info["Architecture"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_owned(),
+        rootless: info["SecurityOptions"].as_array().map(|_| {
+            security_options
+                .iter()
+                .any(|value| value.contains("rootless"))
+        }),
+        buildx_version,
+        compose_version,
+    })
+}
+
+fn plugin_version(target: &EngineTarget, args: &[&str]) -> Option<String> {
+    let mut command = DockerCommand::new(target, args[0]);
+    command = command.args(args[1..].iter().copied());
+    run_probe(&mut command.to_command())
+        .ok()
+        .map(|output| String::from_utf8_lossy(&output).trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,5 +392,23 @@ mod tests {
         );
         assert_eq!(parse_formatted_percent("not available").value, None);
         assert_eq!(parse_formatted_percent("NaN%").value, None);
+    }
+
+    #[test]
+    fn classifies_probe_failures_without_hiding_permissions() {
+        assert_eq!(
+            classify_probe_failure("permission denied while connecting to docker.sock"),
+            ProbeFailure::PermissionDenied(
+                "permission denied while connecting to docker.sock".into()
+            )
+        );
+        assert!(matches!(
+            classify_probe_failure("Cannot connect to the Docker daemon"),
+            ProbeFailure::DaemonUnavailable(_)
+        ));
+        assert!(matches!(
+            classify_probe_failure("unsupported command"),
+            ProbeFailure::CommandFailed(_)
+        ));
     }
 }

@@ -87,13 +87,7 @@ impl Events {
                             }
                         }
                         drop(receive);
-                        #[cfg(unix)]
-                        unsafe {
-                            // The unreaped child still owns its process group.
-                            libc::kill(-(child.id() as i32), libc::SIGKILL);
-                        }
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        super::stop_stream(&mut child);
                         let _ = reader.join();
                     }
                     worker_state.lock().unwrap().live = false;

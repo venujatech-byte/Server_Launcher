@@ -1,0 +1,258 @@
+use super::{DockerCommand, Engine};
+use egui::{RichText, Ui};
+use std::{
+    io::{self, Read},
+    process::Stdio,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+
+const LIMIT: usize = 128 * 1024;
+
+#[derive(Default)]
+pub struct Logs {
+    session: Option<Session>,
+    auto_scroll: bool,
+}
+
+impl Logs {
+    pub fn close(&mut self) {
+        self.session = None;
+    }
+
+    pub fn render(&mut self, ui: &mut Ui, engine: &Engine, id: &str, height: f32) {
+        if !super::valid_container_id(id) {
+            ui.label("Select a container to view its logs.");
+            return;
+        }
+        if self.session.is_none() {
+            self.session = Some(Session::start(ui, engine, id, false));
+            self.auto_scroll = true;
+        }
+        let session = self.session.as_ref().unwrap();
+        let (text, error, done, clipped) = {
+            let output = session.output.lock().unwrap();
+            (
+                String::from_utf8_lossy(&output.bytes).into_owned(),
+                output.error.clone(),
+                output.done,
+                output.clipped,
+            )
+        };
+        let following = session.follow && !done && !session.cancel.load(Ordering::Acquire);
+        let mut restart = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Reload recent").clicked() {
+                restart = Some(false);
+            }
+            if ui
+                .button(if following {
+                    "Stop following"
+                } else {
+                    "Follow"
+                })
+                .clicked()
+            {
+                if following {
+                    session.cancel.store(true, Ordering::Release);
+                } else {
+                    restart = Some(true);
+                }
+            }
+            ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
+            if ui
+                .add_enabled(!text.is_empty(), egui::Button::new("Copy logs"))
+                .clicked()
+            {
+                ui.ctx().copy_text(text.clone());
+            }
+        });
+        if let Some(follow) = restart {
+            self.session = Some(Session::start(ui, engine, id, follow));
+        }
+        if let Some(error) = error {
+            ui.colored_label(super::page::DANGER, error);
+        } else if text.is_empty() {
+            ui.label(if done {
+                "No logs were returned."
+            } else {
+                "Waiting for logs…"
+            });
+        }
+        if clipped {
+            ui.label(RichText::new("Showing the latest 128 KiB.").color(super::page::MUTED));
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("container-logs")
+            .max_height((height - 110.0).max(60.0))
+            .stick_to_bottom(self.auto_scroll)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(text).monospace().color(super::page::TEXT))
+                        .selectable(true),
+                );
+            });
+    }
+}
+
+#[derive(Default)]
+struct Output {
+    bytes: Vec<u8>,
+    clipped: bool,
+    done: bool,
+    error: Option<String>,
+}
+
+impl Output {
+    fn append(&mut self, bytes: &[u8]) {
+        let bytes = if bytes.len() > LIMIT {
+            self.clipped = true;
+            &bytes[bytes.len() - LIMIT..]
+        } else {
+            bytes
+        };
+        let excess = (self.bytes.len() + bytes.len()).saturating_sub(LIMIT);
+        self.clipped |= excess > 0;
+        self.bytes.drain(..excess);
+        self.bytes.extend_from_slice(bytes);
+    }
+}
+
+struct Session {
+    output: Arc<Mutex<Output>>,
+    cancel: Arc<AtomicBool>,
+    follow: bool,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+
+impl Session {
+    fn start(ui: &Ui, engine: &Engine, id: &str, follow: bool) -> Self {
+        let output = Arc::new(Mutex::new(Output::default()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut args = vec!["logs", "--tail", "200", "--timestamps"];
+        if follow {
+            args.push("--follow");
+        }
+        args.extend(["--", id]);
+        let command = engine.command(DockerCommand::new(engine.target(), "container").args(args));
+        let ctx = ui.ctx().clone();
+        let worker_output = Arc::clone(&output);
+        let worker_cancel = Arc::clone(&cancel);
+        let worker = std::thread::Builder::new()
+            .name("docker-logs".into())
+            .spawn(move || {
+                let result = collect(command, &worker_output, &worker_cancel, &ctx, follow);
+                let mut output = worker_output.lock().unwrap();
+                output.done = true;
+                if !worker_cancel.load(Ordering::Acquire) {
+                    output.error = result.err();
+                }
+                ctx.request_repaint();
+            });
+        if let Err(error) = worker {
+            let mut output = output.lock().unwrap();
+            output.done = true;
+            output.error = Some(format!("Could not start log reader: {error}"));
+        }
+        Self {
+            output,
+            cancel,
+            follow,
+        }
+    }
+}
+
+fn collect(
+    mut command: std::process::Command,
+    output: &Arc<Mutex<Output>>,
+    cancel: &AtomicBool,
+    ctx: &egui::Context,
+    follow: bool,
+) -> Result<(), String> {
+    let open = |error: io::Error| format!("Could not read container logs: {error}");
+    let (mut reader, writer) = io::pipe().map_err(open)?;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(writer.try_clone().map_err(open)?))
+        .stderr(Stdio::from(writer));
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn().map_err(open)?;
+    drop(command);
+    let read_output = Arc::clone(output);
+    let read_ctx = ctx.clone();
+    let drain = std::thread::Builder::new()
+        .name("docker-log-output".into())
+        .spawn(move || -> io::Result<()> {
+            let mut block = [0; 8192];
+            loop {
+                let len = reader.read(&mut block)?;
+                if len == 0 {
+                    return Ok(());
+                }
+                read_output.lock().unwrap().append(&block[..len]);
+                read_ctx.request_repaint();
+            }
+        });
+    let started = Instant::now();
+    let status = loop {
+        if cancel.load(Ordering::Acquire)
+            || (!follow && started.elapsed() >= Duration::from_secs(15))
+            || drain.is_err()
+        {
+            super::stop_stream(&mut child);
+            break Err("Reading recent container logs timed out or was interrupted.".into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(error) => {
+                super::stop_stream(&mut child);
+                break Err(open(error));
+            }
+        }
+    };
+    if let Ok(drain) = drain {
+        drain
+            .join()
+            .map_err(|_| "The log reader stopped unexpectedly.".to_owned())?
+            .map_err(open)?;
+    }
+    if status?.success() {
+        return Ok(());
+    }
+    let output = output.lock().unwrap();
+    let raw = String::from_utf8_lossy(&output.bytes);
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("logging driver")
+        && (lower.contains("does not support reading") || lower.contains("doesn't support reading"))
+    {
+        return Err(
+            "This container’s logging driver does not support reading logs through Docker.".into(),
+        );
+    }
+    Err("Docker could not read the container’s logs. See the output for details.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_buffer_keeps_only_the_latest_bytes() {
+        let mut output = Output::default();
+        output.append(&vec![b'x'; LIMIT + 1]);
+        output.append(b"end");
+        assert_eq!(output.bytes.len(), LIMIT);
+        assert!(output.bytes.ends_with(b"end"));
+        assert!(output.clipped);
+    }
+}

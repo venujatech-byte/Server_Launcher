@@ -42,6 +42,8 @@ pub struct Containers {
     detail: Option<Receiver<Result<serde_json::Value, String>>>,
     last_refresh: Option<Instant>,
     revision: u64,
+    show_logs: bool,
+    logs: super::logs::Logs,
 }
 
 impl Containers {
@@ -51,6 +53,10 @@ impl Containers {
                 && self.inventory.is_none()
                 && self.inventory_error.is_none()))
         .then_some(self.rows.len())
+    }
+
+    pub fn close_streams(&mut self) {
+        self.logs.close();
     }
 
     pub fn invalidate(&mut self) {
@@ -76,6 +82,7 @@ impl Containers {
                         if self.rows.iter().any(|row| row.id == id) {
                             self.select(ui, engine, id);
                         } else {
+                            self.logs.close();
                             self.selected = None;
                             self.detail = None;
                             self.overview = None;
@@ -169,10 +176,13 @@ impl Containers {
     }
 
     fn select(&mut self, ui: &Ui, engine: &Engine, id: String) {
+        if self.selected.as_deref() != Some(&id) {
+            self.logs.close();
+        }
         self.selected = Some(id.clone());
         self.overview = None;
         self.detail = Some(spawn(ui, engine, move |engine| {
-            if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            if !super::valid_container_id(&id) {
                 return Err("Docker returned an invalid container ID.".into());
             }
             parse_inspect(&engine.read("container", &["inspect", "--", &id])?)?
@@ -311,7 +321,7 @@ impl Containers {
     }
 
     fn details(
-        &self,
+        &mut self,
         ui: &mut Ui,
         height: f32,
         engine: &Engine,
@@ -323,7 +333,19 @@ impl Containers {
         let mut finished = false;
         egui::Frame::none().fill(super::page::PANEL).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(RichText::new("Overview").size(17.0).strong().color(super::page::TEXT));
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.show_logs, false, "Overview");
+                ui.selectable_value(&mut self.show_logs, true, "Logs");
+            });
+            if self.show_logs {
+                if let Some(id) = &self.selected {
+                    self.logs.render(ui, engine, id, height);
+                } else {
+                    ui.label("Select a container to view its logs.");
+                }
+                return;
+            }
+            self.logs.close();
             egui::ScrollArea::vertical().id_salt("docker-overview").max_height((height - 55.0).max(45.0)).show(ui, |ui| {
                 match &self.overview {
                     Some(Ok(info)) => {

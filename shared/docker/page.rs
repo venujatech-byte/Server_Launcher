@@ -191,6 +191,7 @@ impl DockerPage {
 
     pub fn stop_events(&mut self) {
         self.events = None;
+        self.containers.close_streams();
     }
 
     fn refresh(&mut self, ui: &Ui, selected: &str, host: Option<&SshRemoteHost>) {

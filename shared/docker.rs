@@ -6,6 +6,8 @@ mod events;
 pub mod jobs;
 #[path = "docker/lifecycle.rs"]
 mod lifecycle;
+#[path = "docker/logs.rs"]
+mod logs;
 #[path = "docker/page.rs"]
 pub mod page;
 
@@ -239,6 +241,20 @@ impl Engine {
             }
         }
     }
+}
+
+fn valid_container_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn stop_stream(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    unsafe {
+        // An unreaped child owns its process group, including any sshpass child.
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn ssh_docker_probe(host: &SshRemoteHost, request: &str) -> Result<Vec<u8>, SshDockerFailure> {

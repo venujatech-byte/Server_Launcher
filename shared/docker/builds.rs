@@ -1,0 +1,747 @@
+use super::{
+    image_actions::valid_reference,
+    jobs::{Job, JobEngine, JobQueue, JobState},
+    page, DockerCommand, Engine,
+};
+use egui::{RichText, Ui};
+use serde_json::Value;
+use std::{
+    fs::File,
+    io::{self, Read, Seek, SeekFrom},
+    path::{Component, Path, PathBuf},
+    process::{Command, Output, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+
+const PREVIEW_LIMIT: u64 = 64 * 1024;
+const LOG_LIMIT: u64 = 256 * 1024;
+const CAPTURE_LIMIT: u64 = 32 * 1024 * 1024;
+
+#[derive(Clone)]
+struct BuildSpec {
+    directory: String,
+    dockerfile: String,
+    tag: String,
+    pull: bool,
+    no_cache: bool,
+    secret_id: String,
+    secret_file: String,
+}
+
+impl Default for BuildSpec {
+    fn default() -> Self {
+        Self {
+            directory: String::new(),
+            dockerfile: "Dockerfile".into(),
+            tag: String::new(),
+            pull: false,
+            no_cache: false,
+            secret_id: String::new(),
+            secret_file: String::new(),
+        }
+    }
+}
+
+impl BuildSpec {
+    fn validate(&self, engine: &Engine) -> Result<(), String> {
+        let directory = self.directory.trim();
+        let dockerfile = self.dockerfile.trim();
+        let absolute = match engine {
+            Engine::Local(_) => Path::new(directory).is_absolute(),
+            Engine::Remote(_) => directory.starts_with('/'),
+        };
+        if !absolute || directory.chars().any(char::is_control) {
+            return Err("Enter an absolute project folder on the selected machine.".into());
+        }
+        if !valid_dockerfile(dockerfile) {
+            return Err("Enter a Dockerfile path relative to the project folder.".into());
+        }
+        if !valid_reference(self.tag.trim()) || self.tag.contains('@') {
+            return Err("Enter an image tag such as my-app:dev.".into());
+        }
+        if !self.secret_id.trim().is_empty() || !self.secret_file.trim().is_empty() {
+            let id = self.secret_id.trim();
+            let file = self.secret_file.trim();
+            let absolute = match engine {
+                Engine::Local(_) => Path::new(file).is_absolute(),
+                Engine::Remote(_) => file.starts_with('/'),
+            };
+            if id.is_empty()
+                || !id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+                || !absolute
+                || file.contains([',', '"'])
+                || file.chars().any(char::is_control)
+            {
+                return Err(
+                    "Enter a BuildKit secret ID and an absolute file path on the build machine."
+                        .into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn command(&self, engine: &Engine, progress: &str, check: bool) -> DockerCommand {
+        let mut command = DockerCommand::new(engine.target(), "buildx").args([
+            "build",
+            "--builder",
+            "default",
+            "--progress",
+            progress,
+            "--file",
+            self.dockerfile.trim(),
+            "--tag",
+            self.tag.trim(),
+        ]);
+        if self.pull {
+            command = command.arg("--pull");
+        }
+        if self.no_cache {
+            command = command.arg("--no-cache");
+        }
+        if !self.secret_file.trim().is_empty() {
+            command = command.arg("--secret").arg(format!(
+                "id={},src={}",
+                self.secret_id.trim(),
+                self.secret_file.trim()
+            ));
+        }
+        command.arg(if check { "--check" } else { "--load" })
+    }
+}
+
+fn valid_dockerfile(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('-')
+        && !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && Path::new(path)
+            .components()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
+        && Path::new(path).file_name().is_some()
+}
+
+#[derive(Default)]
+struct Progress {
+    log: String,
+    dockerfile: String,
+    image_id: Option<String>,
+}
+
+pub struct Request {
+    engine: Engine,
+    spec: BuildSpec,
+    progress: Arc<Mutex<Progress>>,
+    check: bool,
+}
+
+impl Request {
+    pub fn run(self, cancel: &AtomicBool, timeout: Duration) -> io::Result<Output> {
+        self.spec.validate(&self.engine).map_err(invalid)?;
+        let help = self
+            .engine
+            .read("buildx", &["build", "--help"])
+            .map_err(|_| {
+                invalid("Buildx is unavailable on this machine. Install the Docker Buildx plugin.")
+            })?;
+        if self.check && !help.contains("--check") {
+            return Err(invalid(
+                "This Buildx version does not support Dockerfile checks.",
+            ));
+        }
+        let format = if help.contains("rawjson") {
+            "rawjson"
+        } else {
+            "plain"
+        };
+        match &self.engine {
+            Engine::Local(_) => self.local(format, cancel, timeout),
+            Engine::Remote(engine) => self.remote(engine, format, cancel, timeout),
+        }
+    }
+
+    fn local(&self, format: &str, cancel: &AtomicBool, timeout: Duration) -> io::Result<Output> {
+        let root = Path::new(self.spec.directory.trim()).canonicalize()?;
+        let dockerfile = root.join(self.spec.dockerfile.trim()).canonicalize()?;
+        if !root.is_dir() || !dockerfile.starts_with(&root) || !dockerfile.is_file() {
+            return Err(invalid(
+                "The Dockerfile must be a regular file inside the selected build context.",
+            ));
+        }
+        let preview = read_preview(File::open(&dockerfile)?, PREVIEW_LIMIT)?;
+        self.progress.lock().unwrap().dockerfile = preview;
+        let stage = tempfile::tempdir()?;
+        let iid = stage.path().join("iid");
+        let metadata = stage.path().join("metadata.json");
+        let mut docker = self.spec.command(&self.engine, format, self.check);
+        if !self.check {
+            docker = docker.args([
+                "--iidfile",
+                path_str(&iid)?,
+                "--metadata-file",
+                path_str(&metadata)?,
+            ]);
+        }
+        let mut command = self.engine.command(docker.args(["--", "."]));
+        command
+            .current_dir(root)
+            .env_remove("BUILDX_BUILDER")
+            .env_remove("DOCKER_DEFAULT_PLATFORM");
+        let output = run_progress(command, false, &self.progress, cancel, timeout)?;
+        if output.status.success() && !self.check {
+            let iid = read_preview(File::open(iid)?, 256)?;
+            let metadata = read_preview(File::open(metadata)?, PREVIEW_LIMIT)?;
+            self.verify_image(iid.trim(), &metadata, cancel)?;
+        }
+        Ok(output)
+    }
+
+    fn remote(
+        &self,
+        ssh: &super::SshEngine,
+        format: &str,
+        cancel: &AtomicBool,
+        timeout: Duration,
+    ) -> io::Result<Output> {
+        let directory = super::quote_posix(self.spec.directory.trim());
+        let file = super::quote_posix(self.spec.dockerfile.trim());
+        let preview =
+            format!("cd -- {directory} && test -f {file} && head -c {PREVIEW_LIMIT} -- {file}");
+        let command = super::remote_binary_command(ssh, &preview);
+        let file_output = crate::remote::docker_process_output(
+            command,
+            Duration::from_secs(15),
+            Some(cancel),
+            None,
+        )?;
+        if !file_output.status.success() {
+            return Err(invalid(
+                "Could not read the Dockerfile on the selected SSH machine.",
+            ));
+        }
+        self.progress.lock().unwrap().dockerfile =
+            String::from_utf8_lossy(&file_output.stdout).into_owned();
+        let docker = self
+            .spec
+            .command(&self.engine, format, self.check)
+            .to_posix_shell();
+        let script = format!(
+            "unset {} BUILDX_BUILDER DOCKER_DEFAULT_PLATFORM\ncd -- {directory} || exit 1\n{}",
+            super::CLEARED_DOCKER_ENV.join(" "),
+            if self.check {
+                format!("{docker} -- . >&2")
+            } else {
+                format!(
+                    r#"umask 077
+stage=$(mktemp -d "${{TMPDIR:-/tmp}}/server-launcher-build.XXXXXXXX") || exit 1
+trap 'rm -f -- "$stage/iid" "$stage/metadata.json"; rmdir -- "$stage"' 0
+trap 'exit 125' HUP INT TERM
+{docker} --iidfile "$stage/iid" --metadata-file "$stage/metadata.json" -- . >&2 || exit "$?"
+cat -- "$stage/iid" || exit 1
+printf '\n'
+cat -- "$stage/metadata.json"
+"#
+                )
+            },
+        );
+        let output = run_progress(
+            super::remote_binary_command(ssh, &script),
+            true,
+            &self.progress,
+            cancel,
+            timeout,
+        )?;
+        if output.status.success() && !self.check {
+            let result = std::str::from_utf8(&output.stdout)
+                .map_err(|_| invalid("Buildx returned unreadable image metadata."))?;
+            let (iid, metadata) = result
+                .split_once('\n')
+                .ok_or_else(|| invalid("Buildx did not report the image ID and metadata."))?;
+            self.verify_image(iid.trim(), metadata, cancel)?;
+        }
+        Ok(Output {
+            stdout: Vec::new(),
+            ..output
+        })
+    }
+
+    fn verify_image(&self, iid: &str, metadata: &str, cancel: &AtomicBool) -> io::Result<()> {
+        if cancel.load(Ordering::Acquire) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let metadata: Value = serde_json::from_str(metadata)
+            .map_err(|_| invalid("Buildx did not write valid image metadata."))?;
+        let expected = metadata["containerimage.config.digest"]
+            .as_str()
+            .unwrap_or(iid);
+        super::images::validate_id(expected).map_err(invalid)?;
+        let image = super::images::inspect_image(&self.engine, self.spec.tag.trim())
+            .map_err(|_| invalid("The build finished, but its image could not be verified on the selected engine."))?;
+        if image["Id"].as_str() != Some(expected) {
+            return Err(invalid("The build finished, but the tag does not match its image ID on the selected engine."));
+        }
+        self.progress.lock().unwrap().image_id = Some(expected.into());
+        Ok(())
+    }
+}
+
+fn path_str(path: &Path) -> io::Result<&str> {
+    path.to_str()
+        .ok_or_else(|| invalid("Build metadata path cannot be represented as text."))
+}
+
+fn invalid(error: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, error.into())
+}
+
+fn read_preview(file: File, limit: u64) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn run_progress(
+    mut command: Command,
+    structured_stdout: bool,
+    progress: &Arc<Mutex<Progress>>,
+    cancel: &AtomicBool,
+    timeout: Duration,
+) -> io::Result<Output> {
+    let capture = tempfile::NamedTempFile::new()?;
+    let mut progress_reader = capture.reopen()?;
+    let result = tempfile::tempfile()?;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(if structured_stdout {
+            result.try_clone()?
+        } else {
+            capture.as_file().try_clone()?
+        }))
+        .stderr(Stdio::from(capture.as_file().try_clone()?));
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    if cancel.load(Ordering::Acquire) {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    let mut child = command.spawn()?;
+    drop(command);
+    let start = Instant::now();
+    let mut seen = 0;
+    let status = loop {
+        let length = capture
+            .as_file()
+            .metadata()
+            .map(|info| info.len())
+            .unwrap_or(seen);
+        if length > CAPTURE_LIMIT
+            || result
+                .metadata()
+                .is_ok_and(|info| info.len() > PREVIEW_LIMIT)
+        {
+            super::stop_stream(&mut child);
+            return Err(invalid(
+                "Build output exceeded the configured capture limit.",
+            ));
+        }
+        if length != seen {
+            // Read from a separate file position from the child writer.
+            let read = (|| {
+                progress_reader.seek(SeekFrom::Start(length.saturating_sub(LOG_LIMIT)))?;
+                let mut bytes = Vec::new();
+                (&mut progress_reader)
+                    .take(LOG_LIMIT)
+                    .read_to_end(&mut bytes)?;
+                Ok::<_, io::Error>(bytes)
+            })();
+            match read {
+                Ok(bytes) => {
+                    progress.lock().unwrap().log = summarize(&String::from_utf8_lossy(&bytes))
+                }
+                Err(error) => {
+                    super::stop_stream(&mut child);
+                    return Err(error);
+                }
+            }
+            seen = length;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if !cancel.load(Ordering::Acquire) && start.elapsed() < timeout => {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            result => {
+                super::stop_stream(&mut child);
+                return Err(result
+                    .err()
+                    .unwrap_or_else(|| io::ErrorKind::TimedOut.into()));
+            }
+        }
+    };
+    let final_length = capture.as_file().metadata()?.len();
+    if final_length > CAPTURE_LIMIT || result.metadata()?.len() > PREVIEW_LIMIT {
+        return Err(invalid(
+            "Build output exceeded the configured capture limit.",
+        ));
+    }
+    if final_length != seen {
+        progress_reader.seek(SeekFrom::Start(final_length.saturating_sub(LOG_LIMIT)))?;
+        let text = read_preview(progress_reader, LOG_LIMIT)?;
+        progress.lock().unwrap().log = summarize(&text);
+    }
+    let mut result = result;
+    result.rewind()?;
+    let mut stdout = Vec::new();
+    result.take(PREVIEW_LIMIT).read_to_end(&mut stdout)?;
+    Ok(Output {
+        status,
+        stdout,
+        stderr: Vec::new(),
+    })
+}
+
+fn summarize(raw: &str) -> String {
+    use base64::Engine as _;
+    let mut out = String::new();
+    for line in raw.lines() {
+        if let Ok(value) = serde_json::from_str::<Value>(line) {
+            let mut handled = false;
+            if let Some(vertices) = value["vertexes"].as_array() {
+                handled = true;
+                for vertex in vertices {
+                    if let Some(name) = vertex["name"].as_str() {
+                        let status = if vertex.get("error").is_some() {
+                            "Failed"
+                        } else if vertex["cached"].as_bool() == Some(true) {
+                            "Cached"
+                        } else if !vertex["completed"].is_null() {
+                            "Done"
+                        } else {
+                            "Running"
+                        };
+                        append_text(&mut out, &format!("{status} · {name}"));
+                        if let Some(error) = vertex["error"].as_str() {
+                            append_text(&mut out, error);
+                        }
+                    }
+                }
+            }
+            if let Some(logs) = value["logs"].as_array() {
+                handled = true;
+                for log in logs {
+                    if let Some(encoded) = log.get("data").and_then(Value::as_str) {
+                        if let Ok(decoded) =
+                            base64::engine::general_purpose::STANDARD.decode(encoded)
+                        {
+                            append_text(&mut out, &String::from_utf8_lossy(&decoded));
+                        }
+                    }
+                }
+            }
+            if handled || value["statuses"].is_array() {
+                continue;
+            }
+        }
+        append_text(&mut out, line);
+    }
+    out
+}
+
+fn append_text(out: &mut String, value: &str) {
+    out.extend(
+        value
+            .chars()
+            .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t')),
+    );
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+}
+
+#[derive(Default, Eq, PartialEq)]
+enum Tab {
+    Dockerfile,
+    Context,
+    #[default]
+    Log,
+}
+
+struct Record {
+    spec: BuildSpec,
+    engine_name: String,
+    job: Job,
+    progress: Arc<Mutex<Progress>>,
+    check: bool,
+}
+
+#[derive(Default)]
+pub struct Builds {
+    pub open: bool,
+    draft: BuildSpec,
+    history: Vec<Record>,
+    selected: Option<usize>,
+    tab: Tab,
+    error: Option<String>,
+}
+
+impl Builds {
+    pub fn count(&self, engine: &Engine) -> usize {
+        let target = engine.job_target();
+        self.history
+            .iter()
+            .filter(|record| record.job.snapshot().target == target)
+            .count()
+    }
+
+    pub fn reset_editor(&mut self) {
+        self.open = false;
+        self.draft = BuildSpec::default();
+        self.error = None;
+    }
+
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        engine_name: &str,
+        queue: &mut JobQueue,
+        stale: bool,
+    ) {
+        if self.open {
+            self.editor(ui, engine, engine_name, queue, stale);
+        }
+        let target = engine.job_target();
+        if self
+            .selected
+            .is_some_and(|index| self.history[index].job.snapshot().target != target)
+        {
+            self.selected = None;
+        }
+        let max_height = (ui.available_height() * 0.44).max(100.0);
+        egui::Frame::none()
+            .fill(page::PANEL)
+            .rounding(12.0)
+            .inner_margin(12.0)
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new("Build history")
+                        .size(18.0)
+                        .strong()
+                        .color(page::TEXT),
+                );
+                let mut displayed = false;
+                egui::ScrollArea::vertical()
+                    .id_salt("docker-build-history")
+                    .max_height(max_height)
+                    .show(ui, |ui| {
+                        for (index, record) in self.history.iter().enumerate().rev() {
+                            let job = record.job.snapshot();
+                            if job.target != target {
+                                continue;
+                            }
+                            displayed = true;
+                            let path = PathBuf::from(&record.spec.directory);
+                            let project = path
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .unwrap_or(&record.spec.directory);
+                            let queued: chrono::DateTime<chrono::Local> = job.queued_at.into();
+                            ui.horizontal_wrapped(|ui| {
+                                if ui
+                                    .selectable_label(self.selected == Some(index), project)
+                                    .clicked()
+                                {
+                                    self.selected = Some(index);
+                                }
+                                ui.label(&record.spec.tag);
+                                if record.check {
+                                    ui.label("Check");
+                                }
+                                ui.label(state(job.state));
+                                ui.label(queued.format("%H:%M").to_string());
+                            });
+                            if matches!(job.state, JobState::Queued | JobState::Running) {
+                                ui.ctx().request_repaint_after(Duration::from_millis(250));
+                            }
+                        }
+                        if !displayed {
+                            ui.label("No builds on this engine yet.");
+                        }
+                    });
+            });
+        let Some(index) = self.selected else { return };
+        let record = &self.history[index];
+        let job = record.job.snapshot();
+        egui::Frame::none().fill(page::PANEL).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(&record.spec.tag).size(18.0).strong().color(page::TEXT));
+            ui.label(RichText::new(&record.engine_name).color(page::MUTED));
+            if matches!(job.state, JobState::Queued | JobState::Running) && ui.button("Cancel build").clicked() {
+                record.job.cancel();
+            }
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.tab, Tab::Dockerfile, "Dockerfile");
+                ui.selectable_value(&mut self.tab, Tab::Context, "Context");
+                ui.selectable_value(&mut self.tab, Tab::Log, "Build log");
+            });
+            let progress = record.progress.lock().unwrap();
+            if let Some(id) = &progress.image_id { ui.label(format!("Verified image: {id}")); }
+            if !job.output.trim().is_empty() { ui.label(job.output.trim()); }
+            egui::ScrollArea::vertical().id_salt("docker-build-details")
+                .max_height((ui.available_height() - 16.0).max(55.0))
+                .stick_to_bottom(self.tab == Tab::Log).show(ui, |ui| match self.tab {
+                    Tab::Dockerfile => { ui.monospace(if progress.dockerfile.is_empty() { "Preview unavailable." } else { &progress.dockerfile }); }
+                    Tab::Context => {
+                        ui.label(format!("Project folder: {}", record.spec.directory));
+                        ui.label(format!("Dockerfile: {}", record.spec.dockerfile));
+                        ui.label("Docker applies the project’s .dockerignore when reading the context.");
+                    }
+                    Tab::Log => { ui.monospace(if progress.log.is_empty() { "No build output yet." } else { &progress.log }); }
+                });
+        });
+    }
+
+    fn editor(
+        &mut self,
+        ui: &Ui,
+        engine: &Engine,
+        engine_name: &str,
+        queue: &mut JobQueue,
+        stale: bool,
+    ) {
+        let mut close = false;
+        egui::Window::new("New Build")
+            .collapsible(false)
+            .show(ui.ctx(), |ui| {
+                ui.label(engine_name);
+                ui.label(if matches!(engine, Engine::Remote(_)) {
+                    "Project folder on the SSH machine"
+                } else {
+                    "Project folder on this PC"
+                });
+                ui.add(egui::TextEdit::singleline(&mut self.draft.directory).desired_width(360.0));
+                ui.label("Dockerfile relative to the project folder");
+                ui.text_edit_singleline(&mut self.draft.dockerfile);
+                ui.label("Image tag");
+                ui.add(egui::TextEdit::singleline(&mut self.draft.tag).hint_text("my-app:dev"));
+                ui.checkbox(&mut self.draft.pull, "Pull updated base images");
+                ui.checkbox(&mut self.draft.no_cache, "Ignore the build cache");
+                ui.collapsing("BuildKit secret", |ui| {
+                    ui.label("The build reads this file on the selected machine.");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.draft.secret_id)
+                            .hint_text("Secret ID"),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.draft.secret_file)
+                            .hint_text("Absolute secret file path"),
+                    );
+                });
+                if stale {
+                    ui.colored_label(page::WARNING, "Wait for the engine connection.");
+                }
+                if let Some(error) = &self.error {
+                    ui.colored_label(page::DANGER, error);
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                    for (caption, check) in [("Check Dockerfile", true), ("Build Image", false)] {
+                        if ui.add_enabled(!stale, egui::Button::new(caption)).clicked() {
+                            match self.submit(engine, engine_name, queue, check) {
+                                Ok(()) => close = true,
+                                Err(error) => self.error = Some(error),
+                            }
+                        }
+                    }
+                });
+            });
+        if close {
+            self.open = false;
+            self.error = None;
+        }
+    }
+
+    fn submit(
+        &mut self,
+        engine: &Engine,
+        engine_name: &str,
+        queue: &mut JobQueue,
+        check: bool,
+    ) -> Result<(), String> {
+        self.draft.validate(engine)?;
+        let progress = Arc::new(Mutex::new(Progress::default()));
+        let request = Request {
+            engine: engine.clone(),
+            spec: self.draft.clone(),
+            progress: Arc::clone(&progress),
+            check,
+        };
+        let adapter = match engine {
+            Engine::Local(target) => JobEngine::Local(target),
+            Engine::Remote(engine) => JobEngine::Ssh(engine),
+        };
+        let job = queue
+            .submit_build(adapter, request, check)
+            .map_err(|error| error.to_string())?;
+        self.selected = Some(self.history.len());
+        self.history.push(Record {
+            spec: self.draft.clone(),
+            engine_name: engine_name.into(),
+            job,
+            progress,
+            check,
+        });
+        self.tab = Tab::Log;
+        Ok(())
+    }
+}
+
+fn state(state: JobState) -> &'static str {
+    match state {
+        JobState::Queued => "Queued",
+        JobState::Running => "Running",
+        JobState::Succeeded => "Succeeded",
+        JobState::Failed => "Failed",
+        JobState::Canceled => "Canceled",
+        JobState::Unknown => "Interrupted · outcome unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_command_keeps_options_and_paths_separate() {
+        let spec = BuildSpec {
+            dockerfile: "some folder/Dockerfile".into(),
+            tag: "fixture:dev".into(),
+            pull: true,
+            ..BuildSpec::default()
+        };
+        let engine = Engine::Local(super::super::EngineTarget::new("default").unwrap());
+        let command = spec.command(&engine, "rawjson", false);
+        assert!(command
+            .argv()
+            .windows(2)
+            .any(|pair| pair == ["--file", "some folder/Dockerfile"]));
+        assert!(command.argv().iter().any(|arg| arg == "--load"));
+        assert!(command.argv().iter().any(|arg| arg == "--pull"));
+        assert!(!valid_dockerfile("../outside"));
+    }
+
+    #[test]
+    fn progress_accepts_structured_vertices_and_plain_output() {
+        assert_eq!(
+            summarize("{\"vertexes\":[{\"name\":\"COPY . .\",\"cached\":true}]}\nplain"),
+            "Cached · COPY . .\nplain\n"
+        );
+    }
+}

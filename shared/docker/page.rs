@@ -21,9 +21,10 @@ enum View {
     #[default]
     Containers,
     Images,
+    Builds,
 }
 
-const VIEWS: &[View] = &[View::Containers, View::Images];
+const VIEWS: &[View] = &[View::Containers, View::Images, View::Builds];
 
 enum Connection {
     Online(String, Engine),
@@ -41,6 +42,7 @@ pub struct DockerPage {
     containers: super::containers::Containers,
     images: super::images::Images,
     image_actions: super::image_actions::ImageActions,
+    builds: super::builds::Builds,
     lifecycle: super::lifecycle::Lifecycle,
     jobs: super::jobs::JobQueue,
     create: super::create::Create,
@@ -152,6 +154,12 @@ impl DockerPage {
                     {
                         self.image_actions.open_import();
                     }
+                    if self.view == View::Builds
+                        && matches!(&self.connection, Some(Connection::Online(..)))
+                        && ui.button("New Build").clicked()
+                    {
+                        self.builds.open = true;
+                    }
                     let button = egui::Button::new(RichText::new("Refresh").color(TEXT))
                         .fill(BUTTON)
                         .stroke(egui::Stroke::NONE)
@@ -183,6 +191,7 @@ impl DockerPage {
                     let (label, count) = match view {
                         View::Containers => ("Containers", self.containers.count()),
                         View::Images => ("Images", self.images.count()),
+                        View::Builds => ("Builds", Some(self.builds.count(engine))),
                     };
                     let label =
                         count.map_or_else(|| label.to_owned(), |count| format!("{label}  {count}"));
@@ -205,6 +214,7 @@ impl DockerPage {
                         self.containers.close_streams();
                         self.create = Default::default();
                         self.image_actions.close_review();
+                        self.builds.open = false;
                     }
                 }
             });
@@ -276,6 +286,9 @@ impl DockerPage {
                         ui.ctx().request_repaint();
                     }
                 }
+                View::Builds => self
+                    .builds
+                    .render(ui, engine, &engine_name, &mut self.jobs, stale),
             }
         }
         (next != selected).then_some(next)
@@ -283,6 +296,7 @@ impl DockerPage {
 
     pub fn stop_events(&mut self) {
         self.events = None;
+        self.builds.reset_editor();
         self.image_actions.close_review();
         self.containers.close_streams();
         self.create = Default::default();

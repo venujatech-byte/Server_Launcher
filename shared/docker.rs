@@ -1,5 +1,7 @@
 #[path = "docker/archives.rs"]
 mod archives;
+#[path = "docker/builds.rs"]
+mod builds;
 #[path = "docker/containers.rs"]
 mod containers;
 #[path = "docker/create.rs"]

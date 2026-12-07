@@ -139,6 +139,7 @@ enum Input {
     None,
     Login(zeroize::Zeroizing<String>),
     Archive(super::archives::Archive),
+    Build(super::builds::Request),
 }
 
 struct Pending {
@@ -179,6 +180,7 @@ impl Pending {
                 super::registry::login_process(self.command, secret, &self.job.cancel, self.timeout)
             }
             Input::Archive(archive) => archive.run(&self.job.cancel, self.timeout),
+            Input::Build(request) => request.run(&self.job.cancel, self.timeout),
             Input::None => crate::remote::docker_process_output(
                 self.command,
                 self.timeout,
@@ -301,6 +303,23 @@ impl JobQueue {
             JobOutput::Redact(Vec::new()),
             None,
             Input::Archive(archive),
+        )
+    }
+
+    pub(super) fn submit_build(
+        &mut self,
+        engine: JobEngine<'_>,
+        request: super::builds::Request,
+        check: bool,
+    ) -> io::Result<Job> {
+        self.enqueue(
+            engine,
+            if check { "check Dockerfile" } else { "build" },
+            &[],
+            Duration::from_secs(1800),
+            JobOutput::Redact(Vec::new()),
+            None,
+            Input::Build(request),
         )
     }
 

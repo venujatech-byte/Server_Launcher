@@ -8,7 +8,7 @@ it must not be reported as passed.
 | Step | Linux edition | Windows edition | Engine / SSH fixture | UI evidence | Notes / exact blocker |
 | --- | --- | --- | --- | --- | --- |
 | S0 | Passed: `cargo check` | Passed: `cargo check` | Not run | N/A | Docker CLI/socket and disposable SSH fixture unavailable; Windows GUI unavailable |
-| S1 | Not run | Not run | N/A | N/A | |
+| S1 | Passed: `cargo check --tests` | Passed: `cargo check --tests` | N/A | N/A | Unit tests compile but were not executed; workspace Rust verification is restricted to `cargo check` |
 | S2 | Not run | Not run | Not run | N/A | |
 | S3 | Not run | Not run | Not run | N/A | |
 | S4 | N/A | Not run | Not run | N/A | |

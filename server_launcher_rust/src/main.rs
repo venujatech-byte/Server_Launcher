@@ -7,6 +7,9 @@ mod app;
 mod launcher_logs;
 #[path = "../../shared/launcher_logs_view.rs"]
 mod launcher_logs_view;
+#[path = "../../shared/docker.rs"]
+#[allow(dead_code)]
+mod docker;
 #[cfg(target_os = "linux")]
 #[path = "../../shared/window_chrome.rs"]
 mod window_chrome;

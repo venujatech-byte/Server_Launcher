@@ -14,7 +14,7 @@ it must not be reported as passed.
 | S4 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | N/A | Windows GNU cross-check passed with existing warnings. Native runtime requires Windows and Docker Desktop. |
 | S5 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | N/A | Queue cancellation and redaction tests compile. Live streaming and engine verification remain open. |
 | S6 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | No Docker fixture or native Windows desktop. The workspace permits Rust compilation checks only. |
-| S7 | Not run | Not run | Not run | Not run | |
+| S7 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Event revision requests refresh on reconnect. Inventory consumes it from S8. Docker and SSH fixture unavailable. |
 | S8 | Not run | Not run | Not run | Not run | |
 | S9 | Not run | Not run | Not run | Not run | |
 | S10 | Not run | Not run | Not run | Not run | |

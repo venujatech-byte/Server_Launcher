@@ -1,3 +1,5 @@
+#[path = "docker/events.rs"]
+mod events;
 #[path = "docker/jobs.rs"]
 pub mod jobs;
 #[path = "docker/page.rs"]
@@ -156,6 +158,7 @@ pub enum SshDockerFailure {
     Docker(ProbeFailure),
 }
 
+#[derive(Clone)]
 pub struct SshEngine {
     host: SshRemoteHost,
     endpoint: EngineTarget,
@@ -174,6 +177,39 @@ impl SshEngine {
     pub fn probe(&self, operation: &str, args: &[&str]) -> Result<Vec<u8>, SshDockerFailure> {
         let command = DockerCommand::new(&self.endpoint, operation).args(args.iter().copied());
         ssh_docker_probe(&self.host, &remote_docker_command(&command))
+    }
+}
+
+#[derive(Clone)]
+enum Engine {
+    Local(EngineTarget),
+    Remote(SshEngine),
+}
+
+impl Engine {
+    fn target(&self) -> &EngineTarget {
+        match self {
+            Self::Local(target) => target,
+            Self::Remote(engine) => &engine.endpoint,
+        }
+    }
+
+    fn command(&self, docker: DockerCommand) -> Command {
+        match self {
+            Self::Local(_) => {
+                let command = docker.to_command();
+                #[cfg(windows)]
+                let command = {
+                    let mut command = command;
+                    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
+                    command
+                };
+                command
+            }
+            Self::Remote(engine) => {
+                crate::remote::build_ssh_command(&engine.host, &remote_docker_command(&docker))
+            }
+        }
     }
 }
 

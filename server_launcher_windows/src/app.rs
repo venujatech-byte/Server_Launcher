@@ -3842,6 +3842,9 @@ impl eframe::App for LauncherApp {
                 .unwrap_or(SidebarTab::Servers);
         }
 
+        if self.active_sidebar_tab != SidebarTab::Docker {
+            self.docker_page.stop_events();
+        }
         if self.active_sidebar_tab == SidebarTab::Docker {
             egui::CentralPanel::default()
                 .frame(Frame::none().fill(crate::docker::page::PAGE_BACKGROUND).inner_margin(12.0))

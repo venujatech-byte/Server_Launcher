@@ -1,6 +1,6 @@
 use super::{
-    discover_local_engine, engine_block_reason, LocalEngineDiscovery, ProbeFailure,
-    SshDockerFailure, SshEngine,
+    discover_local_engine, engine_block_reason, events::Events, Engine, LocalEngineDiscovery,
+    ProbeFailure, SshDockerFailure, SshEngine,
 };
 use crate::config::SshRemoteHost;
 use egui::{Color32, ComboBox, Frame, RichText, Ui};
@@ -19,7 +19,7 @@ pub const PAGE_BACKGROUND: Color32 = BACKGROUND;
 const VIEWS: &[&str] = &[];
 
 enum Connection {
-    Online(String),
+    Online(String, Engine),
     Blocked(String),
     Unavailable(&'static str, String),
 }
@@ -29,6 +29,7 @@ pub struct DockerPage {
     target: String,
     pending: Option<Receiver<Connection>>,
     connection: Option<Connection>,
+    events: Option<Events>,
 }
 
 impl DockerPage {
@@ -63,6 +64,16 @@ impl DockerPage {
             }
         }
 
+        if let Some(Connection::Online(_, engine)) = &self.connection {
+            if self.events.is_none() {
+                self.events = Some(Events::start(engine.clone(), ui.ctx().clone()));
+            }
+        }
+        let stale = self
+            .events
+            .as_ref()
+            .is_some_and(|events| !events.state().live);
+
         let target_label = |host: &SshRemoteHost| format!("{} · SSH", host.name);
         let mut next = selected.to_owned();
         Frame::none()
@@ -74,7 +85,10 @@ impl DockerPage {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Docker").size(23.0).strong().color(TEXT));
                     let (label, color) = match &self.connection {
-                        Some(Connection::Online(_)) => ("Engine online", ONLINE),
+                        Some(Connection::Online(..)) if stale => {
+                            ("Live updates unavailable", WARNING)
+                        }
+                        Some(Connection::Online(..)) => ("Engine online", ONLINE),
                         Some(Connection::Blocked(_)) => ("Blocked", WARNING),
                         Some(Connection::Unavailable(label, _)) => (*label, DANGER),
                         None => ("Checking engine", MUTED),
@@ -116,7 +130,7 @@ impl DockerPage {
                     }
                 });
                 match &self.connection {
-                    Some(Connection::Online(meta)) => {
+                    Some(Connection::Online(meta, _)) => {
                         ui.label(RichText::new(meta).color(MUTED));
                     }
                     Some(Connection::Unavailable(_, message) | Connection::Blocked(message)) => {
@@ -137,8 +151,13 @@ impl DockerPage {
         (next != selected).then_some(next)
     }
 
+    pub fn stop_events(&mut self) {
+        self.events = None;
+    }
+
     fn refresh(&mut self, ui: &Ui, selected: &str, host: Option<&SshRemoteHost>) {
         self.connection = None;
+        self.stop_events();
         let local = selected == "local";
         let host = host.cloned();
         let ctx = ui.ctx().clone();
@@ -155,13 +174,16 @@ impl DockerPage {
                                 Some(false) => "rootful",
                                 None => "root mode unavailable",
                             };
-                            Connection::Online(format!(
-                                "Docker {} · context {} · {}/{} · {root}",
-                                info.docker_version,
-                                info.target.context(),
-                                info.os,
-                                info.architecture
-                            ))
+                            Connection::Online(
+                                format!(
+                                    "Docker {} · context {} · {}/{} · {root}",
+                                    info.docker_version,
+                                    info.target.context(),
+                                    info.os,
+                                    info.architecture
+                                ),
+                                Engine::Local(info.target),
+                            )
                         }
                         LocalEngineDiscovery::Blocked(reason) => Connection::Blocked(reason),
                         LocalEngineDiscovery::Unavailable(failure) => show_failure(failure),
@@ -225,12 +247,15 @@ fn remote_connection(host: SshRemoteHost) -> Connection {
                             "rootful"
                         }
                     });
-            Connection::Online(format!(
-                "Docker {} · {} · {os}/{} · {root}",
-                info["ServerVersion"].as_str().unwrap_or("unknown"),
-                engine.endpoint.context(),
-                info["Architecture"].as_str().unwrap_or("unknown"),
-            ))
+            Connection::Online(
+                format!(
+                    "Docker {} · {} · {os}/{} · {root}",
+                    info["ServerVersion"].as_str().unwrap_or("unknown"),
+                    engine.endpoint.context(),
+                    info["Architecture"].as_str().unwrap_or("unknown"),
+                ),
+                Engine::Remote(engine),
+            )
         }
         Err(SshDockerFailure::Docker(failure)) => show_failure(failure),
         Err(SshDockerFailure::Transport(message)) => {

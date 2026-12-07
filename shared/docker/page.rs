@@ -24,6 +24,7 @@ enum View {
     Builds,
     Compose,
     Volumes,
+    Networks,
 }
 
 const VIEWS: &[View] = &[
@@ -32,6 +33,7 @@ const VIEWS: &[View] = &[
     View::Builds,
     View::Compose,
     View::Volumes,
+    View::Networks,
 ];
 
 enum Connection {
@@ -53,6 +55,7 @@ pub struct DockerPage {
     builds: super::builds::Builds,
     compose: super::compose::Compose,
     volumes: super::volumes::Volumes,
+    networks: super::networks::Networks,
     lifecycle: super::lifecycle::Lifecycle,
     jobs: super::jobs::JobQueue,
     create: super::create::Create,
@@ -98,6 +101,7 @@ impl DockerPage {
                 self.images.invalidate();
                 self.compose.invalidate();
                 self.volumes.invalidate();
+                self.networks.invalidate();
             }
         }
         let stale = self
@@ -199,6 +203,17 @@ impl DockerPage {
                             }
                         }
                     }
+                    if self.view == View::Networks {
+                        if let Some(Connection::Online(_, engine)) = &self.connection {
+                            if ui
+                                .add_enabled(!stale, egui::Button::new("Create Network"))
+                                .on_disabled_hover_text("Wait for the engine connection.")
+                                .clicked()
+                            {
+                                self.networks.open_create(engine);
+                            }
+                        }
+                    }
                     let button = egui::Button::new(RichText::new("Refresh").color(TEXT))
                         .fill(BUTTON)
                         .stroke(egui::Stroke::NONE)
@@ -233,6 +248,7 @@ impl DockerPage {
                         View::Builds => ("Builds", Some(self.builds.count(engine))),
                         View::Compose => ("Compose", self.compose.count(engine)),
                         View::Volumes => ("Volumes", self.volumes.count(engine)),
+                        View::Networks => ("Networks", self.networks.count(engine)),
                     };
                     let label =
                         count.map_or_else(|| label.to_owned(), |count| format!("{label}  {count}"));
@@ -258,6 +274,7 @@ impl DockerPage {
                         self.builds.reset_editor();
                         self.compose.close_editor();
                         self.volumes.close_form();
+                        self.networks.close_form();
                     }
                 }
             });
@@ -352,6 +369,22 @@ impl DockerPage {
                         ui.ctx().request_repaint();
                     }
                 }
+                View::Networks => {
+                    if let Some(id) = self.networks.render(
+                        ui,
+                        engine,
+                        &engine_name,
+                        revision,
+                        &mut self.jobs,
+                        stale,
+                    ) {
+                        self.networks.close_form();
+                        self.view = View::Containers;
+                        self.lifecycle.clear_review();
+                        self.containers.view_container(ui, engine, id);
+                        ui.ctx().request_repaint();
+                    }
+                }
             }
         }
         (next != selected).then_some(next)
@@ -362,6 +395,7 @@ impl DockerPage {
         self.builds.reset_editor();
         self.compose.close_editor();
         self.volumes.close_form();
+        self.networks.close_form();
         self.image_actions.close_review();
         self.containers.close_streams();
         self.create = Default::default();

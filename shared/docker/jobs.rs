@@ -335,7 +335,7 @@ impl JobQueue {
     ) -> io::Result<Job> {
         let remote = matches!(engine, JobEngine::Ssh(_));
         let (target, command) = engine.prepare(operation, args);
-        let label = if matches!(operation, "container" | "image" | "volume") {
+        let label = if matches!(operation, "container" | "image" | "volume" | "network") {
             args.first().copied().unwrap_or(operation)
         } else {
             operation

@@ -26,6 +26,8 @@ pub mod jobs;
 mod lifecycle;
 #[path = "docker/logs.rs"]
 mod logs;
+#[path = "docker/networks.rs"]
+mod networks;
 #[path = "docker/page.rs"]
 pub mod page;
 #[path = "docker/registry.rs"]

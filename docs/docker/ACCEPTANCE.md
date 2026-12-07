@@ -32,7 +32,7 @@ it must not be reported as passed.
 | S22 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | Local smoke check of the remote file script passed creation, no-overwrite and cleanup. Live Compose and native UI checks require a disposable fixture. |
 | S23 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | Default preservation, concrete resource names, and project identity tests compile. Live lifecycle and log following require disposable Docker Compose and SSH fixtures. |
 | S24 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | Volume identity, safe names, and stopped-container attachment tests compile. Live creation, blocked removal, and native UI checks require a disposable engine. |
-| S25 | Not run | Not run | Not run | Not run | |
+| S25 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | System-network protection, configured attachments, and operand validation tests compile. Live network operations and native UI checks require disposable fixtures. |
 | S26 | Not run | Not run | Not run | Not run | |
 | S27 | Not run | Not run | Not run | Not run | |
 | S28a | Not run | Not run | N/A | N/A | |

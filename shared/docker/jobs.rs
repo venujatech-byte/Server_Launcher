@@ -1,20 +1,26 @@
 use super::{DockerCommand, EngineTarget, SshEngine};
 use std::{
-    collections::HashMap,
-    io,
-    process::Command,
+    collections::{HashMap, VecDeque},
+    io::{self, Read},
+    process::{Command, Output, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender},
         Arc, Mutex,
     },
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct JobTarget {
     machine: String,
     endpoint: String,
+}
+
+impl JobTarget {
+    pub(super) fn label(&self) -> String {
+        format!("{} · {}", self.machine, self.endpoint)
+    }
 }
 
 impl super::Engine {
@@ -77,26 +83,170 @@ pub enum JobState {
     Unknown,
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(super) enum Probe {
+    Container(String),
+    ContainerName(String),
+    Image(String),
+    Volume(String),
+    Network(String),
+    NetworkAttachment { network: String, container: String },
+    Compose(String),
+    Engine,
+}
+
+#[derive(Clone)]
+pub(super) struct JobDetails {
+    pub(super) label: String,
+    pub(super) probe: Probe,
+}
+
+impl JobDetails {
+    pub(super) fn new(label: String, probe: Probe) -> Self {
+        Self { label, probe }
+    }
+
+    fn from_args(operation: &str, args: &[&str]) -> Self {
+        let child = args.first().copied().unwrap_or("");
+        let operands = args
+            .iter()
+            .position(|arg| *arg == "--")
+            .map_or(&[][..], |index| &args[index + 1..]);
+        let operand = |index: usize| operands.get(index).copied().unwrap_or("");
+        let named = |flag| {
+            args.windows(2)
+                .find(|pair| pair[0] == flag)
+                .map_or("", |pair| pair[1])
+        };
+        let (label, subject, probe) = match (operation, child) {
+            ("container", "create") => {
+                let name = named("--name");
+                ("Create container", name, Probe::ContainerName(name.into()))
+            }
+            ("container", action) if super::valid_container_id(operand(0)) => {
+                let verb = match action {
+                    "start" => "Start container",
+                    "stop" => "Stop container",
+                    "restart" => "Restart container",
+                    "pause" => "Pause container",
+                    "unpause" => "Unpause container",
+                    "rename" => "Rename container",
+                    "rm" => "Remove container",
+                    _ => "Container operation",
+                };
+                let id = operand(0);
+                (verb, &id[..12], Probe::Container(id.into()))
+            }
+            ("image", action @ ("pull" | "push" | "tag" | "rm")) => {
+                let verb = match action {
+                    "pull" => "Pull image",
+                    "push" => "Push image",
+                    "tag" => "Tag image",
+                    _ => "Remove image",
+                };
+                let reference = operand(if action == "tag" { 1 } else { 0 });
+                (verb, reference, Probe::Image(reference.into()))
+            }
+            ("volume", action @ ("create" | "rm")) => {
+                let name = operand(0);
+                (
+                    if action == "create" {
+                        "Create volume"
+                    } else {
+                        "Remove volume"
+                    },
+                    name,
+                    Probe::Volume(name.into()),
+                )
+            }
+            ("network", action @ ("create" | "rm" | "connect" | "disconnect")) => {
+                let name = operand(0);
+                let verb = match action {
+                    "create" => "Create network",
+                    "rm" => "Remove network",
+                    "connect" => "Connect container to network",
+                    _ => "Disconnect container from network",
+                };
+                let probe = if matches!(action, "connect" | "disconnect")
+                    && super::valid_container_id(name)
+                    && super::valid_container_id(operand(1))
+                {
+                    Probe::NetworkAttachment {
+                        network: name.into(),
+                        container: operand(1).into(),
+                    }
+                } else {
+                    Probe::Network(name.into())
+                };
+                (verb, name, probe)
+            }
+            ("login", _) => ("Registry login", operand(0), Probe::Engine),
+            _ => (operation, "", Probe::Engine),
+        };
+        let subject = subject
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(180)
+            .collect::<String>();
+        Self::new(
+            if subject.is_empty() {
+                label.to_owned()
+            } else {
+                format!("{label} · {subject}")
+            },
+            probe,
+        )
+    }
+}
+
 #[derive(Clone)]
 pub struct JobSnapshot {
     pub target: JobTarget,
     pub operation: String,
+    pub(super) id: u64,
+    pub(super) details: JobDetails,
     pub state: JobState,
     pub queued_at: SystemTime,
     pub started_at: Option<SystemTime>,
     pub finished_at: Option<SystemTime>,
-    pub output: String,
+    pub output: Arc<str>,
 }
 
 #[derive(Clone)]
 pub struct Job {
     data: Arc<Mutex<JobSnapshot>>,
     cancel: Arc<AtomicBool>,
+    live: Arc<Mutex<Live>>,
+    build: Option<Arc<Mutex<super::builds::Progress>>>,
+}
+
+#[derive(Default)]
+struct Live {
+    stage: &'static str,
+    output: Arc<str>,
 }
 
 impl Job {
     pub fn snapshot(&self) -> JobSnapshot {
         self.data.lock().unwrap().clone()
+    }
+
+    pub(super) fn cancel_requested(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
+
+    pub(super) fn activity(&self) -> (&'static str, Arc<str>) {
+        let live = self.live.lock().unwrap();
+        (live.stage, Arc::clone(&live.output))
+    }
+
+    pub(super) fn build_progress(&self) -> Option<String> {
+        let progress = self.build.as_ref()?.lock().ok()?;
+        progress.summary.clone()
+    }
+
+    pub(super) fn build_output(&self) -> Option<Arc<str>> {
+        self.build.as_ref()?.lock().ok()?.job_output.clone()
     }
 
     pub fn cancel(&self) {
@@ -121,16 +271,189 @@ impl JobOutput {
     fn render(&self, output: &[u8]) -> String {
         match self {
             Self::Hidden => String::new(),
-            Self::Redact(secrets) => {
-                let mut output = String::from_utf8_lossy(output).into_owned();
-                for secret in secrets.iter().filter(|value| !value.is_empty()) {
-                    output = output.replace(secret.as_str(), "[redacted]");
-                }
-                output.truncate(output.floor_char_boundary(64 * 1024));
-                output
-            }
+            Self::Redact(secrets) => redact(output, secrets),
         }
     }
+}
+
+const OUTPUT_LIMIT: usize = 64 * 1024;
+
+pub(super) fn redact(output: &[u8], secrets: &[zeroize::Zeroizing<String>]) -> String {
+    let mut text = String::from_utf8_lossy(output).into_owned();
+    for secret in secrets.iter().filter(|value| !value.is_empty()) {
+        text = text.replace(secret.as_str(), "[redacted]");
+    }
+    let mut safe = String::new();
+    let mut key_block = false;
+    for line in text.lines() {
+        let line = line
+            .chars()
+            .filter(|ch| !ch.is_control() || *ch == '\t')
+            .collect::<String>();
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("-----begin") && lower.contains("private key") {
+            key_block = true;
+            safe.push_str("[redacted]\n");
+            continue;
+        }
+        if key_block {
+            if lower.contains("-----end") && lower.contains("private key") {
+                key_block = false;
+            }
+            continue;
+        }
+        let markers = [
+            "password",
+            "passwd",
+            "passphrase",
+            "token",
+            "authorization",
+            "credential",
+            "secret",
+            "private key",
+            "api_key",
+            "api-key",
+            "://",
+        ];
+        if markers.iter().any(|marker| lower.contains(marker)) {
+            safe.push_str("[redacted]\n");
+        } else {
+            safe.push_str(&line);
+            safe.push('\n');
+        }
+    }
+    safe.truncate(safe.floor_char_boundary(OUTPUT_LIMIT));
+    safe
+}
+
+struct Tail {
+    bytes: Vec<u8>,
+    clipped: bool,
+}
+
+impl Tail {
+    fn new() -> Self {
+        Self {
+            bytes: Vec::new(),
+            clipped: false,
+        }
+    }
+
+    fn append(&mut self, block: &[u8]) {
+        let limit = OUTPUT_LIMIT * 2;
+        let block = &block[block.len().saturating_sub(limit)..];
+        let drop = (self.bytes.len() + block.len()).saturating_sub(limit);
+        self.clipped |= drop > 0;
+        self.bytes.drain(..drop);
+        self.bytes.extend_from_slice(block);
+    }
+
+    fn complete(&self, finished: bool) -> &[u8] {
+        // Truncation may start in the middle of a sensitive line.
+        let mut bytes = self.bytes.as_slice();
+        if self.clipped {
+            bytes = bytes
+                .splitn(2, |byte| *byte == b'\n')
+                .nth(1)
+                .unwrap_or_default();
+        }
+        if !finished {
+            return bytes
+                .iter()
+                .rposition(|byte| *byte == b'\n')
+                .map_or(&[], |last| &bytes[..=last]);
+        }
+        bytes
+    }
+}
+
+fn capture_job(
+    mut command: Command,
+    timeout: Duration,
+    job: &Job,
+    policy: JobOutput,
+    dispatched: &mut bool,
+) -> io::Result<Output> {
+    command.stdin(Stdio::null());
+    let reader = if matches!(policy, JobOutput::Hidden) {
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        None
+    } else {
+        let (reader, writer) = io::pipe()?;
+        command
+            .stdout(Stdio::from(writer.try_clone()?))
+            .stderr(Stdio::from(writer));
+        Some(reader)
+    };
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
+    if job.cancel_requested() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    let mut child = command.spawn()?;
+    *dispatched = true;
+    job.live.lock().unwrap().stage = "Running on engine";
+    drop(command);
+    let (sent, received) = mpsc::channel();
+    if let Some(mut reader) = reader {
+        let live = Arc::clone(&job.live);
+        if let Err(error) = std::thread::Builder::new()
+            .name("docker-job-output".into())
+            .spawn(move || {
+                let mut tail = Tail::new();
+                let mut block = [0; 8192];
+                let mut published = None;
+                loop {
+                    match reader.read(&mut block) {
+                        Ok(0) | Err(_) => break,
+                        Ok(size) => tail.append(&block[..size]),
+                    }
+                    if published
+                        .is_none_or(|time: Instant| time.elapsed() >= Duration::from_millis(125))
+                    {
+                        live.lock().unwrap().output = policy.render(tail.complete(false)).into();
+                        published = Some(Instant::now());
+                    }
+                }
+                let _ = sent.send(policy.render(tail.complete(true)));
+            })
+        {
+            super::stop_stream(&mut child);
+            return Err(error);
+        }
+    } else {
+        let _ = sent.send(String::new());
+    }
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if !job.cancel_requested() && started.elapsed() < timeout => {
+                std::thread::sleep(Duration::from_millis(50))
+            }
+            result => {
+                super::stop_stream(&mut child);
+                return Err(result.err().unwrap_or_else(|| {
+                    if job.cancel_requested() {
+                        io::ErrorKind::Interrupted.into()
+                    } else {
+                        io::ErrorKind::TimedOut.into()
+                    }
+                }));
+            }
+        }
+    };
+    let stdout = received
+        .recv_timeout(Duration::from_millis(250))
+        .unwrap_or_default()
+        .into_bytes();
+    Ok(Output {
+        status,
+        stdout,
+        stderr: Vec::new(),
+    })
 }
 
 pub(super) type Preflight = Box<dyn FnOnce() -> Result<(), String> + Send>;
@@ -162,31 +485,39 @@ impl Pending {
             data.state = JobState::Running;
             data.started_at = Some(SystemTime::now());
         }
+        self.job.live.lock().unwrap().stage = "Checking prerequisites";
         let check = self.preflight.map_or(Ok(()), |check| check());
         if check.is_err() || self.job.cancel.load(Ordering::Acquire) {
             let mut data = self.job.data.lock().unwrap();
             data.finished_at = Some(SystemTime::now());
-            match check {
-                Ok(()) => data.state = JobState::Canceled,
-                Err(error) => {
-                    data.state = JobState::Failed;
-                    data.output = error;
-                }
+            if self.job.cancel_requested() {
+                data.state = JobState::Canceled;
+            } else if let Err(error) = check {
+                data.state = JobState::Failed;
+                data.output = redact(error.as_bytes(), &[]).into();
             }
             return;
         }
+        self.job.live.lock().unwrap().stage = "Starting engine command";
+        let recorded_in_runner = matches!(&self.input, Input::None);
+        let mut dispatched = !recorded_in_runner;
+        let mut output_policy = self.output;
         let result = match self.input {
             Input::Login(secret) => {
                 super::registry::login_process(self.command, secret, &self.job.cancel, self.timeout)
             }
             Input::Archive(archive) => archive.run(&self.job.cancel, self.timeout),
             Input::Build(request) => request.run(&self.job.cancel, self.timeout),
-            Input::None => crate::remote::docker_process_output(
-                self.command,
-                self.timeout,
-                Some(&self.job.cancel),
-                None,
-            ),
+            Input::None => {
+                let output = std::mem::replace(&mut output_policy, JobOutput::Hidden);
+                capture_job(
+                    self.command,
+                    self.timeout,
+                    &self.job,
+                    output,
+                    &mut dispatched,
+                )
+            }
         };
         let mut data = self.job.data.lock().unwrap();
         data.finished_at = Some(SystemTime::now());
@@ -204,7 +535,17 @@ impl Pending {
                 let mut bytes = output.stdout;
                 bytes.extend_from_slice(b"\n");
                 bytes.extend_from_slice(&output.stderr);
-                (state, self.output.render(&bytes))
+                (
+                    state,
+                    if recorded_in_runner {
+                        String::from_utf8_lossy(&bytes).trim().to_owned()
+                    } else {
+                        output_policy.render(&bytes)
+                    },
+                )
+            }
+            Err(error) if !dispatched && error.kind() == io::ErrorKind::Interrupted => {
+                (JobState::Canceled, String::new())
             }
             Err(error)
                 if matches!(
@@ -226,22 +567,34 @@ impl Pending {
                 (JobState::Failed, error.to_string())
             }
             // A killed client or lost connection does not establish what the engine did.
-            Err(_) => (
-                JobState::Unknown,
-                "Engine outcome could not be confirmed.".into(),
-            ),
+            Err(_) => {
+                let (_, live) = self.job.activity();
+                let mut text = "Engine outcome could not be confirmed.".to_owned();
+                if !live.trim().is_empty() {
+                    text.push_str("\n\n");
+                    text.push_str(&live);
+                }
+                text.truncate(text.floor_char_boundary(OUTPUT_LIMIT));
+                (JobState::Unknown, text)
+            }
         };
         data.state = state;
-        data.output = output;
+        data.output = output.into();
     }
 }
 
 #[derive(Default)]
 pub struct JobQueue {
     workers: HashMap<JobTarget, SyncSender<Pending>>,
+    records: VecDeque<Job>,
+    next_id: u64,
 }
 
 impl JobQueue {
+    pub(super) fn records(&self) -> &VecDeque<Job> {
+        &self.records
+    }
+
     pub fn submit(
         &mut self,
         engine: JobEngine<'_>,
@@ -340,8 +693,13 @@ impl JobQueue {
         } else {
             operation
         };
+        let details = match &input {
+            Input::Build(request) => request.job_details(),
+            Input::Archive(archive) => archive.job_details(),
+            _ => JobDetails::from_args(operation, args),
+        };
         self.enqueue_prepared(
-            target, remote, command, label, timeout, output, preflight, input,
+            target, remote, command, label, details, timeout, output, preflight, input,
         )
     }
 
@@ -350,6 +708,7 @@ impl JobQueue {
         engine: &super::Engine,
         command: Command,
         operation: &str,
+        project: &str,
         timeout: Duration,
         preflight: Preflight,
     ) -> io::Result<Job> {
@@ -358,6 +717,10 @@ impl JobQueue {
             matches!(engine, super::Engine::Remote(_)),
             command,
             operation,
+            JobDetails::new(
+                format!("{operation} · {project}"),
+                Probe::Compose(project.into()),
+            ),
             timeout,
             JobOutput::Hidden,
             Some(preflight),
@@ -371,22 +734,33 @@ impl JobQueue {
         remote: bool,
         command: Command,
         operation: &str,
+        details: JobDetails,
         timeout: Duration,
         output: JobOutput,
         preflight: Option<Preflight>,
         input: Input,
     ) -> io::Result<Job> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let build = match &input {
+            Input::Build(request) => Some(request.job_progress()),
+            _ => None,
+        };
         let job = Job {
             data: Arc::new(Mutex::new(JobSnapshot {
                 target: target.clone(),
                 operation: operation.into(),
+                id,
+                details,
                 state: JobState::Queued,
                 queued_at: SystemTime::now(),
                 started_at: None,
                 finished_at: None,
-                output: String::new(),
+                output: "".into(),
             })),
             cancel: Arc::new(AtomicBool::new(false)),
+            live: Arc::new(Mutex::new(Live::default())),
+            build,
         };
         if !self.workers.contains_key(&target) {
             let (sender, receiver) = mpsc::sync_channel::<Pending>(16);
@@ -410,6 +784,15 @@ impl JobQueue {
                 input,
             })
             .map_err(|_| io::Error::other("Docker job queue is full or unavailable"))?;
+        while self.records.len() >= 128 {
+            let Some(index) = self.records.iter().position(|job| {
+                !matches!(job.snapshot().state, JobState::Queued | JobState::Running)
+            }) else {
+                break;
+            };
+            self.records.remove(index);
+        }
+        self.records.push_back(job.clone());
         Ok(job)
     }
 }
@@ -427,13 +810,17 @@ mod tests {
                     endpoint: "default".into(),
                 },
                 operation: "stop".into(),
+                id: 0,
+                details: JobDetails::new("Stop container".into(), Probe::Engine),
                 state: JobState::Queued,
                 queued_at: SystemTime::now(),
                 started_at: None,
                 finished_at: None,
-                output: String::new(),
+                output: "".into(),
             })),
             cancel: Arc::new(AtomicBool::new(false)),
+            live: Arc::new(Mutex::new(Live::default())),
+            build: None,
         };
         job.cancel();
         let snapshot = job.snapshot();
@@ -443,10 +830,28 @@ mod tests {
     }
 
     #[test]
+    fn live_tail_does_not_publish_an_incomplete_credential_line() {
+        let mut tail = Tail::new();
+        tail.append(b"pulling layers\nAuthorization: Bear");
+        assert_eq!(tail.complete(false), b"pulling layers\n");
+        tail.append(b"er super-secret-value\n");
+        let output = redact(tail.complete(true), &[]);
+        assert!(output.contains("pulling layers"));
+        assert!(!output.contains("super-secret-value"));
+        assert!(!redact(
+            b"-----BEGIN PRIVATE KEY-----\nbase64-material\n-----END PRIVATE KEY-----\n",
+            &[]
+        )
+        .contains("base64-material"));
+    }
+
+    #[test]
     fn hidden_output_stays_private_and_known_secrets_are_redacted() {
         assert_eq!(JobOutput::Hidden.render(b"secret"), "");
         let policy = JobOutput::Redact(vec![zeroize::Zeroizing::new("secret".into())]);
-        assert_eq!(policy.render(b"token: secret"), "token: [redacted]");
+        assert_eq!(policy.render(b"token: secret"), "[redacted]\n");
+        assert!(!policy.render(b"plain secret line").contains("plain secret"));
+        assert!(!policy.render(b"authorization: plain").contains("plain"));
         assert!(policy.render("☃".repeat(30_000).as_bytes()).len() <= 64 * 1024);
     }
 }

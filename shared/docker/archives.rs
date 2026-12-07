@@ -34,6 +34,29 @@ impl Archive {
         }
     }
 
+    pub(super) fn job_details(&self) -> super::jobs::JobDetails {
+        let (label, path) = match self {
+            Self::Import { path, .. } => ("Import image archive", path),
+            Self::Export { path, .. } => ("Export image archive", path),
+        };
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(180)
+            .collect::<String>();
+        super::jobs::JobDetails::new(
+            if name.is_empty() {
+                label.into()
+            } else {
+                format!("{label} · {name}")
+            },
+            super::jobs::Probe::Engine,
+        )
+    }
+
     pub fn enqueue(self, queue: &mut JobQueue) -> Result<Job, String> {
         let engine = match &self {
             Self::Import { engine, .. } | Self::Export { engine, .. } => engine.clone(),

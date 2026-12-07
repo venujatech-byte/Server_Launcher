@@ -13,6 +13,7 @@ use std::{
 pub struct EventState {
     pub live: bool,
     pub revision: u64,
+    pub connections: u64,
 }
 
 pub struct Events {
@@ -79,8 +80,11 @@ impl Events {
                                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                             };
                             if changed || !live {
-                                live = true;
                                 let mut state = worker_state.lock().unwrap();
+                                if !live {
+                                    state.connections += 1;
+                                }
+                                live = true;
                                 state.live = true;
                                 state.revision += 1;
                                 ctx.request_repaint();

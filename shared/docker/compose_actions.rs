@@ -573,6 +573,7 @@ fn enqueue(engine: &Engine, queue: &mut JobQueue, confirm: &Confirm) -> Result<J
             engine,
             command,
             &format!("Compose {}", action.label()),
+            &confirm.project.name,
             Duration::from_secs(
                 if matches!(action, Action::Build | Action::Pull | Action::Up) {
                     1200

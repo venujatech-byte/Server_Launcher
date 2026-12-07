@@ -25,6 +25,7 @@ enum View {
     Compose,
     Volumes,
     Networks,
+    Jobs,
 }
 
 const VIEWS: &[View] = &[
@@ -34,6 +35,7 @@ const VIEWS: &[View] = &[
     View::Compose,
     View::Volumes,
     View::Networks,
+    View::Jobs,
 ];
 
 enum Connection {
@@ -58,6 +60,7 @@ pub struct DockerPage {
     networks: super::networks::Networks,
     lifecycle: super::lifecycle::Lifecycle,
     jobs: super::jobs::JobQueue,
+    jobs_view: super::jobs_view::JobsView,
     create: super::create::Create,
     creation_jobs: Vec<(super::jobs::Job, super::jobs::JobState)>,
 }
@@ -109,6 +112,11 @@ impl DockerPage {
             .as_ref()
             .is_some_and(|events| !events.state().live);
 
+        let connection = match (&self.connection, self.events.as_ref()) {
+            (Some(Connection::Online(_, engine)), Some(events)) => Some((engine, events.state())),
+            _ => None,
+        };
+        self.jobs_view.reconcile(ui, &self.jobs, connection);
         let target_label = |host: &SshRemoteHost| format!("{} · SSH", host.name);
         let mut next = selected.to_owned();
         Frame::none()
@@ -249,6 +257,7 @@ impl DockerPage {
                         View::Compose => ("Compose", self.compose.count(engine)),
                         View::Volumes => ("Volumes", self.volumes.count(engine)),
                         View::Networks => ("Networks", self.networks.count(engine)),
+                        View::Jobs => ("Jobs", Some(self.jobs_view.active_count(&self.jobs))),
                     };
                     let label =
                         count.map_or_else(|| label.to_owned(), |count| format!("{label}  {count}"));
@@ -385,6 +394,20 @@ impl DockerPage {
                         ui.ctx().request_repaint();
                     }
                 }
+                View::Jobs => self
+                    .jobs_view
+                    .render(ui, &self.jobs, (!stale).then_some(engine)),
+            }
+        } else {
+            ui.add_space(8.0);
+            if ui
+                .selectable_label(self.view == View::Jobs, "Jobs")
+                .clicked()
+            {
+                self.view = View::Jobs;
+            }
+            if self.view == View::Jobs {
+                self.jobs_view.render(ui, &self.jobs, None);
             }
         }
         (next != selected).then_some(next)
@@ -392,6 +415,7 @@ impl DockerPage {
 
     pub fn stop_events(&mut self) {
         self.events = None;
+        self.jobs_view.disconnected();
         self.builds.reset_editor();
         self.compose.close_editor();
         self.volumes.close_form();

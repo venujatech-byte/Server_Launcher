@@ -22,6 +22,8 @@ mod image_actions;
 mod images;
 #[path = "docker/jobs.rs"]
 pub mod jobs;
+#[path = "docker/jobs_view.rs"]
+mod jobs_view;
 #[path = "docker/lifecycle.rs"]
 mod lifecycle;
 #[path = "docker/logs.rs"]

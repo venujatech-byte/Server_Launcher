@@ -131,7 +131,10 @@ fn valid_dockerfile(path: &str) -> bool {
 }
 
 #[derive(Default)]
-struct Progress {
+pub(super) struct Progress {
+    pub(super) summary: Option<String>,
+    pub(super) job_output: Option<Arc<str>>,
+    show_job_output: bool,
     log: String,
     dockerfile: String,
     image_id: Option<String>,
@@ -146,6 +149,27 @@ pub struct Request {
 }
 
 impl Request {
+    pub(super) fn job_progress(&self) -> Arc<Mutex<Progress>> {
+        Arc::clone(&self.progress)
+    }
+
+    pub(super) fn job_details(&self) -> super::jobs::JobDetails {
+        let tag = self.spec.tag.trim();
+        let title = if self.check {
+            "Check Dockerfile"
+        } else {
+            "Build image"
+        };
+        super::jobs::JobDetails::new(
+            format!("{title} · {tag}"),
+            if self.check {
+                super::jobs::Probe::Engine
+            } else {
+                super::jobs::Probe::Image(tag.into())
+            },
+        )
+    }
+
     pub fn run(self, cancel: &AtomicBool, timeout: Duration) -> io::Result<Output> {
         self.spec.validate(&self.engine).map_err(invalid)?;
         let help = self
@@ -381,9 +405,7 @@ fn run_progress(
                 Ok::<_, io::Error>(bytes)
             })();
             match read {
-                Ok(bytes) => {
-                    progress.lock().unwrap().log = summarize(&String::from_utf8_lossy(&bytes))
-                }
+                Ok(bytes) => update_progress(progress, &String::from_utf8_lossy(&bytes)),
                 Err(error) => {
                     super::stop_stream(&mut child);
                     return Err(error);
@@ -413,7 +435,7 @@ fn run_progress(
     if final_length != seen {
         progress_reader.seek(SeekFrom::Start(final_length.saturating_sub(LOG_LIMIT)))?;
         let text = read_preview(progress_reader, LOG_LIMIT)?;
-        progress.lock().unwrap().log = summarize(&text);
+        update_progress(progress, &text);
     }
     let mut result = result;
     result.rewind()?;
@@ -424,6 +446,38 @@ fn run_progress(
         stdout,
         stderr: Vec::new(),
     })
+}
+
+fn update_progress(progress: &Arc<Mutex<Progress>>, text: &str) {
+    let mut progress = progress.lock().unwrap();
+    progress.log = summarize(text);
+    if progress.show_job_output {
+        progress.job_output = Some(super::jobs::redact(progress.log.as_bytes(), &[]).into());
+    }
+    let mut steps = std::collections::HashMap::<String, bool>::new();
+    for line in text.lines() {
+        let Ok(record) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        for vertex in record["vertexes"].as_array().into_iter().flatten() {
+            let Some(id) = vertex["digest"].as_str() else {
+                continue;
+            };
+            let complete =
+                !vertex["completed"].is_null() || vertex["cached"].as_bool() == Some(true);
+            steps
+                .entry(id.to_owned())
+                .and_modify(|prior| *prior |= complete)
+                .or_insert(complete);
+        }
+    }
+    if !steps.is_empty() {
+        let complete = steps.values().filter(|complete| **complete).count();
+        progress.summary = Some(format!(
+            "{complete} of {} reported build steps completed",
+            steps.len()
+        ));
+    }
 }
 
 fn summarize(raw: &str) -> String {
@@ -837,7 +891,10 @@ impl Builds {
         let totals = upload
             .as_ref()
             .map(|manifest| (manifest.files.len(), manifest.bytes));
-        let progress = Arc::new(Mutex::new(Progress::default()));
+        let progress = Arc::new(Mutex::new(Progress {
+            show_job_output: self.draft.secret_file.trim().is_empty(),
+            ..Progress::default()
+        }));
         let request = Request {
             engine: engine.clone(),
             spec: self.draft.clone(),

@@ -1,0 +1,498 @@
+use super::{
+    containers::{cell, chip, poll, spawn},
+    page, parse_inspect, parse_json_lines, Engine,
+};
+use egui::{Color32, RichText, Ui};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    sync::mpsc::Receiver,
+    time::{Duration, Instant},
+};
+
+#[derive(Deserialize)]
+struct Image {
+    #[serde(rename = "ID")]
+    id: String,
+    #[serde(rename = "Repository")]
+    repository: String,
+    #[serde(rename = "Tag")]
+    tag: String,
+    #[serde(rename = "Size")]
+    size: String,
+}
+
+struct Inventory {
+    images: Vec<Image>,
+    dependents: Option<HashMap<String, Vec<String>>>,
+}
+
+#[derive(Deserialize)]
+struct Use {
+    image: String,
+    name: String,
+}
+
+fn inventory(engine: Engine) -> Result<Inventory, String> {
+    let images = engine.read("images", &["--no-trunc", "--format", "{{json .}}"])?;
+    let images = parse_json_lines(&images)?
+        .into_iter()
+        .map(|item| serde_json::from_value(item).map_err(|error| error.to_string()))
+        .collect::<Result<Vec<Image>, _>>()?;
+    let dependents = if images.is_empty() {
+        Some(HashMap::new())
+    } else {
+        dependents(&engine).ok()
+    };
+    Ok(Inventory { images, dependents })
+}
+
+fn dependents(engine: &Engine) -> Result<HashMap<String, Vec<String>>, String> {
+    let rows = engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"])?;
+    let ids = parse_json_lines(&rows)?;
+    let mut result: HashMap<String, Vec<String>> = HashMap::new();
+    for batch in ids.chunks(64) {
+        let mut args = vec![
+            "inspect",
+            "--format",
+            r#"{"image":{{json .Image}},"name":{{json .Name}}}"#,
+            "--",
+        ];
+        for id in batch {
+            let id = id
+                .as_str()
+                .filter(|id| super::valid_container_id(id))
+                .ok_or_else(|| "Docker returned an invalid container ID.".to_owned())?;
+            args.push(id);
+        }
+        let lines = engine.read("container", &args)?;
+        for row in parse_json_lines(&lines)? {
+            let row: Use = serde_json::from_value(row).map_err(|error| error.to_string())?;
+            result
+                .entry(row.image)
+                .or_default()
+                .push(row.name.trim_start_matches('/').into());
+        }
+    }
+    Ok(result)
+}
+
+#[derive(Default, PartialEq)]
+enum Filter {
+    #[default]
+    All,
+    InUse,
+    Unused,
+}
+
+#[derive(Default, PartialEq)]
+enum Tab {
+    #[default]
+    Overview,
+    Layers,
+    History,
+}
+
+#[derive(Default)]
+pub struct Images {
+    filter: Filter,
+    tab: Tab,
+    query: String,
+    current: Option<Inventory>,
+    pending: Option<Receiver<Result<Inventory, String>>>,
+    error: Option<String>,
+    selected: Option<(String, String, String)>,
+    inspect: Option<Result<Value, String>>,
+    inspect_pending: Option<Receiver<Result<Value, String>>>,
+    history: Option<Result<Vec<Value>, String>>,
+    history_pending: Option<Receiver<Result<Vec<Value>, String>>>,
+    updated: Option<Instant>,
+    revision: u64,
+}
+
+impl Images {
+    pub fn count(&self) -> Option<usize> {
+        self.current
+            .as_ref()
+            .map(|inventory| inventory.images.len())
+    }
+
+    pub fn invalidate(&mut self) {
+        self.updated = None;
+    }
+
+    pub fn render(&mut self, ui: &mut Ui, engine: &Engine, revision: u64) {
+        if let Some(result) = poll(&mut self.pending) {
+            match result {
+                Ok(inventory) => {
+                    if self.selected.as_ref().is_some_and(|key| {
+                        !inventory.images.iter().any(|image| matches_key(image, key))
+                    }) {
+                        self.select(ui, engine, None);
+                    }
+                    self.current = Some(inventory);
+                    self.error = None;
+                }
+                Err(error) => self.error = Some(error),
+            }
+        }
+        if let Some(result) = poll(&mut self.inspect_pending) {
+            self.inspect = Some(result);
+        }
+        if let Some(result) = poll(&mut self.history_pending) {
+            self.history = Some(result);
+        }
+        if self.pending.is_none() && (self.updated.is_none() || self.revision != revision) {
+            let wait = self.updated.map_or(Duration::ZERO, |then| {
+                Duration::from_secs(1).saturating_sub(then.elapsed())
+            });
+            if wait.is_zero() {
+                self.revision = revision;
+                self.updated = Some(Instant::now());
+                self.pending = Some(spawn(ui, engine, inventory));
+            } else {
+                ui.ctx().request_repaint_after(wait);
+            }
+        }
+
+        let room = ui.available_height().max(140.0);
+        let chosen;
+        if ui.available_width() >= 800.0 {
+            let width = ui.available_width() * 0.55;
+            chosen = ui
+                .horizontal_top(|ui| {
+                    let choice = ui
+                        .vertical(|ui| {
+                            ui.set_min_width(width);
+                            ui.set_max_width(width);
+                            self.list(ui, room)
+                        })
+                        .inner;
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width());
+                        self.details(ui, engine, room);
+                    });
+                    choice
+                })
+                .inner;
+        } else {
+            chosen = self.list(ui, room * 0.55);
+            self.details(ui, engine, room * 0.45);
+        }
+        if chosen.is_some() {
+            self.select(ui, engine, chosen);
+        }
+    }
+
+    fn select(&mut self, ui: &Ui, engine: &Engine, key: Option<(String, String, String)>) {
+        self.inspect = None;
+        self.history = None;
+        self.history_pending = None;
+        self.inspect_pending = key.as_ref().map(|(id, _, _)| {
+            let id = id.clone();
+            spawn(ui, engine, move |engine| {
+                validate_id(&id)?;
+                parse_inspect(&engine.read("image", &["inspect", "--", &id])?)?
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| "Docker returned no image details.".into())
+            })
+        });
+        self.selected = key;
+    }
+
+    fn list(&mut self, ui: &mut Ui, height: f32) -> Option<(String, String, String)> {
+        let mut chosen = None;
+        panel(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .hint_text("Search images")
+                        .desired_width(160.0),
+                );
+                ui.selectable_value(&mut self.filter, Filter::All, "All");
+                ui.selectable_value(&mut self.filter, Filter::InUse, "In use");
+                ui.selectable_value(&mut self.filter, Filter::Unused, "Unused");
+            });
+            if let Some(error) = &self.error {
+                ui.colored_label(page::DANGER, error);
+            }
+            let Some(inventory) = &self.current else {
+                if self.pending.is_some() {
+                    ui.spinner();
+                }
+                return;
+            };
+            if inventory.images.is_empty() {
+                ui.label("No images on this engine.");
+                return;
+            }
+            if inventory.dependents.is_none() {
+                ui.colored_label(
+                    page::WARNING,
+                    "The engine could not verify which images are in use.",
+                );
+            }
+            let widths = [
+                ui.available_width() * 0.38,
+                ui.available_width() * 0.18,
+                ui.available_width() * 0.17,
+            ];
+            ui.horizontal(|ui| {
+                for (label, width) in ["REPOSITORY", "TAG", "SIZE"].into_iter().zip(widths) {
+                    cell(ui, label, width, page::MUTED);
+                }
+                ui.label(RichText::new("IN USE").color(page::MUTED));
+            });
+            let search = self.query.trim().to_lowercase();
+            let mut visible = 0;
+            egui::ScrollArea::vertical()
+                .id_salt("docker-image-list")
+                .max_height((height - 85.0).max(55.0))
+                .show(ui, |ui| {
+                    for image in &inventory.images {
+                        let used = inventory
+                            .dependents
+                            .as_ref()
+                            .map(|deps| deps.contains_key(&image.id));
+                        if (self.filter == Filter::InUse && used != Some(true))
+                            || (self.filter == Filter::Unused && used != Some(false))
+                            || !format!("{}:{} {}", image.repository, image.tag, image.id)
+                                .to_lowercase()
+                                .contains(&search)
+                        {
+                            continue;
+                        }
+                        let selected = self
+                            .selected
+                            .as_ref()
+                            .is_some_and(|key| matches_key(image, key));
+                        let fill = if selected {
+                            super::containers::SELECTED
+                        } else if visible % 2 == 0 {
+                            super::containers::ALTERNATE
+                        } else {
+                            page::PANEL
+                        };
+                        visible += 1;
+                        ui.push_id((&image.id, &image.repository, &image.tag), |ui| {
+                            egui::Frame::none()
+                                .fill(fill)
+                                .rounding(6.0)
+                                .inner_margin(4.0)
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.horizontal_wrapped(|ui| {
+                                        let name = egui::Label::new(
+                                            RichText::new(&image.repository)
+                                                .strong()
+                                                .color(page::TEXT),
+                                        )
+                                        .truncate()
+                                        .sense(egui::Sense::click());
+                                        if ui
+                                            .add_sized([widths[0], 22.0], name)
+                                            .on_hover_text(&image.repository)
+                                            .clicked()
+                                        {
+                                            chosen = Some((
+                                                image.id.clone(),
+                                                image.repository.clone(),
+                                                image.tag.clone(),
+                                            ));
+                                        }
+                                        cell(ui, &image.tag, widths[1], page::TEXT);
+                                        let size =
+                                            super::parse_formatted_bytes(image.size.as_str());
+                                        cell(
+                                            ui,
+                                            if size.value.is_some() {
+                                                &size.raw
+                                            } else {
+                                                "Unavailable"
+                                            },
+                                            widths[2],
+                                            page::TEXT,
+                                        );
+                                        match used {
+                                            Some(true) => chip(ui, "● Yes", page::ONLINE),
+                                            Some(false) => chip(ui, "No", page::MUTED),
+                                            None => chip(ui, "Unknown", page::WARNING),
+                                        }
+                                        ui.menu_button("⋯", |ui| {
+                                            if ui.button("View overview").clicked() {
+                                                self.tab = Tab::Overview;
+                                                chosen = Some((
+                                                    image.id.clone(),
+                                                    image.repository.clone(),
+                                                    image.tag.clone(),
+                                                ));
+                                                ui.close_menu();
+                                            }
+                                        });
+                                    });
+                                });
+                        });
+                    }
+                    if visible == 0 {
+                        ui.label("No images match these filters.");
+                    }
+                });
+        });
+        chosen
+    }
+
+    fn details(&mut self, ui: &mut Ui, engine: &Engine, height: f32) {
+        panel(ui, |ui| {
+            let Some((id, repo, tag)) = &self.selected else {
+                ui.label("Select an image to inspect it.");
+                return;
+            };
+            ui.label(
+                RichText::new(format!("{repo}:{tag}"))
+                    .size(19.0)
+                    .strong()
+                    .color(page::TEXT),
+            );
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.tab, Tab::Overview, "Overview");
+                ui.selectable_value(&mut self.tab, Tab::Layers, "Layers");
+                ui.selectable_value(&mut self.tab, Tab::History, "History");
+            });
+            if self.tab == Tab::History && self.history.is_none() && self.history_pending.is_none()
+            {
+                let id = id.clone();
+                self.history_pending = Some(spawn(ui, engine, move |engine| {
+                    validate_id(&id)?;
+                    parse_json_lines(&engine.read(
+                        "image",
+                        &["history", "--no-trunc", "--format", "{{json .}}", "--", &id],
+                    )?)
+                }));
+            }
+
+            egui::ScrollArea::vertical()
+                .id_salt("docker-image-details")
+                .max_height((height - 65.0).max(50.0))
+                .show(ui, |ui| match self.tab {
+                    Tab::History => match &self.history {
+                        Some(Ok(rows)) if rows.is_empty() => {
+                            ui.label("Docker returned no image history.");
+                        }
+                        Some(Ok(rows)) => {
+                            for row in rows {
+                                tile(
+                                    ui,
+                                    row["CreatedSince"].as_str().unwrap_or("Build step"),
+                                    row["CreatedBy"].as_str().unwrap_or("Unavailable"),
+                                );
+                            }
+                        }
+                        Some(Err(error)) => {
+                            ui.colored_label(page::DANGER, error);
+                        }
+                        None => {
+                            ui.spinner();
+                        }
+                    },
+                    Tab::Overview | Tab::Layers => match &self.inspect {
+                        Some(Ok(info)) if self.tab == Tab::Layers => {
+                            let layers = info["RootFS"]["Layers"].as_array();
+                            if let Some(layers) = layers.filter(|layers| !layers.is_empty()) {
+                                for (index, layer) in layers.iter().enumerate() {
+                                    tile(
+                                        ui,
+                                        &format!("Layer {}", index + 1),
+                                        layer.as_str().unwrap_or("Unavailable"),
+                                    );
+                                }
+                            } else {
+                                ui.label("No filesystem layers reported.");
+                            }
+                        }
+                        Some(Ok(info)) => {
+                            tile(ui, "Image ID", info["Id"].as_str().unwrap_or(id));
+                            let os = info["Os"].as_str().unwrap_or("Unavailable");
+                            let arch = info["Architecture"].as_str().unwrap_or("Unavailable");
+                            tile(ui, "Platform", &format!("{os}/{arch}"));
+                            tile(
+                                ui,
+                                "Created",
+                                info["Created"].as_str().unwrap_or("Unavailable"),
+                            );
+                            if let Some(size) = info["Size"].as_u64() {
+                                tile(ui, "Size", &format!("{:.1} MiB", size as f64 / 1_048_576.0));
+                            }
+                            if let Some(names) = self
+                                .current
+                                .as_ref()
+                                .and_then(|inventory| inventory.dependents.as_ref()?.get(id))
+                            {
+                                ui.colored_label(
+                                    page::WARNING,
+                                    format!("In use by {}", names.join(", ")),
+                                );
+                            }
+                        }
+                        Some(Err(error)) => {
+                            ui.colored_label(page::DANGER, error);
+                        }
+                        None => {
+                            ui.spinner();
+                        }
+                    },
+                });
+        });
+    }
+}
+
+fn matches_key(image: &Image, key: &(String, String, String)) -> bool {
+    image.id == key.0 && image.repository == key.1 && image.tag == key.2
+}
+
+fn validate_id(id: &str) -> Result<(), String> {
+    if id
+        .strip_prefix("sha256:")
+        .is_some_and(super::valid_container_id)
+    {
+        Ok(())
+    } else {
+        Err("Docker returned an invalid image ID.".into())
+    }
+}
+
+fn panel(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    egui::Frame::none()
+        .fill(page::PANEL)
+        .rounding(12.0)
+        .inner_margin(12.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            contents(ui);
+        });
+}
+
+fn tile(ui: &mut Ui, label: &str, value: &str) {
+    egui::Frame::none()
+        .fill(Color32::from_rgb(29, 33, 51))
+        .rounding(7.0)
+        .inner_margin(8.0)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new(label).color(page::MUTED));
+            ui.label(RichText::new(value).color(page::TEXT));
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_details_require_a_full_digest() {
+        assert!(validate_id(&format!("sha256:{}", "a".repeat(64))).is_ok());
+        assert!(validate_id("sha256:abc").is_err());
+        assert!(validate_id("--format").is_err());
+    }
+}

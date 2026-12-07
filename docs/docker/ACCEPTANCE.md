@@ -22,7 +22,7 @@ it must not be reported as passed.
 | S12 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | Native terminal and SSH PTY sessions require a disposable container. |
 | S13 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Form and argv tests compile. Container creation and port binding require a disposable Docker engine. |
 | S14 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Loopback validation test compiles. No disposable SSH Docker engine to verify the listener or browser preview. |
-| S15 | Not run | Not run | Not run | Not run | |
+| S15 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux. Windows GNU cross-check passed before final row layout edits. | Not run | Not run | Image ID test compiles. Live inventory, dependents, history, and UI require a disposable engine. |
 | S16 | Not run | Not run | Not run | Not run | |
 | S17 | Not run | Not run | Not run | Not run | |
 | S18 | Not run | Not run | Not run | Not run | |

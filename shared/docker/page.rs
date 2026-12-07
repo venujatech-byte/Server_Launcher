@@ -16,12 +16,14 @@ pub(super) const WARNING: Color32 = Color32::from_rgb(245, 185, 66);
 pub(super) const DANGER: Color32 = Color32::from_rgb(255, 138, 147);
 
 pub const PAGE_BACKGROUND: Color32 = BACKGROUND;
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
 enum View {
+    #[default]
     Containers,
+    Images,
 }
 
-const VIEWS: &[View] = &[View::Containers];
+const VIEWS: &[View] = &[View::Containers, View::Images];
 
 enum Connection {
     Online(String, Engine),
@@ -35,7 +37,9 @@ pub struct DockerPage {
     pending: Option<Receiver<Connection>>,
     connection: Option<Connection>,
     events: Option<Events>,
+    view: View,
     containers: super::containers::Containers,
+    images: super::images::Images,
     lifecycle: super::lifecycle::Lifecycle,
     jobs: super::jobs::JobQueue,
     create: super::create::Create,
@@ -78,6 +82,7 @@ impl DockerPage {
             if self.events.is_none() {
                 self.events = Some(Events::start(engine.clone(), ui.ctx().clone()));
                 self.containers.invalidate();
+                self.images.invalidate();
             }
         }
         let stale = self
@@ -128,7 +133,8 @@ impl DockerPage {
                                 }
                             });
                     });
-                    if matches!(&self.connection, Some(Connection::Online(..)))
+                    if self.view == View::Containers
+                        && matches!(&self.connection, Some(Connection::Online(..)))
                         && ui.button("New Container").clicked()
                     {
                         self.create.open = true;
@@ -161,19 +167,31 @@ impl DockerPage {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 for view in VIEWS {
-                    let label = match view {
-                        View::Containers => self.containers.count().map_or_else(
-                            || "Containers".into(),
-                            |count| format!("Containers  {count}"),
-                        ),
+                    let (label, count) = match view {
+                        View::Containers => ("Containers", self.containers.count()),
+                        View::Images => ("Images", self.images.count()),
                     };
-                    Frame::none()
-                        .fill(Color32::from_rgb(12, 126, 252))
-                        .rounding(8.0)
-                        .inner_margin(egui::Margin::symmetric(11.0, 6.0))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(label).strong().color(Color32::WHITE));
-                        });
+                    let label =
+                        count.map_or_else(|| label.to_owned(), |count| format!("{label}  {count}"));
+                    let fill = if self.view == *view {
+                        Color32::from_rgb(12, 126, 252)
+                    } else {
+                        PANEL
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(label).strong().color(TEXT))
+                                .fill(fill)
+                                .stroke(egui::Stroke::NONE)
+                                .rounding(8.0)
+                                .selected(self.view == *view),
+                        )
+                        .clicked()
+                    {
+                        self.view = *view;
+                        self.containers.close_streams();
+                        self.create = Default::default();
+                    }
                 }
             });
             ui.add_space(8.0);
@@ -216,15 +234,20 @@ impl DockerPage {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(250));
             }
-            self.containers.render(
-                ui,
-                engine,
-                revision,
-                &mut self.lifecycle,
-                &mut self.jobs,
-                &engine_name,
-                stale,
-            );
+            match self.view {
+                View::Containers => {
+                    self.containers.render(
+                        ui,
+                        engine,
+                        revision,
+                        &mut self.lifecycle,
+                        &mut self.jobs,
+                        &engine_name,
+                        stale,
+                    );
+                }
+                View::Images => self.images.render(ui, engine, revision),
+            }
         }
         (next != selected).then_some(next)
     }
@@ -239,6 +262,7 @@ impl DockerPage {
         self.connection = None;
         self.stop_events();
         self.containers = Default::default();
+        self.images = Default::default();
         self.lifecycle.clear_review();
         let local = selected == "local";
         let host = host.cloned();

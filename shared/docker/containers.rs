@@ -4,8 +4,8 @@ use serde::Deserialize;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-const SELECTED: Color32 = Color32::from_rgb(29, 58, 102);
-const ALTERNATE: Color32 = Color32::from_rgb(26, 31, 49);
+pub(super) const SELECTED: Color32 = Color32::from_rgb(29, 58, 102);
+pub(super) const ALTERNATE: Color32 = Color32::from_rgb(26, 31, 49);
 pub(super) const TILE: Color32 = Color32::from_rgb(29, 33, 51);
 
 #[derive(Deserialize)]
@@ -429,7 +429,7 @@ impl Containers {
     }
 }
 
-fn cell(ui: &mut Ui, text: &str, width: f32, color: Color32) {
+pub(super) fn cell(ui: &mut Ui, text: &str, width: f32, color: Color32) {
     ui.add_sized(
         [width, 20.0],
         egui::Label::new(RichText::new(text).color(color)).truncate(),
@@ -437,7 +437,7 @@ fn cell(ui: &mut Ui, text: &str, width: f32, color: Color32) {
     .on_hover_text(text);
 }
 
-fn chip(ui: &mut Ui, text: &str, color: Color32) {
+pub(super) fn chip(ui: &mut Ui, text: &str, color: Color32) {
     egui::Frame::none()
         .fill(color.gamma_multiply(0.26))
         .rounding(100.0)
@@ -456,7 +456,7 @@ fn public_summary(ports: &str) -> bool {
     })
 }
 
-fn poll<T>(slot: &mut Option<Receiver<Result<T, String>>>) -> Option<Result<T, String>> {
+pub(super) fn poll<T>(slot: &mut Option<Receiver<Result<T, String>>>) -> Option<Result<T, String>> {
     let result = match slot.as_ref()?.try_recv() {
         Ok(result) => result,
         Err(TryRecvError::Empty) => return None,
@@ -466,7 +466,7 @@ fn poll<T>(slot: &mut Option<Receiver<Result<T, String>>>) -> Option<Result<T, S
     Some(result)
 }
 
-fn spawn<T: Send + 'static>(
+pub(super) fn spawn<T: Send + 'static>(
     ui: &Ui,
     engine: &Engine,
     run: impl FnOnce(Engine) -> Result<T, String> + Send + 'static,

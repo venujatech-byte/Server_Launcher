@@ -16,6 +16,7 @@ pub struct Manifest {
     archive: tempfile::NamedTempFile,
     pub files: Vec<String>,
     pub bytes: u64,
+    pub(super) archive_bytes: u64,
     pub excluded: usize,
     pub digest: String,
     pub dockerfile: String,
@@ -28,6 +29,28 @@ impl Manifest {
     }
 
     pub fn review(root: &Path, dockerfile: &str, cancel: &AtomicBool) -> Result<Self, String> {
+        Self::snapshot(root, dockerfile, None, cancel)
+    }
+
+    pub(super) fn review_recipe(
+        root: &Path,
+        recipe: &super::dockerize_templates::Recipe,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
+        Self::snapshot(
+            root,
+            "Dockerfile",
+            Some((&recipe.dockerfile, &recipe.ignore)),
+            cancel,
+        )
+    }
+
+    fn snapshot(
+        root: &Path,
+        dockerfile: &str,
+        generated: Option<(&str, &str)>,
+        cancel: &AtomicBool,
+    ) -> Result<Self, String> {
         let root_info = fs::symlink_metadata(root).map_err(describe)?;
         if is_link(&root_info) || !root_info.is_dir() {
             return Err("Choose a real local directory for the upload.".into());
@@ -51,7 +74,7 @@ impl Manifest {
         }
         let dockerfile_ignore = PathBuf::from(format!("{dockerfile}.dockerignore"));
         let root_ignore = Path::new(".dockerignore");
-        let (ignore_path, rules) = match load_ignore(&root, &dockerfile_ignore)? {
+        let (ignore_path, mut rules) = match load_ignore(&root, &dockerfile_ignore)? {
             Some(rules) => (dockerfile_ignore.as_path(), rules),
             None => (
                 root_ignore,
@@ -63,6 +86,15 @@ impl Manifest {
         let mut excluded = 0;
         let mut entries = 0;
         let mut preview = None;
+        if let Some((recipe, ignore)) = generated {
+            rules.extend(parse_ignore(ignore)?);
+            for (path, content) in [(wanted, recipe), (dockerfile_ignore.as_path(), ignore)] {
+                fs::write(snapshot.path().join(path), content).map_err(describe)?;
+                files.push(archive_path(path));
+                bytes += content.len() as u64;
+            }
+            preview = Some(recipe.to_owned());
+        }
         let mut dirs = vec![PathBuf::new()];
         while let Some(relative) = dirs.pop() {
             check_cancel(cancel)?;
@@ -86,6 +118,12 @@ impl Manifest {
                 let path = relative.join(name);
                 if !safe_path(&path) {
                     return Err(format!("Unsafe upload path: {}.", path.display()));
+                }
+                if generated.is_some()
+                    && (path == wanted || path == dockerfile_ignore || path == root_ignore)
+                {
+                    excluded += 1;
+                    continue;
                 }
                 let meta = fs::symlink_metadata(child.path()).map_err(describe)?;
                 if is_link(&meta) {
@@ -177,11 +215,13 @@ impl Manifest {
         files.sort_unstable();
         let archive = tempfile::NamedTempFile::new().map_err(describe)?;
         pack(snapshot.path(), &archive, cancel)?;
+        let archive_bytes = archive.as_file().metadata().map_err(describe)?.len();
         let digest = digest(archive.reopen().map_err(describe)?, cancel)?;
         Ok(Self {
             archive,
             files,
             bytes,
+            archive_bytes,
             excluded,
             digest,
             dockerfile: dockerfile.into(),
@@ -562,6 +602,37 @@ mod tests {
         assert!(ignored(&rules, "private/token.txt"));
         assert!(!ignored(&rules, "private/example.txt"));
         assert!(parse_ignore("[ab].txt").is_err());
+    }
+
+    #[test]
+    fn generated_upload_keeps_project_files_and_respects_existing_exclusions() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("Dockerfile"), "FROM alpine\n").unwrap();
+        fs::write(root.path().join(".dockerignore"), "personal.txt\n").unwrap();
+        for name in ["personal.txt", ".env.local", "main.js"] {
+            fs::write(root.path().join(name), "fixture data\n").unwrap();
+        }
+        let recipe = super::super::dockerize_templates::Recipe {
+            dockerfile: "FROM scratch\n".into(),
+            ignore: "**/.env*\n".into(),
+            compose: None,
+            warning: None,
+        };
+        let upload =
+            Manifest::review_recipe(root.path(), &recipe, &AtomicBool::new(false)).unwrap();
+        assert_eq!(
+            upload.files,
+            ["Dockerfile", "Dockerfile.dockerignore", "main.js"]
+        );
+        assert_eq!(upload.preview, recipe.dockerfile);
+        assert_eq!(
+            fs::read_to_string(root.path().join("Dockerfile")).unwrap(),
+            "FROM alpine\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join(".dockerignore")).unwrap(),
+            "personal.txt\n"
+        );
     }
 
     #[cfg(unix)]

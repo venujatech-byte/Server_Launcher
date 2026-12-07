@@ -18,6 +18,8 @@ mod dockerize;
 mod dockerize_templates;
 #[path = "docker/dockerize_files.rs"]
 mod dockerize_files;
+#[path = "docker/dockerize_review.rs"]
+pub mod dockerize_review;
 #[path = "docker/events.rs"]
 mod events;
 #[path = "docker/exec.rs"]

@@ -1,3 +1,6 @@
+#[path = "docker/jobs.rs"]
+pub mod jobs;
+
 use crate::config::SshRemoteHost;
 use std::process::{Command, Output};
 use std::time::Duration;

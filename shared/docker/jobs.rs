@@ -1,0 +1,275 @@
+use super::{DockerCommand, EngineTarget, SshEngine};
+use std::{
+    collections::HashMap,
+    io,
+    process::Command,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, SyncSender},
+        Arc, Mutex,
+    },
+    time::{Duration, SystemTime},
+};
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct JobTarget {
+    machine: String,
+    endpoint: String,
+}
+
+pub enum JobEngine<'a> {
+    Local(&'a EngineTarget),
+    Ssh(&'a SshEngine),
+}
+
+impl JobEngine<'_> {
+    fn prepare(self, operation: &str, args: &[&str]) -> (JobTarget, Command) {
+        match self {
+            Self::Local(target) => (
+                JobTarget {
+                    machine: "This PC".into(),
+                    endpoint: target.context().into(),
+                },
+                DockerCommand::new(target, operation)
+                    .args(args.iter().copied())
+                    .to_command(),
+            ),
+            Self::Ssh(engine) => {
+                let docker =
+                    DockerCommand::new(&engine.endpoint, operation).args(args.iter().copied());
+                let command = crate::remote::build_ssh_command(
+                    &engine.host,
+                    &super::remote_docker_command(&docker),
+                );
+                let host = &engine.host;
+                let machine = format!("{}@{}:{}", host.user.trim(), host.host.trim(), host.port);
+                (
+                    JobTarget {
+                        machine,
+                        endpoint: engine.endpoint.context().into(),
+                    },
+                    command,
+                )
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum JobState {
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Canceled,
+    Unknown,
+}
+
+#[derive(Clone)]
+pub struct JobSnapshot {
+    pub target: JobTarget,
+    pub operation: String,
+    pub state: JobState,
+    pub queued_at: SystemTime,
+    pub started_at: Option<SystemTime>,
+    pub finished_at: Option<SystemTime>,
+    pub output: String,
+}
+
+#[derive(Clone)]
+pub struct Job {
+    data: Arc<Mutex<JobSnapshot>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Job {
+    pub fn snapshot(&self) -> JobSnapshot {
+        self.data.lock().unwrap().clone()
+    }
+
+    pub fn cancel(&self) {
+        let mut data = self.data.lock().unwrap();
+        match data.state {
+            JobState::Queued => {
+                data.state = JobState::Canceled;
+                data.finished_at = Some(SystemTime::now());
+            }
+            JobState::Running => self.cancel.store(true, Ordering::Release),
+            _ => {}
+        }
+    }
+}
+
+pub enum JobOutput {
+    Hidden,
+    Redact(Vec<zeroize::Zeroizing<String>>),
+}
+
+impl JobOutput {
+    fn render(&self, output: &[u8]) -> String {
+        match self {
+            Self::Hidden => String::new(),
+            Self::Redact(secrets) => {
+                let mut output = String::from_utf8_lossy(output).into_owned();
+                for secret in secrets.iter().filter(|value| !value.is_empty()) {
+                    output = output.replace(secret.as_str(), "[redacted]");
+                }
+                output.truncate(output.floor_char_boundary(64 * 1024));
+                output
+            }
+        }
+    }
+}
+
+struct Pending {
+    job: Job,
+    command: Command,
+    timeout: Duration,
+    remote: bool,
+    output: JobOutput,
+}
+
+impl Pending {
+    fn run(self) {
+        {
+            let mut data = self.job.data.lock().unwrap();
+            if data.state == JobState::Canceled {
+                return;
+            }
+            data.state = JobState::Running;
+            data.started_at = Some(SystemTime::now());
+        }
+        let result = crate::remote::docker_process_output(
+            self.command,
+            self.timeout,
+            Some(&self.job.cancel),
+            None,
+        );
+        let mut data = self.job.data.lock().unwrap();
+        data.finished_at = Some(SystemTime::now());
+        let (state, output) = match result {
+            Ok(output) => {
+                let state = if output.status.success() {
+                    JobState::Succeeded
+                } else if output.status.code().is_none()
+                    || (self.remote && output.status.code() == Some(255))
+                {
+                    JobState::Unknown
+                } else {
+                    JobState::Failed
+                };
+                let mut bytes = output.stdout;
+                bytes.extend_from_slice(b"\n");
+                bytes.extend_from_slice(&output.stderr);
+                (state, self.output.render(&bytes))
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                (
+                    JobState::Failed,
+                    "Could not launch the Docker command.".into(),
+                )
+            }
+            // A killed client or lost connection does not establish what the engine did.
+            Err(_) => (
+                JobState::Unknown,
+                "Engine outcome could not be confirmed.".into(),
+            ),
+        };
+        data.state = state;
+        data.output = output;
+    }
+}
+
+#[derive(Default)]
+pub struct JobQueue {
+    workers: HashMap<JobTarget, SyncSender<Pending>>,
+}
+
+impl JobQueue {
+    pub fn submit(
+        &mut self,
+        engine: JobEngine<'_>,
+        operation: &'static str,
+        args: &[&str],
+        timeout: Duration,
+        output: JobOutput,
+    ) -> io::Result<Job> {
+        let remote = matches!(engine, JobEngine::Ssh(_));
+        let (target, command) = engine.prepare(operation, args);
+        let job = Job {
+            data: Arc::new(Mutex::new(JobSnapshot {
+                target: target.clone(),
+                operation: operation.into(),
+                state: JobState::Queued,
+                queued_at: SystemTime::now(),
+                started_at: None,
+                finished_at: None,
+                output: String::new(),
+            })),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        if !self.workers.contains_key(&target) {
+            let (sender, receiver) = mpsc::sync_channel::<Pending>(16);
+            std::thread::Builder::new()
+                .name("docker-jobs".into())
+                .spawn(move || {
+                    for pending in receiver {
+                        pending.run();
+                    }
+                })?;
+            self.workers.insert(target.clone(), sender);
+        }
+        self.workers[&target]
+            .try_send(Pending {
+                job: job.clone(),
+                command,
+                timeout,
+                remote,
+                output,
+            })
+            .map_err(|_| io::Error::other("Docker job queue is full or unavailable"))?;
+        Ok(job)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_queued_job_records_a_terminal_state() {
+        let job = Job {
+            data: Arc::new(Mutex::new(JobSnapshot {
+                target: JobTarget {
+                    machine: "This PC".into(),
+                    endpoint: "default".into(),
+                },
+                operation: "stop".into(),
+                state: JobState::Queued,
+                queued_at: SystemTime::now(),
+                started_at: None,
+                finished_at: None,
+                output: String::new(),
+            })),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        job.cancel();
+        let snapshot = job.snapshot();
+        assert_eq!(snapshot.state, JobState::Canceled);
+        assert!(snapshot.started_at.is_none());
+        assert!(snapshot.finished_at.is_some());
+    }
+
+    #[test]
+    fn hidden_output_stays_private_and_known_secrets_are_redacted() {
+        assert_eq!(JobOutput::Hidden.render(b"secret"), "");
+        let policy = JobOutput::Redact(vec![zeroize::Zeroizing::new("secret".into())]);
+        assert_eq!(policy.render(b"token: secret"), "token: [redacted]");
+        assert!(policy.render("☃".repeat(30_000).as_bytes()).len() <= 64 * 1024);
+    }
+}

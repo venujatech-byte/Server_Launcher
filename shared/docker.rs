@@ -1,4 +1,6 @@
+use crate::config::SshRemoteHost;
 use std::process::{Command, Output};
+use std::time::Duration;
 
 const CLEARED_DOCKER_ENV: [&str; 5] = [
     "DOCKER_HOST",
@@ -10,6 +12,7 @@ const CLEARED_DOCKER_ENV: [&str; 5] = [
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EngineTarget {
+    option: &'static str,
     context: String,
 }
 
@@ -19,7 +22,21 @@ impl EngineTarget {
         if context.trim().is_empty() {
             return Err("Docker context cannot be empty");
         }
-        Ok(Self { context })
+        Ok(Self {
+            option: "--context",
+            context,
+        })
+    }
+
+    pub fn endpoint(endpoint: impl Into<String>) -> Result<Self, &'static str> {
+        let endpoint = endpoint.into();
+        if endpoint.trim().is_empty() {
+            return Err("Docker endpoint cannot be empty");
+        }
+        Ok(Self {
+            option: "--host",
+            context: endpoint,
+        })
     }
 
     pub fn context(&self) -> &str {
@@ -35,7 +52,11 @@ pub struct DockerCommand {
 impl DockerCommand {
     pub fn new(target: &EngineTarget, operation: impl Into<String>) -> Self {
         Self {
-            args: vec!["--context".into(), target.context.clone(), operation.into()],
+            args: vec![
+                target.option.into(),
+                target.context.clone(),
+                operation.into(),
+            ],
         }
     }
 
@@ -68,6 +89,106 @@ impl DockerCommand {
             .map(quote_posix)
             .collect::<Vec<_>>()
             .join(" ")
+    }
+}
+
+pub fn remote_context_command() -> String {
+    format!(
+        "unset {}; exec docker context show",
+        CLEARED_DOCKER_ENV.join(" ")
+    )
+}
+
+pub fn remote_context_inspect_command(context: &str) -> String {
+    format!(
+        "unset {}; exec docker context inspect --format {} -- {}",
+        CLEARED_DOCKER_ENV.join(" "),
+        quote_posix("{{json .Endpoints.docker}}"),
+        quote_posix(context)
+    )
+}
+
+pub fn remote_docker_command(command: &DockerCommand) -> String {
+    format!(
+        "unset {}; exec {}",
+        CLEARED_DOCKER_ENV.join(" "),
+        command.to_posix_shell()
+    )
+}
+
+pub fn parse_remote_docker_endpoint(output: &str) -> Result<EngineTarget, String> {
+    let value: serde_json::Value = serde_json::from_str(output.trim())
+        .map_err(|error| format!("Invalid Docker context endpoint: {error}"))?;
+    let endpoint = value["Host"]
+        .as_str()
+        .filter(|endpoint| {
+            endpoint
+                .strip_prefix("unix:///")
+                .is_some_and(|path| !path.is_empty() && !path.contains(['\n', '\r', '\0']))
+        })
+        .ok_or_else(|| "Remote Docker context must point to a local Unix socket".to_owned())?;
+    EngineTarget::endpoint(endpoint).map_err(str::to_owned)
+}
+
+pub fn discover_remote_docker_target(
+    mut run: impl FnMut(&str) -> Result<String, SshDockerFailure>,
+) -> Result<EngineTarget, SshDockerFailure> {
+    let context = run(&remote_context_command())?;
+    let context = context.trim();
+    if context.is_empty() {
+        return Err(SshDockerFailure::Docker(ProbeFailure::CommandFailed(
+            "Remote Docker context was empty".into(),
+        )));
+    }
+    let endpoint = run(&remote_context_inspect_command(context))?;
+    parse_remote_docker_endpoint(&endpoint)
+        .map_err(|message| SshDockerFailure::Docker(ProbeFailure::CommandFailed(message)))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SshDockerFailure {
+    Transport(String),
+    Docker(ProbeFailure),
+}
+
+pub struct SshEngine {
+    host: SshRemoteHost,
+    endpoint: EngineTarget,
+}
+
+impl SshEngine {
+    pub fn discover(mut host: SshRemoteHost) -> Result<Self, SshDockerFailure> {
+        host.remote_cwd.clear();
+        let endpoint = discover_remote_docker_target(|request| {
+            ssh_docker_probe(&host, request)
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        })?;
+        Ok(Self { host, endpoint })
+    }
+
+    pub fn probe(&self, operation: &str, args: &[&str]) -> Result<Vec<u8>, SshDockerFailure> {
+        let command = DockerCommand::new(&self.endpoint, operation).args(args.iter().copied());
+        ssh_docker_probe(&self.host, &remote_docker_command(&command))
+    }
+}
+
+fn ssh_docker_probe(host: &SshRemoteHost, request: &str) -> Result<Vec<u8>, SshDockerFailure> {
+    let command = crate::remote::build_ssh_command(host, request);
+    let uses_sshpass = command.get_program() == "sshpass";
+    let output = crate::remote::ssh_probe_output(Some(host), command, Duration::from_secs(15))
+        .map_err(|error| SshDockerFailure::Transport(error.to_string()))?;
+    match output.status.code() {
+        Some(0) => Ok(output.stdout),
+        Some(255) | None => Err(SshDockerFailure::Transport(output_text(&output))),
+        Some(1..=7)
+            if uses_sshpass && String::from_utf8_lossy(&output.stderr).contains("sshpass:") =>
+        {
+            Err(SshDockerFailure::Transport(output_text(&output)))
+        }
+        Some(127) => Err(SshDockerFailure::Docker(ProbeFailure::CliMissing)),
+        _ => Err(SshDockerFailure::Docker(classify_probe_failure(
+            &output_text(&output),
+        ))),
     }
 }
 
@@ -441,5 +562,77 @@ mod tests {
             classify_probe_failure("unsupported command"),
             ProbeFailure::CommandFailed(_)
         ));
+    }
+
+    #[test]
+    fn docker_transport_reuses_saved_ssh_target_and_host_key_policy() {
+        let mut host = crate::remote::parse_ssh_config_str(
+            "Host docker\n HostName 192.0.2.4\n User deploy\n Port 2222\n IdentityFile ~/.ssh/docker_key\n",
+            std::path::Path::new("/home/testuser"),
+        )
+        .remove(0);
+        host.strict_host_key = true;
+        let command = crate::remote::build_ssh_command(&host, &remote_context_command());
+        let args = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(args.windows(2).any(|pair| pair == ["-p", "2222"]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["-i", "/home/testuser/.ssh/docker_key"]));
+        assert!(args.iter().any(|arg| arg == "StrictHostKeyChecking=yes"));
+        assert!(args.iter().any(|arg| arg == "deploy@192.0.2.4"));
+        assert!(args
+            .last()
+            .unwrap()
+            .contains("unset DOCKER_HOST DOCKER_CONTEXT"));
+    }
+
+    #[test]
+    fn remote_discovery_preserves_transport_errors() {
+        let failure = discover_remote_docker_target(|_| {
+            Err(SshDockerFailure::Transport("host key changed".into()))
+        });
+        assert_eq!(
+            failure,
+            Err(SshDockerFailure::Transport("host key changed".into()))
+        );
+    }
+
+    #[test]
+    fn resolves_ssh_target_with_a_fake_remote_runner() {
+        let mut requests = Vec::new();
+        let target = discover_remote_docker_target(|request| {
+            requests.push(request.to_owned());
+            if request.ends_with("context show") {
+                Ok("rootless\n".into())
+            } else {
+                assert!(request.contains("'rootless'"));
+                Ok(r#"{"Host":"unix:///run/user/1000/docker.sock"}"#.into())
+            }
+        })
+        .unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(target.context(), "unix:///run/user/1000/docker.sock");
+        assert_eq!(
+            DockerCommand::new(&target, "info").argv()[..2],
+            ["--host", "unix:///run/user/1000/docker.sock"]
+        );
+    }
+
+    #[test]
+    fn rejects_remote_contexts_that_point_at_other_engines() {
+        assert!(parse_remote_docker_endpoint(r#"{"Host":"ssh://other-host"}"#).is_err());
+        assert!(parse_remote_docker_endpoint(r#"{"Host":"tcp://example:2376"}"#).is_err());
+    }
+
+    #[test]
+    fn remote_commands_clear_docker_overrides_before_running() {
+        let target = EngineTarget::new("selected").unwrap();
+        let command = DockerCommand::new(&target, "info");
+        let shell = remote_docker_command(&command);
+        assert!(shell.starts_with("unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONFIG; exec "));
+        assert!(shell.contains("'--context' 'selected'"));
     }
 }

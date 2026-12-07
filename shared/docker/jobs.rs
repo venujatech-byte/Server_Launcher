@@ -142,6 +142,7 @@ struct Pending {
     remote: bool,
     output: JobOutput,
     preflight: Option<Preflight>,
+    secret: Option<zeroize::Zeroizing<String>>,
 }
 
 impl Pending {
@@ -167,12 +168,17 @@ impl Pending {
             }
             return;
         }
-        let result = crate::remote::docker_process_output(
-            self.command,
-            self.timeout,
-            Some(&self.job.cancel),
-            None,
-        );
+        let result = match self.secret {
+            Some(secret) => {
+                super::registry::login_process(self.command, secret, &self.job.cancel, self.timeout)
+            }
+            None => crate::remote::docker_process_output(
+                self.command,
+                self.timeout,
+                Some(&self.job.cancel),
+                None,
+            ),
+        };
         let mut data = self.job.data.lock().unwrap();
         data.finished_at = Some(SystemTime::now());
         let (state, output) = match result {
@@ -239,6 +245,36 @@ impl JobQueue {
         output: JobOutput,
         preflight: Option<Preflight>,
     ) -> io::Result<Job> {
+        self.enqueue(engine, operation, args, timeout, output, preflight, None)
+    }
+
+    pub(super) fn submit_login(
+        &mut self,
+        engine: JobEngine<'_>,
+        args: &[&str],
+        secret: zeroize::Zeroizing<String>,
+    ) -> io::Result<Job> {
+        self.enqueue(
+            engine,
+            "login",
+            args,
+            Duration::from_secs(45),
+            JobOutput::Hidden,
+            None,
+            Some(secret),
+        )
+    }
+
+    fn enqueue(
+        &mut self,
+        engine: JobEngine<'_>,
+        operation: &'static str,
+        args: &[&str],
+        timeout: Duration,
+        output: JobOutput,
+        preflight: Option<Preflight>,
+        secret: Option<zeroize::Zeroizing<String>>,
+    ) -> io::Result<Job> {
         let remote = matches!(engine, JobEngine::Ssh(_));
         let (target, command) = engine.prepare(operation, args);
         let job = Job {
@@ -276,6 +312,7 @@ impl JobQueue {
                 remote,
                 output,
                 preflight,
+                secret,
             })
             .map_err(|_| io::Error::other("Docker job queue is full or unavailable"))?;
         Ok(job)

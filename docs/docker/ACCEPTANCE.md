@@ -24,7 +24,7 @@ it must not be reported as passed.
 | S14 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Loopback validation test compiles. No disposable SSH Docker engine to verify the listener or browser preview. |
 | S15 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux. Windows GNU cross-check passed before final row layout edits. | Not run | Not run | Image ID test compiles. Live inventory, dependents, history, and UI require a disposable engine. |
 | S16 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Removal preflight tests compile. Live mutations and external retagging races remain unverified. |
-| S17 | Not run | Not run | Not run | Not run | |
+| S17 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Destination and secret validation tests compile. No disposable registry for live login and push. |
 | S18 | Not run | Not run | Not run | Not run | |
 | S19 | Not run | Not run | Not run | Not run | |
 | S20 | Not run | Not run | Not run | Not run | |

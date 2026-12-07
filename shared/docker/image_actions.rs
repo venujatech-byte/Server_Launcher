@@ -28,6 +28,13 @@ impl Selection<'_> {
 #[derive(Clone)]
 enum Action {
     Pull,
+    Push {
+        id: String,
+        destination: String,
+    },
+    Login {
+        destination: String,
+    },
     Tag {
         id: String,
         source: String,
@@ -43,6 +50,8 @@ impl Action {
     fn label(&self) -> &'static str {
         match self {
             Self::Pull => "Pull Image",
+            Self::Push { .. } => "Push Image",
+            Self::Login { .. } => "Registry Login",
             Self::Tag { .. } => "Tag Image",
             Self::Remove { tag_only: true, .. } => "Remove tag only",
             Self::Remove { .. } => "Remove Image",
@@ -53,6 +62,7 @@ impl Action {
 struct Review {
     action: Action,
     input: String,
+    secret: zeroize::Zeroizing<String>,
     error: Option<String>,
 }
 
@@ -67,6 +77,7 @@ impl ImageActions {
         self.review = Some(Review {
             action: Action::Pull,
             input: String::new(),
+            secret: Default::default(),
             error: None,
         });
     }
@@ -115,11 +126,45 @@ impl ImageActions {
                 self.review = Some(Review {
                     action: Action::Tag {
                         id: view.id.into(),
-                        source: reference.unwrap_or_else(|| view.id.into()),
+                        source: reference.clone().unwrap_or_else(|| view.id.into()),
                     },
                     input: String::new(),
+                    secret: Default::default(),
                     error: None,
                 });
+            }
+            if let Some(reference) = reference
+                .filter(|reference| super::registry::Destination::parse(reference).is_some())
+            {
+                if ui
+                    .add_enabled(id_ok && !stale, egui::Button::new("Push"))
+                    .on_disabled_hover_text("Wait for the engine connection.")
+                    .clicked()
+                {
+                    self.review = Some(Review {
+                        action: Action::Push {
+                            id: view.id.into(),
+                            destination: reference.clone(),
+                        },
+                        input: String::new(),
+                        secret: Default::default(),
+                        error: None,
+                    });
+                }
+                if ui
+                    .add_enabled(!stale, egui::Button::new("Registry login"))
+                    .on_disabled_hover_text("Wait for the engine connection.")
+                    .clicked()
+                {
+                    self.review = Some(Review {
+                        action: Action::Login {
+                            destination: reference,
+                        },
+                        input: String::new(),
+                        secret: Default::default(),
+                        error: None,
+                    });
+                }
             }
             if ui
                 .add_enabled(remove_block.is_none(), egui::Button::new(action.label()))
@@ -129,6 +174,7 @@ impl ImageActions {
                 self.review = Some(Review {
                     action,
                     input: String::new(),
+                    secret: Default::default(),
                     error: None,
                 });
             }
@@ -199,6 +245,22 @@ impl ImageActions {
                             egui::TextEdit::singleline(&mut review.input).hint_text("nginx:alpine"),
                         );
                     }
+                    Action::Push { destination, .. } | Action::Login { destination } => {
+                        if let Some(target) = super::registry::Destination::parse(destination) {
+                            ui.label(format!("Registry: {}", target.registry));
+                            ui.label(format!("Repository: {}", target.repository));
+                            ui.label(format!("Tag: {}", target.tag));
+                        }
+                        if matches!(review.action, Action::Login { .. }) {
+                            ui.label("Username");
+                            ui.add(egui::TextEdit::singleline(&mut review.input));
+                            ui.label("Password or access token");
+                            let mut edit = egui::TextEdit::singleline(&mut *review.secret)
+                                .password(true).char_limit(480).show(ui);
+                            edit.state.clear_undoer();
+                            ui.label(RichText::new("Docker saves the login using the credential settings on this machine.").color(page::MUTED));
+                        }
+                    }
                     Action::Tag { source, .. } => {
                         ui.label(format!("Source image: {source}"));
                         ui.label("New repository and tag");
@@ -237,7 +299,7 @@ impl ImageActions {
                         .add_enabled(!stale, egui::Button::new(review.action.label()))
                         .clicked()
                     {
-                        match submit(engine, queue, &review.action, review.input.trim()) {
+                        match submit(engine, queue, &review.action, review.input.trim(), std::mem::take(&mut review.secret)) {
                             Ok(queued) => {
                                 job = Some(queued);
                                 close = true;
@@ -263,9 +325,20 @@ fn submit(
     queue: &mut JobQueue,
     action: &Action,
     input: &str,
+    secret: zeroize::Zeroizing<String>,
 ) -> Result<Job, String> {
     let mut check: Option<Preflight> = None;
     let args = match action {
+        Action::Push { id, destination } => {
+            let destination = super::registry::Destination::parse(destination)
+                .ok_or("Invalid registry destination.")?;
+            return super::registry::push(engine, queue, id, &destination);
+        }
+        Action::Login { destination } => {
+            let destination = super::registry::Destination::parse(destination)
+                .ok_or("Invalid registry destination.")?;
+            return super::registry::login(engine, queue, &destination, input, secret);
+        }
         Action::Pull if valid_reference(input) => vec!["pull", "--", input],
         Action::Tag { id, .. } if valid_reference(input) && !input.contains('@') => {
             vec!["tag", "--", id, input]

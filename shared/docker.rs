@@ -18,6 +18,8 @@ mod lifecycle;
 mod logs;
 #[path = "docker/page.rs"]
 pub mod page;
+#[path = "docker/registry.rs"]
+mod registry;
 #[path = "docker/stats.rs"]
 mod stats;
 #[path = "docker/tunnel.rs"]

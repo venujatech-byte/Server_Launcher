@@ -1,3 +1,5 @@
+#[path = "docker/containers.rs"]
+mod containers;
 #[path = "docker/events.rs"]
 mod events;
 #[path = "docker/jobs.rs"]
@@ -192,6 +194,30 @@ impl Engine {
             Self::Local(target) => target,
             Self::Remote(engine) => &engine.endpoint,
         }
+    }
+
+    fn read(&self, operation: &str, args: &[&str]) -> Result<String, String> {
+        let result = match self {
+            Self::Local(target) => run_probe(
+                DockerCommand::new(target, operation)
+                    .args(args.iter().copied())
+                    .to_command(),
+            )
+            .map_err(SshDockerFailure::Docker),
+            Self::Remote(engine) => engine.probe(operation, args),
+        };
+        result
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .map_err(|failure| match failure {
+                SshDockerFailure::Transport(reason) => format!("SSH unavailable: {reason}"),
+                SshDockerFailure::Docker(ProbeFailure::PermissionDenied(_)) => {
+                    "Permission denied accessing the Docker socket.".into()
+                }
+                SshDockerFailure::Docker(ProbeFailure::CliMissing) => "Docker CLI missing.".into(),
+                SshDockerFailure::Docker(
+                    ProbeFailure::DaemonUnavailable(reason) | ProbeFailure::CommandFailed(reason),
+                ) => reason,
+            })
     }
 
     fn command(&self, docker: DockerCommand) -> Command {

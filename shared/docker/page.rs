@@ -7,16 +7,21 @@ use egui::{Color32, ComboBox, Frame, RichText, Ui};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 const BACKGROUND: Color32 = Color32::from_rgb(13, 16, 27);
-const PANEL: Color32 = Color32::from_rgb(21, 25, 41);
+pub(super) const PANEL: Color32 = Color32::from_rgb(21, 25, 41);
 const BUTTON: Color32 = Color32::from_rgb(38, 44, 61);
-const TEXT: Color32 = Color32::from_rgb(238, 241, 248);
-const MUTED: Color32 = Color32::from_rgb(143, 152, 179);
-const ONLINE: Color32 = Color32::from_rgb(46, 225, 154);
-const WARNING: Color32 = Color32::from_rgb(245, 185, 66);
-const DANGER: Color32 = Color32::from_rgb(255, 138, 147);
+pub(super) const TEXT: Color32 = Color32::from_rgb(238, 241, 248);
+pub(super) const MUTED: Color32 = Color32::from_rgb(143, 152, 179);
+pub(super) const ONLINE: Color32 = Color32::from_rgb(46, 225, 154);
+pub(super) const WARNING: Color32 = Color32::from_rgb(245, 185, 66);
+pub(super) const DANGER: Color32 = Color32::from_rgb(255, 138, 147);
 
 pub const PAGE_BACKGROUND: Color32 = BACKGROUND;
-const VIEWS: &[&str] = &[];
+#[derive(Clone, Copy)]
+enum View {
+    Containers,
+}
+
+const VIEWS: &[View] = &[View::Containers];
 
 enum Connection {
     Online(String, Engine),
@@ -30,6 +35,7 @@ pub struct DockerPage {
     pending: Option<Receiver<Connection>>,
     connection: Option<Connection>,
     events: Option<Events>,
+    containers: super::containers::Containers,
 }
 
 impl DockerPage {
@@ -67,6 +73,7 @@ impl DockerPage {
         if let Some(Connection::Online(_, engine)) = &self.connection {
             if self.events.is_none() {
                 self.events = Some(Events::start(engine.clone(), ui.ctx().clone()));
+                self.containers.invalidate();
             }
         }
         let stale = self
@@ -141,12 +148,31 @@ impl DockerPage {
                     }
                 }
             });
-        if !VIEWS.is_empty() {
-            ui.horizontal_wrapped(|ui| {
+        if let Some(Connection::Online(_, engine)) = &self.connection {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
                 for view in VIEWS {
-                    ui.label(*view);
+                    let label = match view {
+                        View::Containers => self.containers.count().map_or_else(
+                            || "Containers".into(),
+                            |count| format!("Containers  {count}"),
+                        ),
+                    };
+                    Frame::none()
+                        .fill(Color32::from_rgb(12, 126, 252))
+                        .rounding(8.0)
+                        .inner_margin(egui::Margin::symmetric(11.0, 6.0))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(label).strong().color(Color32::WHITE));
+                        });
                 }
             });
+            ui.add_space(8.0);
+            let revision = self
+                .events
+                .as_ref()
+                .map_or(0, |events| events.state().revision);
+            self.containers.render(ui, engine, revision);
         }
         (next != selected).then_some(next)
     }
@@ -158,6 +184,7 @@ impl DockerPage {
     fn refresh(&mut self, ui: &Ui, selected: &str, host: Option<&SshRemoteHost>) {
         self.connection = None;
         self.stop_events();
+        self.containers = Default::default();
         let local = selected == "local";
         let host = host.cloned();
         let ctx = ui.ctx().clone();

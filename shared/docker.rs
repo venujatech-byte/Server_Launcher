@@ -16,6 +16,8 @@ mod logs;
 pub mod page;
 #[path = "docker/stats.rs"]
 mod stats;
+#[path = "docker/tunnel.rs"]
+mod tunnel;
 
 use crate::config::SshRemoteHost;
 use std::process::{Command, Output};

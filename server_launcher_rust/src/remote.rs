@@ -451,6 +451,30 @@ pub(crate) fn build_ssh_command_with_connect_timeout(
     remote_cmd: &str,
     connect_timeout_seconds: u64,
 ) -> Command {
+    let mut cmd = ssh_transport(host, connect_timeout_seconds);
+    let target = format!("{}@{}", host.user.trim(), host.host.trim());
+    cmd.arg("--").arg(&target);
+
+    let full_remote_cmd = if !host.remote_cwd.trim().is_empty() {
+        format!("cd {} 2>/dev/null || true; {}", shell_quote(host.remote_cwd.trim()), remote_cmd)
+    } else {
+        remote_cmd.to_string()
+    };
+
+    cmd.arg(full_remote_cmd);
+    cmd
+}
+
+// A preview owns its connection and only the forward the user selected.
+pub(crate) fn build_docker_forward_command(host: &SshRemoteHost, forward: &str) -> Command {
+    let mut command = ssh_transport(host, 5);
+    command.args(["-F", "none", "-v", "-N", "-T", "-o", "ExitOnForwardFailure=yes", "-L", forward])
+        .arg("--")
+        .arg(format!("{}@{}", host.user.trim(), host.host.trim()));
+    command
+}
+
+fn ssh_transport(host: &SshRemoteHost, connect_timeout_seconds: u64) -> Command {
     let has_password = !host.password.trim().is_empty();
     let mut cmd;
 
@@ -474,16 +498,6 @@ pub(crate) fn build_ssh_command_with_connect_timeout(
         cmd.arg("-i").arg(host.key_path.trim());
     }
 
-    let target = format!("{}@{}", host.user.trim(), host.host.trim());
-    cmd.arg("--").arg(&target);
-
-    let full_remote_cmd = if !host.remote_cwd.trim().is_empty() {
-        format!("cd {} 2>/dev/null || true; {}", shell_quote(host.remote_cwd.trim()), remote_cmd)
-    } else {
-        remote_cmd.to_string()
-    };
-
-    cmd.arg(full_remote_cmd);
     cmd
 }
 

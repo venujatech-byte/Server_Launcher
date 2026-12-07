@@ -54,6 +54,7 @@ pub struct Containers {
     tab: DetailTab,
     stats: super::stats::Stats,
     exec_error: Option<String>,
+    preview: super::tunnel::Preview,
     logs: super::logs::Logs,
 }
 
@@ -67,6 +68,7 @@ impl Containers {
     }
 
     pub fn close_streams(&mut self) {
+        self.preview.close();
         self.stats.close();
         self.logs.close();
     }
@@ -404,6 +406,9 @@ impl Containers {
                                     ui.horizontal_wrapped(|ui| {
                                         let address = if ip.contains(':') { format!("[{ip}]") } else { ip.into() };
                                         ui.label(RichText::new(format!("{address}:{host_port} → {port}")).color(super::page::TEXT));
+                                        if let Engine::Remote(remote) = engine {
+                                            self.preview.render(ui, remote, ip, host_port, stale);
+                                        }
                                         if matches!(ip, "0.0.0.0" | "::") {
                                             chip(ui, "Public", super::page::WARNING);
                                             ui.label(RichText::new("Published ports can bypass host firewall rules.").color(super::page::WARNING));

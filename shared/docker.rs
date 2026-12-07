@@ -309,6 +309,7 @@ pub struct EngineCapabilities {
 pub enum LocalEngineDiscovery {
     Online(EngineCapabilities),
     Unavailable(ProbeFailure),
+    Blocked(String),
 }
 
 pub fn classify_probe_failure(message: &str) -> ProbeFailure {
@@ -365,7 +366,63 @@ fn is_local_engine_endpoint(endpoint: &str) -> bool {
         .is_some_and(|path| !path.is_empty())
 }
 
+fn windows_desktop_contexts(input: &str) -> Result<Vec<String>, String> {
+    parse_json_lines(input).map(|rows| {
+        rows.iter()
+            .filter_map(|row| {
+                let name = row["Name"].as_str()?;
+                let endpoint = row["DockerEndpoint"].as_str()?;
+                let allowed = match name {
+                    "default" => endpoint.eq_ignore_ascii_case("npipe:////./pipe/docker_engine"),
+                    "desktop-linux" => {
+                        endpoint.eq_ignore_ascii_case("npipe:////./pipe/dockerDesktopLinuxEngine")
+                    }
+                    "desktop-windows" => {
+                        endpoint.eq_ignore_ascii_case("npipe:////./pipe/dockerDesktopWindowsEngine")
+                    }
+                    _ => false,
+                };
+                allowed.then(|| name.to_owned())
+            })
+            .collect()
+    })
+}
+
+fn engine_block_reason(os_type: &str) -> Option<&'static str> {
+    match os_type {
+        "linux" => None,
+        "windows" => Some("Docker is using Windows containers. In the Docker Desktop tray menu, choose Switch to Linux containers, then refresh. Windows containers require Windows 10 or 11 Pro or Enterprise."),
+        _ => Some("The engine did not report a supported Linux container mode."),
+    }
+}
+
+#[cfg(windows)]
+fn is_windows_server() -> bool {
+    let mut command = Command::new("reg.exe");
+    command.args([
+        "query",
+        r"HKLM\SYSTEM\CurrentControlSet\Control\ProductOptions",
+        "/v",
+        "ProductType",
+    ]);
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
+    run_probe(&mut command).is_ok_and(|output| {
+        String::from_utf8_lossy(&output)
+            .lines()
+            .filter_map(|line| line.split_whitespace().last())
+            .any(|value| matches!(value, "ServerNT" | "LanmanNT"))
+    })
+}
+
 pub fn discover_local_engine() -> LocalEngineDiscovery {
+    #[cfg(windows)]
+    if is_windows_server() {
+        return LocalEngineDiscovery::Blocked(
+            "Docker Desktop is unsupported on Windows Server. Select a saved Linux SSH host."
+                .into(),
+        );
+    }
+
     let mut context_command = Command::new("docker");
     context_command.arg("context").arg("show");
     for name in CLEARED_DOCKER_ENV {
@@ -381,6 +438,25 @@ pub fn discover_local_engine() -> LocalEngineDiscovery {
             return LocalEngineDiscovery::Unavailable(ProbeFailure::CommandFailed(error.into()))
         }
     };
+
+    if cfg!(windows) {
+        let mut list = Command::new("docker");
+        list.args(["context", "ls", "--format", "{{json .}}"]);
+        for name in CLEARED_DOCKER_ENV {
+            list.env_remove(name);
+        }
+        let contexts = run_probe(&mut list).and_then(|output| {
+            windows_desktop_contexts(&String::from_utf8_lossy(&output))
+                .map_err(ProbeFailure::CommandFailed)
+        });
+        match contexts {
+            Ok(contexts) if contexts.contains(&target.context) => {}
+            Ok(_) => return LocalEngineDiscovery::Blocked(
+                "The active context does not point to a supported Docker Desktop engine. Select a local Docker Desktop context, then refresh.".into(),
+            ),
+            Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
+        }
+    }
 
     let mut inspect = Command::new("docker");
     inspect.args([
@@ -424,6 +500,10 @@ pub fn discover_local_engine() -> LocalEngineDiscovery {
         Ok(value) => value,
         Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
     };
+
+    if let Some(reason) = engine_block_reason(info["OSType"].as_str().unwrap_or_default()) {
+        return LocalEngineDiscovery::Blocked(reason.into());
+    }
 
     let server = &version["Server"];
     let docker_version = server["Version"]
@@ -473,6 +553,22 @@ fn plugin_version(target: &EngineTarget, args: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_contexts_accept_only_recognized_local_pipes() {
+        let rows = r#"{"Name":"desktop-linux","DockerEndpoint":"npipe:////./pipe/dockerDesktopLinuxEngine"}
+{"Name":"default","DockerEndpoint":"tcp://example.com:2375"}
+{"Name":"desktop-windows","DockerEndpoint":"npipe:////./pipe/dockerDesktopWindowsEngine"}"#;
+        assert_eq!(
+            windows_desktop_contexts(rows).unwrap(),
+            ["desktop-linux", "desktop-windows"]
+        );
+        assert!(engine_block_reason("linux").is_none());
+        assert!(engine_block_reason("windows")
+            .unwrap()
+            .contains("Switch to Linux containers"));
+        assert!(engine_block_reason("").is_some());
+    }
 
     #[test]
     fn command_uses_explicit_context_and_quotes_each_argument() {

@@ -11,7 +11,7 @@ it must not be reported as passed.
 | S1 | Passed: `cargo check --tests` | Passed: `cargo check --tests` | N/A | N/A | Unit tests compile but were not executed; workspace Rust verification is restricted to `cargo check` |
 | S2 | Passed: `cargo check --tests` | Passed: `cargo check --tests` | Not run | N/A | Classification tests compile but were not executed; live CLI/daemon/plugin probe blocked because Docker is not installed |
 | S3 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | N/A | Contract tests compile. No disposable SSH host with Docker is configured. |
-| S4 | N/A | Not run | Not run | N/A | |
+| S4 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | N/A | Native runtime requires Windows and Docker Desktop. |
 | S5 | Not run | Not run | Not run | N/A | |
 | S6 | Not run | Not run | N/A | Not run | |
 | S7 | Not run | Not run | Not run | Not run | |

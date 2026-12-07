@@ -26,7 +26,7 @@ class Docker:
         self.command = ["docker", "--context", context]
         self.ssh = ssh
 
-    def run(self, *args, data=None, blocked=False):
+    def run(self, *args, data=None, blocked=False, missing_image_ok=False):
         argv = self.command + list(args)
         env = {key: value for key, value in os.environ.items() if key not in OVERRIDES}
         if self.ssh:
@@ -35,6 +35,8 @@ class Docker:
         result = subprocess.run(argv, capture_output=True, env=env, timeout=300, **stdin)
         if blocked and result.returncode == 1:
             return result.stderr
+        if missing_image_ok and result.returncode == 1 and b"No such image:" in result.stderr:
+            return result.stdout
         if blocked or result.returncode:
             reason = result.stderr.decode(errors="replace").strip()
             raise RuntimeError(f"{self.label}: {' '.join(args[:3])}: {reason or f'exit {result.returncode}'}")
@@ -47,6 +49,8 @@ class Docker:
         local = self.run("context", "inspect", "--format", "{{.Endpoints.docker.Host}}", "--", self.context).decode().strip()
         if not (local.startswith("unix:///") or not self.ssh and local.startswith("npipe:////./pipe/")):
             raise RuntimeError(f"{self.label}: the context must point to a socket on its own machine")
+        # Buildx binds its default builder to the explicitly selected socket.
+        self.command = ["docker", "--host", local]
         info = json.loads(self.run("info", "--format", "{{json .}}"))
         if info["OSType"] != "linux" or not info.get("ID"):
             raise RuntimeError(f"{self.label}: a Linux container engine with an engine ID is required")
@@ -83,7 +87,7 @@ def smoke(local, remote, registry):
         for engine in (local, remote):
             engine.run("image", "pull", BASE)
             engine.run("buildx", "build", "--builder", "default", "--progress", "plain", "--load", "--tag", tag, "--", "-", data=make_context())
-            cleanup.callback(engine.run, "image", "rm", tag)
+            cleanup.callback(engine.run, "image", "rm", tag, missing_image_ok=True)
             engine.run("volume", "create", volume)
             cleanup.callback(engine.run, "volume", "rm", volume)
             engine.run("network", "create", network)
@@ -128,20 +132,20 @@ def smoke(local, remote, registry):
         archive = Path(folder) / "image.tar"
         archive_tag = f"{scope}:archive"
         local.run("image", "tag", tag, archive_tag)
-        cleanup.callback(local.run, "image", "rm", archive_tag)
+        cleanup.callback(local.run, "image", "rm", archive_tag, missing_image_ok=True)
         archive.write_bytes(local.run("image", "save", archive_tag))
         local_id = local.inspect("image", tag)["Id"]
         remote.run("image", "load", data=archive.read_bytes())
-        cleanup.callback(remote.run, "image", "rm", archive_tag)
+        cleanup.callback(remote.run, "image", "rm", archive_tag, missing_image_ok=True)
         want(remote.inspect("image", archive_tag)["Id"] == local_id, "archive image ID differs after loading")
         print("Image archive round trip preserved the verified image ID")
 
         destination = f"{registry}/{scope}:built"
         local.run("image", "tag", tag, destination)
-        cleanup.callback(local.run, "image", "rm", destination)
+        cleanup.callback(local.run, "image", "rm", destination, missing_image_ok=True)
         local.run("image", "push", destination)
         remote.run("image", "pull", destination)
-        cleanup.callback(remote.run, "image", "rm", destination)
+        cleanup.callback(remote.run, "image", "rm", destination, missing_image_ok=True)
         want(remote.inspect("image", destination)["Id"] == local_id, "registry image ID differs after pulling")
         print(f"Registry round trip passed. Retire fixture repository {registry}/{scope} with the registry fixture.")
 

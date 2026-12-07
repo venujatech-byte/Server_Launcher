@@ -1,8 +1,8 @@
 # S30 verification record
 
-Code checked at `61a4af6` on Linux x86-64. This run covers compilation,
-the test project's npm workflow, and the SSH recipe staging script. The
-Docker engine and desktop workflow results remain open.
+The native test targets were checked at `61a4af6` on Linux x86-64. A
+follow-up run installed Docker and exercised disposable local and SSH
+engines. The native desktop workflow results remain open.
 
 | Check | Result | Evidence |
 | --- | --- | --- |
@@ -11,11 +11,14 @@ Docker engine and desktop workflow results remain open.
 | Locked Vite fixture | Passed on the host | Node 24.23.0, npm 9.2.0, Vite 7.3.8. Generated npm lockfile v3, ran `npm ci` and the production build, checked `dist/index.html`, and fetched the fixture page from the development server on loopback. The lockfile remained byte-identical after install and build. |
 | SSH recipe staging | Passed over loopback SSH | A temporary sshd used a custom high port, dedicated Ed25519 key, and strict host-key checking. The launcher staging script handled a project path with spaces and an apostrophe, kept the existing project Dockerfile and ignore file, applied the exclusions, and removed its temporary stage. |
 | Engine smoke test preflight | Passed local validation | Verified Bash command syntax, opt-in argument handling, explicit SSH quoting, and generated build-context archive contents. It stopped at Docker discovery before any engine mutations. |
-| Disposable Docker engines | Pending | `docker` and `dockerd` were absent. No rootful or rootless socket was available. The host rejected the user namespace mapping needed for a temporary rootless engine. |
-| Docker over SSH and private registry | Pending | The SSH fixture had no Docker engine. No separate Docker-enabled SSH host or disposable push registry was available. |
+| Installed local engine | Passed | Ubuntu Docker Engine 29.1.3, Buildx 0.30.1, and Compose 2.40.3. `hello-world` pulled and ran on the installed rootful daemon. |
+| Vite images in Docker | Passed on the local engine | Used temporary archive contexts with recipes matching the production and development templates. Verified the loaded image IDs, confirmed that builds created no containers, started the images separately, and exercised Nginx SPA fallback and Vite HTTP on loopback. Existing project files and the lockfile stayed byte-identical. |
+| Two-engine smoke test | Passed | Fixture `slcheck-9f58c167cfbe`. Separate disposable rootful daemons, one reached through SSH with a dedicated key and custom port. Build, lifecycle, logs, stats, exec, attachment guards, engine isolation, Compose volume preservation, image archive transfer and loopback registry push/pull passed. The harness exited 0 after using pinned sockets and safely handling an already-removed fixture tag during cleanup. |
+| Fixture cleanup | Passed | Both temporary engines, test contexts and the loopback registry were removed. The installed Docker service remains enabled and active with zero containers. `docker system df` returned JSON rows for images, containers, volumes and build cache. The current non-root login still needs `sudo` for the installed engine socket. |
+| Rootless engine | Pending | This host rejected the unprivileged user namespace mapping needed for a rootless fixture. |
 | Linux native desktop click-through | Pending | No launcher executable built from the verification commit was available. Workspace Rust verification uses `cargo check`. |
 | Windows Docker Desktop click-through | Pending | No native Windows session or Docker Desktop engine was available. |
-| Screenshots | Pending | Neither native desktop click-through ran against an engine. |
+| Screenshots | Pending | The CLI and container checks ran without the launcher interface. |
 
 The repository's Rust test targets were type-checked. Running those tests
 and completing the checks above require the corresponding test environments.

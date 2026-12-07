@@ -207,6 +207,16 @@ packages. An active job runs through its native package manager and reports
 status in the Apps task log. Search results use matching installed app artwork
 when available.
 
+### Docker and Dockerize
+
+Use the **Docker** workspace in the native Linux and Windows editions to
+manage a local Docker engine or an engine on a saved Linux SSH host. Open
+**Dockerize** beside **Folder** in Servers to review Docker files and build
+an image for a supported Vite project.
+
+See the [Docker support matrix and troubleshooting guide](docs/docker/README.md)
+and [desktop verification procedures](docs/docker/VERIFICATION.md).
+
 ### 📊 System Resource & Port Monitoring
 - **Live Performance Metrics**: Real-time per-process **CPU %** and **RAM (MB)** utilization tracking with cached lookup for near-zero CPU scroll overhead.
 - **Top Apps & Process Properties**: Inspect resource-heavy processes, view detailed command arguments, working directories, open files, memory maps, and property files with responsive non-blocking background inspection.

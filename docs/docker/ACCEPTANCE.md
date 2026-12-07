@@ -1,9 +1,8 @@
 # Docker acceptance matrix
 
-No Docker milestone has been implemented or accepted yet. Rows are updated with
-the exact command, fixture, UI evidence path, and platform result as each step
-ships. `Not run` means the check is pending or its environment is unavailable;
-it must not be reported as passed.
+This matrix records implementation checks and live verification separately.
+`Not run` identifies pending checks and unavailable environments. Use the
+[Docker verification procedure](VERIFICATION.md) for the remaining live runs.
 
 | Step | Linux edition | Windows edition | Engine / SSH fixture | UI evidence | Notes / exact blocker |
 | --- | --- | --- | --- | --- | --- |
@@ -41,7 +40,7 @@ it must not be reported as passed.
 | S28d | Passed: `cargo check --tests` | Passed: `cargo check --tests --target x86_64-pc-windows-gnu` | Not run: SSH fixture unavailable | Not run: Servers entry follows in S28f | Shared review panel follows the docker-4 SVG. The upload-overlay fixture compiles and covers generated files, existing ignore rules, and unchanged project files. Fixtures were not executed. |
 | S28e | Passed: `cargo check --tests` | Passed: `cargo check --tests --target x86_64-pc-windows-gnu` | Not run: Docker and SSH fixtures unavailable | Not run: Servers entry follows in S28f | Ran SSH recipe staging locally with a quoted project path, existing files and ignore rules, and cleanup. Console and build fixtures compile. SSH-generated recipe files can be exported locally. |
 | S28f | Passed: `cargo check --tests` | Passed: `cargo check --tests --target x86_64-pc-windows-gnu` | Not run: Docker and SSH fixtures unavailable | Not run: desktop session unavailable | Verified the Folder → Dockerize → Console order against the SVG and that the server-detail Start code is unchanged. The prefill and console-ownership fixture compiles. SSH project paths are retained for servers launched with a port in the current session. |
-| S29 | Not run | Not run | N/A | N/A | |
+| S29 | N/A: documentation | N/A: documentation | N/A | N/A | Checked local links, Bash syntax, and generated fixture files without Docker or npm. Live verification is tracked under S30. |
 | S30 | Not run | Not run | Not run | Not run | |
 
 ## Phase 0 environment snapshot

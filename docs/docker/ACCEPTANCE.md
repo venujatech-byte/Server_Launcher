@@ -41,7 +41,7 @@ This matrix records implementation checks and live verification separately.
 | S28e | Passed: `cargo check --tests` | Passed: `cargo check --tests --target x86_64-pc-windows-gnu` | Not run: Docker and SSH fixtures unavailable | Not run: Servers entry follows in S28f | Ran SSH recipe staging locally with a quoted project path, existing files and ignore rules, and cleanup. Console and build fixtures compile. SSH-generated recipe files can be exported locally. |
 | S28f | Passed: `cargo check --tests` | Passed: `cargo check --tests --target x86_64-pc-windows-gnu` | Not run: Docker and SSH fixtures unavailable | Not run: desktop session unavailable | Verified the Folder → Dockerize → Console order against the SVG and that the server-detail Start code is unchanged. The prefill and console-ownership fixture compiles. SSH project paths are retained for servers launched with a port in the current session. |
 | S29 | N/A: documentation | N/A: documentation | N/A | N/A | Checked local links, Bash syntax, and generated fixture files without Docker or npm. Live verification is tracked under S30. |
-| S30 | Not run | Not run | Not run | Not run | |
+| S30 | Passed: `cargo check --tests` | Passed: `cargo check --tests --target x86_64-pc-windows-gnu` | SSH staging passed on loopback. Live Docker and registry checks pending. | Not run: current Linux binary and native Windows Docker Desktop unavailable | The Vite fixture passed locked install, production build and development HTTP on the host. See the [S30 evidence record](evidence/S30/README.md) for exact blockers. |
 
 ## Phase 0 environment snapshot
 

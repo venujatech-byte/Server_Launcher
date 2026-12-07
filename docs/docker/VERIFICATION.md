@@ -98,6 +98,36 @@ docker --context CONTEXT container create --name "$SL_TEST_ID-shared" \
     --network "$SL_TEST_ID-net" "$SL_TEST_ID:seed"
 ```
 
+## Opt-in engine smoke test
+
+Run the CLI harness from the repository root with Python 3, a local Docker
+context, and a separate SSH Docker engine of the same architecture. The SSH
+key and verified host key must already be configured. Log in to the disposable
+registry from both CLI hosts using their normal account configuration. The
+registry value is a hostname and optional namespace, such as
+`registry.fixture.example/launcher`.
+
+```bash
+python3 docs/docker/verify_engine.py --disposable \
+    --local-context LOCAL_CONTEXT \
+    --ssh USER@HOST --ssh-port 2222 --ssh-key /path/to/test-key \
+    --ssh-context REMOTE_CONTEXT --registry registry.fixture.example/launcher
+```
+
+The harness checks that the targets resolve to distinct Linux-container
+engines. It builds and starts fixture containers, checks attachments and
+engine isolation, exercises Compose, and verifies image IDs after an
+archive transfer and a push/pull. It removes the named test resources from
+both engines. Retire the fixture repository on the private registry after
+the run. If a disconnect prevents cleanup, use the printed fixture ID to
+inspect and remove its resources after the target reconnects.
+
+The CLI run covers the engines and fixture data. The desktop click-through
+below covers launcher behavior, including reviewed uploads and cleanup,
+reconciliation, SSH tunnel preview, and Dockerize.
+[Docker build contexts](https://docs.docker.com/build/concepts/context/#local-tarballs)
+· [Compose CLI](https://docs.docker.com/reference/cli/docker/compose/)
+
 ## Desktop click-through
 
 Run the following on the Linux native edition and the Windows native edition.

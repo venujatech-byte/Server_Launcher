@@ -92,6 +92,7 @@ pub enum SidebarTab {
     Sensors,
     Files,
     Apps,
+    Docker,
 }
 
 impl SidebarTab {
@@ -103,6 +104,7 @@ impl SidebarTab {
             SidebarTab::SystemMD => "\u{e245} Services",
             SidebarTab::Files => "Files",
             SidebarTab::Apps => "Apps",
+            SidebarTab::Docker => "Docker",
             SidebarTab::Sensors => "\u{e186} Sensors",
         }
     }
@@ -829,6 +831,8 @@ pub struct LauncherApp {
     pub proc_affinity_loading: bool,
     pub proc_affinity_receiver: Arc<Mutex<Option<(u32, Result<Vec<usize>, String>)>>>,
 
+    docker_page: crate::docker::page::DockerPage,
+
     // Local Host Apps Manager State
     pub apps_manager: crate::apps::AppsManagerState,
     remote_apps_managers: std::collections::HashMap<String, crate::apps::AppsManagerState>,
@@ -1256,6 +1260,7 @@ impl LauncherApp {
             proc_affinity_loading: false,
             proc_affinity_receiver: Arc::new(Mutex::new(None)),
 
+            docker_page: Default::default(),
             apps_manager: crate::apps::AppsManagerState::with_downloads(package_downloads.remove("local").unwrap_or_default()),
             remote_apps_managers: package_downloads.into_iter()
                 .map(|(endpoint, downloads)| (endpoint, crate::apps::AppsManagerState::with_downloads(downloads)))
@@ -3837,7 +3842,18 @@ impl eframe::App for LauncherApp {
                 .unwrap_or(SidebarTab::Servers);
         }
 
-        if self.selected_machine == "local" {
+        if self.active_sidebar_tab == SidebarTab::Docker {
+            egui::CentralPanel::default()
+                .frame(Frame::none().fill(crate::docker::page::PAGE_BACKGROUND).inner_margin(12.0))
+                .show(ctx, |ui| {
+                    if listener_dialog_open { ui.disable(); }
+                    if let Some(target) = self.docker_page.render(ui, &self.selected_machine, &self.ssh_hosts) {
+                        self.machine_sidebar_tabs.insert(target.clone(), SidebarTab::Docker);
+                        self.selected_machine = target;
+                        ctx.request_repaint();
+                    }
+                });
+        } else if self.selected_machine == "local" {
             // ═════════════════════════════════════════════════════════════════
             // LOCAL PC VIEW: Left Sidebar + Right Main Area (Remaining)
             // ═════════════════════════════════════════════════════════════════

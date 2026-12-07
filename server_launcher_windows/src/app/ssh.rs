@@ -131,7 +131,7 @@ impl LauncherApp {
                             SidebarTab::Sensors => {
                                 self.render_sensors_left_panel(ui, Some(&host.id))
                             }
-                            SidebarTab::Files | SidebarTab::Apps => unreachable!(),
+                            SidebarTab::Files | SidebarTab::Apps | SidebarTab::Docker => unreachable!(),
                         }
                     });
 
@@ -170,7 +170,7 @@ impl LauncherApp {
                             SidebarTab::Sensors => {
                                 self.render_sensors_right_panel(ui, Some(&host.id))
                             }
-                            SidebarTab::Files | SidebarTab::Apps => unreachable!(),
+                            SidebarTab::Files | SidebarTab::Apps | SidebarTab::Docker => unreachable!(),
                         }
                     },
                 );

@@ -1,0 +1,240 @@
+use super::{
+    discover_local_engine, engine_block_reason, LocalEngineDiscovery, ProbeFailure,
+    SshDockerFailure, SshEngine,
+};
+use crate::config::SshRemoteHost;
+use egui::{Color32, ComboBox, Frame, RichText, Ui};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+const BACKGROUND: Color32 = Color32::from_rgb(13, 16, 27);
+const PANEL: Color32 = Color32::from_rgb(21, 25, 41);
+const BUTTON: Color32 = Color32::from_rgb(38, 44, 61);
+const TEXT: Color32 = Color32::from_rgb(238, 241, 248);
+const MUTED: Color32 = Color32::from_rgb(143, 152, 179);
+const ONLINE: Color32 = Color32::from_rgb(46, 225, 154);
+const WARNING: Color32 = Color32::from_rgb(245, 185, 66);
+const DANGER: Color32 = Color32::from_rgb(255, 138, 147);
+
+pub const PAGE_BACKGROUND: Color32 = BACKGROUND;
+const VIEWS: &[&str] = &[];
+
+enum Connection {
+    Online(String),
+    Blocked(String),
+    Unavailable(&'static str, String),
+}
+
+#[derive(Default)]
+pub struct DockerPage {
+    target: String,
+    pending: Option<Receiver<Connection>>,
+    connection: Option<Connection>,
+}
+
+impl DockerPage {
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        selected: &str,
+        hosts: &[SshRemoteHost],
+    ) -> Option<String> {
+        let host = hosts.iter().find(|host| host.id == selected);
+        let identity = host
+            .map(crate::ssh_credentials::binding)
+            .unwrap_or_else(|| selected.into());
+        if self.target != identity {
+            self.target = identity;
+            self.refresh(ui, selected, host);
+        }
+        if let Some(pending) = &self.pending {
+            match pending.try_recv() {
+                Ok(connection) => {
+                    self.connection = Some(connection);
+                    self.pending = None;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.connection = Some(Connection::Unavailable(
+                        "Probe failed",
+                        "Refresh to try again.".into(),
+                    ));
+                    self.pending = None;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+
+        let target_label = |host: &SshRemoteHost| format!("{} · SSH", host.name);
+        let mut next = selected.to_owned();
+        Frame::none()
+            .fill(PANEL)
+            .rounding(12.0)
+            .inner_margin(14.0)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Docker").size(23.0).strong().color(TEXT));
+                    let (label, color) = match &self.connection {
+                        Some(Connection::Online(_)) => ("Engine online", ONLINE),
+                        Some(Connection::Blocked(_)) => ("Blocked", WARNING),
+                        Some(Connection::Unavailable(label, _)) => (*label, DANGER),
+                        None => ("Checking engine", MUTED),
+                    };
+                    Frame::none()
+                        .fill(color.gamma_multiply(0.26))
+                        .rounding(100.0)
+                        .inner_margin(egui::Margin::symmetric(10.0, 4.0))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(format!("●  {label}")).strong().color(color));
+                        });
+                    ui.scope(|ui| {
+                        ui.visuals_mut().widgets.inactive.bg_fill = BUTTON;
+                        ComboBox::from_id_salt("docker-target")
+                            .selected_text(
+                                host.map(target_label).unwrap_or_else(|| "This PC".into()),
+                            )
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut next, "local".to_owned(), "This PC");
+                                for host in hosts {
+                                    ui.selectable_value(
+                                        &mut next,
+                                        host.id.clone(),
+                                        target_label(host),
+                                    );
+                                }
+                            });
+                    });
+                    let button = egui::Button::new(RichText::new("Refresh").color(TEXT))
+                        .fill(BUTTON)
+                        .stroke(egui::Stroke::NONE)
+                        .rounding(8.0);
+                    if ui
+                        .add_enabled(self.pending.is_none(), button)
+                        .on_disabled_hover_text("An engine check is already running.")
+                        .clicked()
+                    {
+                        self.refresh(ui, selected, host);
+                    }
+                });
+                match &self.connection {
+                    Some(Connection::Online(meta)) => {
+                        ui.label(RichText::new(meta).color(MUTED));
+                    }
+                    Some(Connection::Unavailable(_, message) | Connection::Blocked(message)) => {
+                        ui.label(RichText::new(message).color(TEXT));
+                    }
+                    None => {
+                        ui.spinner();
+                    }
+                }
+            });
+        if !VIEWS.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for view in VIEWS {
+                    ui.label(*view);
+                }
+            });
+        }
+        (next != selected).then_some(next)
+    }
+
+    fn refresh(&mut self, ui: &Ui, selected: &str, host: Option<&SshRemoteHost>) {
+        self.connection = None;
+        let local = selected == "local";
+        let host = host.cloned();
+        let ctx = ui.ctx().clone();
+        let (tx, rx) = mpsc::channel();
+        self.pending = Some(rx);
+        let _ = std::thread::Builder::new()
+            .name("docker-discovery".into())
+            .spawn(move || {
+                let result = match (local, host) {
+                    (true, _) => match discover_local_engine() {
+                        LocalEngineDiscovery::Online(info) => {
+                            let root = match info.rootless {
+                                Some(true) => "rootless",
+                                Some(false) => "rootful",
+                                None => "root mode unavailable",
+                            };
+                            Connection::Online(format!(
+                                "Docker {} · context {} · {}/{} · {root}",
+                                info.docker_version,
+                                info.target.context(),
+                                info.os,
+                                info.architecture
+                            ))
+                        }
+                        LocalEngineDiscovery::Blocked(reason) => Connection::Blocked(reason),
+                        LocalEngineDiscovery::Unavailable(failure) => show_failure(failure),
+                    },
+                    (_, Some(host)) => remote_connection(host),
+                    _ => Connection::Unavailable(
+                        "Host unavailable",
+                        "Select a saved SSH host or This PC.".into(),
+                    ),
+                };
+                let _ = tx.send(result);
+                ctx.request_repaint();
+            });
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+    }
+}
+
+fn show_failure(failure: ProbeFailure) -> Connection {
+    match failure {
+        ProbeFailure::CliMissing => Connection::Unavailable(
+            "Docker CLI missing",
+            "Install the Docker CLI on the selected machine, then refresh.".into(),
+        ),
+        ProbeFailure::PermissionDenied(_) => Connection::Unavailable(
+            "Permission denied",
+            "The selected account cannot access the Docker socket.".into(),
+        ),
+        ProbeFailure::DaemonUnavailable(_) => Connection::Unavailable(
+            "Engine unavailable",
+            "Start Docker on the selected machine, then refresh.".into(),
+        ),
+        ProbeFailure::CommandFailed(message) => Connection::Unavailable("Probe failed", message),
+    }
+}
+
+fn remote_connection(host: SshRemoteHost) -> Connection {
+    let probe = || {
+        let engine = SshEngine::discover(host)?;
+        let info = engine.probe("info", &["--format", "{{json .}}"])?;
+        let info = super::parse_json_output(&info).map_err(SshDockerFailure::Docker)?;
+        Ok((engine, info))
+    };
+    match probe() {
+        Ok((engine, info)) => {
+            let os = info["OSType"].as_str().unwrap_or_default();
+            if let Some(reason) = engine_block_reason(os) {
+                return Connection::Blocked(reason.into());
+            }
+            let root =
+                info["SecurityOptions"]
+                    .as_array()
+                    .map_or("root mode unavailable", |options| {
+                        if options
+                            .iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .any(|value| value.contains("rootless"))
+                        {
+                            "rootless"
+                        } else {
+                            "rootful"
+                        }
+                    });
+            Connection::Online(format!(
+                "Docker {} · {} · {os}/{} · {root}",
+                info["ServerVersion"].as_str().unwrap_or("unknown"),
+                engine.endpoint.context(),
+                info["Architecture"].as_str().unwrap_or("unknown"),
+            ))
+        }
+        Err(SshDockerFailure::Docker(failure)) => show_failure(failure),
+        Err(SshDockerFailure::Transport(message)) => {
+            Connection::Unavailable("SSH unavailable", message)
+        }
+    }
+}

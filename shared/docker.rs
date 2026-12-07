@@ -1,5 +1,7 @@
 #[path = "docker/jobs.rs"]
 pub mod jobs;
+#[path = "docker/page.rs"]
+pub mod page;
 
 use crate::config::SshRemoteHost;
 use std::process::{Command, Output};

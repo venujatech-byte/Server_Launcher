@@ -317,9 +317,9 @@ impl LauncherApp {
             .inner_margin(egui::Margin::symmetric(3.0, 3.0))
             .show(ui, |ui| {
                 const TAB_GAP: f32 = 3.0;
-                let count = if remote { 7 } else { 6 };
-                let gaps = 6.0 * TAB_GAP;
-                let tab_width = ((ui.available_width() - gaps) / 7.0).clamp(0.0, 66.0);
+                let count = if remote { 8 } else { 7 };
+                let gaps = (count - 1) as f32 * TAB_GAP;
+                let tab_width = ((ui.available_width() - gaps) / count as f32).clamp(0.0, 66.0);
                 let tabs_width = count as f32 * tab_width + (count - 1) as f32 * TAB_GAP;
                 ui.set_min_width(tabs_width);
                 ui.set_max_width(tabs_width);
@@ -333,6 +333,7 @@ impl LauncherApp {
                         (SidebarTab::SystemMD, SidebarTab::SystemMD.label()),
                         (SidebarTab::Sensors, SidebarTab::Sensors.label()),
                         (SidebarTab::Apps, SidebarTab::Apps.label()),
+                        (SidebarTab::Docker, SidebarTab::Docker.label()),
                         (SidebarTab::Files, SidebarTab::Files.label()),
                     ];
 
@@ -388,7 +389,7 @@ impl LauncherApp {
                 SidebarTab::Commands => self.render_commands_left_panel(ui, None),
                 SidebarTab::SystemMD => self.render_systemd_left_panel(ui, None),
                 SidebarTab::Sensors => self.render_sensors_left_panel(ui, None),
-                SidebarTab::Files | SidebarTab::Apps => {},
+                SidebarTab::Files | SidebarTab::Apps | SidebarTab::Docker => {},
             }
         });
     }
@@ -400,7 +401,7 @@ impl LauncherApp {
             SidebarTab::Commands => self.render_commands_right_panel(ui, None),
             SidebarTab::SystemMD => self.render_systemd_right_panel(ui, None),
             SidebarTab::Sensors => self.render_sensors_right_panel(ui, None),
-            SidebarTab::Files | SidebarTab::Apps => {},
+            SidebarTab::Files | SidebarTab::Apps | SidebarTab::Docker => {},
         }
     }
 }

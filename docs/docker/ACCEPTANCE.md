@@ -13,7 +13,7 @@ it must not be reported as passed.
 | S3 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | N/A | Contract tests compile. No disposable SSH host with Docker is configured. |
 | S4 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | N/A | Windows GNU cross-check passed with existing warnings. Native runtime requires Windows and Docker Desktop. |
 | S5 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | N/A | Queue cancellation and redaction tests compile. Live streaming and engine verification remain open. |
-| S6 | Not run | Not run | N/A | Not run | |
+| S6 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | No Docker fixture or native Windows desktop. The workspace permits Rust compilation checks only. |
 | S7 | Not run | Not run | Not run | Not run | |
 | S8 | Not run | Not run | Not run | Not run | |
 | S9 | Not run | Not run | Not run | Not run | |

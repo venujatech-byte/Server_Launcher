@@ -135,6 +135,12 @@ impl JobOutput {
 
 pub(super) type Preflight = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
+enum Input {
+    None,
+    Login(zeroize::Zeroizing<String>),
+    Archive(super::archives::Archive),
+}
+
 struct Pending {
     job: Job,
     command: Command,
@@ -142,7 +148,7 @@ struct Pending {
     remote: bool,
     output: JobOutput,
     preflight: Option<Preflight>,
-    secret: Option<zeroize::Zeroizing<String>>,
+    input: Input,
 }
 
 impl Pending {
@@ -168,11 +174,12 @@ impl Pending {
             }
             return;
         }
-        let result = match self.secret {
-            Some(secret) => {
+        let result = match self.input {
+            Input::Login(secret) => {
                 super::registry::login_process(self.command, secret, &self.job.cancel, self.timeout)
             }
-            None => crate::remote::docker_process_output(
+            Input::Archive(archive) => archive.run(&self.job.cancel, self.timeout),
+            Input::None => crate::remote::docker_process_output(
                 self.command,
                 self.timeout,
                 Some(&self.job.cancel),
@@ -207,6 +214,14 @@ impl Pending {
                     JobState::Failed,
                     "Could not launch the Docker command.".into(),
                 )
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::AlreadyExists | io::ErrorKind::InvalidInput
+                ) =>
+            {
+                (JobState::Failed, error.to_string())
             }
             // A killed client or lost connection does not establish what the engine did.
             Err(_) => (
@@ -245,7 +260,15 @@ impl JobQueue {
         output: JobOutput,
         preflight: Option<Preflight>,
     ) -> io::Result<Job> {
-        self.enqueue(engine, operation, args, timeout, output, preflight, None)
+        self.enqueue(
+            engine,
+            operation,
+            args,
+            timeout,
+            output,
+            preflight,
+            Input::None,
+        )
     }
 
     pub(super) fn submit_login(
@@ -261,7 +284,23 @@ impl JobQueue {
             Duration::from_secs(45),
             JobOutput::Hidden,
             None,
-            Some(secret),
+            Input::Login(secret),
+        )
+    }
+
+    pub(super) fn submit_archive(
+        &mut self,
+        engine: JobEngine<'_>,
+        archive: super::archives::Archive,
+    ) -> io::Result<Job> {
+        self.enqueue(
+            engine,
+            archive.operation(),
+            &[],
+            Duration::from_secs(1200),
+            JobOutput::Redact(Vec::new()),
+            None,
+            Input::Archive(archive),
         )
     }
 
@@ -273,7 +312,7 @@ impl JobQueue {
         timeout: Duration,
         output: JobOutput,
         preflight: Option<Preflight>,
-        secret: Option<zeroize::Zeroizing<String>>,
+        input: Input,
     ) -> io::Result<Job> {
         let remote = matches!(engine, JobEngine::Ssh(_));
         let (target, command) = engine.prepare(operation, args);
@@ -312,7 +351,7 @@ impl JobQueue {
                 remote,
                 output,
                 preflight,
-                secret,
+                input,
             })
             .map_err(|_| io::Error::other("Docker job queue is full or unavailable"))?;
         Ok(job)

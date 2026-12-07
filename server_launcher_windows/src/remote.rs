@@ -542,6 +542,15 @@ pub(crate) fn build_docker_forward_command(host: &SshRemoteHost, forward: &str) 
     command
 }
 
+pub(crate) fn build_docker_binary_ssh_command(host: &SshRemoteHost, script: &str) -> Command {
+    let mut command = ssh_transport(host, 5);
+    command.arg("-T").arg("--")
+        .arg(format!("{}@{}", host.user.trim(), host.host.trim()))
+        .arg(script);
+    crate::commands::hide_console(&mut command);
+    command
+}
+
 fn ssh_transport(host: &SshRemoteHost, connect_timeout_seconds: u64) -> Command {
     let has_password = !host.password.trim().is_empty();
     let mut cmd;

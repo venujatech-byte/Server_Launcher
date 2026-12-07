@@ -28,6 +28,14 @@ impl Selection<'_> {
 #[derive(Clone)]
 enum Action {
     Pull,
+    Import {
+        path: std::path::PathBuf,
+    },
+    Export {
+        path: std::path::PathBuf,
+        id: String,
+        reference: String,
+    },
     Push {
         id: String,
         destination: String,
@@ -50,6 +58,8 @@ impl Action {
     fn label(&self) -> &'static str {
         match self {
             Self::Pull => "Pull Image",
+            Self::Import { .. } => "Import Image",
+            Self::Export { .. } => "Export Image",
             Self::Push { .. } => "Push Image",
             Self::Login { .. } => "Registry Login",
             Self::Tag { .. } => "Tag Image",
@@ -80,6 +90,20 @@ impl ImageActions {
             secret: Default::default(),
             error: None,
         });
+    }
+
+    pub fn open_import(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Docker image archive", &["tar", "gz", "xz", "zst", "bz2"])
+            .pick_file()
+        {
+            self.review = Some(Review {
+                action: Action::Import { path },
+                input: String::new(),
+                secret: Default::default(),
+                error: None,
+            });
+        }
     }
 
     pub fn close_review(&mut self) {
@@ -159,6 +183,28 @@ impl ImageActions {
                     self.review = Some(Review {
                         action: Action::Login {
                             destination: reference,
+                        },
+                        input: String::new(),
+                        secret: Default::default(),
+                        error: None,
+                    });
+                }
+            }
+            if ui
+                .add_enabled(id_ok && !stale, egui::Button::new("Export"))
+                .on_disabled_hover_text("A verified online image is required.")
+                .clicked()
+            {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("image.tar")
+                    .add_filter("Docker image archive", &["tar"])
+                    .save_file()
+                {
+                    self.review = Some(Review {
+                        action: Action::Export {
+                            path,
+                            id: view.id.into(),
+                            reference: view.reference().unwrap_or_else(|| view.id.into()),
                         },
                         input: String::new(),
                         secret: Default::default(),
@@ -261,6 +307,16 @@ impl ImageActions {
                             ui.label(RichText::new("Docker saves the login using the credential settings on this machine.").color(page::MUTED));
                         }
                     }
+                    Action::Import { path } => {
+                        ui.label("Load this archive into the selected engine.");
+                        ui.label(path.display().to_string());
+                        ui.colored_label(page::WARNING, "Existing tags in the archive may replace tags on this engine.");
+                    }
+                    Action::Export { path, reference, .. } => {
+                        ui.label(format!("Image: {reference}"));
+                        ui.label(path.display().to_string());
+                        ui.label("The destination must be a new file.");
+                    }
                     Action::Tag { source, .. } => {
                         ui.label(format!("Source image: {source}"));
                         ui.label("New repository and tag");
@@ -338,6 +394,26 @@ fn submit(
             let destination = super::registry::Destination::parse(destination)
                 .ok_or("Invalid registry destination.")?;
             return super::registry::login(engine, queue, &destination, input, secret);
+        }
+        Action::Import { path } => {
+            return super::archives::Archive::Import {
+                engine: engine.clone(),
+                path: path.clone(),
+            }
+            .enqueue(queue);
+        }
+        Action::Export {
+            path,
+            id,
+            reference,
+        } => {
+            return super::archives::Archive::Export {
+                engine: engine.clone(),
+                path: path.clone(),
+                id: id.clone(),
+                reference: reference.clone(),
+            }
+            .enqueue(queue);
         }
         Action::Pull if valid_reference(input) => vec!["pull", "--", input],
         Action::Tag { id, .. } if valid_reference(input) && !input.contains('@') => {

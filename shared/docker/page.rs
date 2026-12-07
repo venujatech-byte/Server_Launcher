@@ -146,6 +146,12 @@ impl DockerPage {
                     {
                         self.image_actions.open_pull();
                     }
+                    if self.view == View::Images
+                        && matches!(&self.connection, Some(Connection::Online(..)))
+                        && ui.button("Import Image").clicked()
+                    {
+                        self.image_actions.open_import();
+                    }
                     let button = egui::Button::new(RichText::new("Refresh").color(TEXT))
                         .fill(BUTTON)
                         .stroke(egui::Stroke::NONE)

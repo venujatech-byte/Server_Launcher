@@ -1,3 +1,5 @@
+#[path = "docker/archives.rs"]
+mod archives;
 #[path = "docker/containers.rs"]
 mod containers;
 #[path = "docker/create.rs"]
@@ -255,6 +257,10 @@ impl Engine {
             }
         }
     }
+}
+
+fn remote_binary_command(engine: &SshEngine, script: &str) -> Command {
+    crate::remote::build_docker_binary_ssh_command(&engine.host, script)
 }
 
 fn valid_container_id(id: &str) -> bool {

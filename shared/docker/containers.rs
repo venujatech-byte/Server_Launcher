@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 const SELECTED: Color32 = Color32::from_rgb(29, 58, 102);
 const ALTERNATE: Color32 = Color32::from_rgb(26, 31, 49);
-const TILE: Color32 = Color32::from_rgb(29, 33, 51);
+pub(super) const TILE: Color32 = Color32::from_rgb(29, 33, 51);
 
 #[derive(Deserialize)]
 struct Container {
@@ -30,6 +30,14 @@ enum Filter {
     Stopped,
 }
 
+#[derive(Default, PartialEq)]
+enum DetailTab {
+    #[default]
+    Overview,
+    Logs,
+    Stats,
+}
+
 #[derive(Default)]
 pub struct Containers {
     filter: Filter,
@@ -42,7 +50,8 @@ pub struct Containers {
     detail: Option<Receiver<Result<serde_json::Value, String>>>,
     last_refresh: Option<Instant>,
     revision: u64,
-    show_logs: bool,
+    tab: DetailTab,
+    stats: super::stats::Stats,
     logs: super::logs::Logs,
 }
 
@@ -56,6 +65,7 @@ impl Containers {
     }
 
     pub fn close_streams(&mut self) {
+        self.stats.close();
         self.logs.close();
     }
 
@@ -82,7 +92,7 @@ impl Containers {
                         if self.rows.iter().any(|row| row.id == id) {
                             self.select(ui, engine, id);
                         } else {
-                            self.logs.close();
+                            self.close_streams();
                             self.selected = None;
                             self.detail = None;
                             self.overview = None;
@@ -177,7 +187,7 @@ impl Containers {
 
     fn select(&mut self, ui: &Ui, engine: &Engine, id: String) {
         if self.selected.as_deref() != Some(&id) {
-            self.logs.close();
+            self.close_streams();
         }
         self.selected = Some(id.clone());
         self.overview = None;
@@ -334,10 +344,12 @@ impl Containers {
         egui::Frame::none().fill(super::page::PANEL).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.show_logs, false, "Overview");
-                ui.selectable_value(&mut self.show_logs, true, "Logs");
+                ui.selectable_value(&mut self.tab, DetailTab::Overview, "Overview");
+                ui.selectable_value(&mut self.tab, DetailTab::Logs, "Logs");
+                ui.selectable_value(&mut self.tab, DetailTab::Stats, "Stats");
             });
-            if self.show_logs {
+            if self.tab != DetailTab::Stats { self.stats.close(); }
+            if self.tab == DetailTab::Logs {
                 if let Some(id) = &self.selected {
                     self.logs.render(ui, engine, id, height);
                 } else {
@@ -346,6 +358,15 @@ impl Containers {
                 return;
             }
             self.logs.close();
+            if self.tab == DetailTab::Stats {
+                if let Some(id) = &self.selected {
+                    let running = self.rows.iter().any(|row| row.id == *id && row.state == "running");
+                    self.stats.render(ui, engine, id, running, stale || self.inventory_error.is_some());
+                } else {
+                    ui.label("Select a running container to view its stats.");
+                }
+                return;
+            }
             egui::ScrollArea::vertical().id_salt("docker-overview").max_height((height - 55.0).max(45.0)).show(ui, |ui| {
                 match &self.overview {
                     Some(Ok(info)) => {

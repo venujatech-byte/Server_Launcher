@@ -10,6 +10,8 @@ mod lifecycle;
 mod logs;
 #[path = "docker/page.rs"]
 pub mod page;
+#[path = "docker/stats.rs"]
+mod stats;
 
 use crate::config::SshRemoteHost;
 use std::process::{Command, Output};

@@ -233,6 +233,17 @@ fn parse_json_output(bytes: &[u8]) -> Result<serde_json::Value, ProbeFailure> {
         .map_err(|error| ProbeFailure::CommandFailed(format!("Invalid Docker JSON: {error}")))
 }
 
+fn is_local_engine_endpoint(endpoint: &str) -> bool {
+    let prefix = if cfg!(windows) {
+        "npipe:////./pipe/"
+    } else {
+        "unix:///"
+    };
+    endpoint
+        .strip_prefix(prefix)
+        .is_some_and(|path| !path.is_empty())
+}
+
 pub fn discover_local_engine() -> LocalEngineDiscovery {
     let mut context_command = Command::new("docker");
     context_command.arg("context").arg("show");
@@ -249,6 +260,26 @@ pub fn discover_local_engine() -> LocalEngineDiscovery {
             return LocalEngineDiscovery::Unavailable(ProbeFailure::CommandFailed(error.into()))
         }
     };
+
+    let mut inspect = Command::new("docker");
+    inspect.args([
+        "context",
+        "inspect",
+        "--format",
+        "{{.Endpoints.docker.Host}}",
+        "--",
+        &target.context,
+    ]);
+    for name in CLEARED_DOCKER_ENV {
+        inspect.env_remove(name);
+    }
+    match run_probe(&mut inspect) {
+        Ok(output) if is_local_engine_endpoint(String::from_utf8_lossy(&output).trim()) => {}
+        Ok(_) => return LocalEngineDiscovery::Unavailable(ProbeFailure::CommandFailed(
+            "The active Docker context does not point to a local socket. Select a local Docker context.".into(),
+        )),
+        Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
+    }
 
     let version = match run_probe(
         &mut DockerCommand::new(&target, "version")

@@ -205,7 +205,7 @@ impl DockerPage {
                                 format!(
                                     "Docker {} · context {} · {}/{} · {root}",
                                     info.docker_version,
-                                    info.target.context(),
+                                    info.context_name,
                                     info.os,
                                     info.architecture
                                 ),

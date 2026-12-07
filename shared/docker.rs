@@ -363,6 +363,7 @@ pub enum ProbeFailure {
 #[derive(Clone, Debug, PartialEq)]
 pub struct EngineCapabilities {
     pub target: EngineTarget,
+    pub context_name: String,
     pub docker_version: String,
     pub api_version: Option<String>,
     pub os: String,
@@ -538,13 +539,20 @@ pub fn discover_local_engine() -> LocalEngineDiscovery {
     for name in CLEARED_DOCKER_ENV {
         inspect.env_remove(name);
     }
-    match run_probe(inspect) {
-        Ok(output) if is_local_engine_endpoint(String::from_utf8_lossy(&output).trim()) => {}
-        Ok(_) => return LocalEngineDiscovery::Unavailable(ProbeFailure::CommandFailed(
-            "The active Docker context does not point to a local socket. Select a local Docker context.".into(),
-        )),
+    let endpoint = match run_probe(inspect) {
+        Ok(output) => String::from_utf8_lossy(&output).trim().to_owned(),
         Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
+    };
+    if !is_local_engine_endpoint(&endpoint) {
+        return LocalEngineDiscovery::Blocked(
+            "The active Docker context does not point to a local socket. Select a local Docker context.".into(),
+        );
     }
+    let context_name = target.context;
+    let target = EngineTarget {
+        option: "--host",
+        context: endpoint,
+    };
 
     let version = match run_probe(
         DockerCommand::new(&target, "version")
@@ -592,6 +600,7 @@ pub fn discover_local_engine() -> LocalEngineDiscovery {
     let compose_version = plugin_version(&target, &["compose", "version"]);
     LocalEngineDiscovery::Online(EngineCapabilities {
         target,
+        context_name,
         docker_version,
         api_version: server["ApiVersion"].as_str().map(str::to_owned),
         os: info["OSType"].as_str().unwrap_or("unknown").to_owned(),

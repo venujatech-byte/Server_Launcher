@@ -1,0 +1,59 @@
+# Docker acceptance matrix
+
+No Docker milestone has been implemented or accepted yet. Rows are updated with
+the exact command, fixture, UI evidence path, and platform result as each step
+ships. `Not run` means the check is pending or its environment is unavailable;
+it must not be reported as passed.
+
+| Step | Linux edition | Windows edition | Engine / SSH fixture | UI evidence | Notes / exact blocker |
+| --- | --- | --- | --- | --- | --- |
+| S0 | Passed: `cargo check` | Passed: `cargo check` | Not run | N/A | Docker CLI/socket and disposable SSH fixture unavailable; Windows GUI unavailable |
+| S1 | Not run | Not run | N/A | N/A | |
+| S2 | Not run | Not run | Not run | N/A | |
+| S3 | Not run | Not run | Not run | N/A | |
+| S4 | N/A | Not run | Not run | N/A | |
+| S5 | Not run | Not run | Not run | N/A | |
+| S6 | Not run | Not run | N/A | Not run | |
+| S7 | Not run | Not run | Not run | Not run | |
+| S8 | Not run | Not run | Not run | Not run | |
+| S9 | Not run | Not run | Not run | Not run | |
+| S10 | Not run | Not run | Not run | Not run | |
+| S11 | Not run | Not run | Not run | Not run | |
+| S12 | Not run | Not run | Not run | Not run | |
+| S13 | Not run | Not run | Not run | Not run | |
+| S14 | Not run | Not run | Not run | Not run | |
+| S15 | Not run | Not run | Not run | Not run | |
+| S16 | Not run | Not run | Not run | Not run | |
+| S17 | Not run | Not run | Not run | Not run | |
+| S18 | Not run | Not run | Not run | Not run | |
+| S19 | Not run | Not run | Not run | Not run | |
+| S20 | Not run | Not run | Not run | Not run | |
+| S21 | Not run | Not run | Not run | Not run | |
+| S22 | Not run | Not run | Not run | Not run | |
+| S23 | Not run | Not run | Not run | Not run | |
+| S24 | Not run | Not run | Not run | Not run | |
+| S25 | Not run | Not run | Not run | Not run | |
+| S26 | Not run | Not run | Not run | Not run | |
+| S27 | Not run | Not run | Not run | Not run | |
+| S28a | Not run | Not run | N/A | N/A | |
+| S28b | Not run | Not run | N/A | N/A | |
+| S28c | Not run | Not run | N/A | N/A | |
+| S28d | Not run | Not run | N/A | Not run | |
+| S28e | Not run | Not run | Not run | Not run | |
+| S28f | Not run | Not run | Not run | Not run | |
+| S29 | Not run | Not run | N/A | N/A | |
+| S30 | Not run | Not run | Not run | Not run | |
+
+## Phase 0 environment snapshot
+
+| Requirement | Result |
+| --- | --- |
+| Branch | `feat/docker-management` |
+| Existing workspace changes | Untracked `.venv/` and `ui_debug.py`; left untouched |
+| Host | Linux x86_64 |
+| Docker CLI / engine | Not available: `docker` is not installed and `/var/run/docker.sock` is absent |
+| SSH tools | `ssh` and `sshd` binaries are installed; no disposable SSH/Docker fixture is configured |
+| Windows + Docker Desktop GUI | Unavailable in this Linux environment |
+| UI screenshots | Not captured; no Docker engine/UI workflow is available yet |
+| Linux Rust baseline | Passed: `cargo check` in `server_launcher_rust` |
+| Windows Rust baseline | Passed: `cargo check` in `server_launcher_windows` on Linux host |

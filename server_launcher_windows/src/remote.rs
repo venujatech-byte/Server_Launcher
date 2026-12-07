@@ -240,6 +240,16 @@ pub(crate) fn ssh_clipboard_output(
     ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false, None, progress)
 }
 
+pub(crate) fn docker_process_output(
+    mut command: Command,
+    timeout: std::time::Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    partial: Option<&mut (Vec<u8>, Vec<u8>)>,
+) -> std::io::Result<std::process::Output> {
+    crate::commands::hide_console(&mut command);
+    ssh_probe_output_inner(command, timeout, cancel, None, partial, 1024 * 1024, false, None, None)
+}
+
 fn ssh_probe_output_inner(
     mut command: Command,
     timeout: std::time::Duration,

@@ -336,18 +336,19 @@ fn output_text(output: &Output) -> String {
     }
 }
 
-fn run_probe(command: &mut Command) -> Result<Vec<u8>, ProbeFailure> {
-    let output = command.output().map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            ProbeFailure::CliMissing
-        } else {
-            classify_probe_failure(&error.to_string())
-        }
-    })?;
+fn run_probe(command: Command) -> Result<Vec<u8>, ProbeFailure> {
+    let output = crate::remote::docker_process_output(command, Duration::from_secs(15), None, None)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                ProbeFailure::CliMissing
+            } else {
+                classify_probe_failure(&error.to_string())
+            }
+        })?;
     if !output.status.success() {
         return Err(classify_probe_failure(&output_text(&output)));
     }
-    Ok(bound_output(&output.stdout, 1024 * 1024))
+    Ok(output.stdout)
 }
 
 fn parse_json_output(bytes: &[u8]) -> Result<serde_json::Value, ProbeFailure> {
@@ -406,7 +407,7 @@ fn is_windows_server() -> bool {
         "ProductType",
     ]);
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
-    run_probe(&mut command).is_ok_and(|output| {
+    run_probe(command).is_ok_and(|output| {
         String::from_utf8_lossy(&output)
             .lines()
             .filter_map(|line| line.split_whitespace().last())
@@ -428,7 +429,7 @@ pub fn discover_local_engine() -> LocalEngineDiscovery {
     for name in CLEARED_DOCKER_ENV {
         context_command.env_remove(name);
     }
-    let context = match run_probe(&mut context_command) {
+    let context = match run_probe(context_command) {
         Ok(output) => String::from_utf8_lossy(&output).trim().to_owned(),
         Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
     };
@@ -445,7 +446,7 @@ pub fn discover_local_engine() -> LocalEngineDiscovery {
         for name in CLEARED_DOCKER_ENV {
             list.env_remove(name);
         }
-        let contexts = run_probe(&mut list).and_then(|output| {
+        let contexts = run_probe(list).and_then(|output| {
             windows_desktop_contexts(&String::from_utf8_lossy(&output))
                 .map_err(ProbeFailure::CommandFailed)
         });
@@ -470,7 +471,7 @@ pub fn discover_local_engine() -> LocalEngineDiscovery {
     for name in CLEARED_DOCKER_ENV {
         inspect.env_remove(name);
     }
-    match run_probe(&mut inspect) {
+    match run_probe(inspect) {
         Ok(output) if is_local_engine_endpoint(String::from_utf8_lossy(&output).trim()) => {}
         Ok(_) => return LocalEngineDiscovery::Unavailable(ProbeFailure::CommandFailed(
             "The active Docker context does not point to a local socket. Select a local Docker context.".into(),
@@ -479,7 +480,7 @@ pub fn discover_local_engine() -> LocalEngineDiscovery {
     }
 
     let version = match run_probe(
-        &mut DockerCommand::new(&target, "version")
+        DockerCommand::new(&target, "version")
             .arg("--format")
             .arg("{{json .}}")
             .to_command(),
@@ -490,7 +491,7 @@ pub fn discover_local_engine() -> LocalEngineDiscovery {
         Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
     };
     let info = match run_probe(
-        &mut DockerCommand::new(&target, "info")
+        DockerCommand::new(&target, "info")
             .arg("--format")
             .arg("{{json .}}")
             .to_command(),
@@ -544,7 +545,7 @@ pub fn discover_local_engine() -> LocalEngineDiscovery {
 fn plugin_version(target: &EngineTarget, args: &[&str]) -> Option<String> {
     let mut command = DockerCommand::new(target, args[0]);
     command = command.args(args[1..].iter().copied());
-    run_probe(&mut command.to_command())
+    run_probe(command.to_command())
         .ok()
         .map(|output| String::from_utf8_lossy(&output).trim().to_owned())
         .filter(|value| !value.is_empty())

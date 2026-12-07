@@ -38,6 +38,8 @@ pub struct DockerPage {
     containers: super::containers::Containers,
     lifecycle: super::lifecycle::Lifecycle,
     jobs: super::jobs::JobQueue,
+    create: super::create::Create,
+    creation_jobs: Vec<(super::jobs::Job, super::jobs::JobState)>,
 }
 
 impl DockerPage {
@@ -126,6 +128,11 @@ impl DockerPage {
                                 }
                             });
                     });
+                    if matches!(&self.connection, Some(Connection::Online(..)))
+                        && ui.button("New Container").clicked()
+                    {
+                        self.create.open = true;
+                    }
                     let button = egui::Button::new(RichText::new("Refresh").color(TEXT))
                         .fill(BUTTON)
                         .stroke(egui::Stroke::NONE)
@@ -176,6 +183,39 @@ impl DockerPage {
                 .map_or(0, |events| events.state().revision);
             let name = host.map(target_label).unwrap_or_else(|| "This PC".into());
             let engine_name = format!("{name} · {}", engine.target().context());
+            for (job, last_state) in &mut self.creation_jobs {
+                let snapshot = job.snapshot();
+                if snapshot.target != engine.job_target() {
+                    continue;
+                }
+                if matches!(
+                    snapshot.state,
+                    super::jobs::JobState::Queued | super::jobs::JobState::Running
+                ) {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(250));
+                } else if snapshot.state != *last_state {
+                    self.containers.invalidate();
+                }
+                *last_state = snapshot.state;
+            }
+            if let Some((job, _)) = self
+                .creation_jobs
+                .iter()
+                .rev()
+                .find(|(job, _)| job.snapshot().target == engine.job_target())
+            {
+                ui.label(super::create::job_message(job.snapshot().state));
+            }
+            if let Some(job) = self
+                .create
+                .render(ui, engine, &engine_name, &mut self.jobs, stale)
+            {
+                self.creation_jobs
+                    .push((job, super::jobs::JobState::Queued));
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(250));
+            }
             self.containers.render(
                 ui,
                 engine,
@@ -192,6 +232,7 @@ impl DockerPage {
     pub fn stop_events(&mut self) {
         self.events = None;
         self.containers.close_streams();
+        self.create = Default::default();
     }
 
     fn refresh(&mut self, ui: &Ui, selected: &str, host: Option<&SshRemoteHost>) {

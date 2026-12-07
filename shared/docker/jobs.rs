@@ -180,6 +180,7 @@ impl JobDetails {
                 };
                 (verb, name, probe)
             }
+            ("buildx", "prune") => ("Prune build cache", named("--filter"), Probe::Engine),
             ("login", _) => ("Registry login", operand(0), Probe::Engine),
             _ => (operation, "", Probe::Engine),
         };

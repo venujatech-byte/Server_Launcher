@@ -61,6 +61,7 @@ pub struct DockerPage {
     lifecycle: super::lifecycle::Lifecycle,
     jobs: super::jobs::JobQueue,
     jobs_view: super::jobs_view::JobsView,
+    maintenance: super::maintenance::Maintenance,
     create: super::create::Create,
     creation_jobs: Vec<(super::jobs::Job, super::jobs::JobState)>,
 }
@@ -222,6 +223,17 @@ impl DockerPage {
                             }
                         }
                     }
+                    if self.view == View::Jobs {
+                        if let Some(Connection::Online(_, engine)) = &self.connection {
+                            if ui
+                                .add_enabled(!stale, egui::Button::new("Disk Usage"))
+                                .on_disabled_hover_text("Wait for the engine connection.")
+                                .clicked()
+                            {
+                                self.maintenance.open(ui, engine);
+                            }
+                        }
+                    }
                     let button = egui::Button::new(RichText::new("Refresh").color(TEXT))
                         .fill(BUTTON)
                         .stroke(egui::Stroke::NONE)
@@ -284,6 +296,7 @@ impl DockerPage {
                         self.compose.close_editor();
                         self.volumes.close_form();
                         self.networks.close_form();
+                        self.maintenance.close();
                     }
                 }
             });
@@ -394,9 +407,12 @@ impl DockerPage {
                         ui.ctx().request_repaint();
                     }
                 }
-                View::Jobs => self
-                    .jobs_view
-                    .render(ui, &self.jobs, (!stale).then_some(engine)),
+                View::Jobs => {
+                    self.jobs_view
+                        .render(ui, &self.jobs, (!stale).then_some(engine));
+                    self.maintenance
+                        .render(ui, engine, &engine_name, stale, &mut self.jobs);
+                }
             }
         } else {
             ui.add_space(8.0);
@@ -416,6 +432,7 @@ impl DockerPage {
     pub fn stop_events(&mut self) {
         self.events = None;
         self.jobs_view.disconnected();
+        self.maintenance.close();
         self.builds.reset_editor();
         self.compose.close_editor();
         self.volumes.close_form();

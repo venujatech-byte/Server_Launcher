@@ -28,6 +28,8 @@ mod jobs_view;
 mod lifecycle;
 #[path = "docker/logs.rs"]
 mod logs;
+#[path = "docker/maintenance.rs"]
+mod maintenance;
 #[path = "docker/networks.rs"]
 mod networks;
 #[path = "docker/page.rs"]

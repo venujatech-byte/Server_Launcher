@@ -108,23 +108,28 @@ pub(super) fn detect_remote(
     host: &crate::config::SshRemoteHost,
     directory: &str,
     cancel: &std::sync::atomic::AtomicBool,
-) -> Result<Facts, String> {
-    use crate::remote::{
-        build_docker_binary_ssh_command, shell_quote, ssh_probe_output_cancellable,
-    };
+) -> Result<(String, Facts), String> {
+    use crate::remote::{build_ssh_command, shell_quote, ssh_probe_output_cancellable};
     use base64::Engine as _;
 
-    let directory = if directory == "/" {
-        directory
+    let trimmed = directory.trim_end_matches('/');
+    let directory = if trimmed.is_empty() && directory.starts_with('/') {
+        "/"
     } else {
-        directory.trim_end_matches('/')
+        trimmed
     };
-    if !directory.starts_with('/') || directory.chars().any(char::is_control) {
-        return Err("Enter an absolute project folder on the source machine.".into());
+    if directory.chars().any(char::is_control) {
+        return Err("Enter a valid project folder on the source machine.".into());
     }
+    let project = match directory {
+        "" => "'.'".into(),
+        "~" => "\"$HOME\"".into(),
+        path if path.starts_with("~/") => format!("\"$HOME\"/{}", shell_quote(&path[2..])),
+        path if path.starts_with('/') => shell_quote(path),
+        path => shell_quote(&format!("./{path}")),
+    };
     let mut script = format!(
-        "set -eu\nproject={}\n[ ! -L \"$project\" ] && cd -P \"$project\" || exit 1\n",
-        shell_quote(directory),
+        "set -eu\nproject={project}\n[ ! -L \"$project\" ] && cd -P \"$project\" || exit 1\npwd -P\n",
     );
     script.push_str(
         r#"record() {
@@ -170,7 +175,7 @@ pub(super) fn detect_remote(
     }
     let output = ssh_probe_output_cancellable(
         Some(host),
-        build_docker_binary_ssh_command(host, &script),
+        build_ssh_command(host, &script),
         std::time::Duration::from_secs(15),
         Some(cancel),
     )
@@ -179,11 +184,15 @@ pub(super) fn detect_remote(
         return Err("Could not read project metadata on the selected SSH host. Check the folder, permissions and SSH connection.".into());
     }
     let text = std::str::from_utf8(&output.stdout).map_err(|_| "Invalid SSH metadata response.")?;
+    let (directory, text) = text
+        .split_once('\n')
+        .filter(|(path, _)| path.starts_with('/') && !path.chars().any(char::is_control))
+        .ok_or("The SSH host did not return an absolute project folder.")?;
     let entries: std::collections::HashMap<_, _> = text
         .lines()
         .filter_map(|line| line.split_once(' '))
         .collect();
-    detect(
+    let facts = detect(
         |name| Ok(entries.contains_key(name)),
         |name, limit| {
             entries
@@ -199,7 +208,8 @@ pub(super) fn detect_remote(
                 })
                 .transpose()
         },
-    )
+    )?;
+    Ok((directory.into(), facts))
 }
 
 fn project_file(

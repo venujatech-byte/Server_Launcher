@@ -106,14 +106,15 @@ pub(super) fn start(host: &SshRemoteHost, job: Job, ctx: egui::Context) -> Worke
 
 fn run(host: &SshRemoteHost, job: Job) -> Result<Outcome, String> {
     if let Job::List(path) = job {
-        let path = if path.starts_with('/') {
-            path
-        } else {
-            format!("./{path}")
+        let path = match path.as_str() {
+            "~" => "\"$HOME\"".to_owned(),
+            path if path.starts_with("~/") => format!("\"$HOME\"/{}", shell_quote(&path[2..])),
+            path if path.starts_with('/') => shell_quote(path),
+            path => shell_quote(&format!("./{path}")),
         };
         let command = format!(
             r#"cd -P {} || exit; printf '%s\0' "$PWD"; if ! command -v find >/dev/null 2>&1; then echo 'Install findutils on this SSH host to browse files.' >&2; exit 127; fi; LC_ALL=C find . -mindepth 1 -maxdepth 1 -printf '%y\0%TY-%Tm-%Td %TH:%TM\0%m\0%s\0%f\0'"#,
-            shell_quote(&path)
+            path
         );
         let output = execute(host, &command, 15)?;
         return model::parse_listing(&output).map(Outcome::Listing);

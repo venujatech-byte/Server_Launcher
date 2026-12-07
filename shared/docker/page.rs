@@ -111,7 +111,7 @@ impl DockerPage {
         directory: String,
         image: String,
         context: super::builds::ReviewedContext,
-        console: super::builds::ServerConsole,
+        console: (super::builds::ServerConsole, egui::Context),
     ) -> Result<super::jobs::Job, String> {
         self.builds
             .submit_dockerize(&mut self.jobs, engine, directory, image, context, console)

@@ -734,6 +734,8 @@ pub struct LauncherApp {
     pub proc_affinity_receiver: Arc<Mutex<Option<(u32, Result<Vec<usize>, String>)>>>,
 
     docker_page: crate::docker::page::DockerPage,
+    dockerize_review: Option<crate::docker::dockerize_review::ProjectReview>,
+    ssh_dockerize_projects: HashMap<(String, u16), crate::docker::dockerize_review::SshProject>,
 
     // Local Host Apps Manager State
     pub apps_manager: crate::apps::AppsManagerState,
@@ -1294,6 +1296,8 @@ impl LauncherApp {
             proc_affinity_receiver: Arc::new(Mutex::new(None)),
 
             docker_page: Default::default(),
+            dockerize_review: None,
+            ssh_dockerize_projects: HashMap::new(),
             apps_manager: crate::apps::AppsManagerState::with_downloads(package_downloads.remove("local").unwrap_or_default()),
             remote_apps_managers: package_downloads.into_iter()
                 .map(|(endpoint, downloads)| (endpoint, crate::apps::AppsManagerState::with_downloads(downloads)))
@@ -3619,6 +3623,20 @@ impl eframe::App for LauncherApp {
         // ═════════════════════════════════════════════════════════════════════
         // MODALS
         // ═════════════════════════════════════════════════════════════════════
+        if let Some(mut review) = self.dockerize_review.take() {
+            if review.render(ctx, &self.ssh_hosts, &mut self.docker_page) {
+                self.dockerize_review = Some(review);
+            } else if let Some(machine) = review.take_handoff_machine() {
+                self.machine_sidebar_tabs
+                    .insert(self.sidebar_tab_machine.clone(), self.active_sidebar_tab);
+                self.machine_sidebar_tabs.insert(machine.clone(), SidebarTab::Docker);
+                self.selected_machine = machine.clone();
+                self.sidebar_tab_machine = machine;
+                self.active_sidebar_tab = SidebarTab::Docker;
+                ctx.request_repaint();
+            }
+        }
+
         let modal_action = render_add_edit_modal(ctx, &mut self.add_edit_modal, &p);
         match modal_action {
             ModalAction::SaveServer(new_cfg, old_key) => {
@@ -3859,6 +3877,10 @@ impl eframe::App for LauncherApp {
                     self.remote_start_server_modal.open = true;
                 } else {
                     if let Some(port) = req.port {
+                        self.ssh_dockerize_projects.insert(
+                            (host.id.clone(), port),
+                            crate::docker::dockerize_review::SshProject::new(req.cwd.clone()),
+                        );
                         if let Ok(mut map) = self.remote_stopped_servers.lock() {
                             let list = map.entry(host.id.clone()).or_default();
                             if !list.iter().any(|s| s.port == port) {

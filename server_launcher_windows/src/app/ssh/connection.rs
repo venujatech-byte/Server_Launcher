@@ -71,6 +71,7 @@ impl LauncherApp {
     }
 
     pub(in crate::app) fn invalidate_remote_host(&mut self, id: &str) {
+        self.ssh_dockerize_projects.retain(|(host, _), _| host != id);
         self.remote_host_lifetimes.lock().unwrap().remove(id);
         self.clear_remote_host_caches(id);
         self.remote_services_user.remove(id);

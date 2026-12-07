@@ -5,7 +5,7 @@ impl LauncherApp {
         &mut self,
         ui: &mut Ui,
         host: &SshRemoteHost,
-    ) {
+    ) -> Option<String> {
         let p = self.palette();
         let pending_id = egui::Id::new(("ssh_listener_confirmation", &host.id));
         let pending = ui
@@ -39,6 +39,7 @@ impl LauncherApp {
         };
 
         let mut dismiss_port: Option<u16> = None;
+        let mut folder = None;
 
         ui.vertical(|ui| {
             if pending.is_some() { ui.disable(); }
@@ -295,6 +296,11 @@ impl LauncherApp {
                                             self.run_remote_ssh_command(host, &ps_cmd, Some(ui.ctx().clone()), false);
                                         }
                                     });
+                                    if l.proto.eq_ignore_ascii_case("tcp") {
+                                        if let Some(project) = self.ssh_dockerize_projects.get(&(host.id.clone(), l.port)) {
+                                            folder = project.tools(ui, &host.id, l.port, &mut self.dockerize_review, &p).or(folder.take());
+                                        }
+                                    }
                                 });
                             ui.add_space(2.0);
                         }
@@ -387,6 +393,11 @@ impl LauncherApp {
                                             self.run_remote_ssh_command(host, &info_cmd, Some(ui.ctx().clone()), false);
                                         }
                                     });
+                                    if s.proto.eq_ignore_ascii_case("tcp") {
+                                        if let Some(project) = self.ssh_dockerize_projects.get(&(host.id.clone(), s.port)) {
+                                            folder = project.tools(ui, &host.id, s.port, &mut self.dockerize_review, &p).or(folder.take());
+                                        }
+                                    }
                                 });
                             ui.add_space(2.0);
                         }
@@ -396,6 +407,7 @@ impl LauncherApp {
 
         // Apply any dismissals from stopped list
         if let Some(port) = dismiss_port {
+            self.ssh_dockerize_projects.remove(&(host.id.clone(), port));
             if let Ok(mut map) = self.remote_stopped_servers.lock() {
                 if let Some(list) = map.get_mut(&host.id) {
                     list.retain(|s| s.port != port);
@@ -508,6 +520,7 @@ impl LauncherApp {
                 }
             }
         }
+        folder
     }
 
     pub(in crate::app) fn dispatch_remote_listener_stop(

@@ -314,6 +314,18 @@ impl LauncherApp {
                         if ui.add(button(crate::lucide::FOLDER, "Folder", p.bg_button, p.text_secondary)).clicked() {
                             crate::service::open_folder(&cwd);
                         }
+                        if ui.add_enabled(
+                            self.dockerize_review.is_none(),
+                            button(crate::lucide::PACKAGE, "Dockerize", p.bg_button, p.text_secondary),
+                        ).hover_tip("Review this project for Dockerize").clicked() {
+                            if let Some(server) = self.find_service(key) {
+                                self.dockerize_review = Some(crate::docker::dockerize_review::ProjectReview::new(
+                                    "local".into(),
+                                    cwd.clone(),
+                                    Arc::downgrade(&server.logs),
+                                ));
+                            }
+                        }
                         if ui.add(button(crate::lucide::TERMINAL, "Console", p.bg_button, p.text_secondary)).clicked() {
                             if let Some(server) = self.find_service(key) {
                                 server.open_console();

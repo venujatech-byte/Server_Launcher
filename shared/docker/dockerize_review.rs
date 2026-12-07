@@ -13,13 +13,96 @@ pub use super::builds::ServerConsole;
 use crate::config::SshRemoteHost;
 use egui::{Color32, Context, RichText, Ui};
 use std::{
+    collections::VecDeque,
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
-        Arc,
+        Arc, Mutex,
     },
 };
+
+pub struct SshProject {
+    directory: String,
+    logs: Arc<Mutex<VecDeque<crate::service::LogEntry>>>,
+}
+
+impl SshProject {
+    pub fn new(directory: String) -> Self {
+        Self {
+            directory,
+            logs: Default::default(),
+        }
+    }
+
+    pub fn tools(
+        &self,
+        ui: &mut Ui,
+        machine: &str,
+        port: u16,
+        review: &mut Option<ProjectReview>,
+        palette: &crate::theme::ThemePalette,
+    ) -> Option<String> {
+        let mut folder = None;
+        ui.horizontal_wrapped(|ui| {
+            let button = |icon, label| {
+                egui::Button::new(
+                    RichText::new(format!("{icon} {label}"))
+                        .size(11.0)
+                        .color(palette.text_secondary),
+                )
+                .fill(palette.bg_button)
+                .stroke(egui::Stroke::NONE)
+                .rounding(8.0)
+            };
+            if ui.add(button(crate::lucide::FOLDER, "Folder")).clicked() {
+                folder = Some(if self.directory.is_empty() {
+                    ".".into()
+                } else {
+                    self.directory.clone()
+                });
+            }
+            if ui
+                .add_enabled(
+                    review.is_none(),
+                    button(crate::lucide::PACKAGE, "Dockerize"),
+                )
+                .clicked()
+            {
+                *review = Some(ProjectReview::new(
+                    machine.into(),
+                    self.directory.clone(),
+                    Arc::downgrade(&self.logs),
+                ));
+            }
+        });
+        if let Ok(logs) = self.logs.lock() {
+            if !logs.is_empty() {
+                egui::CollapsingHeader::new("Dockerize Console")
+                    .id_salt((machine, port))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt(("dockerize-console", machine, port))
+                            .max_height(120.0)
+                            .stick_to_bottom(true)
+                            .show(ui, |ui| {
+                                let text = logs
+                                    .iter()
+                                    .skip(logs.len().saturating_sub(200))
+                                    .map(|line| line.text.as_ref())
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                                ui.add(
+                                    egui::Label::new(RichText::new(text).monospace())
+                                        .selectable(true),
+                                );
+                            });
+                    });
+            }
+        }
+        folder
+    }
+}
 
 struct ReviewTask<T> {
     cancel: Arc<AtomicBool>,
@@ -95,7 +178,7 @@ pub struct ProjectReview {
     source_binding: Option<String>,
     target_binding: Option<String>,
     facts: Option<Facts>,
-    detecting: Option<ReviewTask<Facts>>,
+    detecting: Option<ReviewTask<(String, Facts)>>,
     preparing: Option<ReviewTask<BuildPlan>>,
     plan: Option<BuildPlan>,
     production: bool,
@@ -119,6 +202,14 @@ pub struct ProjectReview {
 
 impl ProjectReview {
     pub fn new(source: String, directory: String, console: ServerConsole) -> Self {
+        let directory = if source == "local" && !directory.is_empty() {
+            std::path::absolute(&directory)
+                .ok()
+                .and_then(|path| path.into_os_string().into_string().ok())
+                .unwrap_or(directory)
+        } else {
+            directory
+        };
         Self {
             target: source.clone(),
             source,
@@ -155,11 +246,15 @@ impl ProjectReview {
         hosts: &[SshRemoteHost],
         docker: &mut DockerPage,
     ) -> bool {
+        if self.console.strong_count() == 0 {
+            return false;
+        }
         self.invalidate_for_host_change(hosts);
         if let Some(result) = self.detecting.as_ref().and_then(ReviewTask::poll) {
             self.detecting = None;
             match result {
-                Ok(facts) => {
+                Ok((directory, facts)) => {
+                    self.directory = directory;
                     self.output = facts.output.clone().unwrap_or_default();
                     self.image = facts.name.as_ref().map_or_else(String::new, |name| {
                         let tag = format!("{}:dev", name.trim_start_matches('@'));
@@ -281,7 +376,7 @@ impl ProjectReview {
             let directory_changed = ui
                 .add(
                     egui::TextEdit::singleline(&mut self.directory)
-                        .hint_text("Absolute project folder")
+                        .hint_text("Project folder")
                         .desired_width(f32::INFINITY),
                 )
                 .changed();
@@ -508,7 +603,8 @@ impl ProjectReview {
                 ReviewedContext::Snapshot(Arc::new(context))
             } else {
                 let host = host.as_ref().ok_or("Choose the build machine.")?;
-                if dockerize::detect_remote(host, &directory, cancel)? != facts {
+                if dockerize::detect_remote(host, &directory, cancel)? != (directory.clone(), facts)
+                {
                     return Err(
                         "Project metadata changed. Detect the project and review it again.".into(),
                     );
@@ -591,7 +687,7 @@ impl ProjectReview {
         };
         self.detecting = Some(ReviewTask::start(ctx, move |cancel| match host {
             Some(host) => dockerize::detect_remote(&host, &directory, cancel),
-            None => dockerize::detect_local(Path::new(&directory)),
+            None => dockerize::detect_local(Path::new(&directory)).map(|facts| (directory, facts)),
         })?);
         Ok(())
     }
@@ -707,7 +803,7 @@ impl ProjectReview {
                         self.directory.clone(),
                         self.image.clone(),
                         plan.context.clone(),
-                        self.console.clone(),
+                        (self.console.clone(), ui.ctx().clone()),
                     ) {
                         Ok(job) => {
                             self.last_build = Some(BuildResult {
@@ -881,4 +977,33 @@ fn machine_picker(ui: &mut Ui, caption: &str, id: &mut String, hosts: &[SshRemot
             });
     });
     *id != previous
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_prefills_the_owner_machine_and_saved_folder() {
+        let logs = Arc::new(Mutex::new(VecDeque::new()));
+        let local = ProjectReview::new("local".into(), ".".into(), Arc::downgrade(&logs));
+        assert!(Path::new(&local.directory).is_absolute());
+        assert_eq!(local.target, local.source);
+
+        let remote = SshProject::new("~/workspace/my app".into());
+        let mut review = ProjectReview::new(
+            "saved-ssh".into(),
+            remote.directory.clone(),
+            Arc::downgrade(&remote.logs),
+        );
+        assert_eq!(review.directory, "~/workspace/my app");
+        assert_eq!(review.source, "saved-ssh");
+        assert_eq!(review.target, "saved-ssh");
+        assert!(review.detecting.is_none());
+        assert!(review.last_build.is_none());
+        assert!(!Arc::ptr_eq(&review.console.upgrade().unwrap(), &logs));
+
+        drop(remote);
+        assert!(!review.render(&Context::default(), &[], &mut DockerPage::default()));
+    }
 }

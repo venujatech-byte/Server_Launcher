@@ -141,7 +141,7 @@ pub(super) struct Progress {
     log: String,
     dockerfile: String,
     image_id: Option<String>,
-    console: Option<ServerConsole>,
+    console: Option<(ServerConsole, egui::Context)>,
 }
 
 pub type ServerConsole =
@@ -159,13 +159,17 @@ impl Progress {
     }
 
     pub(super) fn mirror(&self, text: &str) {
-        if let Some(console) = self.console.as_ref().and_then(ServerConsole::upgrade) {
+        if let Some((owner, ctx)) = &self.console {
+            let Some(console) = owner.upgrade() else {
+                return;
+            };
             crate::service::push_log_line(
                 &format!("[Dockerize] {text}"),
                 &console,
                 2000,
                 crate::service::LogKind::Launcher,
             );
+            ctx.request_repaint();
         }
     }
 }
@@ -1020,7 +1024,7 @@ impl Builds {
         directory: String,
         tag: String,
         context: ReviewedContext,
-        console: ServerConsole,
+        console: (ServerConsole, egui::Context),
     ) -> Result<Job, String> {
         let (upload, recipe) = match context {
             ReviewedContext::Snapshot(manifest) => (Some(manifest), None),
@@ -1144,7 +1148,7 @@ mod tests {
         >::new()));
         let progress = Arc::new(Mutex::new(Progress {
             show_job_output: true,
-            console: Some(Arc::downgrade(&owner)),
+            console: Some((Arc::downgrade(&owner), egui::Context::default())),
             ..Progress::default()
         }));
         let text = r#"{"vertexes":[{"digest":"fixture","cached":true}]}"#;

@@ -40,7 +40,7 @@ it must not be reported as passed.
 | S28c | Passed: `cargo check --tests` | Passed: `cargo check --tests --target x86_64-pc-windows-gnu` | N/A | N/A | Local file-write fixtures compile for exclusive creation, replacement approval, changes after review, symlink rejection and temporary cleanup. Fixtures were not executed. |
 | S28d | Passed: `cargo check --tests` | Passed: `cargo check --tests --target x86_64-pc-windows-gnu` | Not run: SSH fixture unavailable | Not run: Servers entry follows in S28f | Shared review panel follows the docker-4 SVG. The upload-overlay fixture compiles and covers generated files, existing ignore rules, and unchanged project files. Fixtures were not executed. |
 | S28e | Passed: `cargo check --tests` | Passed: `cargo check --tests --target x86_64-pc-windows-gnu` | Not run: Docker and SSH fixtures unavailable | Not run: Servers entry follows in S28f | Ran SSH recipe staging locally with a quoted project path, existing files and ignore rules, and cleanup. Console and build fixtures compile. SSH-generated recipe files can be exported locally. |
-| S28f | Not run | Not run | Not run | Not run | |
+| S28f | Passed: `cargo check --tests` | Passed: `cargo check --tests --target x86_64-pc-windows-gnu` | Not run: Docker and SSH fixtures unavailable | Not run: desktop session unavailable | Verified the Folder → Dockerize → Console order against the SVG and that the server-detail Start code is unchanged. The prefill and console-ownership fixture compiles. SSH project paths are retained for servers launched with a port in the current session. |
 | S29 | Not run | Not run | N/A | N/A | |
 | S30 | Not run | Not run | Not run | Not run | |
 

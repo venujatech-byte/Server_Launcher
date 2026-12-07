@@ -23,6 +23,7 @@ enum Prompt {
 
 #[derive(Clone, Default)]
 struct RemoteFiles {
+    project_folder: Option<String>,
     listing: Option<Arc<Listing>>,
     scroll_to_top: bool,
     worker: Option<Worker>,
@@ -144,6 +145,13 @@ impl RemoteFiles {
 }
 
 impl LauncherApp {
+    pub(super) fn queue_remote_project_folder(&self, ctx: &Context, host: &SshRemoteHost, directory: String) {
+        let id = egui::Id::new(("remote_files_explorer", &host.id));
+        ctx.data_mut(|data| {
+            data.get_temp_mut_or_default::<RemoteFiles>(id).project_folder = Some(directory);
+        });
+    }
+
     pub(super) fn render_remote_files(&self, ui: &mut Ui, host: &SshRemoteHost) {
         let id = egui::Id::new(("remote_files_explorer", &host.id));
         let mut files = ui
@@ -151,8 +159,12 @@ impl LauncherApp {
             .data_mut(|data| data.remove_temp::<RemoteFiles>(id))
             .unwrap_or_default();
         files.poll(host, ui.ctx());
-        if files.worker.is_none() && files.listing.is_none() && files.notice.is_none() {
-            files.start(host, ui.ctx(), Job::List(".".into()));
+        if files.worker.is_none() {
+            if let Some(directory) = files.project_folder.take() {
+                files.start(host, ui.ctx(), Job::List(directory));
+            } else if files.listing.is_none() && files.notice.is_none() {
+                files.start(host, ui.ctx(), Job::List(".".into()));
+            }
         }
         ui::explorer(ui, id, host, &self.palette(), &mut files);
         ui.ctx().data_mut(|data| data.insert_temp(id, files));

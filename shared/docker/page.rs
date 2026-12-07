@@ -385,21 +385,29 @@ impl DockerPage {
                 };
                 let width = ui.available_width();
                 if width >= 660.0 {
-                    ui.horizontal_top(|ui| {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2((width - 335.0).max(290.0), 0.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                identity(ui);
-                            },
-                        );
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
-                            |ui| {
-                                self.header_actions(ui, selected, host, stale);
-                            },
-                        );
-                    });
+                    // Give the centered actions one row, rather than the workspace height.
+                    let row_height = ui.spacing().interact_size.y;
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, row_height),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2((width - 335.0).max(290.0), 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    identity(ui);
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(ui.available_width(), row_height),
+                                egui::Layout::right_to_left(egui::Align::Center)
+                                    .with_main_wrap(true),
+                                |ui| {
+                                    self.header_actions(ui, selected, host, stale);
+                                },
+                            );
+                        },
+                    );
                 } else {
                     identity(ui);
                     ui.horizontal_wrapped(|ui| self.header_actions(ui, selected, host, stale));
@@ -832,6 +840,30 @@ fn remote_connection(host: SshRemoteHost) -> Connection {
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+
+    #[test]
+    fn unavailable_header_leaves_workspace_below_it() {
+        let ctx = egui::Context::default();
+        let mut page = DockerPage {
+            target: "local".into(),
+            connection: Some(show_failure(ProbeFailure::PermissionDenied(String::new()))),
+            ..Default::default()
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1301.0, 646.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let top = ui.next_widget_position().y;
+                page.render(ui, "local", &[]);
+                assert!(ui.next_widget_position().y - top < 120.0);
+            });
+        });
+    }
 
     #[test]
     fn resource_panes_stay_inside_the_workspace_and_stack_when_narrow() {

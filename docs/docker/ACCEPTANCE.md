@@ -26,7 +26,7 @@ it must not be reported as passed.
 | S16 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Removal preflight tests compile. Live mutations and external retagging races remain unverified. |
 | S17 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Destination and secret validation tests compile. No disposable registry for live login and push. |
 | S18 | Passed: `cargo check --tests` | Passed: Linux-host and Windows GNU `cargo check --tests` | Not run | Not run | No-overwrite and checksum-order tests compile. Live archive round trip and SSH transfer require fixtures. |
-| S19 | Not run | Not run | Not run | Not run | |
+| S19 | Passed: `cargo check --tests` | Passed: `cargo check --tests` on Linux | Not run | Not run | Digest hand-off test compiles. Live creation from a selected image requires a fixture. |
 | S20 | Not run | Not run | Not run | Not run | |
 | S21 | Not run | Not run | Not run | Not run | |
 | S22 | Not run | Not run | Not run | Not run | |

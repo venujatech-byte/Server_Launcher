@@ -269,6 +269,12 @@ impl DockerPage {
                     }
                     self.images
                         .render(ui, engine, revision, &mut self.image_actions, stale);
+                    if let Some((id, label)) = self.image_actions.take_create_request() {
+                        self.image_actions.close_review();
+                        self.view = View::Containers;
+                        self.create = super::create::Create::from_image(id, label);
+                        ui.ctx().request_repaint();
+                    }
                 }
             }
         }

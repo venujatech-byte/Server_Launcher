@@ -80,6 +80,7 @@ struct Review {
 pub struct ImageActions {
     review: Option<Review>,
     jobs: Vec<(Job, JobState)>,
+    create_from_image: Option<(String, String)>,
 }
 
 impl ImageActions {
@@ -106,8 +107,13 @@ impl ImageActions {
         }
     }
 
+    pub fn take_create_request(&mut self) -> Option<(String, String)> {
+        self.create_from_image.take()
+    }
+
     pub fn close_review(&mut self) {
         self.review = None;
+        self.create_from_image = None;
     }
 
     pub fn controls(&mut self, ui: &mut Ui, view: Selection<'_>, stale: bool) {
@@ -142,6 +148,16 @@ impl ImageActions {
             ui.colored_label(page::WARNING, format!("In use by {}", names.join(", ")));
         }
         ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(id_ok && !stale, egui::Button::new("Create Container"))
+                .on_disabled_hover_text("A verified online image is required.")
+                .clicked()
+            {
+                self.create_from_image = Some((
+                    view.id.into(),
+                    reference.clone().unwrap_or_else(|| view.id.into()),
+                ));
+            }
             if ui
                 .add_enabled(id_ok && !stale, egui::Button::new("Tag"))
                 .on_disabled_hover_text("A verified online image is required.")

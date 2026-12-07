@@ -92,6 +92,7 @@ impl Mount {
 pub struct Create {
     pub open: bool,
     image: String,
+    image_label: Option<String>,
     name: String,
     ports: Vec<Port>,
     mounts: Vec<Mount>,
@@ -123,6 +124,15 @@ impl Restart {
 }
 
 impl Create {
+    pub fn from_image(id: String, label: String) -> Self {
+        Self {
+            open: true,
+            image: id,
+            image_label: Some(label),
+            ..Self::default()
+        }
+    }
+
     fn flags(&self, windows_local: bool) -> Result<Vec<String>, String> {
         let image = self.image.trim();
         let name = self.name.trim();
@@ -231,7 +241,16 @@ impl Create {
                 egui::ScrollArea::vertical()
                     .max_height((ui.ctx().screen_rect().height() * 0.60).max(140.0))
                     .show(ui, |ui| {
-                        field(ui, "Image", "nginx:latest", &mut self.image);
+                        if let Some(label) = &self.image_label {
+                            ui.label(format!("Selected image: {label}"));
+                            ui.label(
+                                RichText::new(&self.image)
+                                    .monospace()
+                                    .color(super::page::MUTED),
+                            );
+                        } else {
+                            field(ui, "Image", "nginx:latest", &mut self.image);
+                        }
                         field(ui, "Name", "my-container", &mut self.name);
                         ui.add_space(7.0);
                         ui.label(RichText::new("Published ports").strong());
@@ -394,6 +413,14 @@ pub fn job_message(state: JobState) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_image_is_passed_by_digest() {
+        let id = format!("sha256:{}", "a".repeat(64));
+        let mut form = Create::from_image(id.clone(), "app:latest".into());
+        form.name = "fixture".into();
+        assert_eq!(form.flags(false).unwrap().last(), Some(&id));
+    }
 
     #[test]
     fn create_defaults_to_loopback_and_read_only_mounts() {

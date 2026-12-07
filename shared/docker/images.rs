@@ -2,7 +2,7 @@ use super::{
     containers::{cell, chip, poll, spawn},
     page, parse_inspect, parse_json_lines, Engine,
 };
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -193,30 +193,11 @@ impl Images {
             }
         }
 
-        let room = ui.available_height().max(140.0);
-        let chosen;
-        if ui.available_width() >= 800.0 {
-            let width = ui.available_width() * 0.55;
-            chosen = ui
-                .horizontal_top(|ui| {
-                    let choice = ui
-                        .vertical(|ui| {
-                            ui.set_min_width(width);
-                            ui.set_max_width(width);
-                            self.list(ui, room)
-                        })
-                        .inner;
-                    ui.vertical(|ui| {
-                        ui.set_width(ui.available_width());
-                        self.details(ui, engine, room, actions, stale);
-                    });
-                    choice
-                })
-                .inner;
-        } else {
-            chosen = self.list(ui, room * 0.55);
-            self.details(ui, engine, room * 0.45, actions, stale);
-        }
+        let mut chosen = None;
+        page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
+            page::Pane::List => chosen = self.list(ui, height),
+            page::Pane::Detail => self.details(ui, engine, height, actions, stale),
+        });
         if chosen.is_some() {
             self.select(ui, engine, chosen);
         }
@@ -250,7 +231,7 @@ impl Images {
                 ui.selectable_value(&mut self.filter, Filter::Unused, "Unused");
             });
             if let Some(error) = &self.error {
-                ui.colored_label(page::DANGER, error);
+                ui.colored_label(page::theme(ui).danger, error);
             }
             let Some(inventory) = &self.current else {
                 if self.pending.is_some() {
@@ -264,7 +245,7 @@ impl Images {
             }
             if inventory.dependents.is_none() {
                 ui.colored_label(
-                    page::WARNING,
+                    page::theme(ui).warning,
                     "The engine could not verify which images are in use.",
                 );
             }
@@ -275,9 +256,9 @@ impl Images {
             ];
             ui.horizontal(|ui| {
                 for (label, width) in ["REPOSITORY", "TAG", "SIZE"].into_iter().zip(widths) {
-                    cell(ui, label, width, page::MUTED);
+                    cell(ui, label, width, page::theme(ui).text_muted);
                 }
-                ui.label(RichText::new("IN USE").color(page::MUTED));
+                ui.label(RichText::new("IN USE").color(page::theme(ui).text_muted));
             });
             let search = self.query.trim().to_lowercase();
             let mut visible = 0;
@@ -303,11 +284,11 @@ impl Images {
                             .as_ref()
                             .is_some_and(|key| matches_key(image, key));
                         let fill = if selected {
-                            super::containers::SELECTED
+                            page::theme(ui).bg_card_active
                         } else if visible % 2 == 0 {
-                            super::containers::ALTERNATE
+                            page::theme(ui).bg_subtle
                         } else {
-                            page::PANEL
+                            page::theme(ui).bg_card
                         };
                         visible += 1;
                         ui.push_id((&image.id, &image.repository, &image.tag), |ui| {
@@ -321,7 +302,7 @@ impl Images {
                                         let name = egui::Label::new(
                                             RichText::new(&image.repository)
                                                 .strong()
-                                                .color(page::TEXT),
+                                                .color(page::theme(ui).text_primary),
                                         )
                                         .truncate()
                                         .sense(egui::Sense::click());
@@ -336,7 +317,7 @@ impl Images {
                                                 image.tag.clone(),
                                             ));
                                         }
-                                        cell(ui, &image.tag, widths[1], page::TEXT);
+                                        cell(ui, &image.tag, widths[1], page::theme(ui).text_primary);
                                         let size =
                                             super::parse_formatted_bytes(image.size.as_str());
                                         cell(
@@ -347,12 +328,12 @@ impl Images {
                                                 "Unavailable"
                                             },
                                             widths[2],
-                                            page::TEXT,
+                                            page::theme(ui).text_primary,
                                         );
                                         match used {
-                                            Some(true) => chip(ui, "● Yes", page::ONLINE),
-                                            Some(false) => chip(ui, "No", page::MUTED),
-                                            None => chip(ui, "Unknown", page::WARNING),
+                                            Some(true) => chip(ui, "● Yes", page::theme(ui).success),
+                                            Some(false) => chip(ui, "No", page::theme(ui).text_muted),
+                                            None => chip(ui, "Unknown", page::theme(ui).warning),
                                         }
                                         ui.menu_button("⋯", |ui| {
                                             if ui.button("View overview").clicked() {
@@ -392,9 +373,9 @@ impl Images {
             };
             ui.label(
                 RichText::new(format!("{repo}:{tag}"))
-                    .size(19.0)
+                    .text_style(egui::TextStyle::Heading)
                     .strong()
-                    .color(page::TEXT),
+                    .color(page::theme(ui).text_primary),
             );
             let dependents = self
                 .current
@@ -450,7 +431,7 @@ impl Images {
                             }
                         }
                         Some(Err(error)) => {
-                            ui.colored_label(page::DANGER, error);
+                            ui.colored_label(page::theme(ui).danger, error);
                         }
                         None => {
                             ui.spinner();
@@ -472,21 +453,38 @@ impl Images {
                             }
                         }
                         Some(Ok(info)) => {
-                            tile(ui, "Image ID", info["Id"].as_str().unwrap_or(id));
                             let os = info["Os"].as_str().unwrap_or("Unavailable");
                             let arch = info["Architecture"].as_str().unwrap_or("Unavailable");
-                            tile(ui, "Platform", &format!("{os}/{arch}"));
-                            tile(
-                                ui,
-                                "Created",
-                                info["Created"].as_str().unwrap_or("Unavailable"),
+                            let size = info["Size"].as_u64().map_or_else(
+                                || "Unavailable".to_owned(),
+                                |size| format!("{:.1} MiB", size as f64 / 1_048_576.0),
                             );
-                            if let Some(size) = info["Size"].as_u64() {
-                                tile(ui, "Size", &format!("{:.1} MiB", size as f64 / 1_048_576.0));
+                            for row in [
+                                [
+                                    ("Image ID", info["Id"].as_str().unwrap_or(id)),
+                                    ("Platform", &format!("{os}/{arch}")),
+                                ],
+                                [
+                                    ("Created", info["Created"].as_str().unwrap_or("Unavailable")),
+                                    ("Size", &size),
+                                ],
+                            ] {
+                                if ui.available_width() >= 290.0 {
+                                    ui.columns(2, |columns| {
+                                        for (column, (label, value)) in columns.iter_mut().zip(row)
+                                        {
+                                            tile(column, label, value);
+                                        }
+                                    });
+                                } else {
+                                    for (label, value) in row {
+                                        tile(ui, label, value);
+                                    }
+                                }
                             }
                         }
                         Some(Err(error)) => {
-                            ui.colored_label(page::DANGER, error);
+                            ui.colored_label(page::theme(ui).danger, error);
                         }
                         None => {
                             ui.spinner();
@@ -521,7 +519,7 @@ pub(super) fn validate_id(id: &str) -> Result<(), String> {
 
 fn panel(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     egui::Frame::none()
-        .fill(page::PANEL)
+        .fill(page::theme(ui).bg_card)
         .rounding(12.0)
         .inner_margin(12.0)
         .show(ui, |ui| {
@@ -532,13 +530,13 @@ fn panel(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
 
 fn tile(ui: &mut Ui, label: &str, value: &str) {
     egui::Frame::none()
-        .fill(Color32::from_rgb(29, 33, 51))
+        .fill(page::theme(ui).bg_subtle)
         .rounding(7.0)
         .inner_margin(8.0)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(label).color(page::MUTED));
-            ui.label(RichText::new(value).color(page::TEXT));
+            ui.label(RichText::new(label).color(page::theme(ui).text_muted));
+            ui.add(egui::Label::new(value).truncate()).on_hover_text(value);
         });
 }
 

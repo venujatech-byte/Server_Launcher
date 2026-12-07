@@ -4,10 +4,6 @@ use serde::Deserialize;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-pub(super) const SELECTED: Color32 = Color32::from_rgb(29, 58, 102);
-pub(super) const ALTERNATE: Color32 = Color32::from_rgb(26, 31, 49);
-pub(super) const TILE: Color32 = Color32::from_rgb(29, 33, 51);
-
 #[derive(Deserialize)]
 struct Container {
     #[serde(rename = "ID")]
@@ -134,55 +130,13 @@ impl Containers {
         }
 
         let mut finished = false;
-        let chosen;
-        let wide = ui.available_width() >= 780.0;
-        let available_height = ui.available_height().max(120.0);
-        let list_height = if wide {
-            available_height
-        } else {
-            available_height * 0.54
-        };
-        if wide {
-            let width = ui.available_width() * 0.56;
-            chosen = ui
-                .horizontal_top(|ui| {
-                    let chosen = ui
-                        .vertical(|ui| {
-                            ui.set_min_width(width);
-                            ui.set_max_width(width);
-                            self.list(ui, list_height)
-                        })
-                        .inner;
-                    ui.vertical(|ui| {
-                        ui.set_width(ui.available_width());
-                        finished = self.details(
-                            ui,
-                            available_height,
-                            engine,
-                            lifecycle,
-                            queue,
-                            engine_name,
-                            stale,
-                        );
-                    });
-                    chosen
-                })
-                .inner;
-        } else {
-            chosen = self.list(ui, list_height);
-            finished = self.details(
-                ui,
-                available_height * 0.40,
-                engine,
-                lifecycle,
-                queue,
-                engine_name,
-                stale,
-            );
-        }
-        if finished {
-            self.invalidate();
-        }
+        let mut chosen = None;
+        super::page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
+            super::page::Pane::List => chosen = self.list(ui, height),
+            super::page::Pane::Detail => {
+                finished = self.details(ui, height, engine, lifecycle, queue, engine_name, stale);
+            }
+        });
         if let Some(id) = chosen {
             lifecycle.clear_review();
             self.select(ui, engine, id);
@@ -216,7 +170,7 @@ impl Containers {
     fn list(&mut self, ui: &mut Ui, height: f32) -> Option<String> {
         let mut chosen = None;
         egui::Frame::none()
-            .fill(super::page::PANEL)
+            .fill(super::page::theme(ui).bg_card)
             .rounding(12.0)
             .inner_margin(12.0)
             .show(ui, |ui| {
@@ -231,7 +185,7 @@ impl Containers {
                     ui.selectable_value(&mut self.filter, Filter::Stopped, "Stopped");
                 });
                 if let Some(error) = &self.inventory_error {
-                    ui.colored_label(super::page::DANGER, error);
+                    ui.colored_label(super::page::theme(ui).danger, error);
                 }
                 if self.rows.is_empty() {
                     if self.inventory.is_some() {
@@ -260,19 +214,39 @@ impl Containers {
                     ui.label("No containers match these filters.");
                     return;
                 }
-                let show_image = ui.available_width() >= 380.0;
-                let name_width = (ui.available_width() * 0.30).min(165.0);
-                let image_width = (ui.available_width() * 0.26).min(150.0);
+                let p = super::page::theme(ui);
+                let width = (ui.available_width() - 44.0).max(120.0);
+                let show_ports = width >= 435.0;
+                let show_image = width >= 290.0;
+                let status_width = if width >= 290.0 { 94.0 } else { 76.0 };
+                let name_width = width
+                    * if show_ports {
+                        0.30
+                    } else if show_image {
+                        0.43
+                    } else {
+                        0.58
+                    };
+                let image_width = if show_ports {
+                    width * 0.25
+                } else {
+                    (width - name_width - status_width).max(65.0)
+                };
+                let ports_width = (width - name_width - status_width - image_width).max(70.0);
                 ui.horizontal(|ui| {
-                    cell(ui, "NAME", name_width, super::page::MUTED);
+                    ui.add_space(5.0);
+                    cell(ui, "CONTAINER", name_width, p.text_muted);
+                    cell(ui, "STATUS", status_width, p.text_muted);
                     if show_image {
-                        cell(ui, "IMAGE", image_width, super::page::MUTED);
+                        cell(ui, "IMAGE", image_width, p.text_muted);
                     }
-                    ui.label(RichText::new("STATUS").color(super::page::MUTED));
+                    if show_ports {
+                        cell(ui, "PORTS", ports_width, p.text_muted);
+                    }
                 });
                 if rows.iter().any(|row| public_summary(&row.ports)) {
                     ui.colored_label(
-                        super::page::WARNING,
+                        super::page::theme(ui).warning,
                         "Public bindings can bypass host firewall rules.",
                     );
                 }
@@ -281,11 +255,11 @@ impl Containers {
                     .show(ui, |ui| {
                         for (index, row) in rows.iter().enumerate() {
                             let fill = if self.selected.as_deref() == Some(&row.id) {
-                                SELECTED
+                                super::page::theme(ui).bg_card_active
                             } else if index % 2 == 0 {
-                                ALTERNATE
+                                super::page::theme(ui).bg_subtle
                             } else {
-                                super::page::PANEL
+                                super::page::theme(ui).bg_card
                             };
                             ui.push_id(&row.id, |ui| {
                                 egui::Frame::none()
@@ -294,11 +268,11 @@ impl Containers {
                                     .inner_margin(5.0)
                                     .show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
-                                        ui.horizontal_wrapped(|ui| {
+                                        ui.horizontal(|ui| {
                                             let label = egui::Label::new(
                                                 RichText::new(&row.name)
                                                     .strong()
-                                                    .color(super::page::TEXT),
+                                                    .color(p.text_primary),
                                             )
                                             .truncate()
                                             .sense(egui::Sense::click());
@@ -309,24 +283,47 @@ impl Containers {
                                             {
                                                 chosen = Some(row.id.clone());
                                             }
+                                            let color = match row.state.as_str() {
+                                                "running" => p.success,
+                                                "paused" | "restarting" => p.warning,
+                                                _ => p.text_muted,
+                                            };
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(status_width, 22.0),
+                                                egui::Layout::left_to_right(egui::Align::Center),
+                                                |ui| {
+                                                    chip(ui, &format!("● {}", row.state), color);
+                                                },
+                                            );
                                             if show_image {
+                                                cell(ui, &row.image, image_width, p.text_primary);
+                                            }
+                                            let public = public_summary(&row.ports);
+                                            if show_ports {
+                                                let ports = if public {
+                                                    format!("Public · {}", row.ports)
+                                                } else if row.ports.is_empty() {
+                                                    "—".into()
+                                                } else {
+                                                    row.ports.clone()
+                                                };
                                                 cell(
                                                     ui,
-                                                    &row.image,
-                                                    image_width,
-                                                    super::page::TEXT,
+                                                    &ports,
+                                                    ports_width,
+                                                    if public { p.warning } else { p.text_muted },
                                                 );
                                             }
-                                            let color = match row.state.as_str() {
-                                                "running" => super::page::ONLINE,
-                                                "paused" | "restarting" => super::page::WARNING,
-                                                _ => super::page::MUTED,
-                                            };
-                                            chip(ui, &format!("● {}", row.state), color);
-                                            if public_summary(&row.ports) {
-                                                chip(ui, "Public", super::page::WARNING);
-                                            }
                                             ui.menu_button("⋯", |ui| {
+                                                if !show_image {
+                                                    ui.label(&row.image);
+                                                }
+                                                if !show_ports && !row.ports.is_empty() {
+                                                    if public {
+                                                        chip(ui, "Public", p.warning);
+                                                    }
+                                                    ui.label(&row.ports);
+                                                }
                                                 if ui.button("View overview").clicked() {
                                                     chosen = Some(row.id.clone());
                                                     ui.close_menu();
@@ -352,9 +349,21 @@ impl Containers {
         stale: bool,
     ) -> bool {
         let mut finished = false;
-        egui::Frame::none().fill(super::page::PANEL).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
+        egui::Frame::none().fill(super::page::theme(ui).bg_card).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.horizontal(|ui| {
+            let p = super::page::theme(ui);
+            if let Some(Ok(info)) = &self.overview {
+                let name = info["Name"].as_str().unwrap_or_default().trim_start_matches('/');
+                let state = info["State"]["Status"].as_str().unwrap_or("Unavailable");
+                let image = info["Config"]["Image"].as_str().unwrap_or("Unavailable");
+                ui.horizontal_wrapped(|ui| {
+                    ui.heading(name);
+                    let color = if state == "running" { p.success } else { p.text_muted };
+                    chip(ui, &format!("● {state}"), color);
+                });
+                ui.add(egui::Label::new(RichText::new(image).color(p.text_muted)).truncate()).on_hover_text(image);
+            }
+            ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut self.tab, DetailTab::Overview, "Overview");
                 ui.selectable_value(&mut self.tab, DetailTab::Logs, "Logs");
                 ui.selectable_value(&mut self.tab, DetailTab::Stats, "Stats");
@@ -363,7 +372,7 @@ impl Containers {
             if self.tab != DetailTab::Stats { self.stats.close(); }
             if self.tab == DetailTab::Logs {
                 if let Some(id) = &self.selected {
-                    self.logs.render(ui, engine, id, height);
+                    self.logs.render(ui, engine, id);
                 } else {
                     ui.label("Select a container to view its logs.");
                 }
@@ -384,25 +393,23 @@ impl Containers {
                 super::exec::render(ui, engine, engine_name, info, stale || self.inventory_error.is_some(), &mut self.exec_error);
                 return;
             }
-            egui::ScrollArea::vertical().id_salt("docker-overview").max_height((height - 55.0).max(45.0)).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("docker-overview").max_height(ui.available_height().min(height - 24.0).max(30.0)).show(ui, |ui| {
                 match &self.overview {
                     Some(Ok(info)) => {
                             finished = lifecycle.render(ui, engine, engine_name, info, queue, stale || self.inventory_error.is_some());
-                        for (label, value) in [
-                            ("Name", info["Name"].as_str().map(|value| value.trim_start_matches('/'))),
-                            ("Image", info["Config"]["Image"].as_str()),
-                            ("State", info["State"]["Status"].as_str()),
-                            ("Created", info["Created"].as_str()),
-                            ("Restart policy", info["HostConfig"]["RestartPolicy"]["Name"].as_str()),
-                        ] {
-                            egui::Frame::none().fill(TILE).rounding(7.0).inner_margin(8.0).show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.label(RichText::new(label).color(super::page::MUTED));
-                                ui.label(RichText::new(value.unwrap_or("Unavailable")).color(super::page::TEXT));
-                            });
-                        }
+                        let created = info["Created"].as_str().unwrap_or("Unavailable");
+                        let policy = info["HostConfig"]["RestartPolicy"]["Name"].as_str().unwrap_or("Unavailable");
+                        ui.columns(2, |columns| {
+                            for (column, (label, value)) in columns.iter_mut().zip([("Created", created), ("Restart policy", policy)]) {
+                                egui::Frame::none().fill(p.bg_subtle).rounding(8.0).inner_margin(8.0).show(column, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    ui.colored_label(p.text_muted, label);
+                                    ui.add(egui::Label::new(value).truncate()).on_hover_text(value);
+                                });
+                            }
+                        });
                         if let Some(ports) = info["NetworkSettings"]["Ports"].as_object() {
-                            ui.label(RichText::new("Published ports").strong().color(super::page::TEXT));
+                            ui.label(RichText::new("Published ports").strong().color(super::page::theme(ui).text_primary));
                             let mut published = false;
                             for (port, bindings) in ports {
                                 for binding in bindings.as_array().into_iter().flatten() {
@@ -411,23 +418,23 @@ impl Containers {
                                     published = true;
                                     ui.horizontal_wrapped(|ui| {
                                         let address = if ip.contains(':') { format!("[{ip}]") } else { ip.into() };
-                                        ui.label(RichText::new(format!("{address}:{host_port} → {port}")).color(super::page::TEXT));
+                                        ui.label(RichText::new(format!("{address}:{host_port} → {port}")).color(super::page::theme(ui).text_primary));
                                         if let Engine::Remote(remote) = engine {
                                             self.preview.render(ui, remote, ip, host_port, stale);
                                         }
                                         if matches!(ip, "0.0.0.0" | "::") {
-                                            chip(ui, "Public", super::page::WARNING);
-                                            ui.label(RichText::new("Published ports can bypass host firewall rules.").color(super::page::WARNING));
+                                            chip(ui, "Public", super::page::theme(ui).warning);
+                                            ui.label(RichText::new("Published ports can bypass host firewall rules.").color(super::page::theme(ui).warning));
                                         }
                                     });
                                 }
                             }
-                            if !published { ui.label(RichText::new("No published ports.").color(super::page::MUTED)); }
+                            if !published { ui.label(RichText::new("No published ports.").color(super::page::theme(ui).text_muted)); }
                         }
                     }
-                    Some(Err(error)) => { ui.colored_label(super::page::DANGER, error); }
+                    Some(Err(error)) => { ui.colored_label(super::page::theme(ui).danger, error); }
                     None if self.detail.is_some() => { ui.spinner(); }
-                    None => { ui.label(RichText::new("Select a container to see its details.").color(super::page::MUTED)); }
+                    None => { ui.label(RichText::new("Select a container to see its details.").color(super::page::theme(ui).text_muted)); }
                 }
             });
         });

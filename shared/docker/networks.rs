@@ -1,5 +1,5 @@
 use super::{
-    containers::{cell, chip, poll, spawn, ALTERNATE, SELECTED, TILE},
+    containers::{cell, chip, poll, spawn},
     jobs::{Job, JobEngine, JobOutput, JobQueue, JobState, JobTarget, Preflight},
     page, parse_json_lines, Engine,
 };
@@ -392,7 +392,7 @@ impl Networks {
             };
             ui.label(format!("Network {} · {state}", job.operation));
             if job.state == JobState::Failed {
-                ui.colored_label(page::DANGER, if job.output.trim().is_empty() {
+                ui.colored_label(page::theme(ui).danger, if job.output.trim().is_empty() {
                     "Docker refused the network operation. Refresh and check the selected network and container."
                 } else { job.output.trim() });
             }
@@ -426,26 +426,11 @@ impl Networks {
         }
 
         let blocked = stale || busy || self.error.is_some();
-        let height = ui.available_height().max(150.0);
-        let (selection, action, focus) = if ui.available_width() >= 800.0 {
-            let width = ui.available_width() * 0.48;
-            ui.horizontal_top(|ui| {
-                let selection = ui
-                    .vertical(|ui| {
-                        ui.set_min_width(width);
-                        ui.set_max_width(width);
-                        self.list(ui, height)
-                    })
-                    .inner;
-                let (action, focus) = ui.vertical(|ui| self.details(ui, height, blocked)).inner;
-                (selection, action, focus)
-            })
-            .inner
-        } else {
-            let selection = self.list(ui, height * 0.46);
-            let (action, focus) = self.details(ui, height * 0.54, blocked);
-            (selection, action, focus)
-        };
+        let (mut selection, mut action, mut focus) = (None, None, None);
+        page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
+            page::Pane::List => selection = self.list(ui, height),
+            page::Pane::Detail => (action, focus) = self.details(ui, height, blocked),
+        });
         if let Some(id) = selection {
             if self.selected.as_deref() != Some(&id) {
                 self.close_form();
@@ -473,7 +458,7 @@ impl Networks {
                 ui.selectable_value(&mut self.filter, Filter::System, "System");
             });
             if let Some(error) = &self.error {
-                ui.colored_label(page::DANGER, error);
+                ui.colored_label(page::theme(ui).danger, error);
             }
             let Some(inventory) = &self.inventory else {
                 if self.pending.is_some() {
@@ -492,9 +477,9 @@ impl Networks {
             ];
             ui.horizontal_wrapped(|ui| {
                 for (label, width) in ["NETWORK", "DRIVER", "SUBNET"].into_iter().zip(widths) {
-                    cell(ui, label, width, page::MUTED);
+                    cell(ui, label, width, page::theme(ui).text_muted);
                 }
-                ui.label(RichText::new("CONTAINERS").color(page::MUTED));
+                ui.label(RichText::new("CONTAINERS").color(page::theme(ui).text_muted));
             });
             let query = self.search.trim().to_lowercase();
             egui::ScrollArea::vertical()
@@ -511,11 +496,11 @@ impl Networks {
                         }
                         let selected = self.selected.as_deref() == Some(&network.id);
                         let fill = if selected {
-                            SELECTED
+                            page::theme(ui).bg_card_active
                         } else if index % 2 == 0 {
-                            ALTERNATE
+                            page::theme(ui).bg_subtle
                         } else {
-                            page::PANEL
+                            page::theme(ui).bg_card
                         };
                         index += 1;
                         ui.push_id(&network.id, |ui| {
@@ -527,7 +512,7 @@ impl Networks {
                                     ui.set_min_width(ui.available_width());
                                     ui.horizontal_wrapped(|ui| {
                                         let name = egui::Label::new(
-                                            RichText::new(&network.name).strong().color(page::TEXT),
+                                            RichText::new(&network.name).strong().color(page::theme(ui).text_primary),
                                         )
                                         .truncate()
                                         .sense(egui::Sense::click());
@@ -538,15 +523,15 @@ impl Networks {
                                         {
                                             selection = Some(network.id.clone());
                                         }
-                                        cell(ui, &network.driver, widths[1], page::TEXT);
-                                        cell(ui, &subnet_text(network), widths[2], page::TEXT);
+                                        cell(ui, &network.driver, widths[1], page::theme(ui).text_primary);
+                                        cell(ui, &subnet_text(network), widths[2], page::theme(ui).text_primary);
                                         if let Some(count) = inventory.counts.get(&network.id) {
                                             ui.label(count.to_string());
                                         } else {
                                             ui.label("Unknown");
                                         }
                                         if network.system() {
-                                            chip(ui, "System", page::MUTED);
+                                            chip(ui, "System", page::theme(ui).text_muted);
                                         }
                                     });
                                 });
@@ -584,9 +569,9 @@ impl Networks {
 
             ui.label(
                 RichText::new(&network.name)
-                    .size(19.0)
+                    .text_style(egui::TextStyle::Heading)
                     .strong()
-                    .color(page::TEXT),
+                    .color(page::theme(ui).text_primary),
             );
             ui.horizontal_wrapped(|ui| {
                 ui.label(
@@ -595,10 +580,10 @@ impl Networks {
                         network.driver,
                         network.scope.as_deref().unwrap_or("Unknown")
                     ))
-                    .color(page::MUTED),
+                    .color(page::theme(ui).text_muted),
                 );
                 if let Some(project) = compose(network) {
-                    chip(ui, &format!("Compose project: {project}"), page::MUTED);
+                    chip(ui, &format!("Compose project: {project}"), page::theme(ui).text_muted);
                 }
             });
             ui.horizontal_wrapped(|ui| {
@@ -637,11 +622,11 @@ impl Networks {
                 }
             });
             if let Some(reason) = network.protected() {
-                ui.label(RichText::new(reason).color(page::MUTED));
+                ui.label(RichText::new(reason).color(page::theme(ui).text_muted));
             }
             if let Err(error) = &inventory.containers {
                 ui.colored_label(
-                    page::WARNING,
+                    page::theme(ui).warning,
                     format!("Could not verify all network attachments: {error}"),
                 );
             }
@@ -670,27 +655,27 @@ impl Networks {
                     ui.label(
                         RichText::new("Attached containers")
                             .strong()
-                            .color(page::TEXT),
+                            .color(page::theme(ui).text_primary),
                     );
                     if attached.is_empty() && inventory.containers.is_ok() {
                         ui.label("No attached containers.");
                     } else if !attached.is_empty() {
                         ui.colored_label(
-                            page::WARNING,
+                            page::theme(ui).warning,
                             "Removal is blocked while containers are attached.",
                         );
                     }
                     for row in &attached {
                         ui.push_id(row.id, |ui| {
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(row.name).strong().color(page::TEXT));
+                                ui.label(RichText::new(row.name).strong().color(page::theme(ui).text_primary));
                                 chip(
                                     ui,
                                     row.state,
                                     if row.state == "running" {
-                                        page::ONLINE
+                                        page::theme(ui).success
                                     } else {
-                                        page::MUTED
+                                        page::theme(ui).text_muted
                                     },
                                 );
                                 let reason = unavailable.or_else(|| {
@@ -720,10 +705,10 @@ impl Networks {
                                     .collect::<Vec<_>>()
                                     .join(" · ");
                                 if !addresses.is_empty() {
-                                    ui.label(RichText::new(addresses).color(page::MUTED));
+                                    ui.label(RichText::new(addresses).color(page::theme(ui).text_muted));
                                 }
                             } else {
-                                ui.label(RichText::new("Configured attachment").color(page::MUTED));
+                                ui.label(RichText::new("Configured attachment").color(page::theme(ui).text_muted));
                             }
                         });
                     }
@@ -763,7 +748,7 @@ impl Networks {
                     Action::Remove { network } => {
                         ui.label(RichText::new(&network.name).strong());
                         ui.colored_label(
-                            page::WARNING,
+                            page::theme(ui).warning,
                             "Removing this network deletes its configuration.",
                         );
                         true
@@ -805,14 +790,14 @@ impl Networks {
                     } => {
                         ui.label(RichText::new(format!("{name} · {}", network.name)).strong());
                         ui.colored_label(
-                            page::WARNING,
+                            page::theme(ui).warning,
                             "Disconnecting can interrupt traffic to this container.",
                         );
                         true
                     }
                 };
                 if let Some(error) = &self.form_error {
-                    ui.colored_label(page::DANGER, error);
+                    ui.colored_label(page::theme(ui).danger, error);
                 }
                 ui.horizontal(|ui| {
                     if ui.button("Cancel").clicked() {
@@ -1010,7 +995,7 @@ fn subnet_text(network: &Network) -> String {
 
 fn panel(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     egui::Frame::none()
-        .fill(page::PANEL)
+        .fill(page::theme(ui).bg_card)
         .rounding(12.0)
         .inner_margin(12.0)
         .show(ui, |ui| {
@@ -1021,13 +1006,13 @@ fn panel(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
 
 fn tile(ui: &mut Ui, label: &str, value: &str) {
     egui::Frame::none()
-        .fill(TILE)
+        .fill(page::theme(ui).bg_subtle)
         .rounding(7.0)
         .inner_margin(8.0)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(label).color(page::MUTED));
-            ui.label(RichText::new(value).color(page::TEXT));
+            ui.label(RichText::new(label).color(page::theme(ui).text_muted));
+            ui.label(RichText::new(value).color(page::theme(ui).text_primary));
         });
 }
 

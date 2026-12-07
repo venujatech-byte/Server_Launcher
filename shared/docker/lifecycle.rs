@@ -128,22 +128,25 @@ impl Lifecycle {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
         if let Some(error) = &self.error {
-            ui.colored_label(super::page::DANGER, error);
+            ui.colored_label(super::page::theme(ui).danger, error);
         }
         if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) || name.is_empty() {
             return changed;
         }
         let available = actions(state);
+        let p = super::page::theme(ui);
         ui.horizontal_wrapped(|ui| {
             for &action in available {
-                let button =
-                    egui::Button::new(RichText::new(action.label()).color(super::page::TEXT))
-                        .fill(match action {
-                            Action::Stop => egui::Color32::from_rgb(224, 64, 77),
-                            Action::Restart | Action::Start => egui::Color32::from_rgb(29, 58, 102),
-                            _ => egui::Color32::from_rgb(38, 44, 61),
-                        })
-                        .stroke(egui::Stroke::NONE);
+                let (fill, text) = match action {
+                    Action::Stop => (p.danger, egui::Color32::WHITE),
+                    Action::Restart => (p.info_subtle, p.info),
+                    Action::Start => (p.accent, p.accent_text),
+                    _ => (p.bg_button, p.text_secondary),
+                };
+                let button = egui::Button::new(RichText::new(action.label()).color(text))
+                    .fill(fill)
+                    .stroke(egui::Stroke::NONE)
+                    .rounding(8.0);
                 if ui
                     .add_enabled(!busy && !stale, button)
                     .on_disabled_hover_text(if stale {
@@ -185,7 +188,7 @@ impl Lifecycle {
         }
         if review.action == Action::Remove {
             ui.colored_label(
-                super::page::WARNING,
+                super::page::theme(ui).warning,
                 "Removing the container deletes its writable layer. Volumes are kept.",
             );
         }

@@ -3850,8 +3850,9 @@ impl eframe::App for LauncherApp {
             self.docker_page.stop_events();
         }
         if self.active_sidebar_tab == SidebarTab::Docker {
+            crate::docker::page::set_theme(ctx, &p);
             egui::CentralPanel::default()
-                .frame(Frame::none().fill(crate::docker::page::PAGE_BACKGROUND).inner_margin(12.0))
+                .frame(Frame::none().fill(p.bg_main).inner_margin(12.0))
                 .show(ctx, |ui| {
                     if listener_dialog_open { ui.disable(); }
                     if let Some(target) = self.docker_page.render(ui, &self.selected_machine, &self.ssh_hosts) {
@@ -3963,6 +3964,7 @@ impl eframe::App for LauncherApp {
         // MODALS
         // ═════════════════════════════════════════════════════════════════════
         if let Some(mut review) = self.dockerize_review.take() {
+            crate::docker::page::set_theme(ctx, &p);
             if review.render(ctx, &self.ssh_hosts, &mut self.docker_page) {
                 self.dockerize_review = Some(review);
             } else if let Some(machine) = review.take_handoff_machine() {

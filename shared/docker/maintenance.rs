@@ -1,5 +1,5 @@
 use super::{
-    containers::{cell, poll, spawn, ALTERNATE},
+    containers::{cell, poll, spawn},
     jobs::{Job, JobEngine, JobOutput, JobQueue, JobState, JobTarget},
     page, parse_formatted_bytes, parse_json_lines, Engine,
 };
@@ -150,7 +150,7 @@ impl Maintenance {
         let mut submitted = None;
         egui::Window::new("Disk Usage & Maintenance").id(egui::Id::new("docker-maintenance"))
             .collapsible(false).default_width(550.0).show(ui.ctx(), |ui| {
-                ui.label(RichText::new(engine_name).color(page::MUTED));
+                ui.label(RichText::new(engine_name).color(page::theme(ui).text_muted));
                 if ui.add_enabled(self.pending.is_none() && !stale, egui::Button::new("Refresh usage")).clicked() {
                     refresh = true;
                     self.confirm = None;
@@ -172,10 +172,10 @@ impl Maintenance {
                         table(ui, &report.rows);
                         can_prune = report.buildx;
                         if !can_prune {
-                            ui.colored_label(page::WARNING, "Build cache cleanup requires Docker Buildx on this machine.");
+                            ui.colored_label(page::theme(ui).warning, "Build cache cleanup requires Docker Buildx on this machine.");
                         }
                     }
-                    Some(Err(error)) => { ui.colored_label(page::DANGER, error); }
+                    Some(Err(error)) => { ui.colored_label(page::theme(ui).danger, error); }
                     None => { ui.spinner(); }
                 }
                 ui.add_space(7.0);
@@ -183,7 +183,7 @@ impl Maintenance {
                 if let Some(days) = self.confirm {
                     ui.label(format!("Scope: unused build cache on the default builder, filtered to {days} days."));
                     ui.label("Images, containers, networks, and volumes are kept. Future builds may take longer.");
-                    if let Some(error) = &self.error { ui.colored_label(page::DANGER, error); }
+                    if let Some(error) = &self.error { ui.colored_label(page::theme(ui).danger, error); }
                     ui.horizontal_wrapped(|ui| {
                         if ui.button("Back").clicked() { self.confirm = None; self.error = None; }
                         if ui.add_enabled(can_prune && !stale && !busy, egui::Button::new("Confirm cache cleanup"))
@@ -261,7 +261,7 @@ fn table(ui: &mut Ui, rows: &[Usage]) {
                 .into_iter()
                 .zip(["TYPE", "TOTAL", "ACTIVE", "SIZE", "RECLAIMABLE"])
         {
-            cell(ui, title, width, page::MUTED);
+            cell(ui, title, width, page::theme(ui).text_muted);
         }
     });
     egui::ScrollArea::vertical()
@@ -271,9 +271,9 @@ fn table(ui: &mut Ui, rows: &[Usage]) {
             for (index, row) in rows.iter().enumerate() {
                 egui::Frame::none()
                     .fill(if index % 2 == 0 {
-                        ALTERNATE
+                        page::theme(ui).bg_subtle
                     } else {
-                        page::PANEL
+                        page::theme(ui).bg_card
                     })
                     .rounding(6.0)
                     .inner_margin(4.0)
@@ -290,7 +290,7 @@ fn table(ui: &mut Ui, rows: &[Usage]) {
                                 readable_size(&row.reclaimable),
                             ];
                             for (width, value) in widths.into_iter().zip(values) {
-                                cell(ui, value, width, page::TEXT);
+                                cell(ui, value, width, page::theme(ui).text_primary);
                             }
                         });
                     });

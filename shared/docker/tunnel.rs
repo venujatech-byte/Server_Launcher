@@ -93,7 +93,7 @@ impl Preview {
             }
         }
         if let Some(error) = &self.error {
-            ui.colored_label(super::page::DANGER, error);
+            ui.colored_label(super::page::theme(ui).danger, error);
         }
     }
 }

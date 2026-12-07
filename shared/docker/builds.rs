@@ -724,65 +724,130 @@ impl Builds {
         {
             self.selected = None;
         }
-        let max_height = (ui.available_height() * 0.44).max(100.0);
-        egui::Frame::none()
-            .fill(page::PANEL)
-            .rounding(12.0)
-            .inner_margin(12.0)
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new("Build history")
-                        .size(18.0)
-                        .strong()
-                        .color(page::TEXT),
-                );
-                let mut displayed = false;
-                egui::ScrollArea::vertical()
-                    .id_salt("docker-build-history")
-                    .max_height(max_height)
-                    .show(ui, |ui| {
-                        for (index, record) in self.history.iter().enumerate().rev() {
-                            let job = record.job.snapshot();
-                            if job.target != target {
-                                continue;
-                            }
-                            displayed = true;
-                            let path = PathBuf::from(&record.spec.directory);
-                            let project = path
-                                .file_name()
-                                .and_then(|name| name.to_str())
-                                .unwrap_or(&record.spec.directory);
-                            let queued: chrono::DateTime<chrono::Local> = job.queued_at.into();
-                            ui.horizontal_wrapped(|ui| {
-                                if ui
-                                    .selectable_label(self.selected == Some(index), project)
-                                    .clicked()
-                                {
-                                    self.selected = Some(index);
-                                }
-                                ui.label(&record.spec.tag);
-                                if record.check {
-                                    ui.label("Check");
-                                }
-                                ui.label(state(job.state));
-                                ui.label(queued.format("%H:%M").to_string());
-                            });
-                            if matches!(job.state, JobState::Queued | JobState::Running) {
-                                ui.ctx().request_repaint_after(Duration::from_millis(250));
-                            }
-                        }
-                        if !displayed {
-                            ui.label("No builds on this engine yet.");
-                        }
+        page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
+            page::Pane::List => self.history_panel(ui, &target, height),
+            page::Pane::Detail => {
+                if self.selected.is_some() {
+                    self.build_details(ui);
+                } else {
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.0);
+                        ui.colored_label(page::theme(ui).text_muted, "Select a build to see its details.");
                     });
+                }
+            }
+        });
+    }
+
+    fn history_panel(&mut self, ui: &mut Ui, target: &super::jobs::JobTarget, height: f32) {
+        let p = page::theme(ui);
+        egui::Frame::none().inner_margin(12.0).show(ui, |ui| {
+            ui.heading("Build history");
+            let columns = [
+                (0.30, "PROJECT"),
+                (0.28, "TAG"),
+                (0.24, "STATUS"),
+                (0.12, "WHEN"),
+            ];
+            let width = (ui.available_width() - 26.0).max(0.0);
+            ui.horizontal(|ui| {
+                for (fraction, heading) in columns {
+                    super::containers::cell(ui, heading, width * fraction, p.text_muted);
+                }
             });
+            egui::ScrollArea::vertical()
+                .id_salt("docker-build-history")
+                .max_height((height - 68.0).max(45.0))
+                .show(ui, |ui| {
+                    let mut displayed = false;
+                    for (index, record) in self.history.iter().enumerate().rev() {
+                        let job = record.job.snapshot();
+                        if job.target != *target {
+                            continue;
+                        }
+                        displayed = true;
+                        let project = Path::new(&record.spec.directory)
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or(&record.spec.directory);
+                        let queued: chrono::DateTime<chrono::Local> = job.queued_at.into();
+                        let active = self.selected == Some(index);
+                        let fill = if active {
+                            p.bg_card_active
+                        } else if index % 2 == 0 {
+                            p.bg_subtle
+                        } else {
+                            p.bg_card
+                        };
+                        egui::Frame::none()
+                            .fill(fill)
+                            .rounding(6.0)
+                            .inner_margin(4.0)
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    let label = egui::Label::new(RichText::new(project).strong())
+                                        .truncate()
+                                        .sense(egui::Sense::click());
+                                    if ui
+                                        .add_sized([width * columns[0].0, 22.0], label)
+                                        .on_hover_text(project)
+                                        .clicked()
+                                    {
+                                        self.selected = Some(index);
+                                    }
+                                    super::containers::cell(
+                                        ui,
+                                        &record.spec.tag,
+                                        width * columns[1].0,
+                                        p.text_primary,
+                                    );
+                                    let color = match job.state {
+                                        JobState::Succeeded => p.success,
+                                        JobState::Running => p.info,
+                                        JobState::Failed => p.danger,
+                                        JobState::Unknown => p.warning,
+                                        _ => p.text_muted,
+                                    };
+                                    let status = if record.check {
+                                        format!("Check · {}", state(job.state))
+                                    } else {
+                                        state(job.state).into()
+                                    };
+                                    super::containers::cell(
+                                        ui,
+                                        &status,
+                                        width * columns[2].0,
+                                        color,
+                                    );
+                                    super::containers::cell(
+                                        ui,
+                                        &queued.format("%H:%M").to_string(),
+                                        width * columns[3].0,
+                                        p.text_muted,
+                                    );
+                                });
+                            });
+                        if matches!(job.state, JobState::Queued | JobState::Running) {
+                            ui.ctx().request_repaint_after(Duration::from_millis(250));
+                        }
+                    }
+                    if !displayed {
+                        ui.colored_label(p.text_muted, "No builds on this engine yet.");
+                    }
+                });
+        });
+    }
+
+    fn build_details(&mut self, ui: &mut Ui) {
         let Some(index) = self.selected else { return };
         let record = &self.history[index];
         let job = record.job.snapshot();
-        egui::Frame::none().fill(page::PANEL).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
+        egui::Frame::none().fill(page::theme(ui).bg_card).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(&record.spec.tag).size(18.0).strong().color(page::TEXT));
-            ui.label(RichText::new(&record.engine_name).color(page::MUTED));
+            ui.label(RichText::new(&record.spec.tag).text_style(egui::TextStyle::Heading).strong().color(page::theme(ui).text_primary));
+            ui.label(RichText::new(&record.engine_name).color(page::theme(ui).text_muted));
             if matches!(job.state, JobState::Queued | JobState::Running) && ui.button("Cancel build").clicked() {
                 record.job.cancel();
             }
@@ -797,7 +862,7 @@ impl Builds {
             egui::ScrollArea::vertical().id_salt("docker-build-details")
                 .max_height((ui.available_height() - 16.0).max(55.0))
                 .stick_to_bottom(self.tab == Tab::Log).show(ui, |ui| match self.tab {
-                    Tab::Dockerfile => { ui.monospace(if progress.dockerfile.is_empty() { "Preview unavailable." } else { &progress.dockerfile }); }
+                    Tab::Dockerfile => { page::code(ui, if progress.dockerfile.is_empty() { "Preview unavailable." } else { &progress.dockerfile }); }
                     Tab::Context => {
                         ui.label(format!("Project folder: {}", record.spec.directory));
                         ui.label(format!("Dockerfile: {}", record.spec.dockerfile));
@@ -806,7 +871,7 @@ impl Builds {
                         }
                         ui.label("Docker applies the project’s .dockerignore when reading the context.");
                     }
-                    Tab::Log => { ui.monospace(if progress.log.is_empty() { "No build output yet." } else { &progress.log }); }
+                    Tab::Log => { page::code(ui, if progress.log.is_empty() { "No build output yet." } else { &progress.log }); }
                 });
         });
     }
@@ -918,10 +983,10 @@ impl Builds {
                     );
                 });
                 if stale {
-                    ui.colored_label(page::WARNING, "Wait for the engine connection.");
+                    ui.colored_label(page::theme(ui).warning, "Wait for the engine connection.");
                 }
                 if let Some(error) = &self.error {
-                    ui.colored_label(page::DANGER, error);
+                    ui.colored_label(page::theme(ui).danger, error);
                 }
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Cancel").clicked() {

@@ -3,19 +3,117 @@ use super::{
     ProbeFailure, SshDockerFailure, SshEngine,
 };
 use crate::config::SshRemoteHost;
-use egui::{Color32, ComboBox, Frame, RichText, Ui};
+use egui::{ComboBox, Frame, RichText, Ui};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-const BACKGROUND: Color32 = Color32::from_rgb(13, 16, 27);
-pub(super) const PANEL: Color32 = Color32::from_rgb(21, 25, 41);
-const BUTTON: Color32 = Color32::from_rgb(38, 44, 61);
-pub(super) const TEXT: Color32 = Color32::from_rgb(238, 241, 248);
-pub(super) const MUTED: Color32 = Color32::from_rgb(143, 152, 179);
-pub(super) const ONLINE: Color32 = Color32::from_rgb(46, 225, 154);
-pub(super) const WARNING: Color32 = Color32::from_rgb(245, 185, 66);
-pub(super) const DANGER: Color32 = Color32::from_rgb(255, 138, 147);
+pub fn set_theme(ctx: &egui::Context, palette: &crate::theme::ThemePalette) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new("docker-theme"), palette.clone()));
+}
 
-pub const PAGE_BACKGROUND: Color32 = BACKGROUND;
+pub(super) fn theme(ui: &Ui) -> crate::theme::ThemePalette {
+    theme_for(ui.ctx())
+}
+
+pub(super) fn theme_for(ctx: &egui::Context) -> crate::theme::ThemePalette {
+    ctx.data(|data| data.get_temp(egui::Id::new("docker-theme")))
+        .unwrap_or_else(|| crate::theme::ThemeMode::default().palette())
+}
+
+pub(super) fn primary<'a>(ui: &Ui, label: &'a str) -> egui::Button<'a> {
+    let p = theme(ui);
+    egui::Button::new(RichText::new(label).strong().color(p.accent_text))
+        .fill(p.accent)
+        .stroke(egui::Stroke::NONE)
+        .rounding(8.0)
+}
+
+pub(super) fn match_widgets(ui: &mut Ui) {
+    let p = theme(ui);
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.noninteractive.weak_bg_fill = p.bg_button;
+    widgets.inactive.weak_bg_fill = p.bg_button;
+    widgets.hovered.weak_bg_fill = p.bg_button_hover;
+    widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, p.accent);
+}
+
+pub(super) fn code(ui: &mut Ui, contents: &str) {
+    let p = theme(ui);
+    Frame::none()
+        .fill(p.terminal_bg)
+        .rounding(8.0)
+        .inner_margin(9.0)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.add(
+                egui::Label::new(RichText::new(contents).monospace().color(p.log_stdout))
+                    .wrap()
+                    .selectable(true),
+            );
+        });
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub(super) enum Pane {
+    List,
+    Detail,
+}
+
+pub(super) fn resource_panes(
+    ui: &mut Ui,
+    list_fraction: f32,
+    mut show: impl FnMut(&mut Ui, Pane, f32),
+) {
+    let available = ui.available_size();
+    let minimum = if available.x < 790.0 { 560.0 } else { 350.0 };
+    if available.y < minimum {
+        egui::ScrollArea::vertical()
+            .id_salt("docker-compact-workspace")
+            .show(ui, |ui| {
+                draw_panes(
+                    ui,
+                    egui::vec2(ui.available_width(), minimum),
+                    list_fraction,
+                    &mut show,
+                );
+            });
+    } else {
+        draw_panes(ui, available, list_fraction, &mut show);
+    }
+}
+
+fn draw_panes(
+    ui: &mut Ui,
+    size: egui::Vec2,
+    list_fraction: f32,
+    show: &mut impl FnMut(&mut Ui, Pane, f32),
+) {
+    let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let gap = 12.0;
+    let (list, detail) = if size.x >= 790.0 {
+        let split = area.left() + (size.x - gap) * list_fraction;
+        (
+            egui::Rect::from_min_max(area.min, egui::pos2(split, area.bottom())),
+            egui::Rect::from_min_max(egui::pos2(split + gap, area.top()), area.max),
+        )
+    } else {
+        let split = area.top() + (size.y - gap) * 0.45;
+        (
+            egui::Rect::from_min_max(area.min, egui::pos2(area.right(), split)),
+            egui::Rect::from_min_max(egui::pos2(area.left(), split + gap), area.max),
+        )
+    };
+    for (pane, rect) in [(Pane::List, list), (Pane::Detail, detail)] {
+        ui.painter().rect_filled(rect, 12.0, theme(ui).bg_card);
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(pane)
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        child.set_clip_rect(ui.clip_rect().intersect(rect));
+        show(&mut child, pane, rect.height());
+    }
+}
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
 enum View {
     #[default]
@@ -138,6 +236,8 @@ impl DockerPage {
         selected: &str,
         hosts: &[SshRemoteHost],
     ) -> Option<String> {
+        match_widgets(ui);
+        let p = theme(ui);
         let host = hosts.iter().find(|host| host.id == selected);
         let identity = host
             .map(crate::ssh_credentials::binding)
@@ -222,7 +322,7 @@ impl DockerPage {
                     }
                 } else {
                     ui.colored_label(
-                        WARNING,
+                        p.warning,
                         "The selected engine changed since the build. Image action canceled.",
                     );
                 }
@@ -231,137 +331,85 @@ impl DockerPage {
         let target_label = |host: &SshRemoteHost| format!("{} · SSH", host.name);
         let mut next = selected.to_owned();
         Frame::none()
-            .fill(PANEL)
+            .fill(p.bg_card)
             .rounding(12.0)
             .inner_margin(14.0)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Docker").size(23.0).strong().color(TEXT));
-                    let (label, color) = match &self.connection {
-                        Some(Connection::Online(..)) if stale => {
-                            ("Live updates unavailable", WARNING)
-                        }
-                        Some(Connection::Online(..)) => ("Engine online", ONLINE),
-                        Some(Connection::Blocked(_)) => ("Blocked", WARNING),
-                        Some(Connection::Unavailable(label, _)) => (*label, DANGER),
-                        None => ("Checking engine", MUTED),
-                    };
-                    Frame::none()
-                        .fill(color.gamma_multiply(0.26))
-                        .rounding(100.0)
-                        .inner_margin(egui::Margin::symmetric(10.0, 4.0))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(format!("●  {label}")).strong().color(color));
-                        });
-                    ui.scope(|ui| {
-                        ui.visuals_mut().widgets.inactive.bg_fill = BUTTON;
-                        ComboBox::from_id_salt("docker-target")
-                            .selected_text(
-                                host.map(target_label).unwrap_or_else(|| "This PC".into()),
-                            )
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut next, "local".to_owned(), "This PC");
-                                for host in hosts {
-                                    ui.selectable_value(
-                                        &mut next,
-                                        host.id.clone(),
-                                        target_label(host),
-                                    );
-                                }
+                let (label, color) = match &self.connection {
+                    Some(Connection::Online(..)) if stale => {
+                        ("Live updates unavailable", p.warning)
+                    }
+                    Some(Connection::Online(..)) => ("Engine online", p.success),
+                    Some(Connection::Blocked(_)) => ("Blocked", p.warning),
+                    Some(Connection::Unavailable(label, _)) => (*label, p.danger),
+                    None => ("Checking engine", p.text_muted),
+                };
+                let mut identity = |ui: &mut Ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new("Docker")
+                                .text_style(egui::TextStyle::Heading)
+                                .strong()
+                                .color(p.text_primary),
+                        );
+                        Frame::none()
+                            .fill(color.gamma_multiply(0.26))
+                            .rounding(100.0)
+                            .inner_margin(egui::Margin::symmetric(10.0, 4.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(format!("●  {label}")).strong().color(color),
+                                );
                             });
+                        ui.scope(|ui| {
+                            ui.visuals_mut().widgets.inactive.bg_fill = p.bg_button;
+                            ComboBox::from_id_salt("docker-target")
+                                .width(125.0)
+                                .truncate()
+                                .selected_text(
+                                    host.map(target_label).unwrap_or_else(|| "This PC".into()),
+                                )
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut next, "local".to_owned(), "This PC");
+                                    for host in hosts {
+                                        ui.selectable_value(
+                                            &mut next,
+                                            host.id.clone(),
+                                            target_label(host),
+                                        );
+                                    }
+                                });
+                        });
                     });
-                    if self.view == View::Containers
-                        && matches!(&self.connection, Some(Connection::Online(..)))
-                        && ui.button("New Container").clicked()
-                    {
-                        self.create.open = true;
-                    }
-                    if self.view == View::Images
-                        && matches!(&self.connection, Some(Connection::Online(..)))
-                        && ui.button("Pull Image").clicked()
-                    {
-                        self.image_actions.open_pull();
-                    }
-                    if self.view == View::Images
-                        && matches!(&self.connection, Some(Connection::Online(..)))
-                        && ui.button("Import Image").clicked()
-                    {
-                        self.image_actions.open_import();
-                    }
-                    if self.view == View::Builds
-                        && matches!(&self.connection, Some(Connection::Online(..)))
-                        && ui.button("New Build").clicked()
-                    {
-                        self.builds.open = true;
-                    }
-                    if self.view == View::Compose {
-                        if let Some(Connection::Online(_, engine)) = &self.connection {
-                            let ready = self.compose.available(engine);
-                            for (label, create) in [("Open Project", false), ("New", true)] {
-                                if ui
-                                    .add_enabled(ready, egui::Button::new(label))
-                                    .on_disabled_hover_text(
-                                        "Docker Compose must be available on the selected machine.",
-                                    )
-                                    .clicked()
-                                {
-                                    self.compose.open_editor(create);
-                                }
-                            }
-                        }
-                    }
-                    if self.view == View::Volumes {
-                        if let Some(Connection::Online(_, engine)) = &self.connection {
-                            if ui
-                                .add_enabled(!stale, egui::Button::new("Create Volume"))
-                                .on_disabled_hover_text("Wait for the engine connection.")
-                                .clicked()
-                            {
-                                self.volumes.open_create(engine);
-                            }
-                        }
-                    }
-                    if self.view == View::Networks {
-                        if let Some(Connection::Online(_, engine)) = &self.connection {
-                            if ui
-                                .add_enabled(!stale, egui::Button::new("Create Network"))
-                                .on_disabled_hover_text("Wait for the engine connection.")
-                                .clicked()
-                            {
-                                self.networks.open_create(engine);
-                            }
-                        }
-                    }
-                    if self.view == View::Jobs {
-                        if let Some(Connection::Online(_, engine)) = &self.connection {
-                            if ui
-                                .add_enabled(!stale, egui::Button::new("Disk Usage"))
-                                .on_disabled_hover_text("Wait for the engine connection.")
-                                .clicked()
-                            {
-                                self.maintenance.open(ui, engine);
-                            }
-                        }
-                    }
-                    let button = egui::Button::new(RichText::new("Refresh").color(TEXT))
-                        .fill(BUTTON)
-                        .stroke(egui::Stroke::NONE)
-                        .rounding(8.0);
-                    if ui
-                        .add_enabled(self.pending.is_none(), button)
-                        .on_disabled_hover_text("An engine check is already running.")
-                        .clicked()
-                    {
-                        self.refresh(ui, selected, host);
-                    }
-                });
+                };
+                let width = ui.available_width();
+                if width >= 660.0 {
+                    ui.horizontal_top(|ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2((width - 335.0).max(290.0), 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                identity(ui);
+                            },
+                        );
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+                            |ui| {
+                                self.header_actions(ui, selected, host, stale);
+                            },
+                        );
+                    });
+                } else {
+                    identity(ui);
+                    ui.horizontal_wrapped(|ui| self.header_actions(ui, selected, host, stale));
+                }
                 match &self.connection {
                     Some(Connection::Online(meta, _)) => {
-                        ui.label(RichText::new(meta).color(MUTED));
+                        ui.label(RichText::new(meta).color(p.text_muted));
                     }
                     Some(Connection::Unavailable(_, message) | Connection::Blocked(message)) => {
-                        ui.label(RichText::new(message).color(TEXT));
+                        ui.label(RichText::new(message).color(p.text_primary));
                     }
                     None => {
                         ui.spinner();
@@ -370,46 +418,62 @@ impl DockerPage {
             });
         if let Some(Connection::Online(_, engine)) = &self.connection {
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                for view in VIEWS {
-                    let (label, count) = match view {
-                        View::Containers => ("Containers", self.containers.count()),
-                        View::Images => ("Images", self.images.count()),
-                        View::Builds => ("Builds", Some(self.builds.count(engine))),
-                        View::Compose => ("Compose", self.compose.count(engine)),
-                        View::Volumes => ("Volumes", self.volumes.count(engine)),
-                        View::Networks => ("Networks", self.networks.count(engine)),
-                        View::Jobs => ("Jobs", Some(self.jobs_view.active_count(&self.jobs))),
-                    };
-                    let label =
-                        count.map_or_else(|| label.to_owned(), |count| format!("{label}  {count}"));
-                    let fill = if self.view == *view {
-                        Color32::from_rgb(12, 126, 252)
-                    } else {
-                        PANEL
-                    };
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(label).strong().color(TEXT))
-                                .fill(fill)
-                                .stroke(egui::Stroke::NONE)
-                                .rounding(8.0)
-                                .selected(self.view == *view),
-                        )
-                        .clicked()
-                    {
-                        self.view = *view;
-                        self.containers.close_streams();
-                        self.create = Default::default();
-                        self.image_actions.close_review();
-                        self.builds.reset_editor();
-                        self.compose.close_editor();
-                        self.volumes.close_form();
-                        self.networks.close_form();
-                        self.maintenance.close();
-                    }
-                }
-            });
+            Frame::none()
+                .fill(p.bg_card)
+                .rounding(10.0)
+                .inner_margin(5.0)
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for view in VIEWS {
+                            let (label, count) = match view {
+                                View::Containers => ("Containers", self.containers.count()),
+                                View::Images => ("Images", self.images.count()),
+                                View::Builds => ("Builds", Some(self.builds.count(engine))),
+                                View::Compose => ("Compose", self.compose.count(engine)),
+                                View::Volumes => ("Volumes", self.volumes.count(engine)),
+                                View::Networks => ("Networks", self.networks.count(engine)),
+                                View::Jobs => {
+                                    ("Jobs", Some(self.jobs_view.active_count(&self.jobs)))
+                                }
+                            };
+                            let label = count.map_or_else(
+                                || label.to_owned(),
+                                |count| format!("{label}  {count}"),
+                            );
+                            let fill = if self.view == *view {
+                                p.accent
+                            } else {
+                                p.bg_card
+                            };
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new(label).strong().color(
+                                        if self.view == *view {
+                                            p.accent_text
+                                        } else {
+                                            p.text_secondary
+                                        },
+                                    ))
+                                    .fill(fill)
+                                    .stroke(egui::Stroke::NONE)
+                                    .rounding(8.0)
+                                    .selected(self.view == *view),
+                                )
+                                .clicked()
+                            {
+                                self.view = *view;
+                                self.containers.close_streams();
+                                self.create = Default::default();
+                                self.image_actions.close_review();
+                                self.builds.reset_editor();
+                                self.compose.close_editor();
+                                self.volumes.close_form();
+                                self.networks.close_form();
+                                self.maintenance.close();
+                            }
+                        }
+                    });
+                });
             ui.add_space(8.0);
             let revision = self
                 .events
@@ -539,6 +603,107 @@ impl DockerPage {
         (next != selected).then_some(next)
     }
 
+    fn header_actions(
+        &mut self,
+        ui: &mut Ui,
+        selected: &str,
+        host: Option<&SshRemoteHost>,
+        stale: bool,
+    ) {
+        let p = theme(ui);
+        if self.view == View::Containers
+            && matches!(&self.connection, Some(Connection::Online(..)))
+            && ui.add(primary(ui, "New Container")).clicked()
+        {
+            self.create.open = true;
+        }
+        if self.view == View::Images
+            && matches!(&self.connection, Some(Connection::Online(..)))
+            && ui.add(primary(ui, "Pull Image")).clicked()
+        {
+            self.image_actions.open_pull();
+        }
+        if self.view == View::Images
+            && matches!(&self.connection, Some(Connection::Online(..)))
+            && ui.button("Import Image").clicked()
+        {
+            self.image_actions.open_import();
+        }
+        if self.view == View::Builds
+            && matches!(&self.connection, Some(Connection::Online(..)))
+            && ui.add(primary(ui, "New Build")).clicked()
+        {
+            self.builds.open = true;
+        }
+        if self.view == View::Compose {
+            if let Some(Connection::Online(_, engine)) = &self.connection {
+                let ready = self.compose.available(engine);
+                for (label, create) in [("Open Project", false), ("New", true)] {
+                    if ui
+                        .add_enabled(
+                            ready,
+                            if create {
+                                egui::Button::new(label)
+                            } else {
+                                primary(ui, label)
+                            },
+                        )
+                        .on_disabled_hover_text(
+                            "Docker Compose must be available on the selected machine.",
+                        )
+                        .clicked()
+                    {
+                        self.compose.open_editor(create);
+                    }
+                }
+            }
+        }
+        if self.view == View::Volumes {
+            if let Some(Connection::Online(_, engine)) = &self.connection {
+                if ui
+                    .add_enabled(!stale, primary(ui, "Create Volume"))
+                    .on_disabled_hover_text("Wait for the engine connection.")
+                    .clicked()
+                {
+                    self.volumes.open_create(engine);
+                }
+            }
+        }
+        if self.view == View::Networks {
+            if let Some(Connection::Online(_, engine)) = &self.connection {
+                if ui
+                    .add_enabled(!stale, primary(ui, "Create Network"))
+                    .on_disabled_hover_text("Wait for the engine connection.")
+                    .clicked()
+                {
+                    self.networks.open_create(engine);
+                }
+            }
+        }
+        if self.view == View::Jobs {
+            if let Some(Connection::Online(_, engine)) = &self.connection {
+                if ui
+                    .add_enabled(!stale, egui::Button::new("Disk Usage"))
+                    .on_disabled_hover_text("Wait for the engine connection.")
+                    .clicked()
+                {
+                    self.maintenance.open(ui, engine);
+                }
+            }
+        }
+        let button = egui::Button::new(RichText::new("Refresh").color(p.text_primary))
+            .fill(p.bg_button)
+            .stroke(egui::Stroke::NONE)
+            .rounding(8.0);
+        if ui
+            .add_enabled(self.pending.is_none(), button)
+            .on_disabled_hover_text("An engine check is already running.")
+            .clicked()
+        {
+            self.refresh(ui, selected, host);
+        }
+    }
+
     pub fn stop_events(&mut self) {
         self.events = None;
         self.jobs_view.disconnected();
@@ -660,6 +825,41 @@ fn remote_connection(host: SshRemoteHost) -> Connection {
         Err(SshDockerFailure::Docker(failure)) => show_failure(failure),
         Err(SshDockerFailure::Transport(message)) => {
             Connection::Unavailable("SSH unavailable", message)
+        }
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn resource_panes_stay_inside_the_workspace_and_stack_when_narrow() {
+        for (width, wide) in [(460.0, false), (1301.0, true)] {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 646.0),
+                )),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let bounds = ui.available_rect_before_wrap();
+                    let mut list_rect = egui::Rect::NOTHING;
+                    resource_panes(ui, 0.55, |pane_ui, pane, _| {
+                        let clip = pane_ui.clip_rect();
+                        assert!(bounds.contains_rect(clip));
+                        assert!(!pane_ui.layout().is_horizontal());
+                        match pane {
+                            Pane::List => list_rect = clip,
+                            Pane::Detail if wide => assert!(list_rect.right() < clip.left()),
+                            Pane::Detail => assert!(list_rect.bottom() < clip.top()),
+                        }
+                    });
+                });
+            });
         }
     }
 }

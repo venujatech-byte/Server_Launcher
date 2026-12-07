@@ -90,7 +90,7 @@ impl Stats {
             self.pending = None;
             self.requested = None;
             ui.colored_label(
-                super::page::WARNING,
+                super::page::theme(ui).warning,
                 "Stats are stale. Waiting for the engine connection.",
             );
         } else {
@@ -134,7 +134,7 @@ impl Stats {
         }
         if let Some(error) = &self.error {
             ui.colored_label(
-                super::page::WARNING,
+                super::page::theme(ui).warning,
                 if self.latest.is_some() {
                     format!("Stats are stale. {error}")
                 } else {
@@ -157,27 +157,36 @@ impl Stats {
                 ]
             })
             .unwrap_or(["Unavailable"; 4]);
-        ui.horizontal_wrapped(|ui| {
-            for (label, value) in ["CPU", "Memory", "Network I/O", "Block I/O"]
-                .into_iter()
-                .zip(values)
-            {
-                egui::Frame::none()
-                    .fill(super::containers::TILE)
-                    .rounding(8.0)
-                    .inner_margin(10.0)
-                    .show(ui, |ui| {
-                        ui.set_min_width(125.0);
-                        ui.label(RichText::new(label).color(super::page::MUTED));
-                        ui.label(
-                            RichText::new(value)
-                                .size(16.0)
-                                .strong()
-                                .color(super::page::TEXT),
-                        );
-                    });
-            }
-        });
+        let p = super::page::theme(ui);
+        let width = ui.available_width();
+        let columns = if width >= 560.0 {
+            4
+        } else if width >= 240.0 {
+            2
+        } else {
+            1
+        };
+        let metrics = [
+            ("CPU", values[0]),
+            ("Memory", values[1]),
+            ("Network I/O", values[2]),
+            ("Block I/O", values[3]),
+        ];
+        for row in metrics.chunks(columns) {
+            ui.columns(row.len(), |columns| {
+                for (column, &(label, value)) in columns.iter_mut().zip(row) {
+                    egui::Frame::none()
+                        .fill(p.bg_subtle)
+                        .rounding(8.0)
+                        .inner_margin(9.0)
+                        .show(column, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.colored_label(p.text_muted, label);
+                            ui.add(egui::Label::new(RichText::new(value).strong()).wrap());
+                        });
+                }
+            });
+        }
     }
 }
 

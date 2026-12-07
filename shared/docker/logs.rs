@@ -23,14 +23,14 @@ impl Logs {
         self.session = None;
     }
 
-    pub fn render(&mut self, ui: &mut Ui, engine: &Engine, id: &str, height: f32) {
+    pub fn render(&mut self, ui: &mut Ui, engine: &Engine, id: &str) {
         if !super::valid_container_id(id) {
             ui.label("Select a container to view its logs.");
             return;
         }
         let engine = engine.clone();
         let id = id.to_owned();
-        self.render_with(ui, height, move |follow| {
+        self.render_with(ui, move |follow| {
             let mut args = vec!["logs", "--tail", "200", "--timestamps"];
             if follow {
                 args.push("--follow");
@@ -43,7 +43,6 @@ impl Logs {
     pub(super) fn render_with(
         &mut self,
         ui: &mut Ui,
-        height: f32,
         make_command: impl Fn(bool) -> Result<std::process::Command, String> + Send + Clone + 'static,
     ) {
         if self.session.is_none() {
@@ -92,7 +91,7 @@ impl Logs {
             self.session = Some(Session::start(ui, make_command, follow));
         }
         if let Some(error) = error {
-            ui.colored_label(super::page::DANGER, error);
+            ui.colored_label(super::page::theme(ui).danger, error);
         } else if text.is_empty() {
             ui.label(if done {
                 "No logs were returned."
@@ -101,17 +100,17 @@ impl Logs {
             });
         }
         if clipped {
-            ui.label(RichText::new("Showing the latest 128 KiB.").color(super::page::MUTED));
+            ui.label(
+                RichText::new("Showing the latest 128 KiB.")
+                    .color(super::page::theme(ui).text_muted),
+            );
         }
         egui::ScrollArea::vertical()
             .id_salt("container-logs")
-            .max_height((height - 110.0).max(60.0))
+            .max_height(ui.available_height().max(30.0))
             .stick_to_bottom(self.auto_scroll)
             .show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(text).monospace().color(super::page::TEXT))
-                        .selectable(true),
-                );
+                super::page::code(ui, &text);
             });
     }
 }

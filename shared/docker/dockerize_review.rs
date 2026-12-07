@@ -279,29 +279,47 @@ impl ProjectReview {
             .id(egui::Id::new("dockerize-project-review"))
             .open(&mut open)
             .collapsible(false)
-            .default_width((viewport.x - 64.0).clamp(260.0, 930.0))
-            .max_width((viewport.x - 36.0).max(260.0))
-            .frame(card(page::PANEL))
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .fixed_size(egui::vec2(
+                (viewport.x - 48.0).clamp(250.0, 960.0),
+                (viewport.y - 76.0).clamp(180.0, 680.0),
+            ))
+            .frame(card(page::theme_for(ctx).bg_card))
             .show(ctx, |ui| {
+                page::match_widgets(ui);
                 egui::ScrollArea::vertical()
-                    .max_height((viewport.y - 90.0).max(160.0))
+                    .max_height((viewport.y - 128.0).clamp(140.0, 640.0))
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
                         ui.label(
                             RichText::new(
                                 "Confirm the detected setup before creating Docker files.",
                             )
-                            .color(page::MUTED),
+                            .color(page::theme(ui).text_muted),
                         );
                         ui.add_space(8.0);
                         if ui.available_width() >= 745.0 {
                             let available = ui.available_width() - ui.spacing().item_spacing.x;
                             let left = available * 0.64;
                             ui.horizontal_top(|ui| {
-                                ui.allocate_ui(egui::vec2(left, 0.0), |ui| self.form(ui, hosts));
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(left, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_max_width(left);
+                                        self.form(ui, hosts);
+                                    },
+                                );
                                 cancel = ui
-                                    .allocate_ui(egui::vec2(available - left, 0.0), |ui| {
-                                        self.summary(ui, hosts, docker)
-                                    })
+                                    .allocate_ui_with_layout(
+                                        egui::vec2(available - left, 0.0),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            ui.set_max_width(available - left);
+                                            self.summary(ui, hosts, docker)
+                                        },
+                                    )
                                     .inner;
                             });
                         } else {
@@ -310,7 +328,7 @@ impl ProjectReview {
                             cancel = self.summary(ui, hosts, docker);
                         }
                         if let Some(error) = &self.error {
-                            ui.colored_label(page::DANGER, error);
+                            ui.colored_label(page::theme(ui).danger, error);
                         }
                         self.show_preview(ui, hosts, docker);
                         self.show_result(ui, hosts, docker);
@@ -358,7 +376,7 @@ impl ProjectReview {
     }
 
     fn form(&mut self, ui: &mut Ui, hosts: &[SshRemoteHost]) {
-        card(Color32::from_rgb(26, 31, 49)).show(ui, |ui| {
+        card(page::theme(ui).bg_subtle).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let mut changed = ui
                 .horizontal_wrapped(|ui| {
@@ -406,13 +424,14 @@ impl ProjectReview {
             }
             egui::Grid::new("dockerize-review-facts")
                 .spacing([12.0, 7.0])
+                .max_col_width((ui.available_width() * 0.64).max(85.0))
                 .show(ui, |ui| {
-                    ui.colored_label(page::MUTED, "Framework");
+                    ui.colored_label(page::theme(ui).text_muted, "Framework");
                     ui.label(self.facts.as_ref().map_or("Awaiting detection", |facts| {
                         facts.framework.unwrap_or("Unrecognized")
                     }));
                     ui.end_row();
-                    ui.colored_label(page::MUTED, "Lock file");
+                    ui.colored_label(page::theme(ui).text_muted, "Lock file");
                     ui.label(
                         self.facts.as_ref().map_or(
                             "Awaiting detection".into(),
@@ -428,7 +447,7 @@ impl ProjectReview {
                         ),
                     );
                     ui.end_row();
-                    ui.colored_label(page::MUTED, "Node");
+                    ui.colored_label(page::theme(ui).text_muted, "Node");
                     changed |= ui
                         .add(egui::TextEdit::singleline(&mut self.node).desired_width(95.0))
                         .changed();
@@ -436,12 +455,12 @@ impl ProjectReview {
                     if let Some(declared) =
                         self.facts.as_ref().and_then(|facts| facts.node.as_deref())
                     {
-                        ui.colored_label(page::MUTED, "engines.node");
+                        ui.colored_label(page::theme(ui).text_muted, "engines.node");
                         ui.label(declared);
                         ui.end_row();
                     }
                     if self.production {
-                        ui.colored_label(page::MUTED, "Build command");
+                        ui.colored_label(page::theme(ui).text_muted, "Build command");
                         let command = self
                             .facts
                             .as_ref()
@@ -455,13 +474,13 @@ impl ProjectReview {
                             label.on_hover_text(command);
                         }
                         ui.end_row();
-                        ui.colored_label(page::MUTED, "Output folder");
+                        ui.colored_label(page::theme(ui).text_muted, "Output folder");
                         changed |= ui
                             .add(egui::TextEdit::singleline(&mut self.output).desired_width(130.0))
                             .changed();
                         ui.end_row();
                     } else {
-                        ui.colored_label(page::MUTED, "Vite port");
+                        ui.colored_label(page::theme(ui).text_muted, "Vite port");
                         if ui
                             .add(egui::DragValue::new(&mut self.container_port).range(1..=u16::MAX))
                             .changed()
@@ -471,7 +490,7 @@ impl ProjectReview {
                         }
                         ui.end_row();
                     }
-                    ui.colored_label(page::MUTED, "Image tag");
+                    ui.colored_label(page::theme(ui).text_muted, "Image tag");
                     changed |= ui
                         .add(
                             egui::TextEdit::singleline(&mut self.image)
@@ -480,7 +499,7 @@ impl ProjectReview {
                         )
                         .changed();
                     ui.end_row();
-                    ui.colored_label(page::MUTED, "Published port");
+                    ui.colored_label(page::theme(ui).text_muted, "Published port");
                     changed |= ui
                         .add(egui::DragValue::new(&mut self.published_port).range(1..=u16::MAX))
                         .changed();
@@ -489,7 +508,7 @@ impl ProjectReview {
             if self.production {
                 changed |= ui.checkbox(&mut self.spa, "Use SPA fallback").changed();
             } else {
-                ui.colored_label(page::MUTED, "Startup command (JSON array)");
+                ui.colored_label(page::theme(ui).text_muted, "Startup command (JSON array)");
                 changed |= ui
                     .add(
                         egui::TextEdit::multiline(&mut self.startup)
@@ -504,7 +523,7 @@ impl ProjectReview {
                 .changed();
             if self.exposed {
                 ui.colored_label(
-                    page::WARNING,
+                    page::theme(ui).warning,
                     "Public · Docker port publishing can bypass host firewall rules.",
                 );
             }
@@ -520,7 +539,7 @@ impl ProjectReview {
                         "Allow npm install without a lockfile",
                     )
                     .changed();
-                ui.colored_label(page::WARNING, templates::INSTALL_WARNING);
+                ui.colored_label(page::theme(ui).warning, templates::INSTALL_WARNING);
             }
             if changed {
                 self.clear_preview();
@@ -529,7 +548,7 @@ impl ProjectReview {
     }
 
     fn summary(&mut self, ui: &mut Ui, hosts: &[SshRemoteHost], docker: &mut DockerPage) -> bool {
-        card(Color32::from_rgb(29, 33, 51)).show(ui, |ui| {
+        card(page::theme(ui).bg_subtle).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.heading("What will happen");
             ui.label("Generate a Dockerfile and .dockerignore for this project.");
@@ -549,7 +568,7 @@ impl ProjectReview {
             }
             let recipe = self.recipe();
             if let Err(reason) = &recipe {
-                ui.colored_label(page::WARNING, reason);
+                ui.colored_label(page::theme(ui).warning, reason);
             }
             if let Some(facts) = self.facts.as_ref().filter(|facts| facts.manual_reason.is_some() || facts.existing_dockerfile) {
                 let label = if facts.existing_dockerfile { "Use existing Dockerfile in Builds" } else { "Open Builds for a manual Dockerfile" };
@@ -560,19 +579,20 @@ impl ProjectReview {
             }
             let target = self.target_allowed(hosts);
             if let Err(reason) = &target {
-                ui.colored_label(page::WARNING, *reason);
+                ui.colored_label(page::theme(ui).warning, *reason);
             }
             ui.add_space(10.0);
-            if ui.add_enabled(recipe.is_ok(), egui::Button::new("Review Dockerfile")).clicked() {
+            let action_width = egui::vec2(ui.available_width(), 0.0);
+            if ui.add_enabled(recipe.is_ok(), page::primary(ui, "Review Dockerfile").min_size(action_width)).clicked() {
                 self.preview = Some(Preview::Dockerfile);
             }
-            if ui.add_enabled(recipe.is_ok() && target.is_ok(), egui::Button::new("Preview build steps")).clicked() {
+            if ui.add_enabled(recipe.is_ok() && target.is_ok(), egui::Button::new("Preview build steps").min_size(action_width)).clicked() {
                 self.preview = Some(Preview::Steps);
                 if self.plan.is_none() && self.preparing.is_none() {
                     self.error = recipe.and_then(|recipe| self.prepare_build(ui.ctx(), hosts, recipe)).err();
                 }
             }
-            ui.colored_label(page::MUTED, "Saving files and building the image are separate steps. Building never starts the app.");
+            ui.colored_label(page::theme(ui).text_muted, "Saving files and building the image are separate steps. Building never starts the app.");
             ui.button("Cancel").clicked()
         }).inner
     }
@@ -722,7 +742,7 @@ impl ProjectReview {
                         ui.group(|ui| {
                             ui.label(file.asset.name());
                             if file.saved {
-                                ui.colored_label(page::ONLINE, "Saved");
+                                ui.colored_label(page::theme(ui).success, "Saved");
                                 return;
                             }
                             let diff = file.review.diff();
@@ -794,7 +814,7 @@ impl ProjectReview {
                     )
                 });
                 if ui
-                    .add_enabled(!busy, egui::Button::new("Build Image"))
+                    .add_enabled(!busy, page::primary(ui, "Build Image"))
                     .on_disabled_hover_text("A Dockerize build is already active.")
                     .clicked()
                 {
@@ -966,8 +986,10 @@ fn machine_name(id: &str, hosts: &[SshRemoteHost]) -> String {
 fn machine_picker(ui: &mut Ui, caption: &str, id: &mut String, hosts: &[SshRemoteHost]) -> bool {
     let previous = id.clone();
     ui.horizontal_wrapped(|ui| {
-        ui.colored_label(page::MUTED, caption);
+        ui.colored_label(page::theme(ui).text_muted, caption);
         egui::ComboBox::from_id_salt(caption)
+            .width(145.0)
+            .truncate()
             .selected_text(machine_name(id, hosts))
             .show_ui(ui, |ui| {
                 ui.selectable_value(id, "local".into(), "This PC");

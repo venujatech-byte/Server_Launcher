@@ -163,7 +163,7 @@ impl ImageActions {
             None
         };
         if let Some(names) = view.dependents.filter(|names| !names.is_empty()) {
-            ui.colored_label(page::WARNING, format!("In use by {}", names.join(", ")));
+            ui.colored_label(page::theme(ui).warning, format!("In use by {}", names.join(", ")));
         }
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -286,7 +286,7 @@ impl ImageActions {
                 ui.label(format!("Image {} · {status}", job.operation));
                 if job.state == JobState::Failed && !job.output.is_empty() {
                     ui.colored_label(
-                        page::DANGER,
+                        page::theme(ui).danger,
                         job.output
                             .lines()
                             .last()
@@ -304,7 +304,7 @@ impl ImageActions {
             .id(egui::Id::new("docker-image-action"))
             .collapsible(false)
             .show(ui.ctx(), |ui| {
-                ui.label(RichText::new(engine_name).color(page::MUTED));
+                ui.label(RichText::new(engine_name).color(page::theme(ui).text_muted));
                 match &review.action {
                     Action::Pull => {
                         ui.label("Image reference");
@@ -325,13 +325,13 @@ impl ImageActions {
                             let mut edit = egui::TextEdit::singleline(&mut *review.secret)
                                 .password(true).char_limit(480).show(ui);
                             edit.state.clear_undoer();
-                            ui.label(RichText::new("Docker saves the login using the credential settings on this machine.").color(page::MUTED));
+                            ui.label(RichText::new("Docker saves the login using the credential settings on this machine.").color(page::theme(ui).text_muted));
                         }
                     }
                     Action::Import { path } => {
                         ui.label("Load this archive into the selected engine.");
                         ui.label(path.display().to_string());
-                        ui.colored_label(page::WARNING, "Existing tags in the archive may replace tags on this engine.");
+                        ui.colored_label(page::theme(ui).warning, "Existing tags in the archive may replace tags on this engine.");
                     }
                     Action::Export { path, reference, .. } => {
                         ui.label(format!("Image: {reference}"));
@@ -356,17 +356,17 @@ impl ImageActions {
                             ui.label("Docker will keep the other tags and image layers.");
                         } else {
                             ui.colored_label(
-                                page::WARNING,
+                                page::theme(ui).warning,
                                 "This removes the image from the selected engine.",
                             );
                         }
                     }
                 }
                 if let Some(error) = &review.error {
-                    ui.colored_label(page::DANGER, error);
+                    ui.colored_label(page::theme(ui).danger, error);
                 }
                 if stale {
-                    ui.colored_label(page::WARNING, "Wait for the engine connection.");
+                    ui.colored_label(page::theme(ui).warning, "Wait for the engine connection.");
                 }
                 ui.horizontal(|ui| {
                     if ui.button("Cancel").clicked() {

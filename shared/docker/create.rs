@@ -245,7 +245,7 @@ impl Create {
             .default_width(450.0)
             .max_height(ui.ctx().screen_rect().height() * 0.85)
             .show(ui.ctx(), |ui| {
-                ui.label(RichText::new(engine_name).color(super::page::MUTED));
+                ui.label(RichText::new(engine_name).color(super::page::theme(ui).text_muted));
                 ui.label("Creates a stopped container from an image already on this engine.");
                 egui::ScrollArea::vertical()
                     .max_height((ui.ctx().screen_rect().height() * 0.60).max(140.0))
@@ -255,7 +255,7 @@ impl Create {
                             ui.label(
                                 RichText::new(&self.image)
                                     .monospace()
-                                    .color(super::page::MUTED),
+                                    .color(super::page::theme(ui).text_muted),
                             );
                         } else {
                             field(ui, "Image", "nginx:latest", &mut self.image);
@@ -272,13 +272,13 @@ impl Create {
                                 ui.checkbox(&mut port.udp, "UDP");
                                 if port.address().is_ok_and(|address| address.is_unspecified()) {
                                     ui.colored_label(
-                                        super::page::WARNING,
+                                        super::page::theme(ui).warning,
                                         "Public · Published ports can bypass host firewall rules.",
                                     );
                                 } else if port.address().is_ok_and(|address| !address.is_loopback())
                                 {
                                     ui.colored_label(
-                                        super::page::WARNING,
+                                        super::page::theme(ui).warning,
                                         "Network binding · Reachable on this interface.",
                                     );
                                 }
@@ -325,7 +325,7 @@ impl Create {
                             RichText::new(
                                 "Engine users with inspect access can read these values.",
                             )
-                            .color(super::page::MUTED),
+                            .color(super::page::theme(ui).text_muted),
                         );
                         field(ui, "CPU limit", "Optional", &mut self.cpus);
                         field(ui, "Memory limit (MiB)", "Optional", &mut self.memory_mib);
@@ -350,11 +350,11 @@ impl Create {
                         });
                     });
                 if let Some(error) = &self.error {
-                    ui.colored_label(super::page::DANGER, error);
+                    ui.colored_label(super::page::theme(ui).danger, error);
                 }
                 if stale {
                     ui.colored_label(
-                        super::page::WARNING,
+                        super::page::theme(ui).warning,
                         "Wait for the engine connection before creating a container.",
                     );
                 }

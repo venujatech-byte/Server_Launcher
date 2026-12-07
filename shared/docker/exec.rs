@@ -19,7 +19,7 @@ pub fn render(
         .unwrap_or_default()
         .trim_start_matches('/');
     let running = info["State"]["Status"].as_str() == Some("running");
-    ui.label(RichText::new(format!("{name} · {engine_name}")).color(super::page::MUTED));
+    ui.label(RichText::new(format!("{name} · {engine_name}")).color(super::page::theme(ui).text_muted));
     let blocked = if stale {
         Some("Refresh the engine connection before opening a shell.")
     } else if !running || !valid_container_id(id) {
@@ -41,7 +41,7 @@ pub fn render(
         ui.label(reason);
     }
     if let Some(error) = error {
-        ui.colored_label(super::page::DANGER, error);
+        ui.colored_label(super::page::theme(ui).danger, error);
     }
 }
 

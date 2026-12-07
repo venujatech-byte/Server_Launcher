@@ -1,5 +1,5 @@
 use super::{
-    containers::{cell, chip, poll, spawn, ALTERNATE, SELECTED, TILE},
+    containers::{cell, chip, poll, spawn},
     jobs::{Job, JobEngine, JobQueue, JobState, JobTarget, Preflight},
     page, parse_json_lines, Engine,
 };
@@ -313,7 +313,7 @@ impl Volumes {
             };
             ui.label(format!("Volume {} · {state}", job.operation));
             if job.state == JobState::Failed {
-                ui.colored_label(page::DANGER, if job.output.trim().is_empty() {
+                ui.colored_label(page::theme(ui).danger, if job.output.trim().is_empty() {
                     "Docker refused the volume operation. Refresh and check the volume and its attachments."
                 } else { job.output.trim() });
             }
@@ -357,28 +357,11 @@ impl Volumes {
             }
         }
 
-        let height = ui.available_height().max(140.0);
-        let (selection, focus) = if ui.available_width() >= 800.0 {
-            let width = ui.available_width() * 0.52;
-            ui.horizontal_top(|ui| {
-                let selection = ui
-                    .vertical(|ui| {
-                        ui.set_min_width(width);
-                        ui.set_max_width(width);
-                        self.list(ui, height)
-                    })
-                    .inner;
-                let focus = ui
-                    .vertical(|ui| self.details(ui, engine, engine_name, height, stale || busy))
-                    .inner;
-                (selection, focus)
-            })
-            .inner
-        } else {
-            let selection = self.list(ui, height * 0.48);
-            let focus = self.details(ui, engine, engine_name, height * 0.52, stale || busy);
-            (selection, focus)
-        };
+        let (mut selection, mut focus) = (None, None);
+        page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
+            page::Pane::List => selection = self.list(ui, height),
+            page::Pane::Detail => focus = self.details(ui, engine, engine_name, height, stale || busy),
+        });
         if let Some(name) = selection {
             self.close_form();
             self.select(ui, engine, name);
@@ -409,7 +392,7 @@ impl Volumes {
                 ui.selectable_value(&mut self.filter, Filter::Unused, "Unused");
             });
             if let Some(error) = &self.list_error {
-                ui.colored_label(page::DANGER, error);
+                ui.colored_label(page::theme(ui).danger, error);
             }
             let Some(inventory) = &self.current else {
                 if self.pending.is_some() {
@@ -418,7 +401,7 @@ impl Volumes {
                 return;
             };
             if let Err(error) = &inventory.attachments {
-                ui.colored_label(page::WARNING, error);
+                ui.colored_label(page::theme(ui).warning, error);
             }
             if inventory.rows.is_empty() {
                 ui.label("No volumes on this engine.");
@@ -427,9 +410,9 @@ impl Volumes {
             let name_width = (ui.available_width() * 0.36).min(170.0);
             let driver_width = (ui.available_width() * 0.18).min(90.0);
             ui.horizontal_wrapped(|ui| {
-                cell(ui, "VOLUME", name_width, page::MUTED);
-                cell(ui, "DRIVER", driver_width, page::MUTED);
-                ui.label(RichText::new("USED BY").color(page::MUTED));
+                cell(ui, "VOLUME", name_width, page::theme(ui).text_muted);
+                cell(ui, "DRIVER", driver_width, page::theme(ui).text_muted);
+                ui.label(RichText::new("USED BY").color(page::theme(ui).text_muted));
             });
             let search = self.search.trim().to_lowercase();
             egui::ScrollArea::vertical()
@@ -453,11 +436,11 @@ impl Volumes {
                         }
                         let selected = self.selected.as_deref() == Some(&row.name);
                         let color = if selected {
-                            SELECTED
+                            page::theme(ui).bg_card_active
                         } else if visible % 2 == 0 {
-                            ALTERNATE
+                            page::theme(ui).bg_subtle
                         } else {
-                            page::PANEL
+                            page::theme(ui).bg_card
                         };
                         visible += 1;
                         ui.push_id(&row.name, |ui| {
@@ -469,7 +452,7 @@ impl Volumes {
                                     ui.set_min_width(ui.available_width());
                                     ui.horizontal_wrapped(|ui| {
                                         let label = egui::Label::new(
-                                            RichText::new(&row.name).strong().color(page::TEXT),
+                                            RichText::new(&row.name).strong().color(page::theme(ui).text_primary),
                                         )
                                         .truncate()
                                         .sense(egui::Sense::click());
@@ -480,15 +463,15 @@ impl Volumes {
                                         {
                                             chosen = Some(row.name.clone());
                                         }
-                                        cell(ui, &row.driver, driver_width, page::TEXT);
+                                        cell(ui, &row.driver, driver_width, page::theme(ui).text_primary);
                                         match attached {
-                                            Some([]) => chip(ui, "Unused", page::MUTED),
+                                            Some([]) => chip(ui, "Unused", page::theme(ui).text_muted),
                                             Some(items) => {
                                                 let names = attachment_names(items);
                                                 let width = ui.available_width().max(50.0);
-                                                cell(ui, &names, width, page::ONLINE);
+                                                cell(ui, &names, width, page::theme(ui).success);
                                             }
-                                            None => chip(ui, "Unknown", page::WARNING),
+                                            None => chip(ui, "Unknown", page::theme(ui).warning),
                                         }
                                     });
                                 });
@@ -516,7 +499,7 @@ impl Volumes {
                 ui.label("Select a volume to inspect it.");
                 return;
             };
-            ui.label(RichText::new(&name).size(19.0).strong().color(page::TEXT));
+            ui.label(RichText::new(&name).text_style(egui::TextStyle::Heading).strong().color(page::theme(ui).text_primary));
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(self.inspecting.is_none(), egui::Button::new("Inspect"))
@@ -544,7 +527,7 @@ impl Volumes {
                 if ui
                     .add_enabled(
                         reason.is_none(),
-                        egui::Button::new("Remove").fill(egui::Color32::from_rgb(58, 31, 42)),
+                        egui::Button::new("Remove").fill(page::theme(ui).danger_subtle),
                     )
                     .on_disabled_hover_text(reason.unwrap_or_default())
                     .clicked()
@@ -594,18 +577,18 @@ impl Volumes {
                         ui.label(
                             RichText::new("Attached containers")
                                 .strong()
-                                .color(page::TEXT),
+                                .color(page::theme(ui).text_primary),
                         );
                         if inspection.attachments.is_empty() {
-                            ui.label(RichText::new("No attached containers.").color(page::MUTED));
+                            ui.label(RichText::new("No attached containers.").color(page::theme(ui).text_muted));
                         } else {
                             egui::Frame::none()
-                                .fill(page::WARNING.gamma_multiply(0.15))
+                                .fill(page::theme(ui).warning.gamma_multiply(0.15))
                                 .rounding(8.0)
                                 .inner_margin(8.0)
                                 .show(ui, |ui| {
                                     ui.colored_label(
-                                        page::WARNING,
+                                        page::theme(ui).warning,
                                         format!(
                                             "Removal is blocked while attached to {}.",
                                             attachment_names(&inspection.attachments)
@@ -619,15 +602,15 @@ impl Volumes {
                                 ui.push_id((&entry.id, &entry.destination), |ui| {
                                     ui.horizontal_wrapped(|ui| {
                                         ui.label(
-                                            RichText::new(&entry.name).strong().color(page::TEXT),
+                                            RichText::new(&entry.name).strong().color(page::theme(ui).text_primary),
                                         );
                                         chip(
                                             ui,
                                             &entry.state,
                                             if entry.state == "running" {
-                                                page::ONLINE
+                                                page::theme(ui).success
                                             } else {
-                                                page::MUTED
+                                                page::theme(ui).text_muted
                                             },
                                         );
                                         if ui.button("View container").clicked() {
@@ -641,14 +624,14 @@ impl Volumes {
                                     };
                                     ui.label(
                                         RichText::new(format!("{} · {mode}", entry.destination))
-                                            .color(page::MUTED),
+                                            .color(page::theme(ui).text_muted),
                                     );
                                 });
                             }
                         }
                     }
                     Some(Err(error)) => {
-                        ui.colored_label(page::DANGER, error);
+                        ui.colored_label(page::theme(ui).danger, error);
                     }
                     None => {
                         ui.spinner();
@@ -692,14 +675,14 @@ impl Volumes {
                     Form::Remove(volume) => {
                         ui.label(RichText::new(&volume.name).strong());
                         ui.colored_label(
-                            page::WARNING,
+                            page::theme(ui).warning,
                             "Removing this volume permanently deletes its data.",
                         );
                         ui.label("Docker will recheck that no containers are attached.");
                     }
                 }
                 if let Some(error) = &self.form_error {
-                    ui.colored_label(page::DANGER, error);
+                    ui.colored_label(page::theme(ui).danger, error);
                 }
                 ui.horizontal(|ui| {
                     if ui.button("Cancel").clicked() {
@@ -809,7 +792,7 @@ fn same_identity(current: &Details, expected: &Details) -> bool {
 
 fn panel(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     egui::Frame::none()
-        .fill(page::PANEL)
+        .fill(page::theme(ui).bg_card)
         .rounding(12.0)
         .inner_margin(12.0)
         .show(ui, |ui| {
@@ -820,13 +803,13 @@ fn panel(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
 
 fn tile(ui: &mut Ui, label: &str, value: &str) {
     egui::Frame::none()
-        .fill(TILE)
+        .fill(page::theme(ui).bg_subtle)
         .rounding(7.0)
         .inner_margin(8.0)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(label).color(page::MUTED));
-            ui.label(RichText::new(value).color(page::TEXT));
+            ui.label(RichText::new(label).color(page::theme(ui).text_muted));
+            ui.label(RichText::new(value).color(page::theme(ui).text_primary));
         });
 }
 

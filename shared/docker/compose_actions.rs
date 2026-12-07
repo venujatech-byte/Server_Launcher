@@ -367,7 +367,7 @@ impl Actions {
             ] {
                 let mut button = egui::Button::new(action.label());
                 if matches!(action, Action::Stop | Action::Down) {
-                    button = button.fill(egui::Color32::from_rgb(58, 31, 42));
+                    button = button.fill(page::theme(ui).danger_subtle);
                 }
                 if ui
                     .add_enabled(reason.is_none(), button)
@@ -427,7 +427,7 @@ impl Actions {
             };
             ui.label(format!("{} · {state}", job.operation));
             if job.state == JobState::Failed {
-                ui.colored_label(page::DANGER, if job.output.is_empty() {
+                ui.colored_label(page::theme(ui).danger, if job.output.is_empty() {
                     "Compose reported an error. Validate the config and check engine and registry access."
                 } else {
                     &job.output
@@ -472,22 +472,22 @@ impl Actions {
                             list_resource(ui, "Networks", resources.networks.iter().map(String::as_str));
                         }
                         if confirm.action == Action::Down && !resources.containers.is_empty() {
-                            ui.colored_label(page::WARNING, "Down removes the selected project’s service containers and its Compose networks.");
+                            ui.colored_label(page::theme(ui).warning, "Down removes the selected project’s service containers and its Compose networks.");
                             ui.checkbox(&mut confirm.options.volumes, "Also remove volumes");
                             if confirm.options.volumes {
-                                ui.colored_label(page::DANGER, "Deletes named volumes declared in these files and anonymous volumes attached to this project’s containers.");
+                                ui.colored_label(page::theme(ui).danger, "Deletes named volumes declared in these files and anonymous volumes attached to this project’s containers.");
                             } else {
                                 ui.label("Volumes will be kept.");
                             }
                             ui.checkbox(&mut confirm.options.orphans, "Also remove orphan containers");
                             if confirm.options.orphans {
-                                ui.colored_label(page::WARNING, "Removes containers whose services are absent from these files.");
+                                ui.colored_label(page::theme(ui).warning, "Removes containers whose services are absent from these files.");
                             } else {
                                 ui.label("Orphan containers will be kept.");
                             }
                         }
                         if confirm.action == Action::Up && resources.needs_reuse() {
-                            ui.colored_label(page::WARNING, "This name already has labeled resources without containers. Their original Compose files cannot be verified.");
+                            ui.colored_label(page::theme(ui).warning, "This name already has labeled resources without containers. Their original Compose files cannot be verified.");
                             ui.checkbox(&mut confirm.options.reuse, "Reuse these volumes and networks");
                         }
                         if confirm.action.needs_containers() && resources.containers.is_empty() {
@@ -498,7 +498,7 @@ impl Actions {
                         }
                     }
                     Some(Err(error)) => {
-                        ui.colored_label(page::DANGER, error);
+                        ui.colored_label(page::theme(ui).danger, error);
                         false
                     }
                     None => {
@@ -507,8 +507,8 @@ impl Actions {
                         false
                     }
                 };
-                if let Some(error) = &confirm.error { ui.colored_label(page::DANGER, error); }
-                if stale { ui.colored_label(page::WARNING, "Wait for the engine connection."); }
+                if let Some(error) = &confirm.error { ui.colored_label(page::theme(ui).danger, error); }
+                if stale { ui.colored_label(page::theme(ui).warning, "Wait for the engine connection."); }
                 ui.horizontal(|ui| {
                     if ui.button("Cancel").clicked() { dismiss = true; }
                     if ui.add_enabled(allowed && !stale, egui::Button::new(confirm.action.label()))

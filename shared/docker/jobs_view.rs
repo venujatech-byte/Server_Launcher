@@ -1,5 +1,5 @@
 use super::{
-    containers::{chip, poll, spawn, ALTERNATE, SELECTED, TILE},
+    containers::{cell, chip, poll, spawn},
     events::EventState,
     jobs::{JobQueue, JobSnapshot, JobState, JobTarget, Probe},
     page, parse_json_lines, Engine,
@@ -115,21 +115,10 @@ impl JobsView {
     }
 
     pub fn render(&mut self, ui: &mut Ui, queue: &JobQueue, connected: Option<&Engine>) {
-        let width = ui.available_width();
-        let height = ui.available_height().max(130.0);
-        if width >= 790.0 {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_min_width(width * 0.47);
-                    ui.set_max_width(width * 0.47);
-                    self.list(ui, queue, height);
-                });
-                ui.vertical(|ui| self.details(ui, queue, connected, height));
-            });
-        } else {
-            self.list(ui, queue, height * 0.48);
-            self.details(ui, queue, connected, height * 0.52);
-        }
+        page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
+            page::Pane::List => self.list(ui, queue, height),
+            page::Pane::Detail => self.details(ui, queue, connected, height),
+        });
     }
 
     fn list(&mut self, ui: &mut Ui, queue: &JobQueue, height: f32) {
@@ -150,10 +139,19 @@ impl JobsView {
                     ui.selectable_value(&mut self.filter, filter, label);
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("OPERATION").color(page::MUTED));
-                ui.label(RichText::new("STATUS").color(page::MUTED));
-                ui.label(RichText::new("STARTED").color(page::MUTED));
+            let p = page::theme(ui);
+            let width = (ui.available_width() - 34.0).max(120.0);
+            let show_started = width >= 345.0;
+            let status_width = if width >= 280.0 { 115.0 } else { 90.0 };
+            let time_width = if show_started { width * 0.27 } else { 0.0 };
+            let operation_width = (width - status_width - time_width).max(50.0);
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                cell(ui, "OPERATION", operation_width, p.text_muted);
+                cell(ui, "STATUS", status_width, p.text_muted);
+                if show_started {
+                    cell(ui, "STARTED", time_width, p.text_muted);
+                }
             });
             let query = self.search.trim().to_lowercase();
             egui::ScrollArea::vertical()
@@ -172,11 +170,11 @@ impl JobsView {
                         }
                         let selected = self.selected == Some(snapshot.id);
                         let fill = if selected {
-                            SELECTED
+                            page::theme(ui).bg_card_active
                         } else if index % 2 == 0 {
-                            ALTERNATE
+                            page::theme(ui).bg_subtle
                         } else {
-                            page::PANEL
+                            page::theme(ui).bg_card
                         };
                         index += 1;
                         ui.push_id(snapshot.id, |ui| {
@@ -186,25 +184,45 @@ impl JobsView {
                                 .inner_margin(6.0)
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
-                                    ui.horizontal_wrapped(|ui| {
+                                    ui.horizontal(|ui| {
+                                        let title = egui::Label::new(
+                                            RichText::new(&snapshot.details.label).strong(),
+                                        )
+                                        .sense(egui::Sense::click())
+                                        .truncate();
                                         if ui
-                                            .selectable_label(selected, &snapshot.details.label)
+                                            .add_sized([operation_width, 22.0], title)
+                                            .on_hover_text(&snapshot.details.label)
                                             .clicked()
                                         {
                                             self.selected = Some(snapshot.id);
                                         }
-                                        let (label, color) = state_badge(snapshot.state);
-                                        chip(ui, label, color);
-                                        ui.label(
-                                            RichText::new(stamp(
-                                                snapshot.started_at.or(Some(snapshot.queued_at)),
-                                            ))
-                                            .color(page::MUTED),
+                                        let (label, color) = state_badge(ui, snapshot.state);
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(status_width, 22.0),
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                chip(ui, label, color);
+                                            },
                                         );
+                                        if show_started {
+                                            cell(
+                                                ui,
+                                                &stamp(
+                                                    snapshot
+                                                        .started_at
+                                                        .or(Some(snapshot.queued_at)),
+                                                ),
+                                                time_width,
+                                                p.text_muted,
+                                            );
+                                        }
                                     });
                                     ui.add(
-                                        egui::Label::new(RichText::new(target).color(page::MUTED))
-                                            .truncate(),
+                                        egui::Label::new(
+                                            RichText::new(target).color(page::theme(ui).text_muted),
+                                        )
+                                        .truncate(),
                                     );
                                 });
                         });
@@ -242,12 +260,12 @@ impl JobsView {
             let snapshot = job.snapshot();
             ui.label(
                 RichText::new(&snapshot.details.label)
-                    .size(19.0)
+                    .text_style(egui::TextStyle::Heading)
                     .strong()
-                    .color(page::TEXT),
+                    .color(page::theme(ui).text_primary),
             );
             ui.horizontal_wrapped(|ui| {
-                let (label, color) = state_badge(snapshot.state);
+                let (label, color) = state_badge(ui, snapshot.state);
                 chip(ui, label, color);
                 if active(snapshot.state) {
                     let requested = job.cancel_requested();
@@ -308,7 +326,7 @@ impl JobsView {
                         build.as_deref().unwrap_or("")
                     };
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Output").strong().color(page::TEXT));
+                        ui.label(RichText::new("Output").strong().color(page::theme(ui).text_primary));
                         if ui
                             .add_enabled(!text.trim().is_empty(), egui::Button::new("Copy"))
                             .clicked()
@@ -317,10 +335,10 @@ impl JobsView {
                         }
                     });
                     if text.trim().is_empty() {
-                        ui.label(RichText::new("No job output to show.").color(page::MUTED));
+                        ui.label(RichText::new("No job output to show.").color(page::theme(ui).text_muted));
                     } else {
                         ui.add(
-                            egui::Label::new(RichText::new(text).monospace().color(page::TEXT))
+                            egui::Label::new(RichText::new(text).monospace().color(page::theme(ui).text_primary))
                                 .selectable(true),
                         );
                     }
@@ -331,7 +349,7 @@ impl JobsView {
     fn unknown(&mut self, ui: &mut Ui, connected: Option<&Engine>, snapshot: &JobSnapshot) {
         let check = self.checks.entry(snapshot.id).or_default();
         ui.colored_label(
-            page::WARNING,
+            page::theme(ui).warning,
             "The engine did not confirm this job’s outcome.",
         );
         if check.pending.is_some() {
@@ -340,7 +358,7 @@ impl JobsView {
         if let Some((at, result)) = &check.result {
             ui.label(
                 RichText::new(format!("Checked {} · {result}", stamp(Some(*at))))
-                    .color(page::MUTED),
+                    .color(page::theme(ui).text_muted),
             );
         }
         let engine = connected.filter(|engine| engine.job_target() == snapshot.target);
@@ -555,14 +573,14 @@ fn active(state: JobState) -> bool {
     matches!(state, JobState::Queued | JobState::Running)
 }
 
-fn state_badge(state: JobState) -> (&'static str, egui::Color32) {
+fn state_badge(ui: &Ui, state: JobState) -> (&'static str, egui::Color32) {
     match state {
-        JobState::Queued => ("Queued", page::MUTED),
-        JobState::Running => ("Running", egui::Color32::from_rgb(106, 181, 255)),
-        JobState::Succeeded => ("Succeeded", page::ONLINE),
-        JobState::Failed => ("Failed", page::DANGER),
-        JobState::Canceled => ("Canceled", page::MUTED),
-        JobState::Unknown => ("Unknown", page::WARNING),
+        JobState::Queued => ("Queued", page::theme(ui).text_muted),
+        JobState::Running => ("Running", page::theme(ui).info),
+        JobState::Succeeded => ("Succeeded", page::theme(ui).success),
+        JobState::Failed => ("Failed", page::theme(ui).danger),
+        JobState::Canceled => ("Canceled", page::theme(ui).text_muted),
+        JobState::Unknown => ("Unknown", page::theme(ui).warning),
     }
 }
 
@@ -589,7 +607,7 @@ fn elapsed(snapshot: &JobSnapshot) -> String {
 
 fn panel(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     egui::Frame::none()
-        .fill(page::PANEL)
+        .fill(page::theme(ui).bg_card)
         .rounding(12.0)
         .inner_margin(12.0)
         .show(ui, |ui| {
@@ -600,12 +618,12 @@ fn panel(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
 
 fn tile(ui: &mut Ui, label: &str, value: &str) {
     egui::Frame::none()
-        .fill(TILE)
+        .fill(page::theme(ui).bg_subtle)
         .rounding(7.0)
         .inner_margin(8.0)
         .show(ui, |ui| {
-            ui.label(RichText::new(label).color(page::MUTED));
-            ui.label(RichText::new(value).color(page::TEXT));
+            ui.label(RichText::new(label).color(page::theme(ui).text_muted));
+            ui.label(RichText::new(value).color(page::theme(ui).text_primary));
         });
 }
 

@@ -717,7 +717,7 @@ impl Compose {
         }
         if self.unavailable {
             frame(ui, |ui| {
-                ui.colored_label(page::WARNING, "Docker Compose plugin unavailable");
+                ui.colored_label(page::theme(ui).warning, "Docker Compose plugin unavailable");
                 ui.label("Install or update the Docker Compose plugin on this engine’s machine, then refresh.");
             });
             return;
@@ -725,27 +725,11 @@ impl Compose {
         if self.editor.is_some() {
             self.render_editor(ui, engine, engine_name);
         }
-        let height = ui.available_height().max(140.0);
-        let chosen;
-        if ui.available_width() >= 800.0 {
-            let width = ui.available_width() * 0.42;
-            chosen = ui
-                .horizontal_top(|ui| {
-                    let choice = ui
-                        .vertical(|ui| {
-                            ui.set_min_width(width);
-                            ui.set_max_width(width);
-                            self.projects(ui, &target, height)
-                        })
-                        .inner;
-                    ui.vertical(|ui| self.details(ui, engine, engine_name, height, stale));
-                    choice
-                })
-                .inner;
-        } else {
-            chosen = self.projects(ui, &target, height * 0.49);
-            self.details(ui, engine, engine_name, height * 0.51, stale);
-        }
+        let mut chosen = None;
+        page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
+            page::Pane::List => chosen = self.projects(ui, &target, height),
+            page::Pane::Detail => self.details(ui, engine, engine_name, height, stale),
+        });
         if let Some(project) = chosen {
             self.select(ui, engine, project);
         }
@@ -789,15 +773,15 @@ impl Compose {
                 ui.selectable_value(&mut self.filter, Filter::Stopped, "Stopped");
             });
             if let Some(error) = &self.list_error {
-                ui.colored_label(page::DANGER, error);
+                ui.colored_label(page::theme(ui).danger, error);
             }
             if !self.list_loaded && self.list_request.is_some() {
                 ui.spinner();
             }
             let query = self.search.trim().to_lowercase();
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("PROJECT").color(page::MUTED));
-                ui.label(RichText::new("STATUS").color(page::MUTED));
+                ui.label(RichText::new("PROJECT").color(page::theme(ui).text_muted));
+                ui.label(RichText::new("STATUS").color(page::theme(ui).text_muted));
             });
             egui::ScrollArea::vertical()
                 .id_salt("compose-projects")
@@ -815,11 +799,11 @@ impl Compose {
                             }
                             let selected = self.selected.as_ref() == Some(project);
                             let fill = if selected {
-                                super::containers::SELECTED
+                                page::theme(ui).bg_card_active
                             } else if index % 2 == 0 {
-                                super::containers::ALTERNATE
+                                page::theme(ui).bg_subtle
                             } else {
-                                page::PANEL
+                                page::theme(ui).bg_card
                             };
                             index += 1;
                             egui::Frame::none()
@@ -836,15 +820,15 @@ impl Compose {
                                             ui,
                                             status,
                                             if running == Some(true) {
-                                                page::ONLINE
+                                                page::theme(ui).success
                                             } else {
-                                                page::MUTED
+                                                page::theme(ui).text_muted
                                             },
                                         );
                                     });
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(&project.directory).color(page::MUTED),
+                                            RichText::new(&project.directory).color(page::theme(ui).text_muted),
                                         )
                                         .truncate(),
                                     );
@@ -882,13 +866,13 @@ impl Compose {
             };
             ui.label(
                 RichText::new(&project.name)
-                    .size(19.0)
+                    .text_style(egui::TextStyle::Heading)
                     .strong()
-                    .color(page::TEXT),
+                    .color(page::theme(ui).text_primary),
             );
-            ui.label(RichText::new(engine_name).color(page::MUTED));
+            ui.label(RichText::new(engine_name).color(page::theme(ui).text_muted));
             for file in &project.files {
-                ui.add(egui::Label::new(RichText::new(file).color(page::MUTED)).truncate())
+                ui.add(egui::Label::new(RichText::new(file).color(page::theme(ui).text_muted)).truncate())
                     .on_hover_text(file);
             }
             self.actions.controls(
@@ -915,8 +899,8 @@ impl Compose {
                     }));
                 }
                 match &self.validation {
-                    Some(Ok(())) => chip(ui, "Config valid", page::ONLINE),
-                    Some(Err(error)) => { ui.colored_label(page::DANGER, error); }
+                    Some(Ok(())) => chip(ui, "Config valid", page::theme(ui).success),
+                    Some(Err(error)) => { ui.colored_label(page::theme(ui).danger, error); }
                     None if self.pending_validation.is_some() => { ui.spinner(); }
                     None => {}
                 }
@@ -930,12 +914,12 @@ impl Compose {
                 if stale {
                     self.logs.close();
                     ui.colored_label(
-                        page::WARNING,
+                        page::theme(ui).warning,
                         "Waiting for the engine connection before reading logs.",
                     );
                 } else {
                     let engine = engine.clone();
-                    self.logs.render_with(ui, height - 80.0, move |follow| {
+                    self.logs.render_with(ui, move |follow| {
                         super::compose_actions::logs_command(&engine, &project, follow)
                     });
                 }
@@ -953,7 +937,7 @@ impl Compose {
                                 .zip(review.summary)
                             {
                                 if let Some(count) = count {
-                                    chip(ui, &format!("{name} {count}"), page::MUTED);
+                                    chip(ui, &format!("{name} {count}"), page::theme(ui).text_muted);
                                 }
                             }
                         });
@@ -961,14 +945,9 @@ impl Compose {
                             RichText::new(
                                 "Redacted config summary · variables are not interpolated",
                             )
-                            .color(page::MUTED),
+                            .color(page::theme(ui).text_muted),
                         );
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&review.config).monospace().color(page::TEXT),
-                            )
-                            .selectable(true),
-                        );
+                        page::code(ui, &review.config);
                     }
                     Some(Ok(review)) => {
                         if review.services.is_empty() {
@@ -978,7 +957,7 @@ impl Compose {
                         }
                     }
                     Some(Err(error)) => {
-                        ui.colored_label(page::DANGER, error);
+                        ui.colored_label(page::theme(ui).danger, error);
                     }
                     None => {
                         ui.spinner();
@@ -1010,9 +989,9 @@ impl Compose {
                 if editor.create {
                     field(ui, "Service name", "web", &mut editor.service);
                     field(ui, "Service image", "nginx:alpine", &mut editor.image);
-                    ui.label(RichText::new("Creates one Compose file in an existing directory. Existing files are preserved.").color(page::MUTED));
+                    ui.label(RichText::new("Creates one Compose file in an existing directory. Existing files are preserved.").color(page::theme(ui).text_muted));
                 }
-                if let Some(error) = &editor.error { ui.colored_label(page::DANGER, error); }
+                if let Some(error) = &editor.error { ui.colored_label(page::theme(ui).danger, error); }
                 if self.pending_create.is_some() { ui.spinner(); }
                 ui.horizontal(|ui| {
                     if ui.add_enabled(self.pending_create.is_none(), egui::Button::new("Cancel")).clicked() { dismiss = true; }
@@ -1050,7 +1029,7 @@ impl Compose {
 
 fn frame(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     egui::Frame::none()
-        .fill(page::PANEL)
+        .fill(page::theme(ui).bg_card)
         .rounding(12.0)
         .inner_margin(12.0)
         .show(ui, |ui| {
@@ -1076,15 +1055,15 @@ fn service_rows(ui: &mut Ui, services: &[Service]) {
     ];
     ui.horizontal(|ui| {
         for (width, label) in widths.into_iter().zip(["SERVICE", "IMAGE", "STATUS"]) {
-            super::containers::cell(ui, label, width, page::MUTED);
+            super::containers::cell(ui, label, width, page::theme(ui).text_muted);
         }
     });
     let mut public = false;
     for (index, service) in services.iter().enumerate() {
         let fill = if index % 2 == 0 {
-            super::containers::ALTERNATE
+            page::theme(ui).bg_subtle
         } else {
-            page::PANEL
+            page::theme(ui).bg_card
         };
         egui::Frame::none()
             .fill(fill)
@@ -1093,16 +1072,16 @@ fn service_rows(ui: &mut Ui, services: &[Service]) {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
-                    super::containers::cell(ui, &service.name, widths[0], page::TEXT);
-                    super::containers::cell(ui, &service.source, widths[1], page::TEXT);
+                    super::containers::cell(ui, &service.name, widths[0], page::theme(ui).text_primary);
+                    super::containers::cell(ui, &service.source, widths[1], page::theme(ui).text_primary);
                     let status = service.status.as_deref().unwrap_or("Unavailable");
                     chip(
                         ui,
                         status,
                         if status.starts_with("Running") {
-                            page::ONLINE
+                            page::theme(ui).success
                         } else {
-                            page::MUTED
+                            page::theme(ui).text_muted
                         },
                     );
                 });
@@ -1111,7 +1090,7 @@ fn service_rows(ui: &mut Ui, services: &[Service]) {
                         ui.label(&port.label);
                         if port.public {
                             public = true;
-                            chip(ui, "Public", page::WARNING);
+                            chip(ui, "Public", page::theme(ui).warning);
                         }
                     });
                 }
@@ -1119,7 +1098,7 @@ fn service_rows(ui: &mut Ui, services: &[Service]) {
     }
     if public {
         ui.colored_label(
-            page::WARNING,
+            page::theme(ui).warning,
             "Published ports can bypass host firewall rules.",
         );
     }

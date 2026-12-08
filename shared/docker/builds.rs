@@ -1,4 +1,5 @@
 use super::{
+    containers::{poll, spawn},
     image_actions::valid_reference,
     jobs::{Job, JobEngine, JobQueue, JobState},
     page, DockerCommand, Engine,
@@ -20,6 +21,38 @@ use std::{
 const PREVIEW_LIMIT: u64 = 64 * 1024;
 const LOG_LIMIT: u64 = 256 * 1024;
 const CAPTURE_LIMIT: u64 = 32 * 1024 * 1024;
+
+struct BuildxFeatures {
+    check: bool,
+    progress: &'static str,
+}
+
+impl BuildxFeatures {
+    fn probe(engine: &Engine) -> Result<Self, String> {
+        engine
+            .read("buildx", &["build", "--help"])
+            .ok()
+            .and_then(|help| Self::from_help(&help))
+            .ok_or_else(|| {
+                "Buildx is unavailable on this machine. Install the Docker Buildx plugin.".into()
+            })
+    }
+
+    fn from_help(help: &str) -> Option<Self> {
+        let usage = help.trim_start().strip_prefix("Usage:")?;
+        if !usage.split_whitespace().take(3).eq(["docker", "buildx", "build"]) {
+            return None;
+        }
+        Some(Self {
+            check: help.split_whitespace().any(|option| option == "--check"),
+            progress: if help.contains("rawjson") {
+                "rawjson"
+            } else {
+                "plain"
+            },
+        })
+    }
+}
 
 #[derive(Clone)]
 struct BuildSpec {
@@ -233,25 +266,15 @@ impl Request {
 
     pub fn run(self, job: &Job, timeout: Duration) -> io::Result<Output> {
         self.spec.validate(&self.engine).map_err(invalid)?;
-        let help = self
-            .engine
-            .read("buildx", &["build", "--help"])
-            .map_err(|_| {
-                invalid("Buildx is unavailable on this machine. Install the Docker Buildx plugin.")
-            })?;
-        if self.check && !help.contains("--check") {
+        let features = BuildxFeatures::probe(&self.engine).map_err(invalid)?;
+        if self.check && !features.check {
             return Err(invalid(
                 "This Buildx version does not support Dockerfile checks.",
             ));
         }
-        let format = if help.contains("rawjson") {
-            "rawjson"
-        } else {
-            "plain"
-        };
         match &self.engine {
-            Engine::Local(_) => self.local(format, job, timeout),
-            Engine::Remote(engine) => self.remote(engine, format, job, timeout),
+            Engine::Local(_) => self.local(features.progress, job, timeout),
+            Engine::Remote(engine) => self.remote(engine, features.progress, job, timeout),
         }
     }
 
@@ -701,6 +724,8 @@ pub struct Builds {
     error: Option<String>,
     manifest: Option<Arc<super::context_upload::Manifest>>,
     preparing: Option<UploadReview>,
+    buildx: Option<Result<BuildxFeatures, String>>,
+    pending_buildx: Option<std::sync::mpsc::Receiver<Result<BuildxFeatures, String>>>,
 }
 
 impl Builds {
@@ -726,6 +751,8 @@ impl Builds {
         self.error = None;
         self.manifest = None;
         self.preparing = None;
+        self.buildx = None;
+        self.pending_buildx = None;
     }
 
     pub fn render(
@@ -906,6 +933,12 @@ impl Builds {
         queue: &mut JobQueue,
         stale: bool,
     ) {
+        if let Some(result) = poll(&mut self.pending_buildx) {
+            self.buildx = Some(result);
+        }
+        if !stale && self.buildx.is_none() && self.pending_buildx.is_none() {
+            self.pending_buildx = Some(spawn(ui, engine, |engine| BuildxFeatures::probe(&engine)));
+        }
         if let Some(pending) = &self.preparing {
             let result = match pending.receive.try_recv() {
                 Ok(result) => Some(result),
@@ -1014,15 +1047,28 @@ impl Builds {
                     if ui.button("Cancel").clicked() {
                         close = true;
                     }
+                    if let Some(Err(error)) = &self.buildx {
+                        ui.colored_label(page::theme(ui).warning, error);
+                    } else if self.pending_buildx.is_some() {
+                        ui.spinner();
+                        ui.label("Checking Buildx support.");
+                    }
                     for (caption, check) in [("Check Dockerfile", true), ("Build Image", false)] {
+                        let blocked = match &self.buildx {
+                            _ if stale => Some("Wait for the engine connection."),
+                            Some(Err(error)) => Some(error.as_str()),
+                            None => Some("Wait for the Buildx capability check."),
+                            Some(Ok(features)) if check && !features.check => {
+                                Some("This Buildx version does not support Dockerfile checks.")
+                            }
+                            Some(Ok(_)) if self.draft.upload && self.manifest.is_none() => {
+                                Some("Review the upload before starting the build.")
+                            }
+                            _ => None,
+                        };
                         if ui
-                            .add_enabled(
-                                !stale && (!self.draft.upload || self.manifest.is_some()),
-                                egui::Button::new(caption),
-                            )
-                            .on_disabled_hover_text(
-                                "Review the upload and wait for the engine connection.",
-                            )
+                            .add_enabled(blocked.is_none(), egui::Button::new(caption))
+                            .on_disabled_hover_text(blocked.unwrap_or_default())
                             .clicked()
                         {
                             match self.submit(engine, engine_name, queue, check) {
@@ -1038,6 +1084,8 @@ impl Builds {
             self.error = None;
             self.manifest = None;
             self.preparing = None;
+            self.buildx = None;
+            self.pending_buildx = None;
         }
     }
 
@@ -1262,6 +1310,21 @@ mod tests {
             summarize("{\"vertexes\":[{\"name\":\"COPY . .\",\"cached\":true}]}\nplain"),
             "Cached · COPY . .\nplain\n"
         );
+    }
+
+    #[test]
+    fn buildx_help_gates_check_and_falls_back_to_plain_progress() {
+        let modern = BuildxFeatures::from_help(
+            "Usage: docker buildx build [OPTIONS] PATH\n  --check  Run checks\n  --progress string (plain, rawjson)",
+        ).unwrap();
+        assert!(modern.check);
+        assert_eq!(modern.progress, "rawjson");
+        let older = BuildxFeatures::from_help(
+            "Usage: docker buildx build [OPTIONS] PATH\n  --check-unrelated\n  --progress string (auto, plain)",
+        ).unwrap();
+        assert!(!older.check);
+        assert_eq!(older.progress, "plain");
+        assert!(BuildxFeatures::from_help("Usage: docker [OPTIONS] COMMAND").is_none());
     }
 
     #[test]

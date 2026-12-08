@@ -185,6 +185,8 @@ Repeat target-specific cases where the corresponding fixture exists.
    build. Use a distinct tag for each and review the upload manifest before
    sending it. Check the Dockerfile, Context, Build log and verified image
    ID. Use **Check Dockerfile** if supported and confirm it creates no image.
+   On a disposable target without Buildx, confirm that New Build explains
+   the missing plugin and disables both build actions.
    On Windows, place a Dockerfile in a subfolder named `build input` and
    review an upload with `.\build input\Dockerfile` in the Dockerfile field.
    Confirm the manifest shows `build input/Dockerfile` and the SSH build uses it.

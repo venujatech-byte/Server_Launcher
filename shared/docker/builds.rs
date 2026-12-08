@@ -720,6 +720,7 @@ pub struct Builds {
     draft: BuildSpec,
     history: Vec<Record>,
     selected: Option<usize>,
+    filter: Option<JobState>,
     tab: Tab,
     error: Option<String>,
     manifest: Option<Arc<super::context_upload::Manifest>>,
@@ -738,10 +739,13 @@ impl Builds {
     }
 
     pub fn count(&self, engine: &Engine) -> usize {
-        let target = engine.job_target();
+        self.count_for(&engine.job_target())
+    }
+
+    fn count_for(&self, target: &super::jobs::JobTarget) -> usize {
         self.history
             .iter()
-            .filter(|record| record.job.snapshot().target == target)
+            .filter(|record| record.job.snapshot().target == *target)
             .count()
     }
 
@@ -773,8 +777,8 @@ impl Builds {
         {
             self.selected = None;
         }
-        page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
-            page::Pane::List => self.history_panel(ui, &target, height),
+        page::resource_panes(ui, |ui, pane| match pane {
+            page::Pane::List => self.history_panel(ui, &target),
             page::Pane::Detail => {
                 if self.selected.is_some() {
                     self.build_details(ui);
@@ -789,10 +793,20 @@ impl Builds {
         });
     }
 
-    fn history_panel(&mut self, ui: &mut Ui, target: &super::jobs::JobTarget, height: f32) {
+    fn history_panel(&mut self, ui: &mut Ui, target: &super::jobs::JobTarget) {
         let p = page::theme(ui);
         egui::Frame::none().inner_margin(12.0).show(ui, |ui| {
-            ui.heading("Build history");
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Build history");
+                for (state, label) in [
+                    (None, "All"),
+                    (Some(JobState::Succeeded), "Succeeded"),
+                    (Some(JobState::Failed), "Failed"),
+                    (Some(JobState::Running), "Running"),
+                ] {
+                    page::filter(ui, &mut self.filter, state, label);
+                }
+            });
             let columns = [
                 (0.30, "PROJECT"),
                 (0.28, "TAG"),
@@ -800,19 +814,18 @@ impl Builds {
                 (0.12, "WHEN"),
             ];
             let width = (ui.available_width() - 26.0).max(0.0);
-            ui.horizontal(|ui| {
-                for (fraction, heading) in columns {
-                    super::containers::cell(ui, heading, width * fraction, p.text_muted);
-                }
-            });
+            page::table_header(ui, &columns.map(|(fraction, heading)| (heading, width * fraction)));
             egui::ScrollArea::vertical()
                 .id_salt("docker-build-history")
-                .max_height((height - 68.0).max(45.0))
+                .max_height(ui.available_height())
                 .show(ui, |ui| {
                     let mut displayed = false;
                     for (index, record) in self.history.iter().enumerate().rev() {
                         let job = record.job.snapshot();
                         if job.target != *target {
+                            continue;
+                        }
+                        if self.filter.is_some_and(|state| job.state != state) {
                             continue;
                         }
                         displayed = true;
@@ -832,15 +845,16 @@ impl Builds {
                         egui::Frame::none()
                             .fill(fill)
                             .rounding(6.0)
-                            .inner_margin(4.0)
+                            .inner_margin(egui::Margin::symmetric(6.0, 4.0))
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
                                 ui.horizontal(|ui| {
                                     let label = egui::Label::new(RichText::new(project).strong())
                                         .truncate()
+                                        .halign(egui::Align::Min)
                                         .sense(egui::Sense::click());
                                     if ui
-                                        .add_sized([width * columns[0].0, 22.0], label)
+                                        .add_sized([width * columns[0].0, 20.0], label)
                                         .on_hover_text(project)
                                         .clicked()
                                     {
@@ -883,7 +897,12 @@ impl Builds {
                         }
                     }
                     if !displayed {
-                        ui.colored_label(p.text_muted, "No builds on this engine yet.");
+                        let message = if self.count_for(target) == 0 {
+                            "No builds on this engine yet."
+                        } else {
+                            "No builds match this filter."
+                        };
+                        ui.colored_label(p.text_muted, message);
                     }
                 });
         });
@@ -896,7 +915,11 @@ impl Builds {
         egui::Frame::none().fill(page::theme(ui).bg_card).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(&record.spec.tag).text_style(egui::TextStyle::Heading).strong().color(page::theme(ui).text_primary));
-            ui.label(RichText::new(&record.engine_name).color(page::theme(ui).text_muted));
+            ui.label(RichText::new(&record.engine_name).small().color(page::theme(ui).text_muted));
+            ui.columns(2, |columns| {
+                page::tile(&mut columns[0], "Project folder", &record.spec.directory);
+                page::tile(&mut columns[1], "Image tag", &record.spec.tag);
+            });
             if matches!(job.state, JobState::Queued | JobState::Running) && ui.button("Cancel build").clicked() {
                 record.job.cancel();
             }
@@ -907,10 +930,11 @@ impl Builds {
             });
             let progress = record.progress.lock().unwrap();
             if let Some(id) = &progress.image_id { ui.label(format!("Verified image: {id}")); }
-            if !job.output.trim().is_empty() { ui.label(job.output.trim()); }
             egui::ScrollArea::vertical().id_salt("docker-build-details")
-                .max_height((ui.available_height() - 16.0).max(55.0))
-                .stick_to_bottom(self.tab == Tab::Log).show(ui, |ui| match self.tab {
+                .max_height(ui.available_height())
+                .stick_to_bottom(self.tab == Tab::Log).show(ui, |ui| {
+                    if !job.output.trim().is_empty() { ui.label(job.output.trim()); }
+                    match self.tab {
                     Tab::Dockerfile => { page::code(ui, if progress.dockerfile.is_empty() { "Preview unavailable." } else { &progress.dockerfile }); }
                     Tab::Context => {
                         ui.label(format!("Project folder: {}", record.spec.directory));
@@ -921,6 +945,7 @@ impl Builds {
                         ui.label("Docker applies the project’s .dockerignore when reading the context.");
                     }
                     Tab::Log => { page::code(ui, if progress.log.is_empty() { "No build output yet." } else { &progress.log }); }
+                    }
                 });
         });
     }
@@ -959,6 +984,7 @@ impl Builds {
         egui::Window::new("New Build")
             .collapsible(false)
             .show(ui.ctx(), |ui| {
+                page::match_widgets(ui);
                 ui.label(engine_name);
                 let remote = matches!(engine, Engine::Remote(_));
                 if remote {

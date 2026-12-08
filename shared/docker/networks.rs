@@ -431,9 +431,9 @@ impl Networks {
 
         let blocked = stale || busy || self.error.is_some();
         let (mut selection, mut action, mut focus) = (None, None, None);
-        page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
-            page::Pane::List => selection = self.list(ui, height),
-            page::Pane::Detail => (action, focus) = self.details(ui, height, blocked),
+        page::resource_panes(ui, |ui, pane| match pane {
+            page::Pane::List => selection = self.list(ui),
+            page::Pane::Detail => (action, focus) = self.details(ui, blocked),
         });
         if let Some(id) = selection {
             if self.selected.as_deref() != Some(&id) {
@@ -448,18 +448,14 @@ impl Networks {
         focus
     }
 
-    fn list(&mut self, ui: &mut Ui, height: f32) -> Option<String> {
+    fn list(&mut self, ui: &mut Ui) -> Option<String> {
         let mut selection = None;
         panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Search networks")
-                        .desired_width(145.0),
-                );
-                ui.selectable_value(&mut self.filter, Filter::All, "All");
-                ui.selectable_value(&mut self.filter, Filter::Compose, "Compose");
-                ui.selectable_value(&mut self.filter, Filter::System, "System");
+                page::search(ui, &mut self.search, "Search networks");
+                page::filter(ui, &mut self.filter, Filter::All, "All");
+                page::filter(ui, &mut self.filter, Filter::Compose, "Compose");
+                page::filter(ui, &mut self.filter, Filter::System, "System");
             });
             if let Some(error) = &self.error {
                 ui.colored_label(page::theme(ui).danger, error);
@@ -474,21 +470,18 @@ impl Networks {
                 ui.label("No networks on this engine.");
                 return;
             }
-            let widths = [
-                ui.available_width() * 0.29,
-                ui.available_width() * 0.18,
-                ui.available_width() * 0.24,
-            ];
-            ui.horizontal_wrapped(|ui| {
-                for (label, width) in ["NETWORK", "DRIVER", "SUBNET"].into_iter().zip(widths) {
-                    cell(ui, label, width, page::theme(ui).text_muted);
-                }
-                ui.label(RichText::new("CONTAINERS").color(page::theme(ui).text_muted));
-            });
+            let width = (ui.available_width() - 112.0).max(0.0);
+            let widths = [width * 0.44, width * 0.21, width * 0.35];
+            page::table_header(ui, &[
+                ("NETWORK", widths[0]),
+                ("DRIVER", widths[1]),
+                ("SUBNET", widths[2]),
+                ("CONTAINERS", 85.0),
+            ]);
             let query = self.search.trim().to_lowercase();
             egui::ScrollArea::vertical()
                 .id_salt("docker-network-list")
-                .max_height((height - 78.0).max(55.0))
+                .max_height(ui.available_height())
                 .show(ui, |ui| {
                     let mut index = 0;
                     for network in &inventory.networks {
@@ -511,7 +504,7 @@ impl Networks {
                             egui::Frame::none()
                                 .fill(fill)
                                 .rounding(6.0)
-                                .inner_margin(5.0)
+                                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
                                     ui.horizontal_wrapped(|ui| {
@@ -519,9 +512,10 @@ impl Networks {
                                             RichText::new(&network.name).strong().color(page::theme(ui).text_primary),
                                         )
                                         .truncate()
+                                        .halign(egui::Align::Min)
                                         .sense(egui::Sense::click());
                                         if ui
-                                            .add_sized([widths[0], 22.0], name)
+                                            .add_sized([widths[0], 20.0], name)
                                             .on_hover_text(&network.name)
                                             .clicked()
                                         {
@@ -549,7 +543,7 @@ impl Networks {
         selection
     }
 
-    fn details(&self, ui: &mut Ui, height: f32, blocked: bool) -> (Option<Action>, Option<String>) {
+    fn details(&self, ui: &mut Ui, blocked: bool) -> (Option<Action>, Option<String>) {
         let mut action = None;
         let mut focus = None;
         panel(ui, |ui| {
@@ -600,7 +594,7 @@ impl Networks {
                 if ui
                     .add_enabled(
                         connect_reason.is_none(),
-                        egui::Button::new("Connect container"),
+                        page::primary(ui, "Connect container"),
                     )
                     .on_disabled_hover_text(connect_reason.unwrap_or_default())
                     .clicked()
@@ -636,9 +630,8 @@ impl Networks {
             }
             egui::ScrollArea::vertical()
                 .id_salt("docker-network-details")
-                .max_height((height - 122.0).max(55.0))
+                .max_height(ui.available_height())
                 .show(ui, |ui| {
-                    tile(ui, "Subnet", &subnet_text(network));
                     let gateways = network
                         .ipam
                         .iter()
@@ -647,15 +640,14 @@ impl Networks {
                         .filter(|value| !value.is_empty())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    tile(
-                        ui,
-                        "Gateway",
-                        if gateways.is_empty() {
-                            "Unavailable"
-                        } else {
-                            &gateways
-                        },
-                    );
+                    ui.columns(2, |columns| {
+                        page::tile(&mut columns[0], "Driver", &network.driver);
+                        page::tile(&mut columns[1], "Scope", network.scope.as_deref().unwrap_or("—"));
+                    });
+                    ui.columns(2, |columns| {
+                        page::tile(&mut columns[0], "Subnet", &subnet_text(network));
+                        page::tile(&mut columns[1], "Gateway", if gateways.is_empty() { "—" } else { &gateways });
+                    });
                     ui.label(
                         RichText::new("Attached containers")
                             .strong()
@@ -737,6 +729,7 @@ impl Networks {
             .id(egui::Id::new("docker-network-confirm"))
             .collapsible(false)
             .show(ui.ctx(), |ui| {
+                page::match_widgets(ui);
                 ui.label(engine_name);
                 let ready = match form {
                     Action::Create { name } => {
@@ -1005,18 +998,6 @@ fn panel(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             content(ui);
-        });
-}
-
-fn tile(ui: &mut Ui, label: &str, value: &str) {
-    egui::Frame::none()
-        .fill(page::theme(ui).bg_subtle)
-        .rounding(7.0)
-        .inner_margin(8.0)
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(label).color(page::theme(ui).text_muted));
-            ui.label(RichText::new(value).color(page::theme(ui).text_primary));
         });
 }
 

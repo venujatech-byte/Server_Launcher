@@ -115,20 +115,16 @@ impl JobsView {
     }
 
     pub fn render(&mut self, ui: &mut Ui, queue: &JobQueue, connected: Option<&Engine>) {
-        page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
-            page::Pane::List => self.list(ui, queue, height),
-            page::Pane::Detail => self.details(ui, queue, connected, height),
+        page::resource_panes(ui, |ui, pane| match pane {
+            page::Pane::List => self.list(ui, queue),
+            page::Pane::Detail => self.details(ui, queue, connected),
         });
     }
 
-    fn list(&mut self, ui: &mut Ui, queue: &JobQueue, height: f32) {
+    fn list(&mut self, ui: &mut Ui, queue: &JobQueue) {
         panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Search jobs")
-                        .desired_width(140.0),
-                );
+                page::search(ui, &mut self.search, "Search jobs");
                 for (filter, label) in [
                     (Filter::All, "All"),
                     (Filter::Active, "Active"),
@@ -136,7 +132,7 @@ impl JobsView {
                     (Filter::Failed, "Failed"),
                     (Filter::Unknown, "Unknown"),
                 ] {
-                    ui.selectable_value(&mut self.filter, filter, label);
+                    page::filter(ui, &mut self.filter, filter, label);
                 }
             });
             let p = page::theme(ui);
@@ -145,18 +141,15 @@ impl JobsView {
             let status_width = if width >= 280.0 { 115.0 } else { 90.0 };
             let time_width = if show_started { width * 0.27 } else { 0.0 };
             let operation_width = (width - status_width - time_width).max(50.0);
-            ui.horizontal(|ui| {
-                ui.add_space(6.0);
-                cell(ui, "OPERATION", operation_width, p.text_muted);
-                cell(ui, "STATUS", status_width, p.text_muted);
-                if show_started {
-                    cell(ui, "STARTED", time_width, p.text_muted);
-                }
-            });
+            let mut columns = vec![("OPERATION", operation_width), ("STATUS", status_width)];
+            if show_started {
+                columns.push(("STARTED", time_width));
+            }
+            page::table_header(ui, &columns);
             let query = self.search.trim().to_lowercase();
             egui::ScrollArea::vertical()
                 .id_salt("docker-jobs-list")
-                .max_height((height - 88.0).max(55.0))
+                .max_height(ui.available_height())
                 .show(ui, |ui| {
                     let mut index = 0;
                     for job in queue.records().iter().rev() {
@@ -189,9 +182,10 @@ impl JobsView {
                                             RichText::new(&snapshot.details.label).strong(),
                                         )
                                         .sense(egui::Sense::click())
-                                        .truncate();
+                                        .truncate()
+                                        .halign(egui::Align::Min);
                                         if ui
-                                            .add_sized([operation_width, 22.0], title)
+                                            .add_sized([operation_width, 20.0], title)
                                             .on_hover_text(&snapshot.details.label)
                                             .clicked()
                                         {
@@ -199,7 +193,7 @@ impl JobsView {
                                         }
                                         let (label, color) = state_badge(ui, snapshot.state);
                                         ui.allocate_ui_with_layout(
-                                            egui::vec2(status_width, 22.0),
+                                            egui::vec2(status_width, 20.0),
                                             egui::Layout::left_to_right(egui::Align::Center),
                                             |ui| {
                                                 chip(ui, label, color);
@@ -220,7 +214,7 @@ impl JobsView {
                                     });
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(target).color(page::theme(ui).text_muted),
+                                            RichText::new(target).small().color(page::theme(ui).text_muted),
                                         )
                                         .truncate(),
                                     );
@@ -238,7 +232,7 @@ impl JobsView {
         });
     }
 
-    fn details(&mut self, ui: &mut Ui, queue: &JobQueue, connected: Option<&Engine>, height: f32) {
+    fn details(&mut self, ui: &mut Ui, queue: &JobQueue, connected: Option<&Engine>) {
         panel(ui, |ui| {
             let id = self.selected;
             let job = queue
@@ -276,7 +270,7 @@ impl JobsView {
                                 "Cancel requested"
                             } else {
                                 "Cancel job"
-                            }),
+                            }).fill(page::theme(ui).danger_subtle),
                         )
                         .clicked()
                     {
@@ -304,7 +298,7 @@ impl JobsView {
             }
             egui::ScrollArea::vertical()
                 .id_salt("docker-job-details")
-                .max_height((height - 85.0).max(52.0))
+                .max_height(ui.available_height())
                 .show(ui, |ui| {
                     tile(ui, "Target", &snapshot.target.label());
                     ui.horizontal_wrapped(|ui| {
@@ -337,10 +331,7 @@ impl JobsView {
                     if text.trim().is_empty() {
                         ui.label(RichText::new("No job output to show.").color(page::theme(ui).text_muted));
                     } else {
-                        ui.add(
-                            egui::Label::new(RichText::new(text).monospace().color(page::theme(ui).text_primary))
-                                .selectable(true),
-                        );
+                        page::code(ui, text);
                     }
                 });
         });

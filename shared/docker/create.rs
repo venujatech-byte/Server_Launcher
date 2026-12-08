@@ -245,6 +245,7 @@ impl Create {
             .default_width(450.0)
             .max_height(ui.ctx().screen_rect().height() * 0.85)
             .show(ui.ctx(), |ui| {
+                super::page::match_widgets(ui);
                 ui.label(RichText::new(engine_name).color(super::page::theme(ui).text_muted));
                 ui.label("Creates a stopped container from an image already on this engine.");
                 egui::ScrollArea::vertical()

@@ -1,7 +1,7 @@
 use super::{
     containers::{cell, chip, poll, spawn},
     jobs::{Job, JobEngine, JobQueue, JobState, JobTarget, Preflight},
-    page, parse_json_lines, Engine,
+    page::{self, tile}, parse_json_lines, Engine,
 };
 use egui::{RichText, Ui};
 use serde::Deserialize;
@@ -358,9 +358,9 @@ impl Volumes {
         }
 
         let (mut selection, mut focus) = (None, None);
-        page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
-            page::Pane::List => selection = self.list(ui, height),
-            page::Pane::Detail => focus = self.details(ui, engine, engine_name, height, stale || busy),
+        page::resource_panes(ui, |ui, pane| match pane {
+            page::Pane::List => selection = self.list(ui),
+            page::Pane::Detail => focus = self.details(ui, engine, engine_name, stale || busy),
         });
         if let Some(name) = selection {
             self.close_form();
@@ -378,18 +378,14 @@ impl Volumes {
         self.inspecting = Some(spawn(ui, engine, move |engine| inspect(engine, &name)));
     }
 
-    fn list(&mut self, ui: &mut Ui, height: f32) -> Option<String> {
+    fn list(&mut self, ui: &mut Ui) -> Option<String> {
         let mut chosen = None;
         panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Search volumes")
-                        .desired_width(145.0),
-                );
-                ui.selectable_value(&mut self.filter, Filter::All, "All");
-                ui.selectable_value(&mut self.filter, Filter::InUse, "In use");
-                ui.selectable_value(&mut self.filter, Filter::Unused, "Unused");
+                page::search(ui, &mut self.search, "Search volumes");
+                page::filter(ui, &mut self.filter, Filter::All, "All");
+                page::filter(ui, &mut self.filter, Filter::InUse, "In use");
+                page::filter(ui, &mut self.filter, Filter::Unused, "Unused");
             });
             if let Some(error) = &self.list_error {
                 ui.colored_label(page::theme(ui).danger, error);
@@ -407,17 +403,19 @@ impl Volumes {
                 ui.label("No volumes on this engine.");
                 return;
             }
-            let name_width = (ui.available_width() * 0.36).min(170.0);
-            let driver_width = (ui.available_width() * 0.18).min(90.0);
-            ui.horizontal_wrapped(|ui| {
-                cell(ui, "VOLUME", name_width, page::theme(ui).text_muted);
-                cell(ui, "DRIVER", driver_width, page::theme(ui).text_muted);
-                ui.label(RichText::new("USED BY").color(page::theme(ui).text_muted));
-            });
+            let width = (ui.available_width() - 34.0).max(0.0);
+            let name_width = width * 0.39;
+            let driver_width = width * 0.19;
+            let used_width = width - name_width - driver_width;
+            page::table_header(ui, &[
+                ("VOLUME", name_width),
+                ("DRIVER", driver_width),
+                ("USED BY", used_width),
+            ]);
             let search = self.search.trim().to_lowercase();
             egui::ScrollArea::vertical()
                 .id_salt("docker-volume-list")
-                .max_height((height - 90.0).max(60.0))
+                .max_height(ui.available_height())
                 .show(ui, |ui| {
                     let mut visible = 0;
                     for row in &inventory.rows {
@@ -447,7 +445,7 @@ impl Volumes {
                             egui::Frame::none()
                                 .fill(color)
                                 .rounding(6.0)
-                                .inner_margin(5.0)
+                                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
                                     ui.horizontal_wrapped(|ui| {
@@ -455,9 +453,10 @@ impl Volumes {
                                             RichText::new(&row.name).strong().color(page::theme(ui).text_primary),
                                         )
                                         .truncate()
+                                        .halign(egui::Align::Min)
                                         .sense(egui::Sense::click());
                                         if ui
-                                            .add_sized([name_width, 22.0], label)
+                                            .add_sized([name_width, 20.0], label)
                                             .on_hover_text(&row.name)
                                             .clicked()
                                         {
@@ -468,8 +467,7 @@ impl Volumes {
                                             Some([]) => chip(ui, "Unused", page::theme(ui).text_muted),
                                             Some(items) => {
                                                 let names = attachment_names(items);
-                                                let width = ui.available_width().max(50.0);
-                                                cell(ui, &names, width, page::theme(ui).success);
+                                                cell(ui, &names, used_width, page::theme(ui).success);
                                             }
                                             None => chip(ui, "Unknown", page::theme(ui).warning),
                                         }
@@ -490,7 +488,6 @@ impl Volumes {
         ui: &mut Ui,
         engine: &Engine,
         engine_name: &str,
-        height: f32,
         blocked: bool,
     ) -> Option<String> {
         let mut focus = None;
@@ -499,7 +496,17 @@ impl Volumes {
                 ui.label("Select a volume to inspect it.");
                 return;
             };
-            ui.label(RichText::new(&name).text_style(egui::TextStyle::Heading).strong().color(page::theme(ui).text_primary));
+            let p = page::theme(ui);
+            ui.horizontal_wrapped(|ui| {
+                ui.heading(&name);
+                if let Some(Ok(details)) = &self.inspected {
+                    if details.attachments.is_empty() {
+                        chip(ui, "Unused", p.text_muted);
+                    } else {
+                        chip(ui, "In use", p.success);
+                    }
+                }
+            });
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add_enabled(self.inspecting.is_none(), egui::Button::new("Inspect"))
@@ -540,7 +547,7 @@ impl Volumes {
             });
             egui::ScrollArea::vertical()
                 .id_salt("docker-volume-details")
-                .max_height((height - 80.0).max(55.0))
+                .max_height(ui.available_height())
                 .show(ui, |ui| match &self.inspected {
                     Some(Ok(inspection)) => {
                         let volume = &inspection.volume;
@@ -548,22 +555,21 @@ impl Volumes {
                             .size
                             .and_then(|size| u64::try_from(size).ok())
                             .map(crate::apps::actions::format_bytes);
-                        for (label, value) in [
+                        let values = [
                             ("Driver", Some(volume.driver.as_str())),
-                            ("Scope", volume.scope.as_deref()),
                             ("Size", size.as_deref()),
                             ("Created", volume.created.as_deref()),
                             ("Compose project", volume.compose.as_deref()),
-                        ] {
-                            if label != "Compose project" || value.is_some() {
-                                tile(
-                                    ui,
-                                    label,
-                                    value
-                                        .filter(|value| !value.is_empty())
-                                        .unwrap_or("Unavailable"),
-                                );
-                            }
+                        ];
+                        for row in values.chunks_exact(2) {
+                            ui.columns(2, |columns| {
+                                for (column, &(label, value)) in columns.iter_mut().zip(row) {
+                                    tile(column, label, value.filter(|value| !value.is_empty()).unwrap_or("—"));
+                                }
+                            });
+                        }
+                        if let Some(scope) = volume.scope.as_deref() {
+                            ui.label(RichText::new(format!("Scope · {scope}")).small().color(page::theme(ui).text_muted));
                         }
                         tile(
                             ui,
@@ -661,6 +667,7 @@ impl Volumes {
             .id(egui::Id::new("docker-volume-confirm"))
             .collapsible(false)
             .show(ui.ctx(), |ui| {
+                page::match_widgets(ui);
                 ui.label(engine_name);
                 match form {
                     Form::Create(name) => {
@@ -798,18 +805,6 @@ fn panel(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             content(ui);
-        });
-}
-
-fn tile(ui: &mut Ui, label: &str, value: &str) {
-    egui::Frame::none()
-        .fill(page::theme(ui).bg_subtle)
-        .rounding(7.0)
-        .inner_margin(8.0)
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(label).color(page::theme(ui).text_muted));
-            ui.label(RichText::new(value).color(page::theme(ui).text_primary));
         });
 }
 

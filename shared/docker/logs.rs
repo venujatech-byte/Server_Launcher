@@ -31,14 +31,35 @@ impl Logs {
         }
         let engine = engine.clone();
         let id = id.to_owned();
-        self.render_with(ui, stale, move |follow| {
-            let mut args = vec!["logs", "--tail", "200", "--timestamps"];
-            if follow {
-                args.push("--follow");
-            }
-            args.extend(["--", id.as_str()]);
-            Ok(engine.command(DockerCommand::new(engine.target(), "container").args(args)))
+        self.render_with(ui, stale, move |follow| Ok(container_logs(&engine, &id, "200", follow)));
+    }
+
+    pub(super) fn preview(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool) {
+        if stale || !super::valid_container_id(id) {
+            self.close();
+            ui.label("Recent logs are unavailable.");
+            return;
+        }
+        let session = self.session.get_or_insert_with(|| {
+            let engine = engine.clone();
+            let id = id.to_owned();
+            Session::start(ui, move |_| Ok(container_logs(&engine, &id, "3", false)), false)
         });
+        let (text, error, done) = {
+            let output = session.output.lock().unwrap();
+            (String::from_utf8_lossy(&output.bytes).into_owned(), output.error.clone(), output.done)
+        };
+        if let Some(error) = error {
+            ui.colored_label(super::page::theme(ui).warning, error);
+        } else if text.is_empty() {
+            ui.label(if done { "No logs were returned." } else { "Loading recent logs…" });
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("recent-container-logs")
+                .max_height(95.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| super::page::code(ui, &text));
+        }
     }
 
     pub(super) fn render_with(
@@ -122,12 +143,21 @@ impl Logs {
         }
         egui::ScrollArea::vertical()
             .id_salt("container-logs")
-            .max_height(ui.available_height().max(30.0))
+            .max_height(ui.available_height())
             .stick_to_bottom(self.auto_scroll)
             .show(ui, |ui| {
                 super::page::code(ui, &text);
             });
     }
+}
+
+fn container_logs(engine: &Engine, id: &str, tail: &str, follow: bool) -> std::process::Command {
+    let mut args = vec!["logs", "--tail", tail, "--timestamps"];
+    if follow {
+        args.push("--follow");
+    }
+    args.extend(["--", id]);
+    engine.command(DockerCommand::new(engine.target(), "container").args(args))
 }
 
 #[derive(Default)]

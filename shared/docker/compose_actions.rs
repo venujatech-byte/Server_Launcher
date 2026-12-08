@@ -470,6 +470,7 @@ impl Actions {
         egui::Window::new(format!("{} Compose Project", confirm.action.label()))
             .id(egui::Id::new("compose-action-confirm")).collapsible(false).default_width(400.0)
             .show(ui.ctx(), |ui| {
+                super::page::match_widgets(ui);
                 ui.label(RichText::new(&confirm.project.name).strong());
                 ui.label(engine_name);
                 ui.label(&confirm.project.directory);

@@ -7,7 +7,20 @@ use egui::{ComboBox, Frame, RichText, Ui};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 pub fn set_theme(ctx: &egui::Context, palette: &crate::theme::ThemePalette) {
-    ctx.data_mut(|data| data.insert_temp(egui::Id::new("docker-theme"), palette.clone()));
+    let mut palette = palette.clone();
+    if palette.bg_main == crate::theme::ThemeMode::default().palette().bg_main {
+        // Vivid SVG surfaces for the default theme. Preserve the user's accent.
+        let rgb = egui::Color32::from_rgb;
+        palette.bg_card = rgb(21, 25, 41);
+        palette.bg_subtle = rgb(26, 31, 49);
+        palette.bg_input = rgb(11, 14, 23);
+        palette.bg_button = rgb(38, 44, 61);
+        palette.terminal_bg = palette.bg_input;
+        palette.bg_card_active = palette.bg_card.lerp_to_gamma(palette.accent, 0.30);
+        palette.text_muted = rgb(143, 152, 179);
+        palette.success = rgb(46, 225, 154);
+    }
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new("docker-theme"), palette));
 }
 
 pub(super) fn theme(ui: &Ui) -> crate::theme::ThemePalette {
@@ -29,11 +42,93 @@ pub(super) fn primary<'a>(ui: &Ui, label: &'a str) -> egui::Button<'a> {
 
 pub(super) fn match_widgets(ui: &mut Ui) {
     let p = theme(ui);
-    let widgets = &mut ui.visuals_mut().widgets;
+    let style = ui.style_mut();
+    for (text_style, size) in [
+        (egui::TextStyle::Heading, 17.0),
+        (egui::TextStyle::Body, 12.5),
+        (egui::TextStyle::Button, 12.0),
+        (egui::TextStyle::Monospace, 11.5),
+    ] {
+        if let Some(font) = style.text_styles.get_mut(&text_style) {
+            font.size = size;
+        }
+    }
+    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+    style.spacing.button_padding = egui::vec2(8.0, 3.0);
+    style.spacing.interact_size.y = 22.0;
+    style.spacing.icon_width = 12.0;
+    style.spacing.icon_width_inner = 7.0;
+    style.visuals.extreme_bg_color = p.bg_input;
+    style.visuals.selection.bg_fill = p.accent;
+    style.visuals.selection.stroke = egui::Stroke::new(1.0_f32, p.accent_text);
+    let widgets = &mut style.visuals.widgets;
     widgets.noninteractive.weak_bg_fill = p.bg_button;
+    widgets.noninteractive.bg_stroke =
+        egui::Stroke::new(1.0_f32, p.bg_card.lerp_to_gamma(p.text_muted, 0.18));
+    widgets.inactive.bg_fill = p.bg_button;
     widgets.inactive.weak_bg_fill = p.bg_button;
+    widgets.hovered.bg_fill = p.bg_button_hover;
     widgets.hovered.weak_bg_fill = p.bg_button_hover;
     widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, p.accent);
+}
+
+pub(super) fn filter<T: PartialEq>(ui: &mut Ui, value: &mut T, option: T, label: &str) {
+    let p = theme(ui);
+    let active = *value == option;
+    let (fill, color) = if active {
+        (p.accent, p.accent_text)
+    } else {
+        (p.bg_button, p.text_secondary)
+    };
+    if ui
+        .add(
+            egui::Button::new(RichText::new(label).color(color))
+                .fill(fill)
+                .stroke(egui::Stroke::NONE)
+                .rounding(100.0)
+                .selected(active),
+        )
+        .clicked()
+    {
+        *value = option;
+    }
+}
+
+pub(super) fn search(ui: &mut Ui, query: &mut String, hint: &str) {
+    let width = (ui.available_width() * 0.55).clamp(110.0, 345.0);
+    ui.add(
+        egui::TextEdit::singleline(query)
+            .hint_text(format!("{}  {hint}", crate::lucide::SEARCH))
+            .desired_width(width)
+            .min_size(egui::vec2(0.0, ui.spacing().interact_size.y)),
+    );
+}
+
+pub(super) fn tile(ui: &mut Ui, label: &str, value: &str) {
+    let p = theme(ui);
+    Frame::none()
+        .fill(p.bg_subtle)
+        .rounding(8.0)
+        .inner_margin(8.0)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new(label).small().color(p.text_muted));
+            ui.add(egui::Label::new(value).truncate()).on_hover_text(value);
+        });
+}
+
+pub(super) fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
+    ui.scope(|ui| {
+        ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+        let p = theme(ui);
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            for &(label, width) in columns {
+                super::containers::cell(ui, label, width, p.text_muted);
+            }
+        });
+    });
+    ui.add(egui::Separator::default().spacing(2.0));
 }
 
 pub(super) fn code(ui: &mut Ui, contents: &str) {
@@ -58,11 +153,7 @@ pub(super) enum Pane {
     Detail,
 }
 
-pub(super) fn resource_panes(
-    ui: &mut Ui,
-    list_fraction: f32,
-    mut show: impl FnMut(&mut Ui, Pane, f32),
-) {
+pub(super) fn resource_panes(ui: &mut Ui, mut show: impl FnMut(&mut Ui, Pane)) {
     let available = ui.available_size();
     let minimum = if available.x < 790.0 { 560.0 } else { 350.0 };
     if available.y < minimum {
@@ -72,25 +163,19 @@ pub(super) fn resource_panes(
                 draw_panes(
                     ui,
                     egui::vec2(ui.available_width(), minimum),
-                    list_fraction,
                     &mut show,
                 );
             });
     } else {
-        draw_panes(ui, available, list_fraction, &mut show);
+        draw_panes(ui, available, &mut show);
     }
 }
 
-fn draw_panes(
-    ui: &mut Ui,
-    size: egui::Vec2,
-    list_fraction: f32,
-    show: &mut impl FnMut(&mut Ui, Pane, f32),
-) {
+fn draw_panes(ui: &mut Ui, size: egui::Vec2, show: &mut impl FnMut(&mut Ui, Pane)) {
     let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let gap = 12.0;
+    let gap = 14.0;
     let (list, detail) = if size.x >= 790.0 {
-        let split = area.left() + (size.x - gap) * list_fraction;
+        let split = area.left() + (size.x - gap) * 0.55;
         (
             egui::Rect::from_min_max(area.min, egui::pos2(split, area.bottom())),
             egui::Rect::from_min_max(egui::pos2(split + gap, area.top()), area.max),
@@ -111,7 +196,7 @@ fn draw_panes(
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         child.set_clip_rect(ui.clip_rect().intersect(rect));
-        show(&mut child, pane, rect.height());
+        show(&mut child, pane);
     }
 }
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -341,10 +426,12 @@ impl DockerPage {
         }
         let target_label = |host: &SshRemoteHost| format!("{} · SSH", host.name);
         let mut next = selected.to_owned();
+        let metadata = match &self.connection {
+            Some(Connection::Online(meta, _)) => Some(meta.clone()),
+            _ => None,
+        };
         Frame::none()
-            .fill(p.bg_card)
-            .rounding(12.0)
-            .inner_margin(14.0)
+            .inner_margin(egui::Margin::symmetric(0.0, 4.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let (label, color) = match &self.connection {
@@ -364,19 +451,11 @@ impl DockerPage {
                                 .strong()
                                 .color(p.text_primary),
                         );
-                        Frame::none()
-                            .fill(color.gamma_multiply(0.26))
-                            .rounding(100.0)
-                            .inner_margin(egui::Margin::symmetric(10.0, 4.0))
-                            .show(ui, |ui| {
-                                ui.label(
-                                    RichText::new(format!("●  {label}")).strong().color(color),
-                                );
-                            });
+                        super::containers::chip(ui, &format!("●  {label}"), color);
                         ui.scope(|ui| {
                             ui.visuals_mut().widgets.inactive.bg_fill = p.bg_button;
                             ComboBox::from_id_salt("docker-target")
-                                .width(125.0)
+                                .width(112.0)
                                 .truncate()
                                 .selected_text(
                                     host.map(target_label).unwrap_or_else(|| "This PC".into()),
@@ -392,13 +471,16 @@ impl DockerPage {
                                     }
                                 });
                         });
+                        if let Some(meta) = &metadata {
+                            ui.label(RichText::new(meta).small().color(p.text_muted));
+                        }
                     });
                 };
                 let width = ui.available_width();
-                if width >= 660.0 {
+                if width >= 620.0 {
                     ui.horizontal_top(|ui| {
                         ui.allocate_ui_with_layout(
-                            egui::vec2(width - 335.0, 0.0),
+                            egui::vec2(width - 245.0, 0.0),
                             egui::Layout::top_down(egui::Align::Min),
                             &mut identity,
                         );
@@ -411,12 +493,14 @@ impl DockerPage {
                     });
                 } else {
                     identity(ui);
-                    ui.horizontal_wrapped(|ui| self.header_actions(ui, selected, host, stale));
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                        egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+                        |ui| self.header_actions(ui, selected, host, stale),
+                    );
                 }
                 match &self.connection {
-                    Some(Connection::Online(meta, _)) => {
-                        ui.label(RichText::new(meta).color(p.text_muted));
-                    }
+                    Some(Connection::Online(..)) => {}
                     Some(Connection::Unavailable(_, message) | Connection::Blocked(message)) => {
                         ui.label(RichText::new(message).color(p.text_primary));
                     }
@@ -426,11 +510,11 @@ impl DockerPage {
                 }
             });
         if let Some(Connection::Online(_, engine)) = &self.connection {
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             Frame::none()
                 .fill(p.bg_card)
                 .rounding(10.0)
-                .inner_margin(5.0)
+                .inner_margin(4.0)
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         for view in VIEWS {
@@ -445,28 +529,32 @@ impl DockerPage {
                                     ("Jobs", Some(self.jobs_view.active_count(&self.jobs)))
                                 }
                             };
-                            let label = count.map_or_else(
-                                || label.to_owned(),
-                                |count| format!("{label}  {count}"),
-                            );
-                            let fill = if self.view == *view {
-                                p.accent
-                            } else {
-                                p.bg_card
-                            };
+                            let active = self.view == *view;
+                            let mut text = egui::text::LayoutJob::default();
+                            let color = if active { p.accent_text } else { p.text_secondary };
+                            text.append(label, 0.0, egui::TextFormat::simple(
+                                egui::TextStyle::Button.resolve(ui.style()), color,
+                            ));
+                            if let Some(count) = count {
+                                text.append(&count.to_string(), 6.0, egui::TextFormat {
+                                    background: if active {
+                                        color.gamma_multiply(0.18)
+                                    } else {
+                                        p.bg_button
+                                    },
+                                    ..egui::TextFormat::simple(
+                                        egui::TextStyle::Small.resolve(ui.style()), color,
+                                    )
+                                });
+                            }
+                            let fill = if active { p.accent } else { egui::Color32::TRANSPARENT };
                             if ui
                                 .add(
-                                    egui::Button::new(RichText::new(label).strong().color(
-                                        if self.view == *view {
-                                            p.accent_text
-                                        } else {
-                                            p.text_secondary
-                                        },
-                                    ))
+                                    egui::Button::new(text)
                                     .fill(fill)
                                     .stroke(egui::Stroke::NONE)
                                     .rounding(8.0)
-                                    .selected(self.view == *view),
+                                    .selected(active),
                                 )
                                 .clicked()
                             {
@@ -483,7 +571,7 @@ impl DockerPage {
                         }
                     });
                 });
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             let revision = self
                 .events
                 .as_ref()
@@ -622,13 +710,13 @@ impl DockerPage {
         let p = theme(ui);
         if self.view == View::Containers
             && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add(primary(ui, "New Container")).clicked()
+            && ui.add(primary(ui, &format!("{}  New Container", crate::lucide::PLUS))).clicked()
         {
             self.create.open = true;
         }
         if self.view == View::Images
             && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add(primary(ui, "Pull Image")).clicked()
+            && ui.add(primary(ui, &format!("{}  Pull Image", crate::lucide::PLUS))).clicked()
         {
             self.image_actions.open_pull();
         }
@@ -640,7 +728,7 @@ impl DockerPage {
         }
         if self.view == View::Builds
             && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add(primary(ui, "New Build")).clicked()
+            && ui.add(primary(ui, &format!("{}  New Build", crate::lucide::PLUS))).clicked()
         {
             self.builds.open = true;
         }
@@ -670,7 +758,7 @@ impl DockerPage {
         if self.view == View::Volumes {
             if let Some(Connection::Online(_, engine)) = &self.connection {
                 if ui
-                    .add_enabled(!stale, primary(ui, "Create Volume"))
+                    .add_enabled(!stale, primary(ui, &format!("{}  Create Volume", crate::lucide::PLUS)))
                     .on_disabled_hover_text("Wait for the engine connection.")
                     .clicked()
                 {
@@ -681,7 +769,7 @@ impl DockerPage {
         if self.view == View::Networks {
             if let Some(Connection::Online(_, engine)) = &self.connection {
                 if ui
-                    .add_enabled(!stale, primary(ui, "Create Network"))
+                    .add_enabled(!stale, primary(ui, &format!("{}  Create Network", crate::lucide::PLUS)))
                     .on_disabled_hover_text("Wait for the engine connection.")
                     .clicked()
                 {
@@ -700,7 +788,7 @@ impl DockerPage {
                 }
             }
         }
-        let button = egui::Button::new(RichText::new("Refresh").color(p.text_primary))
+        let button = egui::Button::new(RichText::new(format!("{}  Refresh", crate::lucide::REFRESH_CW)).color(p.text_primary))
             .fill(p.bg_button)
             .stroke(egui::Stroke::NONE)
             .rounding(8.0);
@@ -868,7 +956,7 @@ mod layout_tests {
                 page.render(ui, &host.id, std::slice::from_ref(&host));
             });
         });
-        let text_rect = |label| {
+        let text_rect = |label: &str| {
             output
                 .shapes
                 .iter()
@@ -881,7 +969,7 @@ mod layout_tests {
                 .unwrap_or_else(|| panic!("Missing {label}"))
         };
         let title = text_rect("Docker");
-        let refresh = text_rect("Refresh");
+        let refresh = text_rect(&format!("{}  Refresh", crate::lucide::REFRESH_CW));
         let message = text_rect("The selected account cannot access the Docker socket.");
         assert!((refresh.top() - title.top()).abs() < 12.0);
         assert!(refresh.left() > 1200.0);
@@ -903,10 +991,13 @@ mod layout_tests {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     let bounds = ui.available_rect_before_wrap();
                     let mut list_rect = egui::Rect::NOTHING;
-                    resource_panes(ui, 0.55, |pane_ui, pane, _| {
+                    resource_panes(ui, |pane_ui, pane| {
                         let clip = pane_ui.clip_rect();
                         assert!(bounds.contains_rect(clip));
                         assert!(!pane_ui.layout().is_horizontal());
+                        let initial_height = pane_ui.available_height();
+                        pane_ui.label("Resource controls");
+                        assert!(pane_ui.available_height() < initial_height);
                         match pane {
                             Pane::List => list_rect = clip,
                             Pane::Detail if wide => assert!(list_rect.right() < clip.left()),

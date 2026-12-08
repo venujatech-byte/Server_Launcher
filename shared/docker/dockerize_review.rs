@@ -325,14 +325,14 @@ impl ProjectReview {
             .collapsible(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .fixed_size(egui::vec2(
-                (viewport.x - 48.0).clamp(250.0, 960.0),
-                (viewport.y - 76.0).clamp(180.0, 680.0),
+                (viewport.x - 44.0).clamp(250.0, 850.0),
+                (viewport.y - 76.0).clamp(180.0, 565.0),
             ))
             .frame(card(page::theme_for(ctx).bg_card))
             .show(ctx, |ui| {
                 page::match_widgets(ui);
                 egui::ScrollArea::vertical()
-                    .max_height((viewport.y - 128.0).clamp(140.0, 640.0))
+                    .max_height((viewport.y - 128.0).clamp(140.0, 525.0))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -343,7 +343,7 @@ impl ProjectReview {
                             .color(page::theme(ui).text_muted),
                         );
                         ui.add_space(8.0);
-                        if ui.available_width() >= 745.0 {
+                        if ui.available_width() >= 610.0 {
                             let available = ui.available_width() - ui.spacing().item_spacing.x;
                             let left = available * 0.64;
                             ui.horizontal_top(|ui| {
@@ -469,7 +469,8 @@ impl ProjectReview {
                 changed = true;
             }
             egui::Grid::new("dockerize-review-facts")
-                .spacing([12.0, 7.0])
+                .spacing([12.0, 4.0])
+                .striped(true)
                 .max_col_width((ui.available_width() * 0.64).max(85.0))
                 .show(ui, |ui| {
                     ui.colored_label(page::theme(ui).text_muted, "Framework");
@@ -597,6 +598,7 @@ impl ProjectReview {
         card(page::theme(ui).bg_subtle).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.heading("What will happen");
+            ui.separator();
             ui.label("Generate a Dockerfile and .dockerignore for this project.");
             if self.production {
                 ui.label("Build the static app and serve the reviewed output with Nginx.");
@@ -1089,7 +1091,7 @@ fn machine_picker(ui: &mut Ui, caption: &str, id: &mut String, hosts: &[SshRemot
     ui.horizontal_wrapped(|ui| {
         ui.colored_label(page::theme(ui).text_muted, caption);
         egui::ComboBox::from_id_salt(caption)
-            .width(145.0)
+            .width(122.0)
             .truncate()
             .selected_text(machine_name(id, hosts))
             .show_ui(ui, |ui| {

@@ -778,9 +778,9 @@ impl Compose {
             self.render_editor(ui, engine, engine_name);
         }
         let mut chosen = None;
-        page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
-            page::Pane::List => chosen = self.projects(ui, &target, height),
-            page::Pane::Detail => self.details(ui, engine, engine_name, height, stale),
+        page::resource_panes(ui, |ui, pane| match pane {
+            page::Pane::List => chosen = self.projects(ui, &target),
+            page::Pane::Detail => self.details(ui, engine, engine_name, stale),
         });
         if let Some(project) = chosen {
             self.select(ui, engine, project);
@@ -811,18 +811,14 @@ impl Compose {
         self.pending_review = Some(spawn(ui, engine, move |engine| review(engine, &project)));
     }
 
-    fn projects(&mut self, ui: &mut Ui, target: &JobTarget, height: f32) -> Option<Project> {
+    fn projects(&mut self, ui: &mut Ui, target: &JobTarget) -> Option<Project> {
         let mut chosen = None;
         frame(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Search projects")
-                        .desired_width(150.0),
-                );
-                ui.selectable_value(&mut self.filter, Filter::All, "All");
-                ui.selectable_value(&mut self.filter, Filter::Running, "Running");
-                ui.selectable_value(&mut self.filter, Filter::Stopped, "Stopped");
+                page::search(ui, &mut self.search, "Search projects");
+                page::filter(ui, &mut self.filter, Filter::All, "All");
+                page::filter(ui, &mut self.filter, Filter::Running, "Running");
+                page::filter(ui, &mut self.filter, Filter::Stopped, "Stopped");
             });
             if let Some(error) = &self.list_error {
                 ui.colored_label(page::theme(ui).danger, error);
@@ -831,13 +827,12 @@ impl Compose {
                 ui.spinner();
             }
             let query = self.search.trim().to_lowercase();
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("PROJECT").color(page::theme(ui).text_muted));
-                ui.label(RichText::new("STATUS").color(page::theme(ui).text_muted));
-            });
+            let name_width = ui.available_width() * 0.59;
+            let status_width = (ui.available_width() - name_width - 26.0).max(0.0);
+            page::table_header(ui, &[("PROJECT", name_width), ("STATUS", status_width)]);
             egui::ScrollArea::vertical()
                 .id_salt("compose-projects")
-                .max_height((height - 83.0).max(55.0))
+                .max_height(ui.available_height())
                 .show(ui, |ui| {
                     let mut index = 0;
                     let mut record =
@@ -861,13 +856,25 @@ impl Compose {
                             egui::Frame::none()
                                 .fill(fill)
                                 .rounding(7.0)
-                                .inner_margin(7.0)
+                                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
-                                    ui.horizontal_wrapped(|ui| {
-                                        if ui.selectable_label(selected, &project.name).clicked() {
-                                            chosen = Some(project.clone());
-                                        }
+                                    ui.horizontal(|ui| {
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(name_width, 0.0),
+                                            egui::Layout::top_down(egui::Align::Min),
+                                            |ui| {
+                                                let name = egui::Label::new(RichText::new(&project.name).strong())
+                                                    .truncate()
+                                                    .sense(egui::Sense::click());
+                                                if ui.add(name).on_hover_text(&project.name).clicked() {
+                                                    chosen = Some(project.clone());
+                                                }
+                                                ui.add(egui::Label::new(
+                                                    RichText::new(&project.directory).small().color(page::theme(ui).text_muted),
+                                                ).truncate()).on_hover_text(&project.directory);
+                                            },
+                                        );
                                         chip(
                                             ui,
                                             status,
@@ -878,12 +885,6 @@ impl Compose {
                                             },
                                         );
                                     });
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&project.directory).color(page::theme(ui).text_muted),
-                                        )
-                                        .truncate(),
-                                    );
                                 });
                         };
                     for row in &self.rows {
@@ -908,7 +909,6 @@ impl Compose {
         ui: &mut Ui,
         engine: &Engine,
         engine_name: &str,
-        height: f32,
         stale: bool,
     ) {
         frame(ui, |ui| {
@@ -972,7 +972,7 @@ impl Compose {
             self.logs.close();
             egui::ScrollArea::vertical()
                 .id_salt("compose-details")
-                .max_height((height - 130.0).max(55.0))
+                .max_height(ui.available_height())
                 .show(ui, |ui| match &self.review {
                     Some(Ok(review)) if self.detail == Detail::Config => {
                         ui.horizontal_wrapped(|ui| {
@@ -1020,6 +1020,7 @@ impl Compose {
         egui::Window::new(if editor.create { "New Compose Project" } else { "Open Compose Project" })
             .id(egui::Id::new("compose-project-editor")).collapsible(false).default_width(460.0)
             .show(ui.ctx(), |ui| {
+                page::match_widgets(ui);
                 ui.label(engine_name);
                 field(ui, "Project name", "my-project", &mut editor.name);
                 field(ui, "Project directory on this machine", "Absolute path", &mut editor.directory);
@@ -1095,16 +1096,15 @@ fn field(ui: &mut Ui, name: &str, hint: &str, value: &mut String) {
 }
 
 fn service_rows(ui: &mut Ui, services: &[Service]) {
-    let widths = [
-        ui.available_width() * 0.27,
-        ui.available_width() * 0.32,
-        ui.available_width() * 0.28,
-    ];
-    ui.horizontal(|ui| {
-        for (width, label) in widths.into_iter().zip(["SERVICE", "IMAGE", "STATUS"]) {
-            super::containers::cell(ui, label, width, page::theme(ui).text_muted);
-        }
-    });
+    let width = (ui.available_width() - 30.0).max(0.0);
+    let inline_ports = width >= 360.0;
+    let widths = if inline_ports {
+        [width * 0.19, width * 0.24, width * 0.24, width * 0.33]
+    } else {
+        [width * 0.28, width * 0.34, width * 0.38, 0.0]
+    };
+    let columns = [("SERVICE", widths[0]), ("IMAGE", widths[1]), ("STATUS", widths[2]), ("PORTS", widths[3])];
+    page::table_header(ui, &columns[..if inline_ports { 4 } else { 3 }]);
     let mut warn_exposure = false;
     for (index, service) in services.iter().enumerate() {
         let fill = if index % 2 == 0 {
@@ -1118,21 +1118,33 @@ fn service_rows(ui: &mut Ui, services: &[Service]) {
             .inner_margin(6.0)
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
                     super::containers::cell(ui, &service.name, widths[0], page::theme(ui).text_primary);
                     super::containers::cell(ui, &service.source, widths[1], page::theme(ui).text_primary);
                     let status = service.status.as_deref().unwrap_or("Unavailable");
-                    chip(
-                        ui,
-                        status,
-                        if status.starts_with("Running") {
-                            page::theme(ui).success
-                        } else {
-                            page::theme(ui).text_muted
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(widths[2], 20.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            let color = if status.starts_with("Running") {
+                                page::theme(ui).success
+                            } else {
+                                page::theme(ui).text_muted
+                            };
+                            chip(ui, status, color);
                         },
                     );
+                    if inline_ports {
+                        let ports = service.ports.iter().map(|port| port.label.as_str()).collect::<Vec<_>>().join(", ");
+                        super::containers::cell(
+                            ui, if ports.is_empty() { "—" } else { &ports }, widths[3], page::theme(ui).text_secondary,
+                        );
+                    }
                 });
                 for port in &service.ports {
+                    if inline_ports && port.public == Some(false) {
+                        continue;
+                    }
                     ui.horizontal_wrapped(|ui| {
                         ui.label(&port.label);
                         let warning = match port.public {

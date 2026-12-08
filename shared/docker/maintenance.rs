@@ -160,6 +160,7 @@ impl Maintenance {
         let mut submitted = None;
         egui::Window::new("Disk Usage & Maintenance").id(egui::Id::new("docker-maintenance"))
             .collapsible(false).default_width(550.0).show(ui.ctx(), |ui| {
+                page::match_widgets(ui);
                 ui.label(RichText::new(engine_name).color(page::theme(ui).text_muted));
                 if ui.add_enabled(self.pending.is_none() && !stale, egui::Button::new("Refresh usage")).clicked() {
                     refresh = true;

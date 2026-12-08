@@ -167,7 +167,7 @@ impl ImageActions {
         }
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(id_ok && !stale, egui::Button::new("Create Container"))
+                .add_enabled(id_ok && !stale, page::primary(ui, "Create Container"))
                 .on_disabled_hover_text("A verified online image is required.")
                 .clicked()
             {
@@ -234,7 +234,7 @@ impl ImageActions {
                 }
             }
             if ui
-                .add_enabled(remove_block.is_none(), egui::Button::new(action.label()))
+                .add_enabled(remove_block.is_none(), egui::Button::new(action.label()).fill(page::theme(ui).danger_subtle))
                 .on_disabled_hover_text(remove_block.unwrap_or_default())
                 .clicked()
             {
@@ -304,6 +304,7 @@ impl ImageActions {
             .id(egui::Id::new("docker-image-action"))
             .collapsible(false)
             .show(ui.ctx(), |ui| {
+                page::match_widgets(ui);
                 ui.label(RichText::new(engine_name).color(page::theme(ui).text_muted));
                 match &review.action {
                     Action::Pull => {

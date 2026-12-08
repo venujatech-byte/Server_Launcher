@@ -194,9 +194,9 @@ impl Images {
         }
 
         let mut chosen = None;
-        page::resource_panes(ui, 0.55, |ui, pane, height| match pane {
-            page::Pane::List => chosen = self.list(ui, height),
-            page::Pane::Detail => self.details(ui, engine, height, actions, stale),
+        page::resource_panes(ui, |ui, pane| match pane {
+            page::Pane::List => chosen = self.list(ui),
+            page::Pane::Detail => self.details(ui, engine, actions, stale),
         });
         if chosen.is_some() {
             self.select(ui, engine, chosen);
@@ -217,18 +217,14 @@ impl Images {
         self.selected = key;
     }
 
-    fn list(&mut self, ui: &mut Ui, height: f32) -> Option<(String, String, String)> {
+    fn list(&mut self, ui: &mut Ui) -> Option<(String, String, String)> {
         let mut chosen = None;
         panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
-                        .hint_text("Search images")
-                        .desired_width(160.0),
-                );
-                ui.selectable_value(&mut self.filter, Filter::All, "All");
-                ui.selectable_value(&mut self.filter, Filter::InUse, "In use");
-                ui.selectable_value(&mut self.filter, Filter::Unused, "Unused");
+                page::search(ui, &mut self.query, "Search images");
+                page::filter(ui, &mut self.filter, Filter::All, "All");
+                page::filter(ui, &mut self.filter, Filter::InUse, "In use");
+                page::filter(ui, &mut self.filter, Filter::Unused, "Unused");
             });
             if let Some(error) = &self.error {
                 ui.colored_label(page::theme(ui).danger, error);
@@ -249,22 +245,19 @@ impl Images {
                     "The engine could not verify which images are in use.",
                 );
             }
-            let widths = [
-                ui.available_width() * 0.38,
-                ui.available_width() * 0.18,
-                ui.available_width() * 0.17,
-            ];
-            ui.horizontal(|ui| {
-                for (label, width) in ["REPOSITORY", "TAG", "SIZE"].into_iter().zip(widths) {
-                    cell(ui, label, width, page::theme(ui).text_muted);
-                }
-                ui.label(RichText::new("IN USE").color(page::theme(ui).text_muted));
-            });
+            let width = (ui.available_width() - 118.0).max(0.0);
+            let widths = [width * 0.55, width * 0.21, width * 0.24];
+            page::table_header(ui, &[
+                ("REPOSITORY", widths[0]),
+                ("TAG", widths[1]),
+                ("SIZE", widths[2]),
+                ("IN USE", 62.0),
+            ]);
             let search = self.query.trim().to_lowercase();
             let mut visible = 0;
             egui::ScrollArea::vertical()
                 .id_salt("docker-image-list")
-                .max_height((height - 85.0).max(55.0))
+                .max_height(ui.available_height())
                 .show(ui, |ui| {
                     for image in &inventory.images {
                         let used = inventory
@@ -295,7 +288,7 @@ impl Images {
                             egui::Frame::none()
                                 .fill(fill)
                                 .rounding(6.0)
-                                .inner_margin(4.0)
+                                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
                                     ui.horizontal_wrapped(|ui| {
@@ -305,9 +298,10 @@ impl Images {
                                                 .color(page::theme(ui).text_primary),
                                         )
                                         .truncate()
+                                        .halign(egui::Align::Min)
                                         .sense(egui::Sense::click());
                                         if ui
-                                            .add_sized([widths[0], 22.0], name)
+                                            .add_sized([widths[0], 20.0], name)
                                             .on_hover_text(&image.repository)
                                             .clicked()
                                         {
@@ -330,11 +324,15 @@ impl Images {
                                             widths[2],
                                             page::theme(ui).text_primary,
                                         );
-                                        match used {
-                                            Some(true) => chip(ui, "● Yes", page::theme(ui).success),
-                                            Some(false) => chip(ui, "No", page::theme(ui).text_muted),
-                                            None => chip(ui, "Unknown", page::theme(ui).warning),
-                                        }
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(62.0, 20.0),
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| match used {
+                                                Some(true) => chip(ui, "● Yes", page::theme(ui).success),
+                                                Some(false) => chip(ui, "No", page::theme(ui).text_muted),
+                                                None => chip(ui, "Unknown", page::theme(ui).warning),
+                                            },
+                                        );
                                         ui.menu_button("⋯", |ui| {
                                             if ui.button("View overview").clicked() {
                                                 self.tab = Tab::Overview;
@@ -362,7 +360,6 @@ impl Images {
         &mut self,
         ui: &mut Ui,
         engine: &Engine,
-        height: f32,
         actions: &mut super::image_actions::ImageActions,
         stale: bool,
     ) {
@@ -415,7 +412,7 @@ impl Images {
 
             egui::ScrollArea::vertical()
                 .id_salt("docker-image-details")
-                .max_height((height - 65.0).max(50.0))
+                .max_height(ui.available_height())
                 .show(ui, |ui| match self.tab {
                     Tab::History => match &self.history {
                         Some(Ok(rows)) if rows.is_empty() => {

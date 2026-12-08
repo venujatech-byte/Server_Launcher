@@ -159,7 +159,7 @@ impl Stats {
             .unwrap_or(["Unavailable"; 4]);
         let p = super::page::theme(ui);
         let width = ui.available_width();
-        let columns = if width >= 560.0 {
+        let columns = if width >= 435.0 {
             4
         } else if width >= 240.0 {
             2
@@ -178,10 +178,10 @@ impl Stats {
                     egui::Frame::none()
                         .fill(p.bg_subtle)
                         .rounding(8.0)
-                        .inner_margin(9.0)
+                        .inner_margin(7.0)
                         .show(column, |ui| {
                             ui.set_min_width(ui.available_width());
-                            ui.colored_label(p.text_muted, label);
+                            ui.label(RichText::new(label).small().color(p.text_muted));
                             ui.add(egui::Label::new(RichText::new(value).strong()).wrap());
                         });
                 }

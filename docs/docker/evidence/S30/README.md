@@ -42,6 +42,7 @@ remaining live runs.
 | Isolated two-engine rerun | Fixture `slcheck-3a8b73c30910` passed the full CLI harness with an independent containerd for each daemon and a registry on the disposable local engine. The run verified lifecycle, logs, stats, exec, attachment blocking, engine isolation, Compose volume preservation, archive transfer and registry push/pull. Audit of the installed engine found two scratch image tags from earlier follow-up fixtures, `sl-compose:fixture` and `sl-maintenance:seed`. Their fixture markers were verified and only those tags were removed. The rerun left no fixture tags on the installed engine. |
 | Build runner CLI flags | Buildx 0.30.1 ran both `rawjson` and `plain` on a disposable engine with an independent runtime. The config digest from `--metadata-file` matched the exact image ID after `--load`. A separate `--check` loaded no image. The fixture produced no containers or image tags on the installed engine. The launcher progress and output-limit status still need desktop verification. |
 | Dockerize SSH project save | The review and write scripts ran over a disposable SSH connection with a quoted project path. Exclusive creation, replacement with the reviewed mode, stale review and alternate-file rejection, symlink rejection, and cleanup passed. The desktop diff, approval, and save controls still need the manual check. |
+| Events resume and output limit | A disposable rootless Docker 29.1.3 engine resumed the CLI event stream from the launcher-style nanosecond cursor. It emitted an 80 KiB container event followed by a network event. The launcher reader regression test for oversized records compiled on Linux and Windows GNU. A desktop reconnect remains to be checked. |
 
 ## Branch handoff
 
@@ -55,6 +56,8 @@ GitHub Actions compiled and packaged Linux and Windows and verified the
 release bundle at `3d5ebc1`. The later implementation through `a091818`
 passed the Linux and Windows GNU compilation checks above.
 [GitHub Actions run](https://github.com/venujatech-byte/Server_Launcher/actions/runs/47905157820)
+GitHub rejected the attempt to dispatch a newer feature-branch run with
+HTTP 403 because the session token lacks permission to dispatch workflows.
 
 Use the [desktop checklist](../../VERIFICATION.md) for the native Linux and
 Windows Docker Desktop click-through. Put screenshots from those runs under

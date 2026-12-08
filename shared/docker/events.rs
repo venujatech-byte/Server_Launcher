@@ -1,6 +1,6 @@
 use super::{DockerCommand, Engine};
 use std::{
-    io::{BufRead, BufReader, Read},
+    io::{self, BufRead, BufReader, Read},
     process::Stdio,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -19,6 +19,12 @@ pub struct EventState {
 pub struct Events {
     state: Arc<Mutex<EventState>>,
     canceled: Arc<AtomicBool>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Event {
+    Timed(u64),
+    Oversized,
 }
 
 impl Drop for Events {
@@ -51,28 +57,22 @@ impl Events {
                         let (send, receive) = std::sync::mpsc::sync_channel(32);
                         let reader = std::thread::spawn(move || {
                             let mut reader = BufReader::new(stdout);
-                            loop {
-                                let mut line = Vec::new();
-                                match (&mut reader).take(64 * 1024).read_until(b'\n', &mut line) {
-                                    Ok(0) | Err(_) => break,
-                                    Ok(_) if line.last() != Some(&b'\n') => break,
-                                    Ok(_) => {
-                                        if let Some(time) = event_time(&line) {
-                                            if send.send(time).is_err() {
-                                                break;
-                                            }
-                                        }
-                                    }
+                            while let Ok(Some(event)) = next_event(&mut reader) {
+                                if send.send(event).is_err() {
+                                    break;
                                 }
                             }
                         });
                         let mut live = false;
                         while !worker_cancel.load(Ordering::Acquire) {
                             let changed = match receive.recv_timeout(Duration::from_millis(250)) {
-                                Ok(time) => {
-                                    cursor = Some(time.max(cursor.unwrap_or_default()));
-                                    for time in receive.try_iter().take(32) {
-                                        cursor = Some(time.max(cursor.unwrap_or_default()));
+                                Ok(event) => {
+                                    for event in
+                                        std::iter::once(event).chain(receive.try_iter().take(32))
+                                    {
+                                        if let Event::Timed(time) = event {
+                                            cursor = Some(time.max(cursor.unwrap_or_default()));
+                                        }
                                     }
                                     true
                                 }
@@ -133,6 +133,27 @@ fn event_command(engine: &Engine, cursor: Option<u64>) -> DockerCommand {
     command
 }
 
+fn next_event(reader: &mut impl BufRead) -> io::Result<Option<Event>> {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if (&mut *reader)
+            .take(64 * 1024)
+            .read_until(b'\n', &mut line)?
+            == 0
+        {
+            return Ok(None);
+        }
+        if line.last() != Some(&b'\n') {
+            // Resume can replay this record. Drain it without growing the parse buffer.
+            reader.skip_until(b'\n')?;
+            return Ok(Some(Event::Oversized));
+        } else if let Some(time) = event_time(&line) {
+            return Ok(Some(Event::Timed(time)));
+        }
+    }
+}
+
 fn event_time(line: &[u8]) -> Option<u64> {
     let event: serde_json::Value = serde_json::from_slice(line).ok()?;
     event["timeNano"].as_u64().filter(|time| *time > 0)
@@ -151,5 +172,17 @@ mod tests {
             .argv()
             .ends_with(&["--since".into(), "1.234567890".into()]));
         assert_eq!(event_time(b"invalid"), None);
+    }
+
+    #[test]
+    fn oversized_events_do_not_prevent_later_events_from_refreshing_inventory() {
+        let input = format!(
+            "{{\"timeNano\":123,\"label\":\"{}\"}}\ninvalid\n{{\"timeNano\":456}}\n",
+            "x".repeat(80 * 1024)
+        );
+        let mut input = input.as_bytes();
+        assert_eq!(next_event(&mut input).unwrap(), Some(Event::Oversized));
+        assert_eq!(next_event(&mut input).unwrap(), Some(Event::Timed(456)));
+        assert_eq!(next_event(&mut input).unwrap(), None);
     }
 }

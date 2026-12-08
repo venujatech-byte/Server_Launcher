@@ -33,6 +33,14 @@ docker --context CONTEXT buildx version
 docker --context CONTEXT compose version
 ```
 
+For the rootless fixture, confirm that the context points to the login's
+private Unix socket and that `docker --context CONTEXT info --format
+'{{json .SecurityOptions}}'` includes `name=rootless`. An isolated
+RootlessKit fixture on a host with rootful Docker needs its own data root,
+runtime directory, and mount namespace. Follow Docker's rootless setup for
+that distribution so the fixture does not inherit the installed daemon's
+runtime paths. [Docker rootless setup](https://docs.docker.com/engine/security/rootless/)
+
 On a Bash fixture host, choose a unique fixture ID and an unused host port.
 Keep these values for the run. Before retrying a run, choose a new ID or
 confirm that the previous fixture has been cleaned up.

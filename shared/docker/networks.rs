@@ -85,7 +85,7 @@ struct Configured {
 
 impl Container {
     fn supports_connect(&self) -> bool {
-        self.state == "running"
+        editable_network_state(&self.state)
             && !matches!(self.mode.as_str(), "host" | "none")
             && !self.mode.starts_with("container:")
     }
@@ -97,6 +97,10 @@ impl Container {
             })
         })
     }
+}
+
+fn editable_network_state(state: &str) -> bool {
+    matches!(state, "created" | "exited" | "running")
 }
 
 struct Attachment<'a> {
@@ -591,7 +595,7 @@ impl Networks {
                     container.supports_connect() && !attached_ids.contains(container.id.as_str())
                 });
                 let connect_reason = unavailable.or_else(|| {
-                    (!candidates).then_some("No eligible running container is available.")
+                    (!candidates).then_some("No eligible container is available.")
                 });
                 if ui
                     .add_enabled(
@@ -679,8 +683,8 @@ impl Networks {
                                     },
                                 );
                                 let reason = unavailable.or_else(|| {
-                                    (row.state != "running")
-                                        .then_some("Start the container before disconnecting it.")
+                                    (!editable_network_state(row.state))
+                                        .then_some("This container’s current state prevents disconnecting it.")
                                 });
                                 if ui
                                     .add_enabled(reason.is_none(), egui::Button::new("Disconnect"))
@@ -778,7 +782,7 @@ impl Networks {
                                     ui.selectable_value(
                                         container,
                                         Some((row.id.clone(), name.into())),
-                                        name,
+                                        format!("{name} · {}", row.state),
                                     );
                                 }
                             });
@@ -917,7 +921,7 @@ fn submit(engine: &Engine, queue: &mut JobQueue, form: &Action) -> Result<Job, S
             "network",
             &args,
             Duration::from_secs(90),
-            JobOutput::Hidden,
+            JobOutput::Redact(Vec::new()),
             Some(preflight),
         )
         .map_err(|error| error.to_string())
@@ -962,9 +966,9 @@ fn verify_action(
                     .into(),
             );
         }
-        if operation == "disconnect" && (container.state != "running" || !member) {
+        if operation == "disconnect" && (!editable_network_state(&container.state) || !member) {
             return Err(
-                "The selected container must be running and attached to this network.".into(),
+                "The selected container must be attached and in a state that supports disconnecting.".into(),
             );
         }
     }
@@ -1047,10 +1051,21 @@ mod tests {
         }))
         .unwrap();
         let containers = [container];
+        assert!(containers[0].supports_connect());
         let list = attachments(&network, &containers);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].name, "app");
         assert!(list[0].endpoint.is_none());
+    }
+
+    #[test]
+    fn network_editing_allows_created_and_exited_but_blocks_transitions() {
+        for state in ["created", "running", "exited"] {
+            assert!(editable_network_state(state), "{state}");
+        }
+        for state in ["paused", "restarting", "removing", "dead", "Unknown"] {
+            assert!(!editable_network_state(state), "{state}");
+        }
     }
 
     #[test]

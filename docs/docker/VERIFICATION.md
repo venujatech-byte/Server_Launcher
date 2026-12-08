@@ -194,6 +194,9 @@ Repeat target-specific cases where the corresponding fixture exists.
    volume. Create a test network, connect a fixture container, verify network removal is
    blocked, disconnect the container, then remove the network. Confirm
    built-in networks cannot be removed.
+   Repeat Connect and Disconnect on a stopped fixture. Check that the
+   configured attachment is listed while the container is stopped and
+   that removal remains blocked until it is disconnected.
 7. **Jobs and maintenance.** Start the slow build with **Ignore the build
    cache**. Queue a second build on the same engine, cancel it before
    dispatch, and confirm **Canceled** with no new image. Use the slow

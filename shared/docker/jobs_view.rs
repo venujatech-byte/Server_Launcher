@@ -386,6 +386,9 @@ impl JobsView {
 fn start_check(ui: &Ui, engine: &Engine, probe: Probe, check: &mut Check, epoch: u64) {
     check.epoch = epoch;
     check.pending = Some(spawn(ui, engine, move |engine| {
+        if let Probe::Compose(project) = &probe {
+            return super::compose::observed_project_status(&engine, project);
+        }
         observe(&probe, |operation, args| engine.read(operation, args))
     }));
 }
@@ -532,27 +535,6 @@ fn observe(
                 "Container has no confirmed attachment to this network."
             }
             .into())
-        }
-        Probe::Compose(project) if !project.is_empty() => {
-            let filter = format!("label=com.docker.compose.project={project}");
-            let output = read(
-                "ps",
-                &[
-                    "--all",
-                    "--no-trunc",
-                    "--filter",
-                    &filter,
-                    "--format",
-                    "{{json .}}",
-                ],
-            )
-            .map_err(|_| unavailable())?;
-            let rows = read_containers(&output)?;
-            let running = rows.iter().filter(|row| row.state == "running").count();
-            Ok(format!(
-                "Current project inventory: {running} running of {} containers.",
-                rows.len()
-            ))
         }
         _ => {
             read("info", &["--format", "{{.ServerVersion}}"]).map_err(|_| unavailable())?;

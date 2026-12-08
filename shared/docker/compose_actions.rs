@@ -191,6 +191,16 @@ fn containers(engine: &Engine, project: &Project) -> Result<Vec<Container>, Stri
     Ok(containers)
 }
 
+pub(super) fn verified_container_ids(
+    engine: &Engine,
+    project: &Project,
+) -> Result<std::collections::HashSet<String>, String> {
+    Ok(containers(engine, project)?
+        .into_iter()
+        .map(|row| row.id)
+        .collect())
+}
+
 fn resources(engine: &Engine, name: &str, kind: &str) -> Result<Vec<String>, String> {
     let filter = format!("label=com.docker.compose.project={name}");
     resource_names(engine, kind, Some(&filter))
@@ -573,7 +583,7 @@ fn enqueue(engine: &Engine, queue: &mut JobQueue, confirm: &Confirm) -> Result<J
             engine,
             command,
             &format!("Compose {}", action.label()),
-            &confirm.project.name,
+            &confirm.project,
             Duration::from_secs(
                 if matches!(action, Action::Build | Action::Pull | Action::Up) {
                     1200

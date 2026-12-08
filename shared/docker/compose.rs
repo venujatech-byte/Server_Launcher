@@ -28,7 +28,7 @@ const COMPOSE_ENV: &[&str] = &[
 ];
 const CONFIG_LIMIT: u64 = 1024 * 1024;
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) struct Project {
     pub(super) name: String,
     pub(super) directory: String,
@@ -271,36 +271,52 @@ fn review(engine: Engine, project: &Project) -> Result<Review, String> {
     let mut review = Review::from_model(&model);
     drop(model);
     review.summary = summaries(&engine, project);
-    let status = capture(
-        compose_command(
-            &engine,
-            project
-                .docker(&engine, "ps")
-                .args(["--all", "--format", "json"]),
-        ),
-        "Compose service status is unavailable.",
-    )
-    .and_then(|output| rows::<ServiceStatus>(&output));
-    if let Ok(status) = status {
-        for service in &mut review.services {
-            let count = status
-                .iter()
-                .filter(|entry| entry.service == service.name)
-                .count();
-            let running = status
-                .iter()
-                .filter(|entry| entry.service == service.name && entry.state == "running")
-                .count();
-            service.status = Some(if count == 0 {
-                "Not created".into()
-            } else if running == 0 {
-                format!("Stopped · 0/{count}")
-            } else {
-                format!("Running {running}/{count}")
-            });
-        }
+    match verified_service_status(&engine, project) {
+        Ok(status) => review.set_service_status(&status),
+        Err(error) => review.status_error = Some(error),
     }
     Ok(review)
+}
+
+fn verified_service_status(
+    engine: &Engine,
+    project: &Project,
+) -> Result<Vec<ServiceStatus>, String> {
+    let output = capture(
+        compose_command(
+            engine,
+            project
+                .docker(engine, "ps")
+                .args(["--all", "--no-trunc", "--format", "json"]),
+        ),
+        "Compose service status is unavailable.",
+    )?;
+    let status = rows::<ServiceStatus>(&output)
+        .map_err(|_| "Compose returned unreadable service status.".to_owned())?;
+    verify_status_ids(
+        &status,
+        super::compose_actions::verified_container_ids(engine, project)?,
+    )?;
+    Ok(status)
+}
+
+fn verify_status_ids(
+    status: &[ServiceStatus],
+    mut verified_ids: std::collections::HashSet<String>,
+) -> Result<(), String> {
+    if !status.iter().all(|row| verified_ids.remove(&row.id)) || !verified_ids.is_empty() {
+        return Err("Compose containers changed during review. Refresh to verify service status.".into());
+    }
+    Ok(())
+}
+
+pub(super) fn observed_project_status(engine: &Engine, project: &Project) -> Result<String, String> {
+    let status = verified_service_status(engine, project)?;
+    let running = status.iter().filter(|row| row.state == "running").count();
+    Ok(format!(
+        "Current project inventory: {running} running of {} containers.",
+        status.len()
+    ))
 }
 
 fn summaries(engine: &Engine, project: &Project) -> [Option<usize>; 4] {
@@ -341,6 +357,8 @@ fn summaries(engine: &Engine, project: &Project) -> [Option<usize>; 4] {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct ServiceStatus {
+    #[serde(rename = "ID")]
+    id: String,
     service: String,
     state: String,
 }
@@ -361,9 +379,28 @@ struct Review {
     services: Vec<Service>,
     config: String,
     summary: [Option<usize>; 4],
+    status_error: Option<String>,
 }
 
 impl Review {
+    fn set_service_status(&mut self, status: &[ServiceStatus]) {
+        for service in &mut self.services {
+            let count = status
+                .iter()
+                .filter(|row| row.service == service.name)
+                .count();
+            let running = status
+                .iter()
+                .filter(|row| row.service == service.name && row.state == "running")
+                .count();
+            service.status = Some(if count == 0 {
+                "Not created".into()
+            } else {
+                format!("Running {running}/{count}")
+            });
+        }
+    }
+
     fn from_model(model: &Value) -> Self {
         let mut services = Vec::new();
         let mut projection = BTreeMap::new();
@@ -432,6 +469,7 @@ impl Review {
             services,
             config,
             summary: [None; 4],
+            status_error: None,
         }
     }
 }
@@ -951,6 +989,9 @@ impl Compose {
                         page::code(ui, &review.config);
                     }
                     Some(Ok(review)) => {
+                        if let Some(error) = &review.status_error {
+                            ui.colored_label(page::theme(ui).warning, error);
+                        }
                         if review.services.is_empty() {
                             ui.label("The config has no available service definitions.");
                         } else {
@@ -1160,6 +1201,24 @@ mod tests {
                 ("Dynamic host port on [::1] → 83/udp", false),
             ]
         );
+    }
+
+    #[test]
+    fn compose_review_uses_only_identity_checked_service_status() {
+        let mut review = Review::from_model(&json!({
+            "services": { "app": { "image": "nginx:alpine" } }
+        }));
+        let id = "a".repeat(64);
+        let rows = vec![ServiceStatus {
+            id: id.clone(),
+            service: "app".into(),
+            state: "running".into(),
+        }];
+        assert!(verify_status_ids(&rows, ["b".repeat(64)].into()).is_err());
+        assert!(review.services[0].status.is_none());
+        verify_status_ids(&rows, [id].into()).unwrap();
+        review.set_service_status(&rows);
+        assert_eq!(review.services[0].status.as_deref(), Some("Running 1/1"));
     }
 
     #[test]

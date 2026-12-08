@@ -90,7 +90,7 @@ pub(super) enum Probe {
     Network(String),
     NetworkName(String),
     NetworkAttachment { network: String, container: String },
-    Compose(String),
+    Compose(super::compose::Project),
     Engine,
 }
 
@@ -738,7 +738,7 @@ impl JobQueue {
         engine: &super::Engine,
         command: Command,
         operation: &str,
-        project: &str,
+        project: &super::compose::Project,
         timeout: Duration,
         preflight: Preflight,
     ) -> io::Result<Job> {
@@ -748,8 +748,8 @@ impl JobQueue {
             command,
             operation,
             JobDetails::new(
-                format!("{operation} · {project}"),
-                Probe::Compose(project.into()),
+                format!("{operation} · {}", project.name),
+                Probe::Compose(project.clone()),
             ),
             timeout,
             JobOutput::Hidden,

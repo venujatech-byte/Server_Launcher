@@ -184,8 +184,10 @@ Repeat target-specific cases where the corresponding fixture exists.
    range with a **Public** warning, and `"127.0.0.1::81"` shows a
    dynamic port on loopback.
    Exercise Pull, Up, Logs, Stop, Restart and Down. Confirm the Compose
-   volume survives Down. Use a second copy at a different path to test
-   project-name collision handling.
+   volume survives Down. With containers present, open a second copy at a
+   different path with the same project name. Confirm Services reports the
+   identity conflict instead of showing the first project's running status,
+   and verify actions are blocked.
 6. **Volumes and Networks.** Create a test volume in the UI. Verify removal
    of the seeded named volume is blocked by the `SL_TEST_ID-shared`
    container while it is stopped. Remove that container and then the

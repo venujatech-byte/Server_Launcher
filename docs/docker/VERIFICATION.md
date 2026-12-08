@@ -185,6 +185,9 @@ Repeat target-specific cases where the corresponding fixture exists.
    build. Use a distinct tag for each and review the upload manifest before
    sending it. Check the Dockerfile, Context, Build log and verified image
    ID. Use **Check Dockerfile** if supported and confirm it creates no image.
+   On Windows, place a Dockerfile in a subfolder named `build input` and
+   review an upload with `.\build input\Dockerfile` in the Dockerfile field.
+   Confirm the manifest shows `build input/Dockerfile` and the SSH build uses it.
    Add an `.env.local` test file and a link to a test file outside the
    context in separate runs. The credential-like file should be excluded
    and the linked context should be rejected.

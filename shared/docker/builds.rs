@@ -49,6 +49,11 @@ impl Default for BuildSpec {
 }
 
 impl BuildSpec {
+    fn resolved_dockerfile(&self, engine: &Engine) -> Option<String> {
+        let windows_paths = cfg!(windows) && (self.upload || matches!(engine, Engine::Local(_)));
+        normalize_dockerfile(&self.dockerfile, windows_paths)
+    }
+
     fn validate(&self, engine: &Engine) -> Result<(), String> {
         let directory = self.directory.trim();
         let dockerfile = self.dockerfile.trim();
@@ -131,6 +136,27 @@ fn valid_dockerfile(path: &str) -> bool {
             .components()
             .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
         && Path::new(path).file_name().is_some()
+}
+
+fn normalize_dockerfile(path: &str, windows_paths: bool) -> Option<String> {
+    let path = path.trim();
+    let path = if windows_paths {
+        std::borrow::Cow::Owned(path.replace('\\', "/"))
+    } else {
+        std::borrow::Cow::Borrowed(path)
+    };
+    if !valid_dockerfile(&path) {
+        return None;
+    }
+    let normalized = Path::new(path.as_ref())
+        .components()
+        .filter_map(|part| match part {
+            Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    valid_dockerfile(&normalized).then_some(normalized)
 }
 
 #[derive(Default)]
@@ -293,7 +319,7 @@ impl Request {
         } else if let Some(recipe) = &self.recipe {
             self.progress.lock().unwrap().dockerfile = recipe.dockerfile.clone();
             (
-                remote_recipe_setup(self.spec.directory.trim_end_matches('/'), recipe),
+                remote_recipe_setup(self.spec.directory.trim(), recipe),
                 None,
             )
         } else {
@@ -1020,10 +1046,13 @@ impl Builds {
             return Err("Select an SSH engine for a context upload.".into());
         }
         let root = PathBuf::from(self.draft.directory.trim());
-        let dockerfile = self.draft.dockerfile.trim().to_owned();
-        if !root.is_absolute() || !valid_dockerfile(&dockerfile) {
-            return Err("Enter an absolute local folder and a relative Dockerfile path.".into());
+        if !root.is_absolute() {
+            return Err("Enter an absolute local project folder.".into());
         }
+        let dockerfile = self
+            .draft
+            .resolved_dockerfile(engine)
+            .ok_or("Enter a Dockerfile path relative to the local project folder.")?;
         self.manifest = None;
         let (send, receive) = std::sync::mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1049,25 +1078,30 @@ impl Builds {
         queue: &mut JobQueue,
         check: bool,
     ) -> Result<(), String> {
-        self.draft.validate(engine)?;
-        let upload = if self.draft.upload {
+        let mut spec = self.draft.clone();
+        spec.dockerfile = spec
+            .resolved_dockerfile(engine)
+            .ok_or("Enter a Dockerfile path relative to the project folder.")?;
+        spec.validate(engine)?;
+        let upload = if spec.upload {
             let manifest = self
                 .manifest
                 .as_ref()
-                .filter(|manifest| manifest.dockerfile == self.draft.dockerfile.trim())
+                .filter(|manifest| manifest.dockerfile == spec.dockerfile)
                 .ok_or("Review the upload before starting the build.")?;
             Some(Arc::clone(manifest))
         } else {
             None
         };
+        let show_job_output = spec.secret_file.trim().is_empty();
         self.enqueue(
             engine_name,
             queue,
             Request {
                 engine: engine.clone(),
-                spec: self.draft.clone(),
+                spec,
                 progress: Arc::new(Mutex::new(Progress {
-                    show_job_output: self.draft.secret_file.trim().is_empty(),
+                    show_job_output,
                     ..Progress::default()
                 })),
                 check,
@@ -1204,6 +1238,22 @@ mod tests {
         assert!(command.argv().iter().any(|arg| arg == "--load"));
         assert!(command.argv().iter().any(|arg| arg == "--pull"));
         assert!(!valid_dockerfile("../outside"));
+    }
+
+    #[test]
+    fn windows_project_paths_use_the_same_relative_name_in_the_manifest_and_build() {
+        assert_eq!(
+            normalize_dockerfile(r".\docker files\Dockerfile", true).as_deref(),
+            Some("docker files/Dockerfile"),
+        );
+        assert_eq!(
+            normalize_dockerfile("./docker files/Dockerfile", false).as_deref(),
+            Some("docker files/Dockerfile"),
+        );
+        assert!(normalize_dockerfile(r".\Dockerfile", false).is_none());
+        assert!(normalize_dockerfile(r"..\Dockerfile", true).is_none());
+        assert!(normalize_dockerfile(r"C:\Dockerfile", true).is_none());
+        assert!(normalize_dockerfile(r"\\host\share\Dockerfile", true).is_none());
     }
 
     #[test]

@@ -3,6 +3,7 @@ use super::{
     context_upload::Manifest,
     dockerize::{self, Facts, LockStatus},
     dockerize_files::{Asset, WriteReview},
+    dockerize_remote_files::{self, RemoteWriteReview},
     dockerize_templates::{self as templates, Compose, Mode, Recipe},
     jobs::{Job, JobState},
     page::{self, BuiltImageHandoff, DockerPage, ExistingBuildHandoff, ImageHandoff},
@@ -166,9 +167,27 @@ struct BuildResult {
 
 struct SaveFile {
     asset: Asset,
-    review: WriteReview,
+    review: FileReview,
     approved: bool,
     saved: bool,
+    pending: Option<ReviewTask<()>>,
+}
+
+enum FileReview {
+    Local(WriteReview),
+    Remote(RemoteWriteReview),
+}
+
+impl SaveFile {
+    fn new(asset: Asset, review: FileReview) -> Self {
+        Self {
+            asset,
+            review,
+            approved: false,
+            saved: false,
+            pending: None,
+        }
+    }
 }
 
 pub struct ProjectReview {
@@ -198,6 +217,8 @@ pub struct ProjectReview {
     last_build: Option<BuildResult>,
     handoff_machine: Option<String>,
     save: Vec<SaveFile>,
+    preparing_save: Option<ReviewTask<Vec<(Asset, RemoteWriteReview)>>>,
+    save_destination: Option<String>,
 }
 
 impl ProjectReview {
@@ -237,6 +258,8 @@ impl ProjectReview {
             last_build: None,
             handoff_machine: None,
             save: Vec::new(),
+            preparing_save: None,
+            save_destination: None,
         }
     }
 
@@ -270,6 +293,27 @@ impl ProjectReview {
             match result {
                 Ok(plan) => self.plan = Some(plan),
                 Err(error) => self.error = Some(error),
+            }
+        }
+        if let Some(result) = self.preparing_save.as_ref().and_then(ReviewTask::poll) {
+            self.preparing_save = None;
+            match result {
+                Ok(files) => {
+                    self.save = files
+                        .into_iter()
+                        .map(|(asset, review)| SaveFile::new(asset, FileReview::Remote(review)))
+                        .collect();
+                }
+                Err(error) => self.error = Some(error),
+            }
+        }
+        for file in &mut self.save {
+            if let Some(result) = file.pending.as_ref().and_then(ReviewTask::poll) {
+                file.pending = None;
+                match result {
+                    Ok(()) => file.saved = true,
+                    Err(error) => self.error = Some(error),
+                }
             }
         }
         let mut open = true;
@@ -372,6 +416,8 @@ impl ProjectReview {
         self.preparing = None;
         self.plan = None;
         self.save.clear();
+        self.preparing_save = None;
+        self.save_destination = None;
         self.error = None;
     }
 
@@ -732,12 +778,35 @@ impl ProjectReview {
                     if let Some(compose) = &recipe.compose {
                         ui.collapsing("compose.yaml", |ui| show_code(ui, compose));
                     }
+                    let busy = self.preparing_save.is_some()
+                        || self.save.iter().any(|file| file.pending.is_some());
                     let caption = if self.source == "local" {
                         "Review files to save"
                     } else {
                         "Review files to save on This PC"
                     };
-                    if ui.button(caption).clicked() {
+                    if self.source != "local" {
+                        if let Some(host) = hosts.iter().find(|host| host.id == self.source) {
+                            if ui
+                                .add_enabled(!busy, egui::Button::new("Review files to save on SSH"))
+                                .clicked()
+                            {
+                                let directory = self.directory.clone();
+                                let host = host.clone();
+                                let recipe = recipe.clone();
+                                self.save.clear();
+                                self.error = None;
+                                self.save_destination = Some(format!("{} · {directory}", host.name));
+                                match ReviewTask::start(ui.ctx(), move |cancel| {
+                                    dockerize_remote_files::prepare(host, directory, recipe, cancel)
+                                }) {
+                                    Ok(task) => self.preparing_save = Some(task),
+                                    Err(error) => self.error = Some(error),
+                                }
+                            }
+                        }
+                    }
+                    if ui.add_enabled(!busy, egui::Button::new(caption)).clicked() {
                         let root = if self.source == "local" {
                             Some(std::path::PathBuf::from(&self.directory))
                         } else {
@@ -745,8 +814,20 @@ impl ProjectReview {
                         };
                         if let Some(root) = root {
                             self.save.clear();
+                            self.save_destination = Some(format!("This PC · {}", root.display()));
                             self.error = self.prepare_save(&root, recipe).err();
                         }
+                    }
+                    if self.preparing_save.is_some() {
+                        ui.spinner();
+                        ui.label("Reading existing files on the source machine.");
+                    }
+                    if let Some(destination) = self
+                        .save_destination
+                        .as_ref()
+                        .filter(|_| !self.save.is_empty())
+                    {
+                        ui.label(destination);
                     }
                     for file in &mut self.save {
                         ui.group(|ui| {
@@ -755,7 +836,15 @@ impl ProjectReview {
                                 ui.colored_label(page::theme(ui).success, "Saved");
                                 return;
                             }
-                            let diff = file.review.diff();
+                            if file.pending.is_some() {
+                                ui.spinner();
+                                ui.label("Saving…");
+                                return;
+                            }
+                            let diff = match &file.review {
+                                FileReview::Local(review) => review.diff(),
+                                FileReview::Remote(review) => review.diff(),
+                            };
                             if let Some(diff) = &diff {
                                 ui.collapsing("File changes", |ui| show_code(ui, diff));
                                 ui.checkbox(
@@ -765,17 +854,25 @@ impl ProjectReview {
                             }
                             if ui
                                 .add_enabled(
-                                    diff.is_none() || file.approved,
+                                    !busy && (diff.is_none() || file.approved),
                                     egui::Button::new("Save file"),
                                 )
                                 .clicked()
                             {
-                                match file.review.apply(file.approved) {
-                                    Ok(()) => {
-                                        file.saved = true;
-                                        self.error = None;
+                                self.error = None;
+                                match &file.review {
+                                    FileReview::Local(review) => match review.apply(file.approved) {
+                                        Ok(()) => file.saved = true,
+                                        Err(error) => self.error = Some(error),
+                                    },
+                                    FileReview::Remote(review) => {
+                                        let review = review.clone();
+                                        let approved = file.approved;
+                                        match ReviewTask::start(ui.ctx(), move |_| review.apply(approved)) {
+                                            Ok(task) => file.pending = Some(task),
+                                            Err(error) => self.error = Some(error),
+                                        }
                                     }
-                                    Err(error) => self.error = Some(error),
                                 }
                             }
                         });
@@ -881,12 +978,10 @@ impl ProjectReview {
         self.save = files
             .into_iter()
             .map(|(asset, text)| {
-                Ok(SaveFile {
+                Ok(SaveFile::new(
                     asset,
-                    review: WriteReview::prepare(root, asset, text)?,
-                    approved: false,
-                    saved: false,
-                })
+                    FileReview::Local(WriteReview::prepare(root, asset, text)?),
+                ))
             })
             .collect::<Result<_, String>>()?;
         Ok(())

@@ -35,6 +35,7 @@ for the build checks and live checks recorded for each edition.
   its SSH key or agent and verify the host key. The SSH login needs Docker on
   its PATH and a Docker context resolving to a Unix socket on that host.
   Build uploads also use local `tar` and remote `tar` and `sha256sum`.
+  Saving Dockerize files on the SSH host uses GNU coreutils.
 - Builds, Dockerize builds, and build cache cleanup require the Buildx CLI
   plugin on the machine running Docker. Compose requires the `docker compose`
   CLI plugin. Some actions, such as **Check Dockerfile**, depend on the
@@ -88,9 +89,10 @@ reachability from the networks that matter to you.
    **Development** uses a reviewed JSON startup command that binds Vite to
    `0.0.0.0` inside the container on the selected Vite port.
 4. Open **Review Dockerfile** to inspect the generated files. Choose **Review
-   files to save** for local projects or export them to **This PC** for SSH
-   projects. Read the diff and explicitly approve any replacement. Saving
-   writes the selected files and leaves builds to the separate build action.
+   files to save** for local projects. For SSH projects, review the files
+   on the source host or export them to **This PC**. Read the diff and
+   explicitly approve any replacement. Saving writes the selected files
+   and leaves builds to the separate build action.
 5. Open **Preview build steps**, review the context, and click **Build Image**.
    A local source can build locally or upload a reviewed snapshot to SSH.
    An SSH source builds on its own host using a temporary recipe and the

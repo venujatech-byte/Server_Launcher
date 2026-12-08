@@ -231,6 +231,12 @@ pub(crate) fn docker_process_output(
     ssh_probe_output_inner(command, timeout, cancel, None, partial, 1024 * 1024, false, None)
 }
 
+pub(crate) fn docker_process_input(
+    command: Command, timeout: std::time::Duration, input: &[u8],
+) -> std::io::Result<std::process::Output> {
+    ssh_probe_output_inner(command, timeout, None, Some(input), None, 1024 * 1024, false, None)
+}
+
 fn ssh_probe_output_inner(
     mut command: Command,
     timeout: std::time::Duration,

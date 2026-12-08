@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const FILE_LIMIT: u64 = 256 * 1024;
+pub(super) const FILE_LIMIT: u64 = 256 * 1024;
 
 #[derive(Clone, Copy)]
 pub(super) enum Asset {
@@ -72,28 +72,7 @@ impl WriteReview {
     }
 
     pub(super) fn diff(&self) -> Option<String> {
-        let before = self.original.as_ref()?.text.as_str();
-        if before == self.proposed {
-            return None;
-        }
-        let name = self.asset.name();
-        let old_lines = before.lines().count();
-        let new_lines = self.proposed.lines().count();
-        let old_start = usize::from(old_lines != 0);
-        let new_start = usize::from(new_lines != 0);
-        let mut diff = format!(
-            "--- {name} (existing)\n+++ {name} (proposed)\n@@ -{old_start},{old_lines} +{new_start},{new_lines} @@\n"
-        );
-        for (prefix, text) in [('-', before), ('+', self.proposed.as_str())] {
-            for line in text.split_inclusive('\n') {
-                diff.push(prefix);
-                diff.push_str(line);
-                if !line.ends_with('\n') {
-                    diff.push_str("\n\\ No newline at end of file\n");
-                }
-            }
-        }
-        Some(diff)
+        file_diff(self.asset, &self.original.as_ref()?.text, &self.proposed)
     }
 
     pub(super) fn apply(&self, approve_replacement: bool) -> Result<(), String> {
@@ -179,6 +158,30 @@ impl WriteReview {
         }
         Ok(())
     }
+}
+
+pub(super) fn file_diff(asset: Asset, before: &str, proposed: &str) -> Option<String> {
+    if before == proposed {
+        return None;
+    }
+    let name = asset.name();
+    let old_lines = before.lines().count();
+    let new_lines = proposed.lines().count();
+    let old_start = usize::from(old_lines != 0);
+    let new_start = usize::from(new_lines != 0);
+    let mut diff = format!(
+        "--- {name} (existing)\n+++ {name} (proposed)\n@@ -{old_start},{old_lines} +{new_start},{new_lines} @@\n"
+    );
+    for (prefix, text) in [('-', before), ('+', proposed)] {
+        for line in text.split_inclusive('\n') {
+            diff.push(prefix);
+            diff.push_str(line);
+            if !line.ends_with('\n') {
+                diff.push_str("\n\\ No newline at end of file\n");
+            }
+        }
+    }
+    Some(diff)
 }
 
 fn same_entry(before: &Metadata, after: &Metadata) -> bool {

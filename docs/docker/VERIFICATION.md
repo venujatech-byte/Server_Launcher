@@ -235,6 +235,10 @@ Repeat target-specific cases where the corresponding fixture exists.
    requirements. Verify unlocked install needs opt-in and conflicting
    metadata is directed to a manual Dockerfile. Review a local-to-SSH
    upload including exclusions and repeat with a rejected linked context.
+   In an SSH fixture copy, review files to save on SSH. Save a new file,
+   review an existing file's diff, and confirm that changing it from a
+   second session after review prevents the replacement. Verify that
+   saving creates no build job.
    With a local project that already has a Dockerfile, select the SSH
    build machine and use **Use existing Dockerfile in Builds**. Check
    that Builds opens on that machine with **Upload from This PC** selected

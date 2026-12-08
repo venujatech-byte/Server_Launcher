@@ -23,14 +23,15 @@ impl Logs {
         self.session = None;
     }
 
-    pub fn render(&mut self, ui: &mut Ui, engine: &Engine, id: &str) {
+    pub fn render(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool) {
         if !super::valid_container_id(id) {
+            self.close();
             ui.label("Select a container to view its logs.");
             return;
         }
         let engine = engine.clone();
         let id = id.to_owned();
-        self.render_with(ui, move |follow| {
+        self.render_with(ui, stale, move |follow| {
             let mut args = vec!["logs", "--tail", "200", "--timestamps"];
             if follow {
                 args.push("--follow");
@@ -43,8 +44,18 @@ impl Logs {
     pub(super) fn render_with(
         &mut self,
         ui: &mut Ui,
+        stale: bool,
         make_command: impl Fn(bool) -> Result<std::process::Command, String> + Send + Clone + 'static,
     ) {
+        const STALE_MESSAGE: &str = "Waiting for the engine connection before reading logs.";
+        if stale {
+            ui.colored_label(super::page::theme(ui).warning, STALE_MESSAGE);
+            if let Some(session) = &self.session {
+                session.cancel.store(true, Ordering::Release);
+            } else {
+                return;
+            }
+        }
         if self.session.is_none() {
             self.session = Some(Session::start(ui, make_command.clone(), false));
             self.auto_scroll = true;
@@ -62,15 +73,19 @@ impl Logs {
         let following = session.follow && !done && !session.cancel.load(Ordering::Acquire);
         let mut restart = None;
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Reload recent").clicked() {
+            if ui
+                .add_enabled(!stale, egui::Button::new("Reload recent"))
+                .on_disabled_hover_text(STALE_MESSAGE)
+                .clicked()
+            {
                 restart = Some(false);
             }
             if ui
-                .button(if following {
-                    "Stop following"
-                } else {
-                    "Follow"
-                })
+                .add_enabled(
+                    !stale,
+                    egui::Button::new(if following { "Stop following" } else { "Follow" }),
+                )
+                .on_disabled_hover_text(STALE_MESSAGE)
                 .clicked()
             {
                 if following {
@@ -92,7 +107,7 @@ impl Logs {
         }
         if let Some(error) = error {
             ui.colored_label(super::page::theme(ui).danger, error);
-        } else if text.is_empty() {
+        } else if text.is_empty() && !stale {
             ui.label(if done {
                 "No logs were returned."
             } else {
@@ -263,6 +278,33 @@ fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_logs_stop_following_and_keep_the_captured_output() {
+        let output = Arc::new(Mutex::new(Output::default()));
+        output.lock().unwrap().append(b"last log line\n");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut logs = Logs {
+            session: Some(Session {
+                output: Arc::clone(&output),
+                cancel: Arc::clone(&cancel),
+                follow: true,
+            }),
+            ..Logs::default()
+        };
+        let mut empty = Logs::default();
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                logs.render_with(ui, true, |_| unreachable!("stale logs cannot start"));
+                empty.render_with(ui, true, |_| unreachable!("stale logs cannot start"));
+            });
+        });
+        assert!(cancel.load(Ordering::Acquire));
+        assert_eq!(output.lock().unwrap().bytes, b"last log line\n");
+        assert!(logs.session.is_some());
+        assert!(empty.session.is_none());
+    }
 
     #[test]
     fn log_buffer_keeps_only_the_latest_bytes() {

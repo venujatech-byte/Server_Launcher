@@ -920,18 +920,10 @@ impl Compose {
                 ui.selectable_value(&mut self.detail, Detail::Logs, "Logs");
             });
             if self.detail == Detail::Logs {
-                if stale {
-                    self.logs.close();
-                    ui.colored_label(
-                        page::theme(ui).warning,
-                        "Waiting for the engine connection before reading logs.",
-                    );
-                } else {
-                    let engine = engine.clone();
-                    self.logs.render_with(ui, move |follow| {
-                        super::compose_actions::logs_command(&engine, &project, follow)
-                    });
-                }
+                let engine = engine.clone();
+                self.logs.render_with(ui, stale, move |follow| {
+                    super::compose_actions::logs_command(&engine, &project, follow)
+                });
                 return;
             }
             self.logs.close();

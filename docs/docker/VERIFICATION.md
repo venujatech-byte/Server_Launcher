@@ -147,6 +147,9 @@ Repeat target-specific cases where the corresponding fixture exists.
    Start the container and visit the published page to generate a log
    entry. On SSH, use **Open via tunnel** and confirm the local forwarded
    page loads. Review Overview, Logs including follow, Stats and Exec.
+   During a separate SSH Logs check, disconnect the fixture and confirm
+   that following stops, Follow and Reload recent are disabled, and
+   captured output is still available to copy.
    Pause, resume, stop, restart and rename. Remove the container and
    confirm that the seed container's named fixture volume still exists.
    Confirm the other engine's fixture resources show no changes.

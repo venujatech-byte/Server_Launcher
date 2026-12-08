@@ -376,7 +376,7 @@ impl Containers {
             if self.tab != DetailTab::Stats { self.stats.close(); }
             if self.tab == DetailTab::Logs {
                 if let Some(id) = &self.selected {
-                    self.logs.render(ui, engine, id);
+                    self.logs.render(ui, engine, id, stale);
                 } else {
                     ui.label("Select a container to view its logs.");
                 }

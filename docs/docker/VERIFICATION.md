@@ -171,6 +171,9 @@ Repeat target-specific cases where the corresponding fixture exists.
 5. **Compose.** Free the fixture port if used by another fixture service.
    Open the fixture Compose file under `SL_TEST_ID-compose`. Review and
    validate the config and confirm that containers have yet to be created.
+   In a separate test copy, verify that `"8000-8009:80"` shows the full
+   range with a **Public** warning, and `"127.0.0.1::81"` shows a
+   dynamic port on loopback.
    Exercise Pull, Up, Logs, Stop, Restart and Down. Confirm the Compose
    volume survives Down. Use a second copy at a different path to test
    project-name collision handling.

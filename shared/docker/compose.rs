@@ -441,32 +441,41 @@ fn port(value: &Value) -> Option<Port> {
         .as_u64()
         .and_then(|port| u16::try_from(port).ok())
         .filter(|port| *port > 0)?;
-    let published = value["published"]
-        .as_str()
-        .and_then(|port| port.parse::<u16>().ok())
-        .or_else(|| {
-            value["published"]
-                .as_u64()
-                .and_then(|port| u16::try_from(port).ok())
-        });
+    let published = match value.get("published") {
+        None => None,
+        Some(Value::String(port)) => {
+            if let Some((start, end)) = port.split_once('-') {
+                let start = start.parse::<u16>().ok()?;
+                let end = end.parse::<u16>().ok()?;
+                if start == 0 || start > end {
+                    return None;
+                }
+                Some(format!("{start}-{end}"))
+            } else {
+                let port = port.parse::<u16>().ok()?;
+                (port != 0).then(|| port.to_string())
+            }
+        }
+        Some(port) => {
+            let port = u16::try_from(port.as_u64()?).ok()?;
+            (port != 0).then(|| port.to_string())
+        }
+    };
     let host = value["host_ip"].as_str().filter(|host| !host.is_empty());
     let ip = host.map(str::parse::<IpAddr>).transpose().ok()?;
     let protocol = match value["protocol"].as_str().unwrap_or("tcp") {
         protocol @ ("tcp" | "udp" | "sctp") => protocol,
         _ => return None,
     };
-    if value.get("published").is_some() && published.is_none() {
-        return None;
-    }
+    let address = match ip {
+        Some(IpAddr::V6(ip)) => format!("[{ip}]"),
+        Some(IpAddr::V4(ip)) => ip.to_string(),
+        None => "0.0.0.0".into(),
+    };
     let label = if let Some(host_port) = published {
-        let address = match ip {
-            Some(IpAddr::V6(ip)) => format!("[{ip}]"),
-            Some(IpAddr::V4(ip)) => ip.to_string(),
-            None => "0.0.0.0".into(),
-        };
         format!("{address}:{host_port} → {target}/{protocol}")
     } else {
-        format!("Dynamic host port → {target}/{protocol}")
+        format!("Dynamic host port on {address} → {target}/{protocol}")
     };
     Some(Port {
         label,
@@ -1132,6 +1141,32 @@ mod tests {
             port(&json!({"target": 80, "published": "8080"}))
                 .unwrap()
                 .public
+        );
+    }
+
+    #[test]
+    fn compose_review_shows_port_ranges_and_dynamic_bind_addresses() {
+        let review = Review::from_model(&json!({
+            "services": { "app": { "image": "nginx:alpine", "ports": [
+                {"target": 80, "published": "8000-8009"},
+                {"target": 81, "host_ip": "127.0.0.1"},
+                {"target": 82},
+                {"target": 83, "published": "0", "host_ip": "::1", "protocol": "udp"},
+                {"target": 84, "published": "9001-9000"}
+            ] } }
+        }));
+        let ports = &review.services[0].ports;
+        assert_eq!(
+            ports
+                .iter()
+                .map(|port| (port.label.as_str(), port.public))
+                .collect::<Vec<_>>(),
+            [
+                ("0.0.0.0:8000-8009 → 80/tcp", true),
+                ("Dynamic host port on 127.0.0.1 → 81/tcp", false),
+                ("Dynamic host port on 0.0.0.0 → 82/tcp", true),
+                ("Dynamic host port on [::1] → 83/udp", false),
+            ]
         );
     }
 

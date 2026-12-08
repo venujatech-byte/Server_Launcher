@@ -24,3 +24,11 @@ The repository's Rust test targets were type-checked. Running those tests
 and completing the checks above require the corresponding test environments.
 Use the [fixture harness and click-through](../../VERIFICATION.md) for the
 remaining live runs.
+
+## Follow-up verification
+
+| Change | Verification |
+| --- | --- |
+| SSH permission screen layout (`9ce34ce`) | Linux and Windows GNU `cargo check --tests` passed. The regression test checks the painted Refresh and permission message positions in a 1301 × 646 workspace. Desktop confirmation is pending. |
+| Compose port review (`ea8851c`) | Compose 2.40.3 emitted the expected JSON for a published range, two omitted host ports, and an explicit zero port on IPv6 loopback. The Rust review regression fixtures compiled on Linux and Windows GNU. |
+| Dockerize SSH metadata sizing (`06149f5`) | The metadata shell script returned 11,184,864 bytes for an 8 MiB npm lockfile, within the new encoded capture budget. A lockfile one byte larger was refused. Linux and Windows GNU `cargo check --tests` passed. The full launcher SSH round trip for this input is pending. |

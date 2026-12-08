@@ -109,7 +109,7 @@ pub(super) fn detect_remote(
     directory: &str,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(String, Facts), String> {
-    use crate::remote::{build_ssh_command, shell_quote, ssh_probe_output_with_limit};
+    use crate::remote::{build_docker_binary_ssh_command, shell_quote, ssh_probe_output_with_limit};
     use base64::Engine as _;
 
     let trimmed = directory.trim_end_matches('/');
@@ -128,9 +128,16 @@ pub(super) fn detect_remote(
         path if path.starts_with('/') => shell_quote(path),
         path => shell_quote(&format!("./{path}")),
     };
-    let mut script = format!(
+    let mut script = String::new();
+    if !host.remote_cwd.trim().is_empty() {
+        script.push_str(&format!(
+            "cd -- {} 2>/dev/null || true\n",
+            shell_quote(host.remote_cwd.trim())
+        ));
+    }
+    script.push_str(&format!(
         "set -eu\nproject={project}\n[ ! -L \"$project\" ] && cd -P \"$project\" || exit 1\npwd -P\n",
-    );
+    ));
     script.push_str(
         r#"record() {
     if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then exit 1; fi
@@ -178,7 +185,7 @@ pub(super) fn detect_remote(
     }
     let output = ssh_probe_output_with_limit(
         Some(host),
-        build_ssh_command(host, &script),
+        build_docker_binary_ssh_command(host, &script),
         std::time::Duration::from_secs(15),
         Some(cancel),
         max_output,

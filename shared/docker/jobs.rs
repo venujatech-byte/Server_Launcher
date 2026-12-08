@@ -63,10 +63,8 @@ impl JobEngine<'_> {
             Self::Ssh(engine) => {
                 let docker =
                     DockerCommand::new(&engine.endpoint, operation).args(args.iter().copied());
-                let command = crate::remote::build_ssh_command(
-                    &engine.host,
-                    &super::remote_docker_command(&docker),
-                );
+                let command =
+                    super::remote_binary_command(engine, &super::remote_docker_command(&docker));
                 (remote_target(engine), command)
             }
         }

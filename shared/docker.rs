@@ -276,9 +276,7 @@ impl Engine {
                 };
                 command
             }
-            Self::Remote(engine) => {
-                crate::remote::build_ssh_command(&engine.host, &remote_docker_command(&docker))
-            }
+            Self::Remote(engine) => remote_binary_command(engine, &remote_docker_command(&docker)),
         }
     }
 }
@@ -302,7 +300,7 @@ fn stop_stream(child: &mut std::process::Child) {
 }
 
 fn ssh_docker_probe(host: &SshRemoteHost, request: &str) -> Result<Vec<u8>, SshDockerFailure> {
-    let command = crate::remote::build_ssh_command(host, request);
+    let command = crate::remote::build_docker_binary_ssh_command(host, request);
     let uses_sshpass = command.get_program() == "sshpass";
     let output = crate::remote::ssh_probe_output(Some(host), command, Duration::from_secs(15))
         .map_err(|error| SshDockerFailure::Transport(error.to_string()))?;
@@ -807,7 +805,7 @@ mod tests {
         )
         .remove(0);
         host.strict_host_key = true;
-        let command = crate::remote::build_ssh_command(&host, &remote_context_command());
+        let command = crate::remote::build_docker_binary_ssh_command(&host, &remote_context_command());
         let args = command
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -816,6 +814,7 @@ mod tests {
         assert!(args
             .windows(2)
             .any(|pair| pair == ["-i", "/home/testuser/.ssh/docker_key"]));
+        assert!(args.iter().any(|arg| arg == "-T"));
         assert!(args.iter().any(|arg| arg == "StrictHostKeyChecking=yes"));
         assert!(args.iter().any(|arg| arg == "deploy@192.0.2.4"));
         assert!(args

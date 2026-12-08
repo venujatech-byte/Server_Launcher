@@ -5,7 +5,7 @@ use super::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    fs::File,
+    fs::{self, File, OpenOptions},
     io::{self, Read, Seek},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
@@ -85,16 +85,8 @@ impl Archive {
     }
 }
 
-fn import(
-    engine: &Engine,
-    path: &Path,
-    job: &Job,
-    timeout: Duration,
-) -> io::Result<Output> {
-    let mut file = File::open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(invalid("Choose a regular image archive file."));
-    }
+fn import(engine: &Engine, path: &Path, job: &Job, timeout: Duration) -> io::Result<Output> {
+    let mut file = open_archive(path)?;
     let docker = DockerCommand::new(engine.target(), "image").arg("load");
     let command = match engine {
         Engine::Local(_) => engine.command(docker),
@@ -106,6 +98,25 @@ fn import(
         }
     };
     run(command, Stdio::from(file), None, job, timeout)
+}
+
+fn open_archive(path: &Path) -> io::Result<File> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(invalid("Choose a regular image archive file."));
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A file replaced with a FIFO between inspection and open must not block the queue.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(invalid("Choose a regular image archive file."));
+    }
+    Ok(file)
 }
 
 fn export(
@@ -204,7 +215,7 @@ stage=$(mktemp -d "${{TMPDIR:-/tmp}}/server-launcher-image.XXXXXXXX") || exit 1
 trap 'rm -f -- "$stage/archive.tar"; rmdir -- "$stage"' 0
 trap 'exit 125' HUP INT TERM
 cat > "$stage/archive.tar" || exit 1
-actual=$(sha256sum -- "$stage/archive.tar") || exit 1
+actual=$(sha256sum < "$stage/archive.tar") || exit 1
 if [ "${{actual%% *}}" != {} ]; then
     printf '%s\n' 'Image archive checksum did not match.' >&2
     exit 1
@@ -282,6 +293,22 @@ mod tests {
             io::ErrorKind::AlreadyExists
         );
         assert_eq!(std::fs::read(path).unwrap(), b"existing");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn archive_import_rejects_a_fifo_without_waiting_for_a_writer() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("archive.tar");
+        assert!(Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            open_archive(&path).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]

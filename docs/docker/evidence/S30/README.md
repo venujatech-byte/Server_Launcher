@@ -43,6 +43,7 @@ remaining live runs.
 | Build runner CLI flags | Buildx 0.30.1 ran both `rawjson` and `plain` on a disposable engine with an independent runtime. The config digest from `--metadata-file` matched the exact image ID after `--load`. A separate `--check` loaded no image. The fixture produced no containers or image tags on the installed engine. The launcher progress and output-limit status still need desktop verification. |
 | Dockerize SSH project save | The review and write scripts ran over a disposable SSH connection with a quoted project path. Exclusive creation, replacement with the reviewed mode, stale review and alternate-file rejection, symlink rejection, and cleanup passed. The desktop diff, approval, and save controls still need the manual check. |
 | Events resume and output limit | A disposable rootless Docker 29.1.3 engine resumed the CLI event stream from the launcher-style nanosecond cursor. It emitted an 80 KiB container event followed by a network event. The launcher reader regression test for oversized records compiled on Linux and Windows GNU. A desktop reconnect remains to be checked. |
+| SSH image archives | The launcher export and checksum-verification commands ran over a disposable SSH connection to rootless Docker 29.1.3. An altered copy was rejected before it could recreate the test tag. The verified copy restored the same image ID. Both attempts cleaned up their private staging directory. The no-overwrite export and FIFO import regression tests compiled. |
 
 ## Branch handoff
 

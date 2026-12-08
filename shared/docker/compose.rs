@@ -372,7 +372,7 @@ struct Service {
 
 struct Port {
     label: String,
-    public: bool,
+    public: Option<bool>,
 }
 
 struct Review {
@@ -416,7 +416,12 @@ impl Review {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(port)
+                .map(|value| {
+                    port(value).unwrap_or_else(|| Port {
+                        label: "Unresolved port mapping".into(),
+                        public: None,
+                    })
+                })
                 .collect::<Vec<_>>();
             let mut safe = json!({
                 "image": image,
@@ -517,7 +522,7 @@ fn port(value: &Value) -> Option<Port> {
     };
     Some(Port {
         label,
-        public: ip.is_none_or(|ip| !ip.is_loopback()),
+        public: Some(ip.is_none_or(|ip| !ip.is_loopback())),
     })
 }
 
@@ -1100,7 +1105,7 @@ fn service_rows(ui: &mut Ui, services: &[Service]) {
             super::containers::cell(ui, label, width, page::theme(ui).text_muted);
         }
     });
-    let mut public = false;
+    let mut warn_exposure = false;
     for (index, service) in services.iter().enumerate() {
         let fill = if index % 2 == 0 {
             page::theme(ui).bg_subtle
@@ -1130,15 +1135,20 @@ fn service_rows(ui: &mut Ui, services: &[Service]) {
                 for port in &service.ports {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(&port.label);
-                        if port.public {
-                            public = true;
-                            chip(ui, "Public", page::theme(ui).warning);
+                        let warning = match port.public {
+                            Some(true) => Some("Public"),
+                            Some(false) => None,
+                            None => Some("Exposure unknown"),
+                        };
+                        if let Some(label) = warning {
+                            warn_exposure = true;
+                            chip(ui, label, page::theme(ui).warning);
                         }
                     });
                 }
             });
     }
-    if public {
+    if warn_exposure {
         ui.colored_label(
             page::theme(ui).warning,
             "Published ports can bypass host firewall rules.",
@@ -1169,11 +1179,12 @@ mod tests {
         assert!(!review.config.contains("never-display"));
         assert!(review.config.contains("[redacted]"));
         assert!(review.config.contains("cache"));
-        assert!(!review.services[0].ports[0].public);
-        assert!(
+        assert_eq!(review.services[0].ports[0].public, Some(false));
+        assert_eq!(
             port(&json!({"target": 80, "published": "8080"}))
                 .unwrap()
-                .public
+                .public,
+            Some(true)
         );
     }
 
@@ -1185,7 +1196,7 @@ mod tests {
                 {"target": 81, "host_ip": "127.0.0.1"},
                 {"target": 82},
                 {"target": 83, "published": "0", "host_ip": "::1", "protocol": "udp"},
-                {"target": 84, "published": "9001-9000"}
+                "${BIND_HOST}:${APP_PORT}:84"
             ] } }
         }));
         let ports = &review.services[0].ports;
@@ -1195,12 +1206,15 @@ mod tests {
                 .map(|port| (port.label.as_str(), port.public))
                 .collect::<Vec<_>>(),
             [
-                ("0.0.0.0:8000-8009 → 80/tcp", true),
-                ("Dynamic host port on 127.0.0.1 → 81/tcp", false),
-                ("Dynamic host port on 0.0.0.0 → 82/tcp", true),
-                ("Dynamic host port on [::1] → 83/udp", false),
+                ("0.0.0.0:8000-8009 → 80/tcp", Some(true)),
+                ("Dynamic host port on 127.0.0.1 → 81/tcp", Some(false)),
+                ("Dynamic host port on 0.0.0.0 → 82/tcp", Some(true)),
+                ("Dynamic host port on [::1] → 83/udp", Some(false)),
+                ("Unresolved port mapping", None),
             ]
         );
+        assert!(review.config.contains("Unresolved port mapping"));
+        assert!(!review.config.contains("BIND_HOST"));
     }
 
     #[test]

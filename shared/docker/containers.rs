@@ -107,6 +107,7 @@ impl Containers {
             }
         }
         if let Some(result) = poll(&mut self.detail) {
+            self.preview.reconcile(result.as_ref().ok());
             self.overview = Some(result);
         }
 

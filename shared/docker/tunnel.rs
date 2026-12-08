@@ -1,5 +1,6 @@
 use super::SshEngine;
 use egui::Ui;
+use serde_json::Value;
 use std::{
     io::{BufRead, BufReader, Read},
     net::{IpAddr, TcpListener},
@@ -34,6 +35,27 @@ impl Drop for Tunnel {
 impl Preview {
     pub fn close(&mut self) {
         *self = Self::default();
+    }
+
+    pub fn reconcile(&mut self, inspect: Option<&Value>) {
+        let Some(tunnel) = &self.tunnel else {
+            return;
+        };
+        let still_bound = inspect
+            .filter(|inspect| inspect["State"]["Running"].as_bool() == Some(true))
+            .and_then(|inspect| inspect["NetworkSettings"]["Ports"].as_object())
+            .is_some_and(|ports| {
+                ports.iter().any(|(container_port, bindings)| {
+                    bindings.as_array().into_iter().flatten().any(|binding| {
+                        let ip = binding["HostIp"].as_str().unwrap_or_default();
+                        let port = binding["HostPort"].as_str().unwrap_or_default();
+                        loopback_binding(ip, port, container_port) == Some(tunnel.remote)
+                    })
+                })
+            });
+        if !still_bound {
+            self.close();
+        }
     }
 
     pub fn render(
@@ -228,5 +250,32 @@ mod tests {
         assert!(loopback_binding("192.0.2.5", "80", "80/tcp").is_none());
         assert!(loopback_binding("127.0.0.1", "0", "80/tcp").is_none());
         assert!(loopback_binding("127.0.0.1", "5353", "53/udp").is_none());
+    }
+
+    #[test]
+    fn preview_closes_when_the_container_no_longer_owns_the_binding() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (_, updates) = mpsc::channel();
+        let mut preview = Preview {
+            tunnel: Some(Tunnel {
+                cancel: Arc::clone(&cancel),
+                updates,
+                port: Some(50001),
+                remote: ("127.0.0.1".parse().unwrap(), 8080),
+            }),
+            error: None,
+        };
+        let mut inspect = serde_json::json!({
+            "State": { "Running": true },
+            "NetworkSettings": { "Ports": {
+                "80/tcp": [{ "HostIp": "127.0.0.1", "HostPort": "8080" }]
+            } }
+        });
+        preview.reconcile(Some(&inspect));
+        assert!(!cancel.load(Ordering::Acquire));
+        inspect["NetworkSettings"]["Ports"] = Value::Null;
+        preview.reconcile(Some(&inspect));
+        assert!(cancel.load(Ordering::Acquire));
+        assert!(preview.tunnel.is_none());
     }
 }

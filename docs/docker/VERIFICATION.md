@@ -150,8 +150,10 @@ Repeat target-specific cases where the corresponding fixture exists.
    During a separate SSH Logs check, disconnect the fixture and confirm
    that following stops, Follow and Reload recent are disabled, and
    captured output is still available to copy.
-   Pause, resume, stop, restart and rename. Remove the container and
-   confirm that the seed container's named fixture volume still exists.
+   If the SSH preview is open, stop its container and verify that the
+   local preview URL closes. Restart the container and open a new preview.
+   Pause, resume and rename the container. Remove it and confirm that the
+   seed container's named fixture volume still exists.
    Confirm the other engine's fixture resources show no changes.
 3. **Images.** Pull a test image, inspect Overview, Layers and History,
    and tag the result with the test registry's hostname and repository.

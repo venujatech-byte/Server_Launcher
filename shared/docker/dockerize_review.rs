@@ -5,7 +5,7 @@ use super::{
     dockerize_files::{Asset, WriteReview},
     dockerize_templates::{self as templates, Compose, Mode, Recipe},
     jobs::{Job, JobState},
-    page::{self, BuiltImageHandoff, DockerPage, ImageHandoff},
+    page::{self, BuiltImageHandoff, DockerPage, ExistingBuildHandoff, ImageHandoff},
     Engine,
 };
 
@@ -570,14 +570,24 @@ impl ProjectReview {
             if let Err(reason) = &recipe {
                 ui.colored_label(page::theme(ui).warning, reason);
             }
+            let target = self.target_allowed(hosts);
             if let Some(facts) = self.facts.as_ref().filter(|facts| facts.manual_reason.is_some() || facts.existing_dockerfile) {
                 let label = if facts.existing_dockerfile { "Use existing Dockerfile in Builds" } else { "Open Builds for a manual Dockerfile" };
-                if ui.button(label).clicked() {
-                    docker.queue_existing_build(self.source.clone(), self.directory.clone(), self.image.clone());
-                    self.handoff_machine = Some(self.source.clone());
+                if ui
+                    .add_enabled(target.is_ok(), egui::Button::new(label))
+                    .on_disabled_hover_text(target.as_ref().err().copied().unwrap_or_default())
+                    .clicked()
+                {
+                    docker.queue_existing_build(ExistingBuildHandoff {
+                        machine: self.target.clone(),
+                        binding: self.target_binding.clone(),
+                        directory: self.directory.clone(),
+                        image: self.image.clone(),
+                        upload: self.needs_upload(),
+                    });
+                    self.handoff_machine = Some(self.target.clone());
                 }
             }
-            let target = self.target_allowed(hosts);
             if let Err(reason) = &target {
                 ui.colored_label(page::theme(ui).warning, *reason);
             }

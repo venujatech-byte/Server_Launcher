@@ -210,6 +210,10 @@ Repeat target-specific cases where the corresponding fixture exists.
    requirements. Verify unlocked install needs opt-in and conflicting
    metadata is directed to a manual Dockerfile. Review a local-to-SSH
    upload including exclusions and repeat with a rejected linked context.
+   With a local project that already has a Dockerfile, select the SSH
+   build machine and use **Use existing Dockerfile in Builds**. Check
+   that Builds opens on that machine with **Upload from This PC** selected
+   and still requires upload review.
 9. **Workspace regression.** Repeat key dialogs at a narrow window width
    and use Tab and Enter to reach their actions. Open Servers and exercise
    its normal Start and Console actions. Open Apps and browse Files on

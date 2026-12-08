@@ -683,10 +683,11 @@ pub struct Builds {
 }
 
 impl Builds {
-    pub(super) fn open_existing(&mut self, directory: String, tag: String) {
+    pub(super) fn open_existing(&mut self, directory: String, tag: String, upload: bool) {
         self.reset_editor();
         self.draft.directory = directory;
         self.draft.tag = tag;
+        self.draft.upload = upload;
         self.open = true;
     }
 
@@ -1177,6 +1178,19 @@ pub(super) fn state(state: JobState) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_existing_dockerfile_keeps_local_upload_selected() {
+        let mut builds = Builds::default();
+        builds.open_existing("local project".into(), "app:dev".into(), true);
+        assert!(builds.open && builds.draft.upload);
+        assert_eq!(builds.draft.directory, "local project");
+        assert!(builds.manifest.is_none());
+
+        builds.open_existing("/remote/project".into(), "app:dev".into(), false);
+        assert!(builds.open && !builds.draft.upload);
+        assert_eq!(builds.draft.directory, "/remote/project");
+    }
 
     #[test]
     fn build_command_keeps_options_and_paths_separate() {

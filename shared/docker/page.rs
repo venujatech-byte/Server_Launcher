@@ -199,7 +199,15 @@ pub struct DockerPage {
     create: super::create::Create,
     creation_jobs: Vec<(super::jobs::Job, super::jobs::JobState)>,
     dockerize_handoff: Option<BuiltImageHandoff>,
-    dockerize_existing: Option<(String, String, String)>,
+    dockerize_existing: Option<ExistingBuildHandoff>,
+}
+
+pub(super) struct ExistingBuildHandoff {
+    pub(super) machine: String,
+    pub(super) binding: Option<String>,
+    pub(super) directory: String,
+    pub(super) image: String,
+    pub(super) upload: bool,
 }
 
 impl DockerPage {
@@ -220,13 +228,8 @@ impl DockerPage {
         self.target.clear();
     }
 
-    pub(super) fn queue_existing_build(
-        &mut self,
-        machine: String,
-        directory: String,
-        image: String,
-    ) {
-        self.dockerize_existing = Some((machine, directory, image));
+    pub(super) fn queue_existing_build(&mut self, handoff: ExistingBuildHandoff) {
+        self.dockerize_existing = Some(handoff);
         self.target.clear();
     }
 
@@ -284,10 +287,18 @@ impl DockerPage {
         };
         self.jobs_view.reconcile(ui, &self.jobs, connection);
         if let Some(Connection::Online(_, engine)) = &self.connection {
-            if let Some((machine, directory, image)) = self.dockerize_existing.take() {
-                if machine == selected {
+            if let Some(handoff) = self.dockerize_existing.take() {
+                if handoff.machine == selected
+                    && handoff.binding == host.map(crate::ssh_credentials::binding)
+                {
                     self.view = View::Builds;
-                    self.builds.open_existing(directory, image);
+                    self.builds
+                        .open_existing(handoff.directory, handoff.image, handoff.upload);
+                } else {
+                    ui.colored_label(
+                        p.warning,
+                        "The build machine changed. Reopen Dockerize to review the project.",
+                    );
                 }
             }
             if let Some(BuiltImageHandoff {

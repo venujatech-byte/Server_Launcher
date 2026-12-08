@@ -1,6 +1,7 @@
 servers.json
 rdp-trust/
 **/__pycache__/
+/.venv/
 *.pyc
 target/
 **/target/

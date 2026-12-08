@@ -36,8 +36,16 @@ impl Preview {
         *self = Self::default();
     }
 
-    pub fn render(&mut self, ui: &mut Ui, engine: &SshEngine, ip: &str, port: &str, stale: bool) {
-        let Some(remote) = loopback_binding(ip, port) else {
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        engine: &SshEngine,
+        ip: &str,
+        port: &str,
+        container_port: &str,
+        stale: bool,
+    ) {
+        let Some(remote) = loopback_binding(ip, port, container_port) else {
             return;
         };
         let mut failed = false;
@@ -102,7 +110,10 @@ fn url(port: u16) -> String {
     format!("http://127.0.0.1:{port}/")
 }
 
-fn loopback_binding(ip: &str, port: &str) -> Option<(IpAddr, u16)> {
+fn loopback_binding(ip: &str, port: &str, container_port: &str) -> Option<(IpAddr, u16)> {
+    if container_port.split_once('/')?.1 != "tcp" {
+        return None;
+    }
     let ip: IpAddr = ip.parse().ok()?;
     let port = port.parse::<u16>().ok()?;
     (ip.is_loopback() && port > 0).then_some((ip, port))
@@ -210,11 +221,12 @@ mod tests {
 
     #[test]
     fn previews_accept_loopback_published_ports_only() {
-        assert!(loopback_binding("127.0.0.1", "8080").is_some());
-        assert!(loopback_binding("::1", "80").is_some());
-        assert!(loopback_binding("0.0.0.0", "80").is_none());
-        assert!(loopback_binding("::", "80").is_none());
-        assert!(loopback_binding("192.0.2.5", "80").is_none());
-        assert!(loopback_binding("127.0.0.1", "0").is_none());
+        assert!(loopback_binding("127.0.0.1", "8080", "80/tcp").is_some());
+        assert!(loopback_binding("::1", "80", "80/tcp").is_some());
+        assert!(loopback_binding("0.0.0.0", "80", "80/tcp").is_none());
+        assert!(loopback_binding("::", "80", "80/tcp").is_none());
+        assert!(loopback_binding("192.0.2.5", "80", "80/tcp").is_none());
+        assert!(loopback_binding("127.0.0.1", "0", "80/tcp").is_none());
+        assert!(loopback_binding("127.0.0.1", "5353", "53/udp").is_none());
     }
 }

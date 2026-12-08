@@ -270,16 +270,10 @@ impl Create {
                                 field(ui, "Host port", "8080", &mut port.host);
                                 field(ui, "Container port", "80", &mut port.container);
                                 ui.checkbox(&mut port.udp, "UDP");
-                                if port.address().is_ok_and(|address| address.is_unspecified()) {
+                                if port.address().is_ok_and(|address| !address.is_loopback()) {
                                     ui.colored_label(
                                         super::page::theme(ui).warning,
                                         "Public · Published ports can bypass host firewall rules.",
-                                    );
-                                } else if port.address().is_ok_and(|address| !address.is_loopback())
-                                {
-                                    ui.colored_label(
-                                        super::page::theme(ui).warning,
-                                        "Network binding · Reachable on this interface.",
                                     );
                                 }
                                 if ui.button("Remove port").clicked() {

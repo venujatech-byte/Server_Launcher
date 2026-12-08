@@ -1,6 +1,7 @@
 use super::{parse_inspect, parse_json_lines, Engine};
 use egui::{Color32, RichText, Ui};
 use serde::Deserialize;
+use std::net::IpAddr;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -83,6 +84,9 @@ impl Containers {
         engine_name: &str,
         stale: bool,
     ) {
+        if stale {
+            self.preview.close();
+        }
         if let Some(result) = poll(&mut self.inventory) {
             match result {
                 Ok(rows) => {
@@ -420,9 +424,9 @@ impl Containers {
                                         let address = if ip.contains(':') { format!("[{ip}]") } else { ip.into() };
                                         ui.label(RichText::new(format!("{address}:{host_port} → {port}")).color(super::page::theme(ui).text_primary));
                                         if let Engine::Remote(remote) = engine {
-                                            self.preview.render(ui, remote, ip, host_port, stale);
+                                            self.preview.render(ui, remote, ip, host_port, port, stale);
                                         }
-                                        if matches!(ip, "0.0.0.0" | "::") {
+                                        if ip.parse::<IpAddr>().is_ok_and(|ip| !ip.is_loopback()) {
                                             chip(ui, "Public", super::page::theme(ui).warning);
                                             ui.label(RichText::new("Published ports can bypass host firewall rules.").color(super::page::theme(ui).warning));
                                         }
@@ -461,11 +465,17 @@ pub(super) fn chip(ui: &mut Ui, text: &str, color: Color32) {
 }
 
 fn public_summary(ports: &str) -> bool {
-    ports.split(',').map(str::trim).any(|port| {
-        port.contains("->")
-            && (port.starts_with("0.0.0.0:")
-                || port.starts_with(":::")
-                || port.starts_with("[::]:"))
+    ports.split(',').map(str::trim).any(|mapping| {
+        mapping
+            .split_once("->")
+            .and_then(|(host, _)| host.rsplit_once(':'))
+            .and_then(|(ip, _)| {
+                ip.trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .parse::<IpAddr>()
+                    .ok()
+            })
+            .is_some_and(|ip| !ip.is_loopback())
     })
 }
 
@@ -505,6 +515,9 @@ mod tests {
     fn public_badge_only_matches_published_wildcard_bindings() {
         assert!(public_summary("127.0.0.1:8080->80/tcp, [::]:8443->443/tcp"));
         assert!(public_summary("0.0.0.0:3000->3000/tcp"));
+        assert!(public_summary("192.0.2.4:8080->80/tcp"));
+        assert!(public_summary("[2001:db8::1]:8080->80/tcp"));
+        assert!(!public_summary("[::1]:8080->80/tcp"));
         assert!(!public_summary("127.0.0.1:8080->80/tcp, 5432/tcp"));
     }
 }

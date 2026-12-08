@@ -663,11 +663,17 @@ impl ProjectReview {
         hosts: &[SshRemoteHost],
         recipe: Recipe,
     ) -> Result<(), String> {
+        self.target_allowed(hosts)?;
         let directory = self.directory.clone();
         let local_source = self.source == "local";
         let host = hosts.iter().find(|host| host.id == self.target).cloned();
         let facts = self.facts.clone().ok_or("Detect the project again.")?;
         self.preparing = Some(ReviewTask::start(ctx, move |cancel| {
+            let engine = page::discover_build_engine(host.clone())?;
+            builds::BuildxFeatures::probe(&engine)?;
+            if cancel.load(Ordering::Acquire) {
+                return Err("Build review canceled.".into());
+            }
             let context = if local_source {
                 let root = Path::new(&directory);
                 let context = Manifest::review_recipe(root, &recipe, cancel)?;
@@ -690,10 +696,7 @@ impl ProjectReview {
             if cancel.load(Ordering::Acquire) {
                 return Err("Build review canceled.".into());
             }
-            Ok(BuildPlan {
-                engine: page::discover_build_engine(host)?,
-                context,
-            })
+            Ok(BuildPlan { engine, context })
         })?);
         Ok(())
     }

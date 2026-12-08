@@ -22,13 +22,13 @@ const PREVIEW_LIMIT: u64 = 64 * 1024;
 const LOG_LIMIT: u64 = 256 * 1024;
 const CAPTURE_LIMIT: u64 = 32 * 1024 * 1024;
 
-struct BuildxFeatures {
+pub(super) struct BuildxFeatures {
     check: bool,
     progress: &'static str,
 }
 
 impl BuildxFeatures {
-    fn probe(engine: &Engine) -> Result<Self, String> {
+    pub(super) fn probe(engine: &Engine) -> Result<Self, String> {
         engine
             .read("buildx", &["build", "--help"])
             .ok()

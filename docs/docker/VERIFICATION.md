@@ -250,6 +250,9 @@ Repeat target-specific cases where the corresponding fixture exists.
    review an existing file's diff, and confirm that changing it from a
    second session after review prevents the replacement. Verify that
    saving creates no build job.
+   On a fixture with Docker Engine and no Buildx, confirm that **Review
+   Dockerfile** and file saving still work. **Preview build steps** should
+   explain the missing plugin before preparing an upload or enabling **Build Image**.
    With a local project that already has a Dockerfile, select the SSH
    build machine and use **Use existing Dockerfile in Builds**. Check
    that Builds opens on that machine with **Upload from This PC** selected

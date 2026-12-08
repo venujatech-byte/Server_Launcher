@@ -84,15 +84,15 @@ pub(super) fn socket_denied(error: &str) -> bool {
 }
 
 pub(super) fn ssh_command(
-    host: &crate::config::SshRemoteHost,
     script: &str,
     access: &Access,
+    connect: impl FnOnce(&str) -> Command,
 ) -> Command {
     let Access::Password(secret) = access else {
-        return crate::remote::build_docker_binary_ssh_command(host, script);
+        return connect(script);
     };
     let remote = password_script(script);
-    let ssh = crate::remote::build_docker_binary_ssh_command(host, &remote);
+    let ssh = connect(&remote);
     let mut command = Command::new(std::env::current_exe().unwrap_or_default());
     command
         .arg(PIPE_ARG)

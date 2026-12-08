@@ -491,7 +491,34 @@ pub(crate) fn build_docker_forward_command(host: &SshRemoteHost, forward: &str) 
 }
 
 pub(crate) fn build_docker_binary_ssh_command(host: &SshRemoteHost, script: &str) -> Command {
+    build_docker_ssh_command(host, script, None)
+}
+
+#[cfg(unix)]
+pub(crate) fn build_docker_cached_ssh_command(
+    host: &SshRemoteHost,
+    script: &str,
+    socket: &std::path::Path,
+) -> Command {
+    build_docker_ssh_command(host, script, Some(socket))
+}
+
+fn build_docker_ssh_command(
+    host: &SshRemoteHost,
+    script: &str,
+    socket: Option<&std::path::Path>,
+) -> Command {
     let mut command = ssh_transport(host, 5);
+    if let Some(socket) = socket {
+        command.args([
+            "-o", "ControlMaster=auto",
+            "-o", "ControlPersist=30s",
+            "-o", "ClearAllForwardings=yes",
+            "-o", "ForwardAgent=no",
+            "-o", "ForwardX11=no",
+            "-S",
+        ]).arg(socket);
+    }
     command.arg("-T").arg("--")
         .arg(format!("{}@{}", host.user.trim(), host.host.trim()))
         .arg(script);

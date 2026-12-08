@@ -155,19 +155,11 @@ impl DockerCommand {
     }
 }
 
-pub fn remote_context_command() -> String {
+fn remote_context_command() -> String {
     format!(
-        "unset {}; exec docker context show",
-        CLEARED_DOCKER_ENV.join(" ")
-    )
-}
-
-pub fn remote_context_inspect_command(context: &str) -> String {
-    format!(
-        "unset {}; exec docker context inspect --format {} -- {}",
+        "unset {}; exec docker context inspect --format {}",
         CLEARED_DOCKER_ENV.join(" "),
         quote_posix("{{json .Endpoints.docker}}"),
-        quote_posix(context)
     )
 }
 
@@ -193,17 +185,10 @@ pub fn parse_remote_docker_endpoint(output: &str) -> Result<EngineTarget, String
     EngineTarget::endpoint(endpoint).map_err(str::to_owned)
 }
 
-pub fn discover_remote_docker_target(
-    mut run: impl FnMut(&str) -> Result<String, SshDockerFailure>,
+fn discover_remote_docker_target(
+    run: impl FnOnce(&str) -> Result<String, SshDockerFailure>,
 ) -> Result<EngineTarget, SshDockerFailure> {
-    let context = run(&remote_context_command())?;
-    let context = context.trim();
-    if context.is_empty() {
-        return Err(SshDockerFailure::Docker(ProbeFailure::CommandFailed(
-            "Remote Docker context was empty".into(),
-        )));
-    }
-    let endpoint = run(&remote_context_inspect_command(context))?;
+    let endpoint = run(&remote_context_command())?;
     parse_remote_docker_endpoint(&endpoint)
         .map_err(|message| SshDockerFailure::Docker(ProbeFailure::CommandFailed(message)))
 }
@@ -218,22 +203,54 @@ pub enum SshDockerFailure {
 pub struct SshEngine {
     host: SshRemoteHost,
     endpoint: EngineTarget,
+    #[cfg(unix)]
+    query_socket_dir: Option<std::sync::Arc<tempfile::TempDir>>,
 }
 
 impl SshEngine {
     pub fn discover(mut host: SshRemoteHost) -> Result<Self, SshDockerFailure> {
         host.remote_cwd.clear();
+        // A short, private path scopes the authenticated master to this engine.
+        #[cfg(unix)]
+        let query_socket_dir = tempfile::Builder::new()
+            .prefix("sl-docker-")
+            .tempdir_in("/tmp")
+            .ok()
+            .map(std::sync::Arc::new);
+        #[cfg(unix)]
+        let socket = query_socket_dir.as_deref().map(|dir| dir.path().join("ssh"));
+        #[cfg(not(unix))]
+        let socket: Option<std::path::PathBuf> = None;
         let endpoint = discover_remote_docker_target(|request| {
-            ssh_docker_probe(&host, request)
+            docker_probe(ssh_query_command(&host, request, socket.as_deref()), &host)
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         })?;
-        Ok(Self { host, endpoint })
+        Ok(Self {
+            host,
+            endpoint,
+            #[cfg(unix)]
+            query_socket_dir,
+        })
     }
 
     pub fn probe(&self, operation: &str, args: &[&str]) -> Result<Vec<u8>, SshDockerFailure> {
         let command = DockerCommand::new(&self.endpoint, operation).args(args.iter().copied());
-        docker_probe(remote_binary_command(self, &remote_docker_command(&command)), &self.host)
+        docker_probe(remote_query_command(self, &remote_docker_command(&command)), &self.host)
     }
+}
+
+fn ssh_query_command(
+    host: &SshRemoteHost,
+    request: &str,
+    socket: Option<&std::path::Path>,
+) -> Command {
+    #[cfg(unix)]
+    if let Some(socket) = socket {
+        return crate::remote::build_docker_cached_ssh_command(host, request, socket);
+    }
+    #[cfg(not(unix))]
+    let _ = socket;
+    crate::remote::build_docker_binary_ssh_command(host, request)
 }
 
 #[derive(Clone)]
@@ -292,7 +309,19 @@ impl Engine {
 }
 
 fn remote_binary_command(engine: &SshEngine, script: &str) -> Command {
-    sudo::ssh_command(&engine.host, script, &engine.endpoint.access)
+    sudo::ssh_command(script, &engine.endpoint.access, |request| {
+        crate::remote::build_docker_binary_ssh_command(&engine.host, request)
+    })
+}
+
+fn remote_query_command(engine: &SshEngine, script: &str) -> Command {
+    #[cfg(unix)]
+    let socket = engine.query_socket_dir.as_deref().map(|dir| dir.path().join("ssh"));
+    #[cfg(not(unix))]
+    let socket: Option<std::path::PathBuf> = None;
+    sudo::ssh_command(script, &engine.endpoint.access, |request| {
+        ssh_query_command(&engine.host, request, socket.as_deref())
+    })
 }
 
 fn valid_container_id(id: &str) -> bool {
@@ -312,10 +341,6 @@ fn stop_stream(child: &mut std::process::Child) {
     }
     let _ = child.kill();
     let _ = child.wait();
-}
-
-fn ssh_docker_probe(host: &SshRemoteHost, request: &str) -> Result<Vec<u8>, SshDockerFailure> {
-    docker_probe(crate::remote::build_docker_binary_ssh_command(host, request), host)
 }
 
 fn docker_probe(command: Command, host: &SshRemoteHost) -> Result<Vec<u8>, SshDockerFailure> {
@@ -842,6 +867,27 @@ mod tests {
             .contains("unset DOCKER_HOST DOCKER_CONTEXT"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn shared_ssh_queries_keep_host_policy_and_use_the_private_socket() {
+        let mut host = crate::remote::parse_ssh_config_str(
+            "Host docker\n HostName 192.0.2.4\n User deploy\n Port 2222\n",
+            std::path::Path::new("/home/testuser"),
+        )
+        .remove(0);
+        host.strict_host_key = true;
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("ssh");
+        let request = remote_context_command();
+        let command = ssh_query_command(&host, &request, Some(&socket));
+        let args = command.get_args().collect::<Vec<_>>();
+        let target = args.iter().position(|&arg| arg == "deploy@192.0.2.4").unwrap();
+        assert!(args[..target].contains(&std::ffi::OsStr::new("ControlMaster=auto")));
+        assert!(args[..target].contains(&std::ffi::OsStr::new("StrictHostKeyChecking=yes")));
+        assert!(args[..target].windows(2).any(|pair| pair == ["-S".as_ref(), socket.as_os_str()]));
+        assert_eq!(args[target + 1], request.as_str());
+    }
+
     #[test]
     fn remote_discovery_preserves_transport_errors() {
         let failure = discover_remote_docker_target(|_| {
@@ -858,15 +904,11 @@ mod tests {
         let mut requests = Vec::new();
         let target = discover_remote_docker_target(|request| {
             requests.push(request.to_owned());
-            if request.ends_with("context show") {
-                Ok("rootless\n".into())
-            } else {
-                assert!(request.contains("'rootless'"));
-                Ok(r#"{"Host":"unix:///run/user/1000/docker.sock"}"#.into())
-            }
+            assert!(request.contains("docker context inspect --format"));
+            Ok(r#"{"Host":"unix:///run/user/1000/docker.sock"}"#.into())
         })
         .unwrap();
-        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), 1);
         assert_eq!(target.context(), "unix:///run/user/1000/docker.sock");
         assert_eq!(
             DockerCommand::new(&target, "info").argv()[..2],

@@ -91,7 +91,7 @@ enum Inventory {
 
 fn list(engine: Engine) -> Result<Inventory, String> {
     let output = capture(
-        compose_command(
+        compose_query(
             &engine,
             DockerCommand::new(engine.target(), "compose")
                 .args(["ls", "--all", "--format", "json"]),
@@ -99,7 +99,7 @@ fn list(engine: Engine) -> Result<Inventory, String> {
         "Could not list Compose projects on the selected engine. Verify engine access and refresh.",
     );
     if output.is_err() && capture(
-        compose_command(
+        compose_query(
             &engine,
             DockerCommand::new(engine.target(), "compose").arg("version"),
         ),
@@ -172,6 +172,18 @@ fn rows<T: serde::de::DeserializeOwned>(text: &str) -> Result<Vec<T>, String> {
 }
 
 pub(super) fn compose_command(engine: &Engine, docker: DockerCommand) -> Command {
+    compose_transport(engine, docker, super::remote_binary_command)
+}
+
+fn compose_query(engine: &Engine, docker: DockerCommand) -> Command {
+    compose_transport(engine, docker, super::remote_query_command)
+}
+
+fn compose_transport(
+    engine: &Engine,
+    docker: DockerCommand,
+    ssh_command: fn(&super::SshEngine, &str) -> Command,
+) -> Command {
     match engine {
         Engine::Local(_) => {
             let mut command = engine.command(docker);
@@ -186,7 +198,7 @@ pub(super) fn compose_command(engine: &Engine, docker: DockerCommand) -> Command
                 COMPOSE_ENV.join(" "),
                 super::remote_docker_command(&docker)
             );
-            super::remote_binary_command(ssh, &script)
+            ssh_command(ssh, &script)
         }
     }
 }
@@ -255,14 +267,14 @@ fn review(engine: Engine, project: &Project) -> Result<Review, String> {
     project.validate(&engine)?;
     let options = ["--no-interpolate", "--no-env-resolution"];
     let output = capture(
-        compose_command(&engine, project.docker(&engine, "config").args(["--format", "json"]).args(options)),
+        compose_query(&engine, project.docker(&engine, "config").args(["--format", "json"]).args(options)),
         "Compose could not review this project. Check the file paths and Compose syntax. Raw diagnostics can include secrets.",
     );
     let output = match output {
         Ok(output) => output,
         Err(error) => {
             let help = capture(
-                compose_command(&engine, project.docker(&engine, "config").arg("--help")),
+                compose_query(&engine, project.docker(&engine, "config").arg("--help")),
                 "Could not check Compose config support.",
             );
             if help.is_ok_and(|help| options.iter().any(|flag| !help.contains(flag))) {
@@ -279,7 +291,7 @@ fn review(engine: Engine, project: &Project) -> Result<Review, String> {
     if review.summary[1].is_none() {
         // Compose assigns image names to build-only services.
         let images = capture(
-            compose_command(&engine, project.docker(&engine, "config").args(options).arg("--images")),
+            compose_query(&engine, project.docker(&engine, "config").args(options).arg("--images")),
             "Compose image summary unavailable.",
         );
         review.summary[1] = images.ok().and_then(|output| {
@@ -300,7 +312,7 @@ fn verified_service_status(
     project: &Project,
 ) -> Result<Vec<ServiceStatus>, String> {
     let output = capture(
-        compose_command(
+        compose_query(
             engine,
             project
                 .docker(engine, "ps")
@@ -936,7 +948,7 @@ impl Compose {
                     self.validation = None;
                     let project = project.clone();
                     self.pending_validation = Some(spawn(ui, engine, move |engine| {
-                        capture(compose_command(&engine, project.docker(&engine, "config").arg("--quiet")),
+                        capture(compose_query(&engine, project.docker(&engine, "config").arg("--quiet")),
                             "Compose could not validate the config. Check the YAML, required variables and related files.").map(|_| ())
                     }));
                 }

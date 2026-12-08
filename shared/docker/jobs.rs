@@ -90,6 +90,7 @@ pub(super) enum Probe {
     Image(String),
     Volume(String),
     Network(String),
+    NetworkName(String),
     NetworkAttachment { network: String, container: String },
     Compose(String),
     Engine,
@@ -167,16 +168,13 @@ impl JobDetails {
                     "connect" => "Connect container to network",
                     _ => "Disconnect container from network",
                 };
-                let probe = if matches!(action, "connect" | "disconnect")
-                    && super::valid_container_id(name)
-                    && super::valid_container_id(operand(1))
-                {
-                    Probe::NetworkAttachment {
+                let probe = match action {
+                    "create" => Probe::NetworkName(name.into()),
+                    "rm" => Probe::Network(name.into()),
+                    _ => Probe::NetworkAttachment {
                         network: name.into(),
                         container: operand(1).into(),
-                    }
-                } else {
-                    Probe::Network(name.into())
+                    },
                 };
                 (verb, name, probe)
             }
@@ -884,6 +882,15 @@ mod tests {
             .unwrap();
         assert!(child.wait().unwrap().success());
         assert!(running.live.lock().unwrap().dispatched);
+    }
+
+    #[test]
+    fn network_creation_records_a_name_even_if_it_looks_like_an_id() {
+        let name = "a".repeat(64);
+        let create = JobDetails::from_args("network", &["create", "--", &name]);
+        let remove = JobDetails::from_args("network", &["rm", "--", &name]);
+        assert_eq!(create.probe, Probe::NetworkName(name.clone()));
+        assert_eq!(remove.probe, Probe::Network(name));
     }
 
     #[test]

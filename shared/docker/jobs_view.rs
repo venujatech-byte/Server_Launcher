@@ -488,8 +488,8 @@ fn observe(
             }
             .into())
         }
-        Probe::Network(value) if !value.is_empty() => {
-            let by_id = super::valid_container_id(value);
+        Probe::Network(value) | Probe::NetworkName(value) if !value.is_empty() => {
+            let by_id = matches!(probe, Probe::Network(_));
             let filter = format!("{}={value}", if by_id { "id" } else { "name" });
             let format = if by_id {
                 "{{json .ID}}"
@@ -648,10 +648,22 @@ mod tests {
     #[test]
     fn a_failed_inventory_is_not_reported_as_absence() {
         assert_eq!(
-            observe(&Probe::Network("app".into()), |_, _| Err(
+            observe(&Probe::NetworkName("app".into()), |_, _| Err(
                 "broken SSH".into()
             )),
             Err(unavailable())
         );
+    }
+
+    #[test]
+    fn reconciliation_checks_id_shaped_network_names_by_name() {
+        let name = "a".repeat(64);
+        let result = observe(&Probe::NetworkName(name.clone()), |operation, args| {
+            assert_eq!(operation, "network");
+            assert!(args.contains(&"{{json .Name}}"));
+            assert!(args.contains(&format!("name={name}").as_str()));
+            Ok(serde_json::to_string(&name).unwrap())
+        });
+        assert_eq!(result.as_deref(), Ok("Network is present."));
     }
 }

@@ -1,6 +1,6 @@
 use super::{
     jobs::{JobEngine, JobOutput, JobQueue, JobState},
-    Engine,
+    parse_inspect, valid_container_id, Engine,
 };
 use egui::{RichText, Ui};
 use serde_json::Value;
@@ -62,10 +62,12 @@ fn valid_name(name: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
 }
 
+#[derive(Clone)]
 struct Review {
     action: Action,
     id: String,
     name: String,
+    state: String,
     rename_to: String,
     dependencies: Vec<String>,
 }
@@ -122,7 +124,10 @@ impl Lifecycle {
                     "Outcome unknown. Refresh and check the engine before retrying."
                 }
             };
-            ui.label(format!("{} · {status}", job.operation));
+            ui.label(format!("{} · {status}", job.details.label));
+            if job.state == JobState::Failed && !job.output.trim().is_empty() {
+                ui.colored_label(super::page::theme(ui).danger, job.output.trim());
+            }
         }
         if busy {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
@@ -130,7 +135,7 @@ impl Lifecycle {
         if let Some(error) = &self.error {
             ui.colored_label(super::page::theme(ui).danger, error);
         }
-        if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) || name.is_empty() {
+        if !valid_container_id(id) || name.is_empty() {
             return changed;
         }
         let available = actions(state);
@@ -161,6 +166,7 @@ impl Lifecycle {
                         action,
                         id: id.into(),
                         name: name.into(),
+                        state: state.into(),
                         rename_to: String::new(),
                         dependencies: dependencies(details),
                     });
@@ -170,8 +176,14 @@ impl Lifecycle {
         let Some(review) = self.review.as_mut() else {
             return changed;
         };
-        if review.id != id || review.name != name || !available.contains(&review.action) || stale {
+        if stale {
             self.review = None;
+            return changed;
+        }
+        if let Err(error) = verify_review(review, details) {
+            self.review = None;
+            self.error = Some(error);
+            ui.ctx().request_repaint();
             return changed;
         }
 
@@ -222,12 +234,28 @@ impl Lifecycle {
                     Engine::Local(target) => JobEngine::Local(target),
                     Engine::Remote(engine) => JobEngine::Ssh(engine),
                 };
-                match queue.submit(
+                let target = engine.clone();
+                let expected = review.clone();
+                let check = Box::new(move || {
+                    let inspect = target
+                        .read("container", &["inspect", "--", &expected.id])
+                        .and_then(|output| parse_inspect(&output))
+                        .map_err(|_| {
+                            "Could not verify the reviewed container. Refresh and try again."
+                                .to_owned()
+                        })?;
+                    let details = inspect
+                        .first()
+                        .ok_or("The reviewed container is no longer available.")?;
+                    verify_review(&expected, details)
+                });
+                match queue.submit_checked(
                     job_engine,
                     "container",
                     &args,
                     Duration::from_secs(120),
                     JobOutput::Hidden,
+                    Some(check),
                 ) {
                     Ok(job) => {
                         self.jobs.push(job);
@@ -244,6 +272,23 @@ impl Lifecycle {
         }
         changed
     }
+}
+
+fn verify_review(review: &Review, details: &Value) -> Result<(), String> {
+    let name = details["Name"]
+        .as_str()
+        .unwrap_or_default()
+        .trim_start_matches('/');
+    let state = details["State"]["Status"].as_str().unwrap_or_default();
+    if details["Id"].as_str() != Some(review.id.as_str())
+        || name != review.name
+        || state != review.state
+        || !actions(state).contains(&review.action)
+        || dependencies(details) != review.dependencies
+    {
+        return Err("The container or its attachments changed. Review the action again.".into());
+    }
+    Ok(())
 }
 
 fn dependencies(details: &Value) -> Vec<String> {
@@ -283,5 +328,33 @@ mod tests {
         assert!(!valid_name("--force"));
         assert!(!valid_name("my container"));
         assert!(valid_name("my-container.1"));
+    }
+
+    #[test]
+    fn queued_action_requires_the_confirmed_identity_state_and_dependencies() {
+        let id = "a".repeat(64);
+        let mut details = serde_json::json!({
+            "Id": id,
+            "Name": "/fixture",
+            "State": { "Status": "exited" },
+            "Mounts": [{ "Name": "fixture-data" }]
+        });
+        let review = Review {
+            action: Action::Remove,
+            id,
+            name: "fixture".into(),
+            state: "exited".into(),
+            rename_to: String::new(),
+            dependencies: dependencies(&details),
+        };
+        assert!(verify_review(&review, &details).is_ok());
+        details["State"]["Status"] = "running".into();
+        assert!(verify_review(&review, &details).is_err());
+        details["State"]["Status"] = "exited".into();
+        details["Mounts"] = serde_json::json!([]);
+        assert!(verify_review(&review, &details).is_err());
+        details["Mounts"] = serde_json::json!([{ "Name": "fixture-data" }]);
+        details["Name"] = "/other".into();
+        assert!(verify_review(&review, &details).is_err());
     }
 }

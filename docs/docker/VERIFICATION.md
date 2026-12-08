@@ -163,6 +163,9 @@ Repeat target-specific cases where the corresponding fixture exists.
    Restart the container, open a new SSH preview if applicable, and rename
    it. Remove it and confirm that the seed container's named fixture
    volume still exists.
+   In a separate run, open a lifecycle confirmation and change the fixture
+   name, state, or network attachment from the CLI. The launcher should
+   require a new review before sending the action.
    Confirm the other engine's fixture resources show no changes.
 3. **Images.** Pull a test image, inspect Overview, Layers and History,
    and tag the result with the test registry's hostname and repository.

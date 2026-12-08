@@ -53,11 +53,11 @@ Buildx and reviewed uploads, Compose, volumes, networks, Jobs, maintenance,
 and production and development Dockerize workflows for local and SSH projects.
 
 GitHub Actions compiled and packaged Linux and Windows and verified the
-release bundle at `3d5ebc1`. The later implementation through `a091818`
-passed the Linux and Windows GNU compilation checks above.
-[GitHub Actions run](https://github.com/venujatech-byte/Server_Launcher/actions/runs/47905157820)
-GitHub rejected the attempt to dispatch a newer feature-branch run with
-HTTP 403 because the session token lacks permission to dispatch workflows.
+release bundle at `0008f3b`, which includes SSH Dockerize saves. The run page
+has the native packages for the manual click-through. Later fixes to event
+stream handling and lifecycle preflight passed the Linux and Windows GNU
+compilation checks. A dispatch from this workspace returned HTTP 403.
+[GitHub Actions run and download artifacts](https://github.com/venujatech-byte/Server_Launcher/actions/runs/48051900573)
 
 Use the [desktop checklist](../../VERIFICATION.md) for the native Linux and
 Windows Docker Desktop click-through. Put screenshots from those runs under

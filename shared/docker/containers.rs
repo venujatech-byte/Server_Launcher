@@ -435,6 +435,27 @@ impl Containers {
                             }
                             if !published { ui.label(RichText::new("No published ports.").color(super::page::theme(ui).text_muted)); }
                         }
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong("Health");
+                            if let Some(health) = info["State"]["Health"]["Status"].as_str() {
+                                let color = match health {
+                                    "healthy" => p.success,
+                                    "unhealthy" => p.danger,
+                                    "starting" => p.warning,
+                                    _ => p.text_muted,
+                                };
+                                chip(ui, health, color);
+                            } else {
+                                ui.colored_label(p.text_muted, "No status reported");
+                            }
+                        });
+                        if let Some(mounts) = info["Mounts"].as_array().filter(|mounts| !mounts.is_empty()) {
+                            ui.strong("Mounts");
+                            for mount in mounts {
+                                let description = mount_description(mount);
+                                ui.add(egui::Label::new(description).wrap().selectable(true));
+                            }
+                        }
                     }
                     Some(Err(error)) => { ui.colored_label(super::page::theme(ui).danger, error); }
                     None if self.detail.is_some() => { ui.spinner(); }
@@ -479,6 +500,24 @@ fn public_summary(ports: &str) -> bool {
     })
 }
 
+fn mount_description(mount: &serde_json::Value) -> String {
+    let kind = mount["Type"].as_str().unwrap_or("mount");
+    let source = mount["Name"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .or_else(|| mount["Source"].as_str().filter(|source| !source.is_empty()));
+    let destination = mount["Destination"].as_str().unwrap_or("Unavailable");
+    let access = match mount["RW"].as_bool() {
+        Some(true) => "read/write",
+        Some(false) => "read-only",
+        None => "access unavailable",
+    };
+    match source {
+        Some(source) => format!("{source} → {destination} · {kind}, {access}"),
+        None => format!("{destination} · {kind}, {access}"),
+    }
+}
+
 pub(super) fn poll<T>(slot: &mut Option<Receiver<Result<T, String>>>) -> Option<Result<T, String>> {
     let result = match slot.as_ref()?.try_recv() {
         Ok(result) => result,
@@ -512,12 +551,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn public_badge_only_matches_published_wildcard_bindings() {
+    fn public_badge_matches_non_loopback_published_bindings() {
         assert!(public_summary("127.0.0.1:8080->80/tcp, [::]:8443->443/tcp"));
         assert!(public_summary("0.0.0.0:3000->3000/tcp"));
         assert!(public_summary("192.0.2.4:8080->80/tcp"));
         assert!(public_summary("[2001:db8::1]:8080->80/tcp"));
         assert!(!public_summary("[::1]:8080->80/tcp"));
         assert!(!public_summary("127.0.0.1:8080->80/tcp, 5432/tcp"));
+    }
+
+    #[test]
+    fn mount_details_show_engine_paths_and_access() {
+        let bind =
+            serde_json::json!({"Type":"bind","Source":"/srv/site","Destination":"/app","RW":false});
+        assert_eq!(
+            mount_description(&bind),
+            "/srv/site → /app · bind, read-only"
+        );
+        let volume = serde_json::json!({"Type":"volume","Name":"site_data","Source":"/var/lib/docker/volumes/site_data/_data","Destination":"/data","RW":true});
+        assert_eq!(
+            mount_description(&volume),
+            "site_data → /data · volume, read/write"
+        );
     }
 }

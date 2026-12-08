@@ -595,9 +595,14 @@ impl Pending {
                 "Could not prepare or launch the Docker command.".into(),
             ),
             // A killed client or lost connection does not establish what the engine did.
-            Err(_) => {
+            Err(error) => {
                 let (_, live) = self.job.activity();
-                let mut text = "Engine outcome could not be confirmed.".to_owned();
+                let mut text = if error.kind() == io::ErrorKind::FileTooLarge {
+                    "Client output exceeded the capture limit. Engine outcome could not be confirmed."
+                } else {
+                    "Engine outcome could not be confirmed."
+                }
+                .to_owned();
                 if !live.trim().is_empty() {
                     text.push_str("\n\n");
                     text.push_str(&live);

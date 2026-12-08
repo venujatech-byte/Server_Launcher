@@ -476,9 +476,7 @@ fn run_progress(
                 .is_ok_and(|info| info.len() > PREVIEW_LIMIT)
         {
             super::stop_stream(&mut child);
-            return Err(invalid(
-                "Build output exceeded the configured capture limit.",
-            ));
+            return Err(io::ErrorKind::FileTooLarge.into());
         }
         if length != seen {
             // Read from a separate file position from the child writer.
@@ -514,9 +512,7 @@ fn run_progress(
     };
     let final_length = capture.as_file().metadata()?.len();
     if final_length > CAPTURE_LIMIT || result.metadata()?.len() > PREVIEW_LIMIT {
-        return Err(invalid(
-            "Build output exceeded the configured capture limit.",
-        ));
+        return Err(io::ErrorKind::FileTooLarge.into());
     }
     if final_length != seen {
         progress_reader.seek(SeekFrom::Start(final_length.saturating_sub(LOG_LIMIT)))?;
@@ -570,8 +566,10 @@ fn update_progress(progress: &Arc<Mutex<Progress>>, text: &str) {
     } else if let Some(last) = progress
         .job_output
         .as_deref()
-        .filter(|_| progress.console.is_some())
-        .and_then(|log| log.lines().rfind(|line| !line.trim().is_empty()))
+        .and_then(|log| {
+            log.lines()
+                .rfind(|line| !line.trim().is_empty() && *line != "[redacted]")
+        })
     {
         let last: String = last.chars().take(240).collect();
         if progress.summary.as_ref() != Some(&last) {
@@ -1214,6 +1212,21 @@ mod tests {
             summarize("{\"vertexes\":[{\"name\":\"COPY . .\",\"cached\":true}]}\nplain"),
             "Cached · COPY . .\nplain\n"
         );
+    }
+
+    #[test]
+    fn plain_build_progress_reports_the_last_redacted_line_in_jobs() {
+        let progress = Arc::new(Mutex::new(Progress {
+            show_job_output: true,
+            ..Progress::default()
+        }));
+        update_progress(
+            &progress,
+            "#1 Reading context\nAuthorization: Bearer fixture-secret\n",
+        );
+        let progress = progress.lock().unwrap();
+        assert_eq!(progress.summary.as_deref(), Some("#1 Reading context"));
+        assert!(!progress.job_output.as_deref().unwrap().contains("fixture-secret"));
     }
 
     #[test]

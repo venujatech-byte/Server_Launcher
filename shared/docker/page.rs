@@ -385,29 +385,19 @@ impl DockerPage {
                 };
                 let width = ui.available_width();
                 if width >= 660.0 {
-                    // Give the centered actions one row, rather than the workspace height.
-                    let row_height = ui.spacing().interact_size.y;
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(width, row_height),
-                        egui::Layout::left_to_right(egui::Align::Min),
-                        |ui| {
-                            ui.allocate_ui_with_layout(
-                                egui::vec2((width - 335.0).max(290.0), 0.0),
-                                egui::Layout::top_down(egui::Align::Min),
-                                |ui| {
-                                    identity(ui);
-                                },
-                            );
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(ui.available_width(), row_height),
-                                egui::Layout::right_to_left(egui::Align::Center)
-                                    .with_main_wrap(true),
-                                |ui| {
-                                    self.header_actions(ui, selected, host, stale);
-                                },
-                            );
-                        },
-                    );
+                    ui.horizontal_top(|ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width - 335.0, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            &mut identity,
+                        );
+                        // Top-align actions even when the header has the full panel height.
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                            egui::Layout::right_to_left(egui::Align::Min).with_main_wrap(true),
+                            |ui| self.header_actions(ui, selected, host, stale),
+                        );
+                    });
                 } else {
                     identity(ui);
                     ui.horizontal_wrapped(|ui| self.header_actions(ui, selected, host, stale));
@@ -842,10 +832,16 @@ mod layout_tests {
     use super::*;
 
     #[test]
-    fn unavailable_header_leaves_workspace_below_it() {
+    fn ssh_permission_error_and_refresh_stay_at_the_top() {
+        let host: SshRemoteHost = serde_json::from_value(serde_json::json!({
+            "id": "cloud",
+            "name": "Google cloud",
+            "host": "example.invalid"
+        }))
+        .unwrap();
         let ctx = egui::Context::default();
         let mut page = DockerPage {
-            target: "local".into(),
+            target: crate::ssh_credentials::binding(&host),
             connection: Some(show_failure(ProbeFailure::PermissionDenied(String::new()))),
             ..Default::default()
         };
@@ -856,13 +852,29 @@ mod layout_tests {
             )),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
+        let output = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let top = ui.next_widget_position().y;
-                page.render(ui, "local", &[]);
-                assert!(ui.next_widget_position().y - top < 120.0);
+                page.render(ui, &host.id, std::slice::from_ref(&host));
             });
         });
+        let text_rect = |label| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some(text.galley.rect.translate(text.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {label}"))
+        };
+        let title = text_rect("Docker");
+        let refresh = text_rect("Refresh");
+        let message = text_rect("The selected account cannot access the Docker socket.");
+        assert!((refresh.top() - title.top()).abs() < 12.0);
+        assert!(refresh.left() > 1200.0);
+        assert!(message.top() >= refresh.bottom() && message.top() < title.top() + 70.0);
     }
 
     #[test]

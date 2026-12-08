@@ -74,13 +74,8 @@ impl Manifest {
         }
         let dockerfile_ignore = PathBuf::from(format!("{dockerfile}.dockerignore"));
         let root_ignore = Path::new(".dockerignore");
-        let (ignore_path, mut rules) = match load_ignore(&root, &dockerfile_ignore)? {
-            Some(rules) => (dockerfile_ignore.as_path(), rules),
-            None => (
-                root_ignore,
-                load_ignore(&root, root_ignore)?.unwrap_or_default(),
-            ),
-        };
+        let (ignore_path, ignore_text) = effective_ignore(&root, &dockerfile_ignore)?;
+        let mut rules = parse_ignore(ignore_text.as_deref().unwrap_or_default())?;
         let mut files = Vec::new();
         let mut bytes = 0;
         let mut excluded = 0;
@@ -124,6 +119,9 @@ impl Manifest {
                 {
                     excluded += 1;
                     continue;
+                }
+                if path == dockerfile_ignore && path != ignore_path {
+                    return Err(ignore_changed());
                 }
                 let meta = fs::symlink_metadata(child.path()).map_err(describe)?;
                 if is_link(&meta) {
@@ -175,6 +173,11 @@ impl Manifest {
                         path.display()
                     ));
                 }
+                if path == ignore_path
+                    && ignore_text.as_deref().map(str::as_bytes) != Some(content.as_slice())
+                {
+                    return Err(ignore_changed());
+                }
                 if contains_private_key(&content) {
                     excluded += 1;
                     continue;
@@ -212,6 +215,9 @@ impl Manifest {
         }
         let preview =
             preview.ok_or("The selected Dockerfile is missing or excluded from the upload.")?;
+        if effective_ignore(&root, &dockerfile_ignore)? != (ignore_path, ignore_text) {
+            return Err(ignore_changed());
+        }
         files.sort_unstable();
         let archive = tempfile::NamedTempFile::new().map_err(describe)?;
         pack(snapshot.path(), &archive, cancel)?;
@@ -265,7 +271,22 @@ fn archive_path(path: &Path) -> String {
 
 type IgnoreRules = Vec<(bool, regex::Regex)>;
 
-fn load_ignore(root: &Path, path: &Path) -> Result<Option<IgnoreRules>, String> {
+fn ignore_changed() -> String {
+    "Docker ignore rules changed while preparing the upload. Review the context again.".into()
+}
+
+fn effective_ignore<'a>(
+    root: &Path,
+    dockerfile_ignore: &'a Path,
+) -> Result<(&'a Path, Option<String>), String> {
+    if let Some(text) = load_ignore(root, dockerfile_ignore)? {
+        return Ok((dockerfile_ignore, Some(text)));
+    }
+    let root_ignore = Path::new(".dockerignore");
+    Ok((root_ignore, load_ignore(root, root_ignore)?))
+}
+
+fn load_ignore(root: &Path, path: &Path) -> Result<Option<String>, String> {
     let full = root.join(path);
     let metadata = match fs::symlink_metadata(&full) {
         Ok(metadata) => metadata,
@@ -291,7 +312,7 @@ fn load_ignore(root: &Path, path: &Path) -> Result<Option<IgnoreRules>, String> 
     if content.len() > 64 * 1024 {
         return Err("The Docker ignore file exceeds 64 KiB.".into());
     }
-    parse_ignore(&content).map(Some)
+    Ok(Some(content))
 }
 
 fn parse_ignore(content: &str) -> Result<IgnoreRules, String> {
@@ -602,6 +623,34 @@ mod tests {
         assert!(ignored(&rules, "private/token.txt"));
         assert!(!ignored(&rules, "private/example.txt"));
         assert!(parse_ignore("[ab].txt").is_err());
+    }
+
+    #[test]
+    fn manual_upload_archives_the_effective_ignore_rules_used_by_review() {
+        let root = tempfile::tempdir().unwrap();
+        let ignore = "Dockerfile.dockerignore";
+        for (name, text) in [
+            ("Dockerfile", "FROM scratch\n"),
+            (".dockerignore", "included.txt\n"),
+            (ignore, "excluded.txt\n"),
+            ("excluded.txt", "do not upload\n"),
+            ("included.txt", "upload\n"),
+        ] {
+            fs::write(root.path().join(name), text).unwrap();
+        }
+        let upload = Manifest::review(root.path(), "Dockerfile", &AtomicBool::new(false)).unwrap();
+        assert_eq!(
+            upload.files,
+            [".dockerignore", "Dockerfile", ignore, "included.txt"]
+        );
+        fs::write(root.path().join(ignore), "included.txt\n").unwrap();
+        let output = Command::new("tar")
+            .args(["-xOf", "-", "./Dockerfile.dockerignore"])
+            .stdin(Stdio::from(upload.open().unwrap()))
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"excluded.txt\n");
     }
 
     #[test]

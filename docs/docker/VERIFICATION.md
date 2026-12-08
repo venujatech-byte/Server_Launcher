@@ -174,6 +174,9 @@ Repeat target-specific cases where the corresponding fixture exists.
    Add an `.env.local` test file and a link to a test file outside the
    context in separate runs. The credential-like file should be excluded
    and the linked context should be rejected.
+   Give `Dockerfile.dockerignore` and `.dockerignore` different rules and
+   confirm the Dockerfile-specific rules determine the manifest. Edit that
+   file after reviewing. A submitted build should use the reviewed snapshot.
 5. **Compose.** Free the fixture port if used by another fixture service.
    Open the fixture Compose file under `SL_TEST_ID-compose`. Review and
    validate the config and confirm that containers have yet to be created.

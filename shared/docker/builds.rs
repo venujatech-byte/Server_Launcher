@@ -200,7 +200,7 @@ pub(super) struct Progress {
     log: String,
     dockerfile: String,
     image_id: Option<String>,
-    console: Option<(ServerConsole, egui::Context)>,
+    console: Option<(ServerConsole, egui::Context, String)>,
 }
 
 pub type ServerConsole =
@@ -218,12 +218,12 @@ impl Progress {
     }
 
     pub(super) fn mirror(&self, text: &str) {
-        if let Some((owner, ctx)) = &self.console {
+        if let Some((owner, ctx, target)) = &self.console {
             let Some(console) = owner.upgrade() else {
                 return;
             };
             crate::service::push_log_line(
-                &format!("[Dockerize] {text}"),
+                &format!("[Dockerize · {target}] {text}"),
                 &console,
                 2000,
                 crate::service::LogKind::Launcher,
@@ -1180,9 +1180,10 @@ impl Builds {
             tag,
             ..Default::default()
         };
+        let (owner, ctx) = console;
         let progress = Progress {
             show_job_output: true,
-            console: Some(console),
+            console: Some((owner, ctx, engine_name.clone())),
             ..Default::default()
         };
         let job = self.enqueue(
@@ -1350,13 +1351,21 @@ mod tests {
         >::new()));
         let progress = Arc::new(Mutex::new(Progress {
             show_job_output: true,
-            console: Some((Arc::downgrade(&owner), egui::Context::default())),
+            console: Some((
+                Arc::downgrade(&owner),
+                egui::Context::default(),
+                "fixture@example.invalid:2222 · rootless".into(),
+            )),
             ..Progress::default()
         }));
         let text = r#"{"vertexes":[{"digest":"fixture","cached":true}]}"#;
         update_progress(&progress, text);
         update_progress(&progress, text);
-        assert_eq!(owner.lock().unwrap().len(), 1);
+        let logs = owner.lock().unwrap();
+        assert_eq!(logs.len(), 1);
+        assert!(logs[0]
+            .text
+            .starts_with("[Dockerize · fixture@example.invalid:2222 · rootless] "));
         assert!(other.lock().unwrap().is_empty());
     }
 

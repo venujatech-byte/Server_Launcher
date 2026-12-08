@@ -237,8 +237,9 @@ Repeat target-specific cases where the corresponding fixture exists.
    prefill, review the production Dockerfile and build an image. Confirm
    the build creates no container. Use **Create Container** and visit the
    page. Repeat for Development on an unused published port. Verify the
-   hand-off uses the original engine and progress appears only in the
-   owning server's console. Compare checksums of any pre-existing
+   hand-off uses the original engine. Switch targets during the build and
+   confirm progress stays in the owning server's console and keeps the
+   original build engine in its prefix. Compare checksums of any pre-existing
    Dockerfile, ignore file and Compose file before and after a temporary
    build. Review an existing file diff and cancel its save. In another
    copy, review a new `compose.yaml`, create `compose.yml` before saving,

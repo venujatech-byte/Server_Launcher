@@ -853,8 +853,7 @@ impl Builds {
                                         .truncate()
                                         .halign(egui::Align::Min)
                                         .sense(egui::Sense::click());
-                                    if ui
-                                        .add_sized([width * columns[0].0, 20.0], label)
+                                    if page::table_label(ui, width * columns[0].0, label)
                                         .on_hover_text(project)
                                         .clicked()
                                     {

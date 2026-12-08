@@ -90,7 +90,15 @@ enum Inventory {
 }
 
 fn list(engine: Engine) -> Result<Inventory, String> {
-    if capture(
+    let output = capture(
+        compose_command(
+            &engine,
+            DockerCommand::new(engine.target(), "compose")
+                .args(["ls", "--all", "--format", "json"]),
+        ),
+        "Could not list Compose projects on the selected engine. Verify engine access and refresh.",
+    );
+    if output.is_err() && capture(
         compose_command(
             &engine,
             DockerCommand::new(engine.target(), "compose").arg("version"),
@@ -101,14 +109,7 @@ fn list(engine: Engine) -> Result<Inventory, String> {
     {
         return Ok(Inventory::PluginUnavailable);
     }
-    let output = capture(
-        compose_command(
-            &engine,
-            DockerCommand::new(engine.target(), "compose")
-                .args(["ls", "--all", "--format", "json"]),
-        ),
-        "Could not list Compose projects on the selected engine. Verify engine access and refresh.",
-    )?;
+    let output = output?;
     let rows: Vec<Listed> = rows(&output)?;
     let projects = rows
         .into_iter()
@@ -252,25 +253,41 @@ pub(super) fn capture(mut command: Command, failure: &str) -> Result<String, Str
 
 fn review(engine: Engine, project: &Project) -> Result<Review, String> {
     project.validate(&engine)?;
-    let help = capture(
-        compose_command(&engine, project.docker(&engine, "config").arg("--help")),
-        "Could not check Compose config support.",
-    )?;
-    if !help.contains("--no-env-resolution") || !help.contains("--no-interpolate") {
-        return Err("Update Docker Compose to a version that supports review without interpolation and env-file resolution.".into());
-    }
+    let options = ["--no-interpolate", "--no-env-resolution"];
     let output = capture(
-        compose_command(&engine, project.docker(&engine, "config").args([
-            "--format", "json", "--no-interpolate", "--no-env-resolution",
-        ])),
+        compose_command(&engine, project.docker(&engine, "config").args(["--format", "json"]).args(options)),
         "Compose could not review this project. Check the file paths and Compose syntax. Raw diagnostics can include secrets.",
-    )?;
+    );
+    let output = match output {
+        Ok(output) => output,
+        Err(error) => {
+            let help = capture(
+                compose_command(&engine, project.docker(&engine, "config").arg("--help")),
+                "Could not check Compose config support.",
+            );
+            if help.is_ok_and(|help| options.iter().any(|flag| !help.contains(flag))) {
+                return Err("Update Docker Compose to a version that supports review without interpolation and env-file resolution.".into());
+            }
+            return Err(error);
+        }
+    };
     let model: Value = serde_json::from_str(&output)
         .map_err(|_| "Compose returned an unreadable config.".to_owned())?;
     drop(output);
     let mut review = Review::from_model(&model);
     drop(model);
-    review.summary = summaries(&engine, project);
+    if review.summary[1].is_none() {
+        // Compose assigns image names to build-only services.
+        let images = capture(
+            compose_command(&engine, project.docker(&engine, "config").args(options).arg("--images")),
+            "Compose image summary unavailable.",
+        );
+        review.summary[1] = images.ok().and_then(|output| {
+            let images = output.lines().map(str::trim).filter(|image| !image.is_empty())
+                .collect::<std::collections::BTreeSet<_>>();
+            images.iter().all(|image| valid_reference(image)).then_some(images.len())
+        });
+    }
     match verified_service_status(&engine, project) {
         Ok(status) => review.set_service_status(&status),
         Err(error) => review.status_error = Some(error),
@@ -317,41 +334,6 @@ pub(super) fn observed_project_status(engine: &Engine, project: &Project) -> Res
         "Current project inventory: {running} running of {} containers.",
         status.len()
     ))
-}
-
-fn summaries(engine: &Engine, project: &Project) -> [Option<usize>; 4] {
-    std::thread::scope(|scope| {
-        let workers = ["--services", "--images", "--volumes", "--networks"].map(|flag| {
-            scope.spawn(move || {
-                let command = project.docker(engine, "config").args([
-                    "--no-interpolate",
-                    "--no-env-resolution",
-                    flag,
-                ]);
-                let output = capture(
-                    compose_command(engine, command),
-                    "Compose summary unavailable.",
-                )
-                .ok()?;
-                let items = output
-                    .lines()
-                    .map(str::trim)
-                    .filter(|item| !item.is_empty())
-                    .collect::<std::collections::BTreeSet<_>>();
-                items
-                    .iter()
-                    .all(|item| {
-                        if flag == "--images" {
-                            valid_reference(item)
-                        } else {
-                            valid_name(item, true)
-                        }
-                    })
-                    .then_some(items.len())
-            })
-        });
-        workers.map(|worker| worker.join().ok().flatten())
-    })
 }
 
 #[derive(Deserialize)]
@@ -404,6 +386,8 @@ impl Review {
     fn from_model(model: &Value) -> Self {
         let mut services = Vec::new();
         let mut projection = BTreeMap::new();
+        let mut images = std::collections::BTreeSet::new();
+        let mut has_unnamed_build = false;
         for (name, value) in model["services"].as_object().into_iter().flatten() {
             if !valid_name(name, true) {
                 continue;
@@ -412,6 +396,11 @@ impl Review {
                 .as_str()
                 .filter(|image| valid_reference(image));
             let build = !value["build"].is_null();
+            if let Some(image) = image {
+                images.insert(image);
+            } else if build {
+                has_unnamed_build = true;
+            }
             let ports = value["ports"]
                 .as_array()
                 .into_iter()
@@ -464,16 +453,24 @@ impl Review {
                 .filter(|name| valid_name(name, true))
                 .collect::<Vec<_>>()
         };
+        let networks = names("networks");
+        let volumes = names("volumes");
+        let summary = [
+            Some(services.len()),
+            (!has_unnamed_build).then_some(images.len()),
+            Some(volumes.len()),
+            Some(networks.len()),
+        ];
         let config = serde_json::to_string_pretty(&json!({
             "services": projection,
-            "networks": names("networks"),
-            "volumes": names("volumes"),
+            "networks": networks,
+            "volumes": volumes,
         }))
         .unwrap_or_default();
         Self {
             services,
             config,
-            summary: [None; 4],
+            summary,
             status_error: None,
         }
     }
@@ -860,9 +857,7 @@ impl Compose {
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
                                     ui.horizontal(|ui| {
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2(name_width, 0.0),
-                                            egui::Layout::top_down(egui::Align::Min),
+                                        page::column(ui, name_width, 0.0,
                                             |ui| {
                                                 let name = egui::Label::new(RichText::new(&project.name).strong())
                                                     .truncate()
@@ -875,15 +870,10 @@ impl Compose {
                                                 ).truncate()).on_hover_text(&project.directory);
                                             },
                                         );
-                                        chip(
-                                            ui,
-                                            status,
-                                            if running == Some(true) {
-                                                page::theme(ui).success
-                                            } else {
-                                                page::theme(ui).text_muted
-                                            },
-                                        );
+                                        page::column(ui, status_width, 20.0, |ui| {
+                                            let p = page::theme(ui);
+                                            chip(ui, status, if running == Some(true) { p.success } else { p.text_muted });
+                                        });
                                     });
                                 });
                         };
@@ -1122,9 +1112,7 @@ fn service_rows(ui: &mut Ui, services: &[Service]) {
                     super::containers::cell(ui, &service.name, widths[0], page::theme(ui).text_primary);
                     super::containers::cell(ui, &service.source, widths[1], page::theme(ui).text_primary);
                     let status = service.status.as_deref().unwrap_or("Unavailable");
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(widths[2], 20.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
+                    page::column(ui, widths[2], 20.0,
                         |ui| {
                             let color = if status.starts_with("Running") {
                                 page::theme(ui).success
@@ -1191,6 +1179,7 @@ mod tests {
         assert!(!review.config.contains("never-display"));
         assert!(review.config.contains("[redacted]"));
         assert!(review.config.contains("cache"));
+        assert_eq!(review.summary, [Some(1); 4]);
         assert_eq!(review.services[0].ports[0].public, Some(false));
         assert_eq!(
             port(&json!({"target": 80, "published": "8080"}))

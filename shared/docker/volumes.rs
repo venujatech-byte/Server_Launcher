@@ -455,8 +455,7 @@ impl Volumes {
                                         .truncate()
                                         .halign(egui::Align::Min)
                                         .sense(egui::Sense::click());
-                                        if ui
-                                            .add_sized([name_width, 20.0], label)
+                                        if page::table_label(ui, name_width, label)
                                             .on_hover_text(&row.name)
                                             .clicked()
                                         {

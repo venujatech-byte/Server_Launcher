@@ -98,7 +98,9 @@ impl Containers {
                     self.inventory_error = None;
                     if let Some(id) = self.selected.clone() {
                         if self.rows.iter().any(|row| row.id == id) {
-                            self.select(ui, engine, id);
+                            if self.detail.is_none() {
+                                self.select(ui, engine, id);
+                            }
                         } else {
                             self.close_streams();
                             self.selected = None;
@@ -162,9 +164,9 @@ impl Containers {
         if self.selected.as_deref() != Some(&id) {
             self.exec_error = None;
             self.close_streams();
+            self.overview = None;
         }
         self.selected = Some(id.clone());
-        self.overview = None;
         self.detail = Some(spawn(ui, engine, move |engine| {
             if !super::valid_container_id(&id) {
                 return Err("Docker returned an invalid container ID.".into());
@@ -271,9 +273,7 @@ impl Containers {
                                     .show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
                                         ui.horizontal(|ui| {
-                                            ui.allocate_ui_with_layout(
-                                                egui::vec2(name_width, 0.0),
-                                                egui::Layout::top_down(egui::Align::Min),
+                                            super::page::column(ui, name_width, 0.0,
                                                 |ui| {
                                                     let label = egui::Label::new(
                                                         RichText::new(&row.name).strong().color(p.text_primary),
@@ -296,9 +296,7 @@ impl Containers {
                                                 "paused" | "restarting" => p.warning,
                                                 _ => p.text_muted,
                                             };
-                                            ui.allocate_ui_with_layout(
-                                                egui::vec2(status_width, 20.0),
-                                                egui::Layout::left_to_right(egui::Align::Center),
+                                            super::page::column(ui, status_width, 20.0,
                                                 |ui| {
                                                     chip(ui, &format!("● {}", row.state), color);
                                                 },
@@ -403,18 +401,23 @@ impl Containers {
             }
             if self.tab == DetailTab::Exec {
                 let info = self.overview.as_ref().and_then(|value| value.as_ref().ok());
-                super::exec::render(ui, engine, engine_name, info, stale || self.inventory_error.is_some(), &mut self.exec_error);
+                let blocked = stale || self.inventory_error.is_some() || self.detail.is_some();
+                super::exec::render(ui, engine, engine_name, info, blocked, &mut self.exec_error);
                 return;
             }
             egui::ScrollArea::vertical().id_salt("docker-overview").max_height(ui.available_height()).show(ui, |ui| {
                 match &self.overview {
                     Some(Ok(info)) => {
                         let blocked = stale || self.inventory_error.is_some();
-                        finished = lifecycle.render(ui, engine, engine_name, info, queue, blocked);
+                        if self.detail.is_none() {
+                            finished = lifecycle.render(ui, engine, engine_name, info, queue, blocked);
+                        }
                         if let Some(id) = &self.selected {
                             let running = self.rows.iter().any(|row| row.id == *id && row.state == "running");
                             if running {
-                                self.stats.render(ui, engine, id, running, blocked);
+                                self.stats.render(ui, engine, id, true, blocked);
+                            } else {
+                                self.stats.close();
                             }
                         }
                         let created = info["Created"].as_str().unwrap_or("Unavailable");
@@ -489,12 +492,7 @@ impl Containers {
 }
 
 pub(super) fn cell(ui: &mut Ui, text: &str, width: f32, color: Color32) {
-    ui.add_sized(
-        [width, 20.0],
-        egui::Label::new(RichText::new(text).color(color))
-            .truncate()
-            .halign(egui::Align::Min),
-    )
+    super::page::table_label(ui, width, egui::Label::new(RichText::new(text).color(color)))
     .on_hover_text(text);
 }
 

@@ -184,17 +184,14 @@ impl JobsView {
                                         .sense(egui::Sense::click())
                                         .truncate()
                                         .halign(egui::Align::Min);
-                                        if ui
-                                            .add_sized([operation_width, 20.0], title)
+                                        if page::table_label(ui, operation_width, title)
                                             .on_hover_text(&snapshot.details.label)
                                             .clicked()
                                         {
                                             self.selected = Some(snapshot.id);
                                         }
                                         let (label, color) = state_badge(ui, snapshot.state);
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2(status_width, 20.0),
-                                            egui::Layout::left_to_right(egui::Align::Center),
+                                        page::column(ui, status_width, 20.0,
                                             |ui| {
                                                 chip(ui, label, color);
                                             },

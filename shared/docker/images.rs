@@ -300,8 +300,7 @@ impl Images {
                                         .truncate()
                                         .halign(egui::Align::Min)
                                         .sense(egui::Sense::click());
-                                        if ui
-                                            .add_sized([widths[0], 20.0], name)
+                                        if page::table_label(ui, widths[0], name)
                                             .on_hover_text(&image.repository)
                                             .clicked()
                                         {
@@ -324,9 +323,7 @@ impl Images {
                                             widths[2],
                                             page::theme(ui).text_primary,
                                         );
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2(62.0, 20.0),
-                                            egui::Layout::left_to_right(egui::Align::Center),
+                                        page::column(ui, 62.0, 20.0,
                                             |ui| match used {
                                                 Some(true) => chip(ui, "● Yes", page::theme(ui).success),
                                                 Some(false) => chip(ui, "No", page::theme(ui).text_muted),

@@ -117,6 +117,33 @@ pub(super) fn tile(ui: &mut Ui, label: &str, value: &str) {
         });
 }
 
+pub(super) fn column<R>(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(width);
+            contents(ui)
+        },
+    ).inner
+}
+
+pub(super) fn table_label(ui: &mut Ui, width: f32, label: egui::Label) -> egui::Response {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 20.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_width(width);
+            ui.add(label.truncate())
+        },
+    ).inner
+}
+
 pub(super) fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
     ui.scope(|ui| {
         ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
@@ -974,6 +1001,23 @@ mod layout_tests {
         assert!((refresh.top() - title.top()).abs() < 12.0);
         assert!(refresh.left() > 1200.0);
         assert!(message.top() >= refresh.bottom() && message.top() < title.top() + 70.0);
+    }
+
+    #[test]
+    fn table_columns_stay_fixed_for_different_label_lengths() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut positions = Vec::new();
+                for name in ["db", "long-project-name"] {
+                    ui.horizontal(|ui| {
+                        column(ui, 180.0, 0.0, |ui| { ui.label(name); });
+                        positions.push(table_label(ui, 100.0, egui::Label::new("Running")).rect.left());
+                    });
+                }
+                assert_eq!(positions[0], positions[1]);
+            });
+        });
     }
 
     #[test]

@@ -514,8 +514,7 @@ impl Networks {
                                         .truncate()
                                         .halign(egui::Align::Min)
                                         .sense(egui::Sense::click());
-                                        if ui
-                                            .add_sized([widths[0], 20.0], name)
+                                        if page::table_label(ui, widths[0], name)
                                             .on_hover_text(&network.name)
                                             .clicked()
                                         {

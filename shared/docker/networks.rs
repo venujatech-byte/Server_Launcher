@@ -724,11 +724,9 @@ impl Networks {
         let title = form.title();
         let mut close = false;
         let mut submitted = None;
-        egui::Window::new(title)
-            .id(egui::Id::new("docker-network-confirm"))
-            .collapsible(false)
+        page::dialog(ui.ctx(), "docker-network-confirm", title)
             .show(ui.ctx(), |ui| {
-                page::match_widgets(ui);
+                page::dialog_style(ui);
                 ui.label(engine_name);
                 let ready = match form {
                     Action::Create { name } => {
@@ -800,7 +798,11 @@ impl Networks {
                         close = true;
                     }
                     if ui
-                        .add_enabled(ready && !blocked, egui::Button::new(title))
+                        .add_enabled(ready && !blocked, if matches!(form, Action::Create { .. }) {
+                            page::primary(ui, title)
+                        } else {
+                            egui::Button::new(title)
+                        })
                         .on_disabled_hover_text(
                             "Select an eligible container and wait for the engine connection.",
                         )

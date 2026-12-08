@@ -251,6 +251,7 @@ X-GNOME-UsesNotifications=true\n",
 pub fn ensure_linux_desktop_integration() {}
 
 fn main() -> eframe::Result<()> {
+    docker::sudo::dispatch();
     if std::env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some()
         || std::env::var_os("SERVER_LAUNCHER_ASKPASS_ENTERED_PASSWORD").is_some()
     {

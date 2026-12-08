@@ -2377,7 +2377,7 @@ pub fn render_ssh_host_modal(
     };
 
     let screen = ctx.screen_rect();
-    let side_margin = 16.0;
+    let side_margin = kit::DIALOG_MARGIN;
     let modal_w = 470.0_f32.min((screen.width() - 2.0 * side_margin - 24.0).max(160.0));
     let max_h = 440.0_f32.min((screen.height() - 60.0).max(200.0));
     let mut window_open = state.open;
@@ -2403,31 +2403,9 @@ pub fn render_ssh_host_modal(
         .default_pos(screen.center())
         .pivot(egui::Align2::CENTER_CENTER)
         .fixed_size(egui::vec2(modal_w, max_h))
-        .frame(
-            egui::Frame::none()
-                .fill(palette.bg_main)
-                .stroke(Stroke::NONE)
-                .rounding(Rounding::same(14.0))
-                .shadow(egui::epaint::Shadow {
-                    offset: egui::vec2(0.0, 4.0),
-                    blur: 16.0,
-                    spread: 0.0,
-                    color: Color32::from_black_alpha(120),
-                })
-                .inner_margin(egui::Margin::same(side_margin)),
-        )
+        .frame(kit::dialog_frame(palette))
         .show(ctx, |ui| {
-            *ui.visuals_mut() = palette.egui_visuals();
-            kit::apply_text_styles(ui);
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
-            ui.spacing_mut().interact_size.y = 29.0;
-            ui.spacing_mut().button_padding = egui::vec2(9.0, 4.0);
-            ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
-            ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
-            ui.visuals_mut().widgets.active.bg_stroke = Stroke::NONE;
-            ui.visuals_mut().widgets.inactive.rounding = Rounding::same(9.0);
-            ui.visuals_mut().widgets.hovered.rounding = Rounding::same(9.0);
-            ui.visuals_mut().widgets.active.rounding = Rounding::same(9.0);
+            kit::apply_dialog_style(ui, palette);
             let column_width = modal_w;
             ui.set_width(column_width);
             ui.set_min_width(column_width);

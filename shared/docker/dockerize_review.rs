@@ -647,7 +647,7 @@ impl ProjectReview {
             if ui.add_enabled(recipe.is_ok() && target.is_ok(), egui::Button::new("Preview build steps").min_size(action_width)).clicked() {
                 self.preview = Some(Preview::Steps);
                 if self.plan.is_none() && self.preparing.is_none() {
-                    self.error = recipe.and_then(|recipe| self.prepare_build(ui.ctx(), hosts, recipe)).err();
+                    self.error = recipe.and_then(|recipe| self.prepare_build(ui.ctx(), hosts, recipe, docker)).err();
                 }
             }
             ui.colored_label(page::theme(ui).text_muted, "Saving files and building the image are separate steps. Building never starts the app.");
@@ -664,14 +664,16 @@ impl ProjectReview {
         ctx: &Context,
         hosts: &[SshRemoteHost],
         recipe: Recipe,
+        docker: &DockerPage,
     ) -> Result<(), String> {
         self.target_allowed(hosts)?;
         let directory = self.directory.clone();
         let local_source = self.source == "local";
         let host = hosts.iter().find(|host| host.id == self.target).cloned();
         let facts = self.facts.clone().ok_or("Detect the project again.")?;
+        let password = docker.sudo_password(host.as_ref());
         self.preparing = Some(ReviewTask::start(ctx, move |cancel| {
-            let engine = page::discover_build_engine(host.clone())?;
+            let engine = page::discover_build_engine(host.clone(), password)?;
             builds::BuildxFeatures::probe(&engine)?;
             if cancel.load(Ordering::Acquire) {
                 return Err("Build review canceled.".into());

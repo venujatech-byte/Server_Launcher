@@ -1262,7 +1262,7 @@ impl LauncherApp {
             proc_affinity_loading: false,
             proc_affinity_receiver: Arc::new(Mutex::new(None)),
 
-            docker_page: Default::default(),
+            docker_page: crate::docker::page::DockerPage::with_sudo_hosts(config_file.docker_sudo_hosts.clone()),
             dockerize_review: None,
             ssh_dockerize_projects: HashMap::new(),
             apps_manager: crate::apps::AppsManagerState::with_downloads(package_downloads.remove("local").unwrap_or_default()),
@@ -1597,6 +1597,7 @@ impl LauncherApp {
             servers: self.services.iter().map(|s| s.config.clone()).collect(),
             server_tab_order: self.server_tab_order.clone(),
             ssh_hosts,
+            docker_sudo_hosts: self.docker_page.sudo_hosts().clone(),
             adb_devices: self.adb_devices.clone(),
             scripts: self.scripts.clone(),
             saved_commands: self.saved_commands.clone(),
@@ -3861,6 +3862,9 @@ impl eframe::App for LauncherApp {
                         ctx.request_repaint();
                     }
                 });
+            if self.docker_page.take_sudo_hosts_changed() {
+                self.persist_config();
+            }
         } else if self.selected_machine == "local" {
             // ═════════════════════════════════════════════════════════════════
             // LOCAL PC VIEW: Left Sidebar + Right Main Area (Remaining)

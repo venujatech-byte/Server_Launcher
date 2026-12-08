@@ -1,26 +1,31 @@
 use super::{
     discover_local_engine, engine_block_reason, events::Events, Engine, LocalEngineDiscovery,
-    ProbeFailure, SshDockerFailure, SshEngine,
+    sudo::{Access, Secret}, ProbeFailure, SshDockerFailure, SshEngine,
 };
-use crate::config::SshRemoteHost;
+use crate::{config::SshRemoteHost, remote_desktop::ui_kit};
 use egui::{ComboBox, Frame, RichText, Ui};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use zeroize::{Zeroize, Zeroizing};
 
 pub fn set_theme(ctx: &egui::Context, palette: &crate::theme::ThemePalette) {
-    let mut palette = palette.clone();
-    if palette.bg_main == crate::theme::ThemeMode::default().palette().bg_main {
+    let mut vivid = palette.clone();
+    if vivid.bg_main == crate::theme::ThemeMode::default().palette().bg_main {
         // Vivid SVG surfaces for the default theme. Preserve the user's accent.
         let rgb = egui::Color32::from_rgb;
-        palette.bg_card = rgb(21, 25, 41);
-        palette.bg_subtle = rgb(26, 31, 49);
-        palette.bg_input = rgb(11, 14, 23);
-        palette.bg_button = rgb(38, 44, 61);
-        palette.terminal_bg = palette.bg_input;
-        palette.bg_card_active = palette.bg_card.lerp_to_gamma(palette.accent, 0.30);
-        palette.text_muted = rgb(143, 152, 179);
-        palette.success = rgb(46, 225, 154);
+        vivid.bg_card = rgb(21, 25, 41);
+        vivid.bg_subtle = rgb(26, 31, 49);
+        vivid.bg_input = rgb(11, 14, 23);
+        vivid.bg_button = rgb(38, 44, 61);
+        vivid.terminal_bg = vivid.bg_input;
+        vivid.bg_card_active = vivid.bg_card.lerp_to_gamma(vivid.accent, 0.30);
+        vivid.text_muted = rgb(143, 152, 179);
+        vivid.success = rgb(46, 225, 154);
     }
-    ctx.data_mut(|data| data.insert_temp(egui::Id::new("docker-theme"), palette));
+    ctx.data_mut(|data| {
+        data.insert_temp(egui::Id::new("docker-theme"), vivid);
+        data.insert_temp(egui::Id::new("docker-dialog-theme"), palette.clone());
+    });
 }
 
 pub(super) fn theme(ui: &Ui) -> crate::theme::ThemePalette {
@@ -30,6 +35,34 @@ pub(super) fn theme(ui: &Ui) -> crate::theme::ThemePalette {
 pub(super) fn theme_for(ctx: &egui::Context) -> crate::theme::ThemePalette {
     ctx.data(|data| data.get_temp(egui::Id::new("docker-theme")))
         .unwrap_or_else(|| crate::theme::ThemeMode::default().palette())
+}
+
+fn dialog_palette(ctx: &egui::Context) -> crate::theme::ThemePalette {
+    ctx.data(|data| data.get_temp(egui::Id::new("docker-dialog-theme")))
+        .unwrap_or_else(|| crate::theme::ThemeMode::default().palette())
+}
+
+pub(super) fn dialog(ctx: &egui::Context, id: &'static str, title: &str) -> egui::Window<'static> {
+    let id = egui::Id::new(id);
+    crate::modals::modal_backdrop(ctx, id);
+    egui::Window::new(RichText::new(title).size(14.0).strong())
+        .id(id)
+        .order(egui::Order::Foreground)
+        .collapsible(false)
+        .resizable(false)
+        .default_pos(ctx.screen_rect().center())
+        .pivot(egui::Align2::CENTER_CENTER)
+        .frame(ui_kit::dialog_frame(&dialog_palette(ctx)))
+}
+
+pub(super) fn dialog_style(ui: &mut Ui) {
+    let palette = dialog_palette(ui.ctx());
+    ui_kit::apply_dialog_style(ui, &palette);
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.weak_bg_fill = palette.bg_button;
+    widgets.hovered.weak_bg_fill = palette.bg_button_hover;
+    widgets.active.weak_bg_fill = palette.accent;
+    widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, palette.accent);
 }
 
 pub(super) fn primary<'a>(ui: &Ui, label: &'a str) -> egui::Button<'a> {
@@ -252,20 +285,94 @@ enum Connection {
     Online(String, Engine),
     Blocked(String),
     Unavailable(&'static str, String),
+    SocketDenied,
+    SudoPassword(String),
 }
 
-pub(super) fn discover_build_engine(host: Option<SshRemoteHost>) -> Result<Engine, String> {
-    let connection = match host {
-        Some(host) => remote_connection(host),
-        None => match discover_local_engine() {
-            LocalEngineDiscovery::Online(info) => return Ok(Engine::Local(info.target)),
-            LocalEngineDiscovery::Blocked(reason) => Connection::Blocked(reason),
-            LocalEngineDiscovery::Unavailable(failure) => show_failure(failure),
-        },
+#[derive(Default)]
+struct AccessCheck {
+    password: Option<Secret>,
+    previously_required: bool,
+}
+
+fn check_access(
+    local: bool,
+    host: Option<SshRemoteHost>,
+    check: AccessCheck,
+) -> (Connection, bool) {
+    if local {
+        return probe_access(cfg!(unix), check, local_connection);
+    }
+    let Some(host) = host else {
+        return (
+            Connection::Unavailable("Host unavailable", "Select a saved SSH host or This PC.".into()),
+            check.previously_required,
+        );
     };
+    match SshEngine::discover(host) {
+        Ok(engine) => probe_access(true, check, |access| remote_connection(engine.clone(), access)),
+        Err(error) => (remote_failure(error, &Access::Direct), check.previously_required),
+    }
+}
+
+fn probe_access(
+    use_sudo: bool,
+    check: AccessCheck,
+    mut discover: impl FnMut(Access) -> Connection,
+) -> (Connection, bool) {
+    // A remembered preference never substitutes for verifying access to the selected socket.
+    let direct = discover(Access::Direct);
+    if !use_sudo || !matches!(direct, Connection::SocketDenied) {
+        let required = check.previously_required && !matches!(direct, Connection::Online(..));
+        return (direct, required);
+    }
+
+    let elevated = discover(check.password.map_or(Access::Sudo, Access::Password));
+    (elevated, true)
+}
+
+fn access_failure(failure: ProbeFailure, access: &Access) -> Connection {
+    match failure {
+        ProbeFailure::PermissionDenied(message)
+            if *access == Access::Direct && super::sudo::socket_denied(&message) =>
+        {
+            Connection::SocketDenied
+        }
+        ProbeFailure::CommandFailed(message) | ProbeFailure::PermissionDenied(message)
+            if *access != Access::Direct && crate::systemd::needs_sudo_password(&message) =>
+        {
+            let message = if matches!(access, Access::Password(_)) {
+                "Sudo did not accept the password. Try again."
+            } else {
+                "This account needs sudo to access Docker. Enter its sudo password."
+            };
+            Connection::SudoPassword(message.into())
+        }
+        ProbeFailure::CliMissing if *access != Access::Direct => Connection::Unavailable(
+            "Sudo unavailable",
+            "The elevated command could not find sudo or Docker on this machine.".into(),
+        ),
+        ProbeFailure::PermissionDenied(message) if *access != Access::Direct => {
+            Connection::Unavailable("Sudo denied", message)
+        }
+        other => show_failure(other),
+    }
+}
+
+pub(super) fn discover_build_engine(
+    host: Option<SshRemoteHost>,
+    password: Option<Secret>,
+) -> Result<Engine, String> {
+    let (connection, _) = check_access(
+        host.is_none(),
+        host,
+        AccessCheck { password, previously_required: false },
+    );
     match connection {
         Connection::Online(_, engine) => Ok(engine),
         Connection::Blocked(reason) | Connection::Unavailable(_, reason) => Err(reason),
+        Connection::SocketDenied => Err("The account cannot access the Docker socket.".into()),
+        Connection::SudoPassword(_) => Err("Open Docker on the build machine and enter its sudo password, then retry the build review.".into()),
     }
 }
 
@@ -293,8 +400,13 @@ pub(super) struct BuiltImageHandoff {
 #[derive(Default)]
 pub struct DockerPage {
     target: String,
-    pending: Option<Receiver<Connection>>,
+    pending: Option<Receiver<(Connection, bool)>>,
     connection: Option<Connection>,
+    sudo_hosts: BTreeSet<String>,
+    sudo_hosts_changed: bool,
+    sudo_passwords: HashMap<String, Secret>,
+    sudo_prompt: bool,
+    sudo_input: Zeroizing<String>,
     events: Option<Events>,
     view: View,
     containers: super::containers::Containers,
@@ -323,6 +435,23 @@ pub(super) struct ExistingBuildHandoff {
 }
 
 impl DockerPage {
+    pub(crate) fn with_sudo_hosts(sudo_hosts: BTreeSet<String>) -> Self {
+        Self { sudo_hosts, ..Self::default() }
+    }
+
+    pub(crate) fn sudo_hosts(&self) -> &BTreeSet<String> {
+        &self.sudo_hosts
+    }
+
+    pub(crate) fn take_sudo_hosts_changed(&mut self) -> bool {
+        std::mem::take(&mut self.sudo_hosts_changed)
+    }
+
+    pub(super) fn sudo_password(&self, host: Option<&SshRemoteHost>) -> Option<Secret> {
+        let binding = host.map_or_else(|| "local".into(), crate::ssh_credentials::binding);
+        self.sudo_passwords.get(&binding).cloned()
+    }
+
     pub(super) fn submit_dockerize(
         &mut self,
         engine: Engine,
@@ -363,7 +492,18 @@ impl DockerPage {
         }
         if let Some(pending) = &self.pending {
             match pending.try_recv() {
-                Ok(connection) => {
+                Ok((connection, needs_sudo)) => {
+                    self.sudo_hosts_changed |= if needs_sudo {
+                        self.sudo_hosts.insert(self.target.clone())
+                    } else {
+                        self.sudo_hosts.remove(&self.target)
+                    };
+                    if matches!(connection, Connection::SudoPassword(_)) {
+                        self.sudo_passwords.remove(&self.target);
+                        self.sudo_prompt = true;
+                    } else if !needs_sudo && matches!(connection, Connection::Online(..)) {
+                        self.sudo_passwords.remove(&self.target);
+                    }
                     self.connection = Some(connection);
                     self.pending = None;
                 }
@@ -467,6 +607,8 @@ impl DockerPage {
                     }
                     Some(Connection::Online(..)) => ("Engine online", p.success),
                     Some(Connection::Blocked(_)) => ("Blocked", p.warning),
+                    Some(Connection::SocketDenied) => ("Permission denied", p.danger),
+                    Some(Connection::SudoPassword(_)) => ("Sudo required", p.warning),
                     Some(Connection::Unavailable(label, _)) => (*label, p.danger),
                     None => ("Checking engine", p.text_muted),
                 };
@@ -531,11 +673,22 @@ impl DockerPage {
                     Some(Connection::Unavailable(_, message) | Connection::Blocked(message)) => {
                         ui.label(RichText::new(message).color(p.text_primary));
                     }
+                    Some(Connection::SocketDenied) => {
+                        ui.label("The selected account cannot access the Docker socket.");
+                    }
+                    Some(Connection::SudoPassword(_)) => {
+                        if ui.button("Enter sudo password").clicked() {
+                            self.sudo_prompt = true;
+                        }
+                    }
                     None => {
                         ui.spinner();
                     }
                 }
             });
+        if self.sudo_prompt {
+            self.sudo_dialog(ui, selected, host);
+        }
         if let Some(Connection::Online(_, engine)) = &self.connection {
             ui.add_space(6.0);
             Frame::none()
@@ -841,54 +994,74 @@ impl DockerPage {
         self.create = Default::default();
     }
 
+    fn sudo_dialog(&mut self, ui: &Ui, selected: &str, host: Option<&SshRemoteHost>) {
+        let Some(Connection::SudoPassword(message)) = &self.connection else {
+            return;
+        };
+        let mut submit = false;
+        let mut cancel = false;
+        dialog(ui.ctx(), "docker-sudo", "Docker sudo password")
+            .default_width(390.0)
+            .show(ui.ctx(), |ui| {
+                dialog_style(ui);
+                ui.strong(host.map_or("This PC", |host| &host.name));
+                ui.label(message);
+                let password = ui.add(
+                    egui::TextEdit::singleline(&mut *self.sudo_input)
+                        .password(true)
+                        .hint_text("Sudo password")
+                        .desired_width(360.0),
+                );
+                if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), password.id) {
+                    state.clear_undoer();
+                    state.store(ui.ctx(), password.id);
+                }
+                let valid = !self.sudo_input.is_empty()
+                    && !self.sudo_input.contains(['\n', '\r', '\0']);
+                ui.horizontal(|ui| {
+                    cancel = ui.button("Cancel").clicked();
+                    submit = ui.add_enabled(valid, primary(ui, "Continue")).clicked()
+                        || (valid && password.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+                });
+            });
+        if cancel {
+            self.sudo_input.zeroize();
+            self.sudo_prompt = false;
+        } else if submit {
+            if let Some(secret) = Secret::new(std::mem::take(&mut self.sudo_input)) {
+                self.sudo_passwords.insert(self.target.clone(), secret);
+                self.refresh(ui, selected, host);
+            }
+        }
+    }
+
     fn refresh(&mut self, ui: &Ui, selected: &str, host: Option<&SshRemoteHost>) {
         self.connection = None;
+        self.sudo_prompt = false;
+        self.sudo_input.zeroize();
         self.stop_events();
         self.containers = Default::default();
         self.images = Default::default();
         self.lifecycle.clear_review();
         let local = selected == "local";
         let host = host.cloned();
+        let check = AccessCheck {
+            password: self.sudo_passwords.get(&self.target).cloned(),
+            previously_required: self.sudo_hosts.contains(&self.target),
+        };
         let ctx = ui.ctx().clone();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         let _ = std::thread::Builder::new()
             .name("docker-discovery".into())
             .spawn(move || {
-                let result = match (local, host) {
-                    (true, _) => match discover_local_engine() {
-                        LocalEngineDiscovery::Online(info) => {
-                            let root = match info.rootless {
-                                Some(true) => "rootless",
-                                Some(false) => "rootful",
-                                None => "root mode unavailable",
-                            };
-                            Connection::Online(
-                                format!(
-                                    "Docker {} · context {} · {}/{} · {root}",
-                                    info.docker_version,
-                                    info.context_name,
-                                    info.os,
-                                    info.architecture
-                                ),
-                                Engine::Local(info.target),
-                            )
-                        }
-                        LocalEngineDiscovery::Blocked(reason) => Connection::Blocked(reason),
-                        LocalEngineDiscovery::Unavailable(failure) => show_failure(failure),
-                    },
-                    (_, Some(host)) => remote_connection(host),
-                    _ => Connection::Unavailable(
-                        "Host unavailable",
-                        "Select a saved SSH host or This PC.".into(),
-                    ),
-                };
+                let result = check_access(local, host, check);
                 let _ = tx.send(result);
                 ctx.request_repaint();
             });
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(250));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
     }
+
 }
 
 fn show_failure(failure: ProbeFailure) -> Connection {
@@ -909,15 +1082,32 @@ fn show_failure(failure: ProbeFailure) -> Connection {
     }
 }
 
-fn remote_connection(host: SshRemoteHost) -> Connection {
-    let probe = || {
-        let engine = SshEngine::discover(host)?;
-        let info = engine.probe("info", &["--format", "{{json .}}"])?;
-        let info = super::parse_json_output(&info).map_err(SshDockerFailure::Docker)?;
-        Ok((engine, info))
-    };
-    match probe() {
-        Ok((engine, info)) => {
+fn local_connection(access: Access) -> Connection {
+    match discover_local_engine(access.clone()) {
+        LocalEngineDiscovery::Online(info) => {
+            let root = match info.rootless {
+                Some(true) => "rootless",
+                Some(false) => "rootful",
+                None => "root mode unavailable",
+            };
+            let sudo = if access == Access::Direct { "" } else { " · sudo" };
+            Connection::Online(
+                format!("Docker {} · context {} · {}/{} · {root}{sudo}",
+                    info.docker_version, info.context_name, info.os, info.architecture),
+                Engine::Local(info.target),
+            )
+        }
+        LocalEngineDiscovery::Blocked(reason) => Connection::Blocked(reason),
+        LocalEngineDiscovery::Unavailable(failure) => access_failure(failure, &access),
+    }
+}
+
+fn remote_connection(mut engine: SshEngine, access: Access) -> Connection {
+    engine.endpoint.access = access.clone();
+    let probe = engine.probe("info", &["--format", "{{json .}}"])
+        .and_then(|output| super::parse_json_output(&output).map_err(SshDockerFailure::Docker));
+    match probe {
+        Ok(info) => {
             let os = info["OSType"].as_str().unwrap_or_default();
             if let Some(reason) = engine_block_reason(os) {
                 return Connection::Blocked(reason.into());
@@ -936,9 +1126,10 @@ fn remote_connection(host: SshRemoteHost) -> Connection {
                             "rootful"
                         }
                     });
+            let sudo = if access == Access::Direct { "" } else { " · sudo" };
             Connection::Online(
                 format!(
-                    "Docker {} · {} · {os}/{} · {root}",
+                    "Docker {} · {} · {os}/{} · {root}{sudo}",
                     info["ServerVersion"].as_str().unwrap_or("unknown"),
                     engine.endpoint.context(),
                     info["Architecture"].as_str().unwrap_or("unknown"),
@@ -946,16 +1137,73 @@ fn remote_connection(host: SshRemoteHost) -> Connection {
                 Engine::Remote(engine),
             )
         }
-        Err(SshDockerFailure::Docker(failure)) => show_failure(failure),
-        Err(SshDockerFailure::Transport(message)) => {
-            Connection::Unavailable("SSH unavailable", message)
-        }
+        Err(error) => remote_failure(error, &access),
+    }
+}
+
+fn remote_failure(error: SshDockerFailure, access: &Access) -> Connection {
+    match error {
+        SshDockerFailure::Docker(failure) => access_failure(failure, access),
+        SshDockerFailure::Transport(message) => Connection::Unavailable("SSH unavailable", message),
     }
 }
 
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+
+    #[test]
+    fn sudo_is_attempted_only_after_docker_socket_denial() {
+        let mut attempts = Vec::new();
+        let (result, required) = probe_access(true, AccessCheck::default(), |access| {
+            attempts.push(access.clone());
+            match access {
+                Access::Direct => Connection::SocketDenied,
+                _ => Connection::SudoPassword("Required".into()),
+            }
+        });
+        assert_eq!(attempts, [Access::Direct, Access::Sudo]);
+        assert!(required && matches!(result, Connection::SudoPassword(_)));
+
+        attempts.clear();
+        let (_, required) = probe_access(true, AccessCheck::default(), |access| {
+            attempts.push(access);
+            Connection::Unavailable("Engine unavailable", "Daemon stopped".into())
+        });
+        assert_eq!(attempts, [Access::Direct]);
+        assert!(!required);
+    }
+
+    #[test]
+    fn docker_dialog_uses_the_application_palette_and_modal_tint() {
+        let ctx = egui::Context::default();
+        let palette = crate::theme::ThemeMode::default().palette();
+        set_theme(&ctx, &palette);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input.clone(), |ctx| {
+            dialog(ctx, "docker-style-test", "Docker").show(ctx, |ui| {
+                dialog_style(ui);
+                assert_eq!(ui.visuals().extreme_bg_color, palette.bg_input);
+                assert_eq!(ui.spacing().interact_size.y, 29.0);
+            });
+        });
+        let input = egui::RawInput { time: Some(1.0), ..input };
+        let output = ctx.run(input, |ctx| {
+            dialog(ctx, "docker-style-test", "Docker").show(ctx, |ui| {
+                dialog_style(ui);
+                ui.label("Dialog content");
+            });
+        });
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == crate::modals::MODAL_BACKDROP_TINT)
+        }));
+    }
 
     #[test]
     fn ssh_permission_error_and_refresh_stay_at_the_top() {

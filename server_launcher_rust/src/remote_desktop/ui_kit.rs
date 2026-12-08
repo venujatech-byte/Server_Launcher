@@ -747,6 +747,35 @@ pub(crate) fn paint_overlay_scrollbar(
     );
 }
 
+pub(crate) const DIALOG_MARGIN: f32 = 16.0;
+
+pub(crate) fn dialog_frame(palette: &ThemePalette) -> Frame {
+    Frame::none()
+        .fill(palette.bg_main)
+        .stroke(Stroke::NONE)
+        .rounding(Rounding::same(14.0))
+        .shadow(egui::epaint::Shadow {
+            offset: egui::vec2(0.0, 4.0),
+            blur: 16.0,
+            spread: 0.0,
+            color: Color32::from_black_alpha(120),
+        })
+        .inner_margin(egui::Margin::same(DIALOG_MARGIN))
+}
+
+pub(crate) fn apply_dialog_style(ui: &mut Ui, palette: &ThemePalette) {
+    *ui.visuals_mut() = palette.egui_visuals();
+    apply_text_styles(ui);
+    ui.spacing_mut().item_spacing = egui::vec2(8.0, 5.0);
+    ui.spacing_mut().interact_size.y = 29.0;
+    ui.spacing_mut().button_padding = egui::vec2(9.0, 4.0);
+    let widgets = &mut ui.visuals_mut().widgets;
+    for widget in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+        widget.bg_stroke = Stroke::NONE;
+        widget.rounding = Rounding::same(CONTROL_RADIUS);
+    }
+}
+
 /// Apply the dialog's compact base text sizes to a `Ui`.
 pub(crate) fn apply_text_styles(ui: &mut Ui) {
     ui.style_mut()

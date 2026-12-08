@@ -300,11 +300,9 @@ impl ImageActions {
         };
         let mut close = false;
         let mut job = None;
-        egui::Window::new(review.action.label())
-            .id(egui::Id::new("docker-image-action"))
-            .collapsible(false)
+        page::dialog(ui.ctx(), "docker-image-action", review.action.label())
             .show(ui.ctx(), |ui| {
-                page::match_widgets(ui);
+                page::dialog_style(ui);
                 ui.label(RichText::new(engine_name).color(page::theme(ui).text_muted));
                 match &review.action {
                     Action::Pull => {
@@ -374,7 +372,11 @@ impl ImageActions {
                         close = true;
                     }
                     if ui
-                        .add_enabled(!stale, egui::Button::new(review.action.label()))
+                        .add_enabled(!stale, if matches!(review.action, Action::Pull) {
+                            page::primary(ui, review.action.label())
+                        } else {
+                            egui::Button::new(review.action.label())
+                        })
                         .clicked()
                     {
                         match submit(engine, queue, &review.action, review.input.trim(), std::mem::take(&mut review.secret)) {

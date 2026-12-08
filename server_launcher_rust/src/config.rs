@@ -280,6 +280,8 @@ pub struct ConfigFile {
     pub server_tab_order: Vec<String>,
     #[serde(default)]
     pub ssh_hosts: Vec<SshRemoteHost>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub docker_sudo_hosts: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub adb_devices: Vec<AdbDeviceConfig>,
     #[serde(default)]

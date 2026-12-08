@@ -1,0 +1,253 @@
+use std::ffi::OsStr;
+use std::io::{self, Write};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+const PASSWORD_ENV: &str = "SERVER_LAUNCHER_DOCKER_SUDO_PASSWORD";
+const PIPE_ARG: &str = "--docker-sudo-ssh";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum Access {
+    #[default]
+    Direct,
+    Sudo,
+    Password(Secret),
+}
+
+#[derive(Clone)]
+pub(super) struct Secret(Arc<Zeroizing<String>>);
+
+impl Secret {
+    pub(super) fn new(value: Zeroizing<String>) -> Option<Self> {
+        if value.is_empty() || value.contains(['\n', '\r', '\0']) {
+            return None;
+        }
+        Some(Self(Arc::new(value)))
+    }
+
+    fn value(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl PartialEq for Secret {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for Secret {}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
+impl Access {
+    pub(super) fn local_command(&self) -> Command {
+        match self {
+            Self::Direct => Command::new("docker"),
+            Self::Sudo => {
+                let mut command = Command::new("sudo");
+                command.args(["-n", "--", "docker"]);
+                command
+            }
+            Self::Password(secret) => {
+                let mut command = Command::new("sh");
+                command
+                    .arg("-c")
+                    .arg(askpass_script(r#"sudo -A -k -- docker "$@""#))
+                    .arg("server-launcher-docker-sudo")
+                    .env(PASSWORD_ENV, secret.value());
+                command
+            }
+        }
+    }
+
+    pub(super) fn shell_prefix(&self, interactive: bool) -> &'static str {
+        match (self, interactive) {
+            (Self::Direct, _) => "",
+            (Self::Sudo, _) => "sudo -n -- ",
+            (Self::Password(_), true) => "sudo -- ",
+            (Self::Password(_), false) => "sudo -A -k -- ",
+        }
+    }
+}
+
+pub(super) fn socket_denied(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    error.contains("docker.sock")
+        || error.contains("docker daemon socket")
+        || error.contains("docker api at unix://")
+        || error.contains("dial unix ")
+}
+
+pub(super) fn ssh_command(
+    host: &crate::config::SshRemoteHost,
+    script: &str,
+    access: &Access,
+) -> Command {
+    let Access::Password(secret) = access else {
+        return crate::remote::build_docker_binary_ssh_command(host, script);
+    };
+    let remote = password_script(script);
+    let ssh = crate::remote::build_docker_binary_ssh_command(host, &remote);
+    let mut command = Command::new(std::env::current_exe().unwrap_or_default());
+    command
+        .arg(PIPE_ARG)
+        .arg(ssh.get_program())
+        .args(ssh.get_args());
+    for (name, value) in ssh.get_envs() {
+        if let Some(value) = value {
+            command.env(name, value);
+        } else {
+            command.env_remove(name);
+        }
+    }
+    command.env(PASSWORD_ENV, secret.value());
+    #[cfg(windows)]
+    crate::commands::hide_console(&mut command);
+    command
+}
+
+fn password_script(script: &str) -> String {
+    // Consume the credential before sudo starts so Docker receives only its payload.
+    format!(
+        "set +x\nIFS= read -r {PASSWORD_ENV} || exit 1\n{}",
+        askpass_script(script)
+    )
+}
+
+fn askpass_script(script: &str) -> String {
+    format!(
+        r#"set +x
+export {PASSWORD_ENV}
+umask 077
+askpass_dir=$(mktemp -d "${{TMPDIR:-/tmp}}/server-launcher-askpass.XXXXXXXX") || exit 1
+trap 'rm -f -- "$askpass_dir/askpass" "$askpass_dir/askpass.used"; rmdir -- "$askpass_dir"' 0
+trap 'exit 125' HUP INT TERM
+askpass="$askpass_dir/askpass"
+printf '%s\n' '#!/bin/sh' 'umask 077' 'set -C' ': > "$0.used" 2>/dev/null || exit 1' \
+    'printf "%s\n" "${{{PASSWORD_ENV}}}"' > "$askpass" || exit 1
+chmod 700 "$askpass" || exit 1
+export SUDO_ASKPASS="$askpass"
+(
+{script}
+)
+"#,
+    )
+}
+
+// This runs before launcher initialization, with the password outside the SSH arguments.
+pub(crate) fn dispatch() {
+    if std::env::args_os().nth(1).as_deref() != Some(OsStr::new(PIPE_ARG)) {
+        return;
+    }
+    let Some(secret) = std::env::var_os(PASSWORD_ENV) else {
+        std::process::exit(1);
+    };
+    let secret = Zeroizing::new(secret.into_encoded_bytes());
+    std::process::exit(proxy_ssh(&secret).unwrap_or(1));
+}
+
+fn write_password(mut output: impl Write, password: &[u8]) -> io::Result<()> {
+    output.write_all(password)?;
+    output.write_all(b"\n")?;
+    output.flush()
+}
+
+fn proxy_ssh(password: &[u8]) -> io::Result<i32> {
+    let mut argv = std::env::args_os().skip(2);
+    let program = argv
+        .next()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Missing SSH command"))?;
+    let mut command = Command::new(program);
+    command
+        .args(argv)
+        .env_remove(PASSWORD_ENV)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    #[cfg(windows)]
+    crate::commands::hide_console(&mut command);
+    let mut child = command.spawn()?;
+    #[cfg(windows)]
+    let _job = crate::remote_desktop::tunnel::kill_on_close_job(&child).inspect_err(|_| {
+        let _ = child.kill();
+        let _ = child.wait();
+    })?;
+    let mut input = child.stdin.take().expect("SSH input is piped");
+    if write_password(&mut input, password).is_ok() {
+        std::thread::spawn(move || {
+            let _ = io::copy(&mut io::stdin().lock(), &mut input);
+        });
+    }
+    Ok(child.wait()?.code().unwrap_or(255))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elevated_command_preserves_the_explicit_socket() {
+        let mut target =
+            super::super::EngineTarget::endpoint("unix:///var/run/docker.sock").unwrap();
+        target.access = Access::Sudo;
+        let docker = super::super::DockerCommand::new(&target, "info");
+        let local = docker.to_command();
+        assert_eq!(local.get_program(), "sudo");
+        assert_eq!(
+            local.get_args().collect::<Vec<_>>(),
+            [
+                "-n",
+                "--",
+                "docker",
+                "--host",
+                "unix:///var/run/docker.sock",
+                "info"
+            ]
+            .map(OsStr::new),
+        );
+        assert!(docker.to_posix_shell().starts_with("sudo -n -- 'docker'"));
+    }
+
+    #[test]
+    fn only_docker_socket_denials_are_eligible() {
+        assert!(socket_denied("permission denied while trying to connect to the docker API at unix:///var/run/docker.sock"));
+        assert!(!socket_denied(
+            "open /home/user/.docker/config.json: permission denied"
+        ));
+        assert!(!socket_denied(
+            "sudo: user is not allowed to execute docker"
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_remote_askpass_and_docker_input_use_separate_channels() {
+        let stage = tempfile::tempdir().unwrap();
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(password_script(
+                r#"test "$("$SUDO_ASKPASS")" = 'p $ & !' || exit 9
+if "$SUDO_ASKPASS"; then exit 10; fi
+cat"#,
+            ))
+            .env("TMPDIR", stage.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        write_password(&mut input, b"p $ & !").unwrap();
+        let archive = [0, 1, 255, 10, 3];
+        input.write_all(&archive).unwrap();
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, archive);
+        assert_eq!(stage.path().read_dir().unwrap().count(), 0);
+    }
+}

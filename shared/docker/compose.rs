@@ -598,7 +598,7 @@ ln -T -- "$temp" {}
                 super::quote_posix(&content),
                 super::quote_posix(file)
             );
-            capture(super::remote_binary_command(ssh, &script),
+            capture(crate::remote::build_docker_binary_ssh_command(&ssh.host, &script),
                 "Could not confirm creation of the remote Compose file. Check the path and whether the file already exists.")?;
         }
     }
@@ -1007,10 +1007,11 @@ impl Compose {
         let editor = self.editor.as_mut().expect("editor open");
         let mut dismiss = false;
         let mut opened = None;
-        egui::Window::new(if editor.create { "New Compose Project" } else { "Open Compose Project" })
-            .id(egui::Id::new("compose-project-editor")).collapsible(false).default_width(460.0)
+        let title = if editor.create { "New Compose Project" } else { "Open Compose Project" };
+        page::dialog(ui.ctx(), "compose-project-editor", title)
+            .default_width(460.0)
             .show(ui.ctx(), |ui| {
-                page::match_widgets(ui);
+                page::dialog_style(ui);
                 ui.label(engine_name);
                 field(ui, "Project name", "my-project", &mut editor.name);
                 field(ui, "Project directory on this machine", "Absolute path", &mut editor.directory);
@@ -1033,7 +1034,7 @@ impl Compose {
                 if self.pending_create.is_some() { ui.spinner(); }
                 ui.horizontal(|ui| {
                     if ui.add_enabled(self.pending_create.is_none(), egui::Button::new("Cancel")).clicked() { dismiss = true; }
-                    let button = egui::Button::new(if editor.create { "Create file" } else { "Open project" });
+                    let button = page::primary(ui, if editor.create { "Create file" } else { "Open project" });
                     if ui.add_enabled(self.pending_create.is_none(), button).clicked() {
                         let project = Project {
                             name: editor.name.trim().into(),

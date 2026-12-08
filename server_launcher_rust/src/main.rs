@@ -230,6 +230,7 @@ pub fn ensure_linux_desktop_integration() {}
 
 #[cfg_attr(windows, windows_subsystem = "windows")]
 fn main() -> eframe::Result<()> {
+    docker::sudo::dispatch();
     if std::env::var_os("SERVER_LAUNCHER_ASKPASS_HOST").is_some() {
         if let Err(error) = write_ssh_askpass_secret() {
             eprintln!("Server Launcher SSH askpass failed: {error}");

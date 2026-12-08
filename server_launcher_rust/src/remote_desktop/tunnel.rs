@@ -182,7 +182,7 @@ pub(crate) struct Tunnel {
 }
 
 #[cfg(windows)]
-struct KillOnCloseJob(isize);
+pub(crate) struct KillOnCloseJob(isize);
 
 #[cfg(windows)]
 impl Drop for KillOnCloseJob {
@@ -314,7 +314,7 @@ impl Tunnel {
 }
 
 #[cfg(windows)]
-fn kill_on_close_job(child: &Child) -> io::Result<KillOnCloseJob> {
+pub(crate) fn kill_on_close_job(child: &Child) -> io::Result<KillOnCloseJob> {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE},
         System::JobObjects::{

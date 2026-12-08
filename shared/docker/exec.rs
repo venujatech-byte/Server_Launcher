@@ -1,4 +1,4 @@
-use super::{remote_docker_command, valid_container_id, DockerCommand, Engine, EngineTarget};
+use super::{valid_container_id, DockerCommand, Engine, EngineTarget};
 use egui::{RichText, Ui};
 
 pub fn render(
@@ -58,7 +58,7 @@ fn open(engine: &Engine, id: &str) -> Result<(), String> {
         Engine::Local(_) => open_local(docker),
         Engine::Remote(engine) => crate::remote::launch_external_ssh_command(
             &engine.host,
-            &remote_docker_command(&docker),
+            &format!("unset {}; exec {}", super::CLEARED_DOCKER_ENV.join(" "), docker.shell_command(true)),
         ),
     }
 }
@@ -84,6 +84,13 @@ fn open_local(docker: DockerCommand) -> Result<(), String> {
     command.args(prefix).arg("env");
     for name in super::CLEARED_DOCKER_ENV {
         command.args(["-u", name]);
+    }
+    if docker.access != super::sudo::Access::Direct {
+        command.arg("sudo");
+        if docker.access == super::sudo::Access::Sudo {
+            command.arg("-n");
+        }
+        command.arg("--");
     }
     let child = command
         .arg("docker")

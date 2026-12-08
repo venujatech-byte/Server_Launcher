@@ -662,11 +662,9 @@ impl Volumes {
         };
         let mut close = false;
         let mut submitted = None;
-        egui::Window::new(title)
-            .id(egui::Id::new("docker-volume-confirm"))
-            .collapsible(false)
+        page::dialog(ui.ctx(), "docker-volume-confirm", title)
             .show(ui.ctx(), |ui| {
-                page::match_widgets(ui);
+                page::dialog_style(ui);
                 ui.label(engine_name);
                 match form {
                     Form::Create(name) => {
@@ -695,7 +693,11 @@ impl Volumes {
                         close = true;
                     }
                     if ui
-                        .add_enabled(!blocked, egui::Button::new(title))
+                        .add_enabled(!blocked, if matches!(form, Form::Create(_)) {
+                            page::primary(ui, title)
+                        } else {
+                            egui::Button::new(title)
+                        })
                         .on_disabled_hover_text(
                             "Wait for the engine connection and any volume job to finish.",
                         )

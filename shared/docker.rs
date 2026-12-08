@@ -46,6 +46,8 @@ mod networks;
 pub mod page;
 #[path = "docker/registry.rs"]
 mod registry;
+#[path = "docker/sudo.rs"]
+pub(crate) mod sudo;
 #[path = "docker/stats.rs"]
 mod stats;
 #[path = "docker/tunnel.rs"]
@@ -69,6 +71,7 @@ const CLEARED_DOCKER_ENV: [&str; 5] = [
 pub struct EngineTarget {
     option: &'static str,
     context: String,
+    access: sudo::Access,
 }
 
 impl EngineTarget {
@@ -80,6 +83,7 @@ impl EngineTarget {
         Ok(Self {
             option: "--context",
             context,
+            access: sudo::Access::Direct,
         })
     }
 
@@ -91,6 +95,7 @@ impl EngineTarget {
         Ok(Self {
             option: "--host",
             context: endpoint,
+            access: sudo::Access::Direct,
         })
     }
 
@@ -102,11 +107,13 @@ impl EngineTarget {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DockerCommand {
     args: Vec<String>,
+    access: sudo::Access,
 }
 
 impl DockerCommand {
     pub fn new(target: &EngineTarget, operation: impl Into<String>) -> Self {
         Self {
+            access: target.access.clone(),
             args: vec![
                 target.option.into(),
                 target.context.clone(),
@@ -130,7 +137,7 @@ impl DockerCommand {
     }
 
     pub fn to_command(&self) -> Command {
-        let mut command = Command::new("docker");
+        let mut command = self.access.local_command();
         command.args(&self.args);
         for name in CLEARED_DOCKER_ENV {
             command.env_remove(name);
@@ -139,11 +146,12 @@ impl DockerCommand {
     }
 
     pub fn to_posix_shell(&self) -> String {
-        std::iter::once("docker")
-            .chain(self.args.iter().map(String::as_str))
-            .map(quote_posix)
-            .collect::<Vec<_>>()
-            .join(" ")
+        self.shell_command(false)
+    }
+
+    fn shell_command(&self, interactive: bool) -> String {
+        let args = self.args.iter().map(|arg| quote_posix(arg)).collect::<Vec<_>>().join(" ");
+        format!("{}'docker' {}", self.access.shell_prefix(interactive), args)
     }
 }
 
@@ -224,7 +232,7 @@ impl SshEngine {
 
     pub fn probe(&self, operation: &str, args: &[&str]) -> Result<Vec<u8>, SshDockerFailure> {
         let command = DockerCommand::new(&self.endpoint, operation).args(args.iter().copied());
-        ssh_docker_probe(&self.host, &remote_docker_command(&command))
+        docker_probe(remote_binary_command(self, &remote_docker_command(&command)), &self.host)
     }
 }
 
@@ -284,7 +292,7 @@ impl Engine {
 }
 
 fn remote_binary_command(engine: &SshEngine, script: &str) -> Command {
-    crate::remote::build_docker_binary_ssh_command(&engine.host, script)
+    sudo::ssh_command(&engine.host, script, &engine.endpoint.access)
 }
 
 fn valid_container_id(id: &str) -> bool {
@@ -294,16 +302,24 @@ fn valid_container_id(id: &str) -> bool {
 fn stop_stream(child: &mut std::process::Child) {
     #[cfg(unix)]
     unsafe {
-        // An unreaped child owns its process group, including any sshpass child.
-        libc::kill(-(child.id() as i32), libc::SIGKILL);
+        // Let sudo relay termination to the elevated Docker process before killing the group.
+        let group = -(child.id() as i32);
+        if libc::kill(group, libc::SIGTERM) == 0 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // The unreaped child still owns this process group, including any sshpass child.
+        libc::kill(group, libc::SIGKILL);
     }
     let _ = child.kill();
     let _ = child.wait();
 }
 
 fn ssh_docker_probe(host: &SshRemoteHost, request: &str) -> Result<Vec<u8>, SshDockerFailure> {
-    let command = crate::remote::build_docker_binary_ssh_command(host, request);
-    let uses_sshpass = command.get_program() == "sshpass";
+    docker_probe(crate::remote::build_docker_binary_ssh_command(host, request), host)
+}
+
+fn docker_probe(command: Command, host: &SshRemoteHost) -> Result<Vec<u8>, SshDockerFailure> {
+    let uses_sshpass = command.get_program() == "sshpass" || command.get_args().nth(1).is_some_and(|arg| arg == "sshpass");
     let output = crate::remote::ssh_probe_output(Some(host), command, Duration::from_secs(15))
         .map_err(|error| SshDockerFailure::Transport(error.to_string()))?;
     match output.status.code() {
@@ -545,7 +561,7 @@ fn is_windows_server() -> bool {
     })
 }
 
-pub fn discover_local_engine() -> LocalEngineDiscovery {
+fn discover_local_engine(access: sudo::Access) -> LocalEngineDiscovery {
     #[cfg(windows)]
     if is_windows_server() {
         return LocalEngineDiscovery::Blocked(
@@ -614,6 +630,7 @@ pub fn discover_local_engine() -> LocalEngineDiscovery {
     let target = EngineTarget {
         option: "--host",
         context: endpoint,
+        access,
     };
 
     let version = match run_probe(

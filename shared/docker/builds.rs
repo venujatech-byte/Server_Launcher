@@ -350,7 +350,7 @@ impl Request {
             let file = super::quote_posix(self.spec.dockerfile.trim());
             let preview =
                 format!("cd -- {directory} && test -f {file} && head -c {PREVIEW_LIMIT} -- {file}");
-            let command = super::remote_binary_command(ssh, &preview);
+            let command = crate::remote::build_docker_binary_ssh_command(&ssh.host, &preview);
             let file_output = crate::remote::docker_process_output(
                 command,
                 Duration::from_secs(15),
@@ -980,10 +980,10 @@ impl Builds {
             }
         }
         let mut close = false;
-        egui::Window::new("New Build")
-            .collapsible(false)
+        page::dialog(ui.ctx(), "docker-build-editor", "New Build")
+            .vscroll(true)
             .show(ui.ctx(), |ui| {
-                page::match_widgets(ui);
+                page::dialog_style(ui);
                 ui.label(engine_name);
                 let remote = matches!(engine, Engine::Remote(_));
                 if remote {
@@ -1092,7 +1092,11 @@ impl Builds {
                             _ => None,
                         };
                         if ui
-                            .add_enabled(blocked.is_none(), egui::Button::new(caption))
+                            .add_enabled(blocked.is_none(), if check {
+                                egui::Button::new(caption)
+                            } else {
+                                page::primary(ui, caption)
+                            })
                             .on_disabled_hover_text(blocked.unwrap_or_default())
                             .clicked()
                         {

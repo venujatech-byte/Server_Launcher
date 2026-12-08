@@ -239,13 +239,11 @@ impl Create {
         }
         let mut close = false;
         let mut submitted = None;
-        egui::Window::new("New Container")
-            .id(egui::Id::new("docker-create"))
-            .collapsible(false)
+        super::page::dialog(ui.ctx(), "docker-create", "New Container")
             .default_width(450.0)
             .max_height(ui.ctx().screen_rect().height() * 0.85)
             .show(ui.ctx(), |ui| {
-                super::page::match_widgets(ui);
+                super::page::dialog_style(ui);
                 ui.label(RichText::new(engine_name).color(super::page::theme(ui).text_muted));
                 ui.label("Creates a stopped container from an image already on this engine.");
                 egui::ScrollArea::vertical()
@@ -358,7 +356,7 @@ impl Create {
                         close = true;
                     }
                     if ui
-                        .add_enabled(!stale, egui::Button::new("Create container"))
+                        .add_enabled(!stale, super::page::primary(ui, "Create container"))
                         .clicked()
                     {
                         let windows_local = cfg!(windows) && matches!(engine, Engine::Local(_));

@@ -21,7 +21,7 @@ struct Usage {
 
 struct Report {
     rows: Vec<Usage>,
-    buildx: bool,
+    prune_support: Result<(), String>,
 }
 
 fn report(engine: Engine) -> Result<Report, String> {
@@ -36,8 +36,18 @@ fn report(engine: Engine) -> Result<Report, String> {
     if rows.is_empty() {
         return Err("Docker returned no disk usage rows.".into());
     }
-    let buildx = engine.read("buildx", &["version"]).is_ok();
-    Ok(Report { rows, buildx })
+    let prune_support = require_filtered_prune(&engine);
+    Ok(Report { rows, prune_support })
+}
+
+fn require_filtered_prune(engine: &Engine) -> Result<(), String> {
+    let help = engine
+        .read("buildx", &["prune", "--help"])
+        .map_err(|_| "Build cache cleanup requires Docker Buildx on this machine.".to_owned())?;
+    if !help.contains("--filter") {
+        return Err("Update Docker Buildx to use filtered cache cleanup on this machine.".into());
+    }
+    Ok(())
 }
 
 fn count(value: &Value) -> String {
@@ -170,9 +180,9 @@ impl Maintenance {
                 match &self.report {
                     Some(Ok(report)) => {
                         table(ui, &report.rows);
-                        can_prune = report.buildx;
-                        if !can_prune {
-                            ui.colored_label(page::theme(ui).warning, "Build cache cleanup requires Docker Buildx on this machine.");
+                        can_prune = report.prune_support.is_ok();
+                        if let Err(reason) = &report.prune_support {
+                            ui.colored_label(page::theme(ui).warning, reason);
                         }
                     }
                     Some(Err(error)) => { ui.colored_label(page::theme(ui).danger, error); }
@@ -181,7 +191,7 @@ impl Maintenance {
                 ui.add_space(7.0);
                 ui.label(RichText::new("Build cache cleanup").strong());
                 if let Some(days) = self.confirm {
-                    ui.label(format!("Scope: unused build cache on the default builder, filtered to {days} days."));
+                    ui.label(format!("Scope: reclaimable cache on this engine’s default builder that has not been used in the last {days} days."));
                     ui.label("Images, containers, networks, and volumes are kept. Future builds may take longer.");
                     if let Some(error) = &self.error { ui.colored_label(page::theme(ui).danger, error); }
                     ui.horizontal_wrapped(|ui| {
@@ -222,15 +232,7 @@ impl Maintenance {
 fn submit(queue: &mut JobQueue, engine: &Engine, days: u16) -> Result<Job, String> {
     let filter = cache_filter(days).ok_or("Choose a cache age from 1 to 365 days.")?;
     let target = engine.clone();
-    let check = Box::new(move || {
-        let help = target
-            .read("buildx", &["prune", "--help"])
-            .map_err(|_| "Buildx prune is unavailable on the selected engine.".to_owned())?;
-        if !help.contains("--filter") {
-            return Err("This Buildx version does not support filtered cache cleanup.".into());
-        }
-        Ok(())
-    });
+    let check = Box::new(move || require_filtered_prune(&target));
     queue
         .submit_checked(
             match engine {

@@ -184,7 +184,10 @@ Repeat target-specific cases where the corresponding fixture exists.
    blocked, disconnect the container, then remove the network. Confirm
    built-in networks cannot be removed.
 7. **Jobs and maintenance.** Start the slow build with **Ignore the build
-   cache** and switch targets mid-build. Confirm the job and image belong
+   cache**. Queue a second build on the same engine, cancel it before
+   dispatch, and confirm **Canceled** with no new image. Use the slow
+   build to switch targets mid-build.
+   Confirm the job and image belong
    to the original engine. Repeat with the SSH fixture disconnected during
    the build. Reconnect, refresh, and use **Recheck engine state** on the
    original target. Verify the app does not retry the interrupted job. Open

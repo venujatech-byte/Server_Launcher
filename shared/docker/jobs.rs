@@ -224,6 +224,7 @@ pub struct Job {
 #[derive(Default)]
 struct Live {
     stage: &'static str,
+    dispatched: bool,
     output: Arc<str>,
 }
 
@@ -234,6 +235,21 @@ impl Job {
 
     pub(super) fn cancel_requested(&self) -> bool {
         self.cancel.load(Ordering::Acquire)
+    }
+
+    pub(super) fn cancel_flag(&self) -> &AtomicBool {
+        &self.cancel
+    }
+
+    pub(super) fn spawn_engine(&self, command: &mut Command) -> io::Result<std::process::Child> {
+        if self.cancel_requested() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let child = command.spawn()?;
+        let mut live = self.live.lock().unwrap();
+        live.dispatched = true;
+        live.stage = "Running on engine";
+        Ok(child)
     }
 
     pub(super) fn activity(&self) -> (&'static str, Arc<str>) {
@@ -388,7 +404,6 @@ fn capture_job(
     timeout: Duration,
     job: &Job,
     policy: JobOutput,
-    dispatched: &mut bool,
 ) -> io::Result<Output> {
     command.stdin(Stdio::null());
     let reader = if matches!(policy, JobOutput::Hidden) {
@@ -405,12 +420,7 @@ fn capture_job(
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
-    if job.cancel_requested() {
-        return Err(io::ErrorKind::Interrupted.into());
-    }
-    let mut child = command.spawn()?;
-    *dispatched = true;
-    job.live.lock().unwrap().stage = "Running on engine";
+    let mut child = job.spawn_engine(&mut command)?;
     drop(command);
     let (sent, received) = mpsc::channel();
     if let Some(mut reader) = reader {
@@ -507,7 +517,7 @@ impl Pending {
         ));
         self.job.live.lock().unwrap().stage = "Checking prerequisites";
         let check = self.preflight.map_or(Ok(()), |check| check());
-        if check.is_err() || self.job.cancel.load(Ordering::Acquire) {
+        if check.is_err() || self.job.cancel_requested() {
             let mut data = self.job.data.lock().unwrap();
             data.finished_at = Some(SystemTime::now());
             if self.job.cancel_requested() {
@@ -523,25 +533,19 @@ impl Pending {
         }
         self.job.live.lock().unwrap().stage = "Starting engine command";
         let recorded_in_runner = matches!(&self.input, Input::None);
-        let mut dispatched = !recorded_in_runner;
         let mut output_policy = self.output;
         let result = match self.input {
             Input::Login(secret) => {
-                super::registry::login_process(self.command, secret, &self.job.cancel, self.timeout)
+                super::registry::login_process(self.command, secret, &self.job, self.timeout)
             }
-            Input::Archive(archive) => archive.run(&self.job.cancel, self.timeout),
-            Input::Build(request) => request.run(&self.job.cancel, self.timeout),
+            Input::Archive(archive) => archive.run(&self.job, self.timeout),
+            Input::Build(request) => request.run(&self.job, self.timeout),
             Input::None => {
                 let output = std::mem::replace(&mut output_policy, JobOutput::Hidden);
-                capture_job(
-                    self.command,
-                    self.timeout,
-                    &self.job,
-                    output,
-                    &mut dispatched,
-                )
+                capture_job(self.command, self.timeout, &self.job, output)
             }
         };
+        let dispatched = self.job.live.lock().unwrap().dispatched;
         let mut data = self.job.data.lock().unwrap();
         data.finished_at = Some(SystemTime::now());
         let (state, output) = match result {
@@ -567,14 +571,15 @@ impl Pending {
                     },
                 )
             }
-            Err(error) if !dispatched && error.kind() == io::ErrorKind::Interrupted => {
+            Err(_) if !dispatched && self.job.cancel_requested() => {
                 (JobState::Canceled, String::new())
             }
             Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-                ) =>
+                if !dispatched
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                    ) =>
             {
                 (
                     JobState::Failed,
@@ -589,6 +594,10 @@ impl Pending {
             {
                 (JobState::Failed, error.to_string())
             }
+            Err(_) if !dispatched => (
+                JobState::Failed,
+                "Could not prepare or launch the Docker command.".into(),
+            ),
             // A killed client or lost connection does not establish what the engine did.
             Err(_) => {
                 let (_, live) = self.job.activity();
@@ -826,9 +835,8 @@ impl JobQueue {
 mod tests {
     use super::*;
 
-    #[test]
-    fn cancel_queued_job_records_a_terminal_state() {
-        let job = Job {
+    fn fixture_job(state: JobState) -> Job {
+        Job {
             data: Arc::new(Mutex::new(JobSnapshot {
                 target: JobTarget {
                     machine: "This PC".into(),
@@ -837,7 +845,7 @@ mod tests {
                 operation: "stop".into(),
                 id: 0,
                 details: JobDetails::new("Stop container".into(), Probe::Engine),
-                state: JobState::Queued,
+                state,
                 queued_at: SystemTime::now(),
                 started_at: None,
                 finished_at: None,
@@ -846,12 +854,36 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             live: Arc::new(Mutex::new(Live::default())),
             build: None,
-        };
+        }
+    }
+
+    #[test]
+    fn cancel_queued_job_records_a_terminal_state() {
+        let job = fixture_job(JobState::Queued);
         job.cancel();
         let snapshot = job.snapshot();
         assert_eq!(snapshot.state, JobState::Canceled);
         assert!(snapshot.started_at.is_none());
         assert!(snapshot.finished_at.is_some());
+    }
+
+    #[test]
+    fn engine_dispatch_is_recorded_only_after_spawn() {
+        let test_binary = std::env::current_exe().unwrap();
+        let canceled = fixture_job(JobState::Running);
+        canceled.cancel();
+        let error = canceled
+            .spawn_engine(Command::new(&test_binary).arg("--help"))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        assert!(!canceled.live.lock().unwrap().dispatched);
+
+        let running = fixture_job(JobState::Running);
+        let mut child = running
+            .spawn_engine(Command::new(test_binary).arg("--help").stdout(Stdio::null()))
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        assert!(running.live.lock().unwrap().dispatched);
     }
 
     #[test]

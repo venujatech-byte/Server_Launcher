@@ -72,15 +72,15 @@ impl Archive {
             .map_err(|error| error.to_string())
     }
 
-    pub fn run(self, cancel: &AtomicBool, timeout: Duration) -> io::Result<Output> {
+    pub fn run(self, job: &Job, timeout: Duration) -> io::Result<Output> {
         match self {
-            Self::Import { engine, path } => import(&engine, &path, cancel, timeout),
+            Self::Import { engine, path } => import(&engine, &path, job, timeout),
             Self::Export {
                 engine,
                 path,
                 id,
                 reference,
-            } => export(&engine, &path, &id, &reference, cancel, timeout),
+            } => export(&engine, &path, &id, &reference, job, timeout),
         }
     }
 }
@@ -88,7 +88,7 @@ impl Archive {
 fn import(
     engine: &Engine,
     path: &Path,
-    cancel: &AtomicBool,
+    job: &Job,
     timeout: Duration,
 ) -> io::Result<Output> {
     let mut file = File::open(path)?;
@@ -99,13 +99,13 @@ fn import(
     let command = match engine {
         Engine::Local(_) => engine.command(docker),
         Engine::Remote(ssh) => {
-            let digest = hash_archive(&mut file, cancel)?;
+            let digest = hash_archive(&mut file, job.cancel_flag())?;
             file.rewind()?;
             let script = verified_load_script(&docker, &digest);
             super::remote_binary_command(ssh, &script)
         }
     };
-    run(command, Stdio::from(file), None, cancel, timeout)
+    run(command, Stdio::from(file), None, job, timeout)
 }
 
 fn export(
@@ -113,7 +113,7 @@ fn export(
     path: &Path,
     id: &str,
     reference: &str,
-    cancel: &AtomicBool,
+    job: &Job,
     timeout: Duration,
 ) -> io::Result<Output> {
     if path.symlink_metadata().is_ok() {
@@ -148,7 +148,7 @@ fn export(
         command,
         Stdio::null(),
         Some(archive.as_file()),
-        cancel,
+        job,
         timeout,
     )?;
     if output.status.success() {
@@ -156,7 +156,7 @@ fn export(
             return Err(invalid("Docker returned an empty image archive."));
         }
         archive.as_file().sync_all()?;
-        if cancel.load(Ordering::Acquire) {
+        if job.cancel_requested() {
             return Err(io::ErrorKind::Interrupted.into());
         }
         persist(archive, path)?;
@@ -221,7 +221,7 @@ fn run(
     mut command: Command,
     stdin: Stdio,
     archive: Option<&File>,
-    cancel: &AtomicBool,
+    job: &Job,
     timeout: Duration,
 ) -> io::Result<Output> {
     let stdout = tempfile::tempfile()?;
@@ -232,16 +232,13 @@ fn run(
         .stderr(Stdio::from(stderr.try_clone()?));
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    if cancel.load(Ordering::Acquire) {
-        return Err(io::ErrorKind::Interrupted.into());
-    }
-    let mut child = command.spawn()?;
+    let mut child = job.spawn_engine(&mut command)?;
     drop(command);
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if !cancel.load(Ordering::Acquire) && start.elapsed() < timeout => {
+            Ok(None) if !job.cancel_requested() && start.elapsed() < timeout => {
                 std::thread::sleep(Duration::from_millis(100));
             }
             result => {

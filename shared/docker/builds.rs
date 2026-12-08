@@ -205,7 +205,7 @@ impl Request {
         )
     }
 
-    pub fn run(self, cancel: &AtomicBool, timeout: Duration) -> io::Result<Output> {
+    pub fn run(self, job: &Job, timeout: Duration) -> io::Result<Output> {
         self.spec.validate(&self.engine).map_err(invalid)?;
         let help = self
             .engine
@@ -224,12 +224,12 @@ impl Request {
             "plain"
         };
         match &self.engine {
-            Engine::Local(_) => self.local(format, cancel, timeout),
-            Engine::Remote(engine) => self.remote(engine, format, cancel, timeout),
+            Engine::Local(_) => self.local(format, job, timeout),
+            Engine::Remote(engine) => self.remote(engine, format, job, timeout),
         }
     }
 
-    fn local(&self, format: &str, cancel: &AtomicBool, timeout: Duration) -> io::Result<Output> {
+    fn local(&self, format: &str, job: &Job, timeout: Duration) -> io::Result<Output> {
         let (preview, root, input) = if let Some(manifest) = &self.upload {
             (manifest.preview.clone(), None, Some(manifest.open()?))
         } else {
@@ -268,11 +268,11 @@ impl Request {
         command
             .env_remove("BUILDX_BUILDER")
             .env_remove("DOCKER_DEFAULT_PLATFORM");
-        let output = run_progress(command, input, false, &self.progress, cancel, timeout)?;
+        let output = run_progress(command, input, false, &self.progress, job, timeout)?;
         if output.status.success() && !self.check {
             let iid = read_preview(File::open(iid)?, 256)?;
             let metadata = read_preview(File::open(metadata)?, PREVIEW_LIMIT)?;
-            self.verify_image(iid.trim(), &metadata, cancel)?;
+            self.verify_image(iid.trim(), &metadata, job.cancel_flag())?;
         }
         Ok(output)
     }
@@ -281,7 +281,7 @@ impl Request {
         &self,
         ssh: &super::SshEngine,
         format: &str,
-        cancel: &AtomicBool,
+        job: &Job,
         timeout: Duration,
     ) -> io::Result<Output> {
         let (setup, input) = if let Some(upload) = &self.upload {
@@ -305,7 +305,7 @@ impl Request {
             let file_output = crate::remote::docker_process_output(
                 command,
                 Duration::from_secs(15),
-                Some(cancel),
+                Some(job.cancel_flag()),
                 None,
             )?;
             if !file_output.status.success() {
@@ -359,7 +359,7 @@ cat -- "$stage/metadata.json"
             input,
             true,
             &self.progress,
-            cancel,
+            job,
             timeout,
         )?;
         if output.status.success() && !self.check {
@@ -368,7 +368,7 @@ cat -- "$stage/metadata.json"
             let (iid, metadata) = result
                 .split_once('\n')
                 .ok_or_else(|| invalid("Buildx did not report the image ID and metadata."))?;
-            self.verify_image(iid.trim(), metadata, cancel)?;
+            self.verify_image(iid.trim(), metadata, job.cancel_flag())?;
         }
         Ok(Output {
             stdout: Vec::new(),
@@ -444,7 +444,7 @@ fn run_progress(
     input: Option<File>,
     structured_stdout: bool,
     progress: &Arc<Mutex<Progress>>,
-    cancel: &AtomicBool,
+    job: &Job,
     timeout: Duration,
 ) -> io::Result<Output> {
     let capture = tempfile::NamedTempFile::new()?;
@@ -460,10 +460,7 @@ fn run_progress(
         .stderr(Stdio::from(capture.as_file().try_clone()?));
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    if cancel.load(Ordering::Acquire) {
-        return Err(io::ErrorKind::Interrupted.into());
-    }
-    let mut child = command.spawn()?;
+    let mut child = job.spawn_engine(&mut command)?;
     drop(command);
     let start = Instant::now();
     let mut seen = 0;
@@ -504,7 +501,7 @@ fn run_progress(
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if !cancel.load(Ordering::Acquire) && start.elapsed() < timeout => {
+            Ok(None) if !job.cancel_requested() && start.elapsed() < timeout => {
                 std::thread::sleep(Duration::from_millis(250));
             }
             result => {

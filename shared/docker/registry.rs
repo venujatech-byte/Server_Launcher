@@ -6,7 +6,6 @@ use super::{
 use std::{
     io::{self, Write},
     process::{Command, Output, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
@@ -146,10 +145,10 @@ fn valid_secret(secret: &str) -> bool {
 pub fn login_process(
     mut command: Command,
     secret: Zeroizing<String>,
-    cancel: &AtomicBool,
+    job: &Job,
     timeout: Duration,
 ) -> io::Result<Output> {
-    if cancel.load(Ordering::Acquire) {
+    if job.cancel_requested() {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
             "Registry login canceled.",
@@ -176,7 +175,7 @@ pub fn login_process(
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
 
-    let mut child = command.spawn()?;
+    let mut child = job.spawn_engine(&mut command)?;
     drop(command);
     let start = Instant::now();
     loop {
@@ -188,7 +187,7 @@ pub fn login_process(
                     stderr: Vec::new(),
                 })
             }
-            Ok(None) if !cancel.load(Ordering::Acquire) && start.elapsed() < timeout => {
+            Ok(None) if !job.cancel_requested() && start.elapsed() < timeout => {
                 std::thread::sleep(Duration::from_millis(100));
             }
             state => {

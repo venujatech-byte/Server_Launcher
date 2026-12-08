@@ -1,8 +1,9 @@
 # Docker acceptance matrix
 
-This matrix records implementation checks and live verification separately.
-`Not run` identifies pending checks and unavailable environments. Use the
-[Docker verification procedure](VERIFICATION.md) for the remaining live runs.
+S0–S29 record the checks performed when each step landed. S30 records later
+engine runs and the pending desktop checks. Use the [S30 evidence record](evidence/S30/README.md)
+for tested revisions and native package artifacts, and the
+[Docker verification procedure](VERIFICATION.md) for the desktop runs.
 
 | Step | Linux edition | Windows edition | Engine / SSH fixture | UI evidence | Notes / exact blocker |
 | --- | --- | --- | --- | --- | --- |

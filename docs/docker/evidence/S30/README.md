@@ -17,7 +17,7 @@ desktop workflow results remain open.
 | Two-engine smoke test | Passed | Fixture `slcheck-9f58c167cfbe`. Separate disposable rootful daemons, one reached through SSH with a dedicated key and custom port. Build, lifecycle, logs, stats, exec, attachment guards, engine isolation, Compose volume preservation, image archive transfer and loopback registry push/pull passed. The harness exited 0 after using pinned sockets and safely handling an already-removed fixture tag during cleanup. |
 | Fixture cleanup | Passed | Both temporary engines, test contexts and the loopback registry were removed. The installed Docker service remains enabled and active with zero containers. `docker system df` returned JSON rows for images, containers, volumes and build cache. The current non-root login still needs `sudo` for the installed engine socket. |
 | Rootless engine | Passed core CLI and registry workflows | Ubuntu 24.04's packaged RootlessKit, uidmap and slirp4netns ran Docker Engine 29.1.3 under the existing AppArmor policy. A private CLI home selected the isolated Unix-socket context and `docker info` reported `name=rootless`. Buildx loaded an image, loopback HTTP served its page, and container exec, logs, stats, volume blocking on a stopped container, and cleanup passed. A disposable TLS registry inside the rootless network namespace rejected an untrusted CA and an invalid password. With the fixture CA in the daemon's private certificate directory, login via stdin, push and pull passed, and the image ID after pulling matched the original. The rootless launcher click-through remains pending. |
-| Linux native desktop click-through | Pending | No launcher executable built from the verification commit was available. Workspace Rust verification uses `cargo check`. |
+| Linux native desktop click-through | Pending | CI packages are available at `0008f3b`. Later fixes need a package built from the revision under test. |
 | Windows Docker Desktop click-through | Pending | No native Windows session or Docker Desktop engine was available. |
 | Screenshots | Pending | The CLI and container checks ran without the launcher interface. |
 
@@ -46,20 +46,22 @@ remaining live runs.
 | SSH image archives | The launcher export and checksum-verification commands ran over a disposable SSH connection to rootless Docker 29.1.3. An altered copy was rejected before it could recreate the test tag. The verified copy restored the same image ID. Both attempts cleaned up their private staging directory. The no-overwrite export and FIFO import regression tests compiled. |
 | Interactive container Exec | The pinned `docker container exec -it -- <id> /bin/sh` command ran in a local PTY and through a strict-key SSH PTY on a disposable rootless engine. Both runs confirmed interactive input and output, a resize from 24 × 80 to 35 × 110, and exit status propagation. Launching each edition's external terminal remains a desktop check. |
 | Buildx capability gating | With a broken Buildx plugin in an isolated CLI home, Docker returned top-level help with exit code 0. The installed plugin returned the specific build usage, advertised `--check`, and listed `rawjson` progress. The launcher now distinguishes these responses before enabling actions. The desktop disabled-state check remains pending. |
+| Dockerize Buildx preflight (`e43a3cb`) | Linux and Windows GNU `cargo check --tests` passed. The desktop check for missing Buildx should confirm that preview stops before context preparation and that Dockerfile review and save still work. |
 
 ## Branch handoff
 
-The implementation is on `feat/docker-management` through `a091818`.
+The implementation is on `feat/docker-management`.
 It includes engine selection and events, container lifecycle and inspection,
 logs, stats, Exec and SSH preview, image and registry operations, archives,
 Buildx and reviewed uploads, Compose, volumes, networks, Jobs, maintenance,
 and production and development Dockerize workflows for local and SSH projects.
 
-GitHub Actions compiled and packaged Linux and Windows and verified the
-release bundle at `0008f3b`, which includes SSH Dockerize saves. The run page
-has the native packages for the manual click-through. Later fixes to event
-stream handling and lifecycle preflight passed the Linux and Windows GNU
-compilation checks. A dispatch from this workspace returned HTTP 403.
+GitHub Actions compiled and packaged Linux and Windows and prepared the
+release bundle at `0008f3b`, which includes SSH Dockerize saves and the SSH
+permission-screen layout fix. The run page has the native x86-64 packages
+for those checks. Linux and Windows GNU test targets compiled at `e43a3cb`.
+The latest packaging run is still at `0008f3b`. A dispatch from this workspace
+returned HTTP 403.
 [GitHub Actions run and download artifacts](https://github.com/venujatech-byte/Server_Launcher/actions/runs/48051900573)
 
 Use the [desktop checklist](../../VERIFICATION.md) for the native Linux and
@@ -69,7 +71,7 @@ remain available for comparison. The CLI results above are recorded separately
 from the desktop checks.
 
 <details>
-<summary>Ordered implementation history through a091818</summary>
+<summary>Ordered implementation history through e43a3cb</summary>
 
 ```text
 1f21487 docs(docker): add implementation plan and acceptance matrix
@@ -138,6 +140,14 @@ affbfda fix(docker): report plain build progress and uncertain outcomes
 993abba docs(docker): record rootless engine verification
 5c6e3c4 docs(docker): verify rootless TLS registry round trip
 a091818 feat(dockerize): review and save files on SSH projects
+0008f3b docs(docker): record SSH TLS verification and handoff
+6c7b7ce fix(docker): keep events live after oversized records
+467c89e fix(docker): recheck container lifecycle actions before dispatch
+176a6b4 fix(docker): keep archive import from blocking on special files
+c63c9e3 docs(docker): verify interactive container Exec locally and over SSH
+9ee5a19 fix(docker): normalize Windows Dockerfile paths before upload
+11e02c4 fix(docker): gate build actions on Buildx capabilities
+e43a3cb fix(dockerize): verify Buildx before preparing a context
 ```
 
 </details>

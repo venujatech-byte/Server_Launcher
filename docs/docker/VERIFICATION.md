@@ -123,7 +123,9 @@ python3 docs/docker/verify_engine.py --disposable \
 ```
 
 The harness checks that the targets resolve to distinct Linux-container
-engines. It builds and starts fixture containers, checks attachments and
+engines. On targets that support `buildx build --check`, it verifies that
+checking the Dockerfile does not load the tagged fixture image. It builds
+and starts fixture containers, checks attachments and
 engine isolation, exercises Compose, and verifies image IDs after an
 archive transfer and a push/pull. It removes the named test resources from
 both engines. Retire the fixture repository on the private registry after

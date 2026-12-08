@@ -83,11 +83,20 @@ def smoke(local, remote, registry):
     tag, container, volume, network = (f"{scope}:built", f"{scope}-web", f"{scope}-data", f"{scope}-net")
     project = f"{scope}-compose"
     print(f"Fixture ID: {scope}")
+    context = make_context()
     with ExitStack() as cleanup, TemporaryDirectory(prefix=scope) as folder:
         for engine in (local, remote):
             engine.run("image", "pull", BASE)
-            engine.run("buildx", "build", "--builder", "default", "--progress", "plain", "--load", "--tag", tag, "--", "-", data=make_context())
+            build = ("buildx", "build", "--builder", "default", "--progress", "plain", "--tag", tag)
             cleanup.callback(engine.run, "image", "rm", tag, missing_image_ok=True)
+            if b"--check" in engine.run("buildx", "build", "--help").split():
+                engine.run(*build, "--check", "--", "-", data=context)
+                want(not engine.run("image", "ls", "--quiet", "--filter", f"reference={tag}").strip(),
+                     f"{engine.label}: checking the Dockerfile loaded the fixture image")
+                print(f"{engine.label}: Dockerfile check did not load the fixture image")
+            else:
+                print(f"{engine.label}: Buildx does not support --check")
+            engine.run(*build, "--load", "--", "-", data=context)
             engine.run("volume", "create", volume)
             cleanup.callback(engine.run, "volume", "rm", volume)
             engine.run("network", "create", network)

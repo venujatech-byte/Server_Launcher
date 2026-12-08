@@ -47,6 +47,7 @@ remaining live runs.
 | Interactive container Exec | The pinned `docker container exec -it -- <id> /bin/sh` command ran in a local PTY and through a strict-key SSH PTY on a disposable rootless engine. Both runs confirmed interactive input and output, a resize from 24 × 80 to 35 × 110, and exit status propagation. Launching each edition's external terminal remains a desktop check. |
 | Buildx capability gating | With a broken Buildx plugin in an isolated CLI home, Docker returned top-level help with exit code 0. The installed plugin returned the specific build usage, advertised `--check`, and listed `rawjson` progress. The launcher now distinguishes these responses before enabling actions. The desktop disabled-state check remains pending. |
 | Dockerize Buildx preflight (`e43a3cb`) | Linux and Windows GNU `cargo check --tests` passed. The desktop check for missing Buildx should confirm that preview stops before context preparation and that Dockerfile review and save still work. |
+| Repeatable Dockerfile check | Fixture `slcheck-f0c0a000cd21` passed the updated CLI harness on two disposable rootful engines with independent runtimes. Buildx 0.30.1 checked the Dockerfile locally and over SSH without loading the fixture tag. The subsequent builds, archive transfer, Compose lifecycle, and registry round trip passed. |
 
 ## Branch handoff
 

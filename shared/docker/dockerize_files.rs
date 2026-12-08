@@ -60,13 +60,15 @@ impl WriteReview {
             return Err("The project directory changed during review.".into());
         }
         let original = read_existing(&root.join(asset.name()))?;
-        Ok(Self {
+        let review = Self {
             root,
             root_metadata,
             asset,
             original,
             proposed,
-        })
+        };
+        review.check_alternate_files()?;
+        Ok(review)
     }
 
     pub(super) fn diff(&self) -> Option<String> {
@@ -116,6 +118,7 @@ impl WriteReview {
         }
         staged.as_file().sync_all().map_err(problem)?;
         self.check_directory()?;
+        self.check_alternate_files()?;
         if let Some(original) = original {
             let current = read_existing(&path)?;
             if !current.is_some_and(|current| {
@@ -143,6 +146,28 @@ impl WriteReview {
                     problem(error.error)
                 }
             })?;
+        }
+        Ok(())
+    }
+
+    fn check_alternate_files(&self) -> Result<(), String> {
+        let (names, message): (&[&str], _) = match self.asset {
+            Asset::Ignore => (
+                &[Asset::RecipeIgnore.name()],
+                "Dockerfile.dockerignore takes precedence. Review the files again before saving.",
+            ),
+            Asset::Compose if self.original.is_none() => (
+                &["compose.yml", "docker-compose.yaml", "docker-compose.yml"],
+                "The folder already has a Compose file under another name. Review the generated compose.yaml and merge it into the existing file manually.",
+            ),
+            _ => return Ok(()),
+        };
+        for name in names {
+            match self.root.join(name).symlink_metadata() {
+                Ok(_) => return Err(message.into()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(problem(error)),
+            }
         }
         Ok(())
     }
@@ -266,6 +291,22 @@ mod tests {
         assert!(review.apply(true).is_err());
         prepare().apply(true).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "services:\n  app: {}\n");
+    }
+
+    #[test]
+    fn save_preserves_alternate_files_created_after_review() {
+        let root = tempfile::tempdir().unwrap();
+        for (asset, alternate) in [
+            (Asset::Compose, "compose.yml"),
+            (Asset::Ignore, Asset::RecipeIgnore.name()),
+        ] {
+            let review = WriteReview::prepare(root.path(), asset, "proposed\n".into()).unwrap();
+            let path = root.path().join(alternate);
+            fs::write(&path, "existing\n").unwrap();
+            assert!(review.apply(false).is_err());
+            assert!(!root.path().join(asset.name()).exists());
+            assert_eq!(fs::read_to_string(path).unwrap(), "existing\n");
+        }
     }
 
     #[test]

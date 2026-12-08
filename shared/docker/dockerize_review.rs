@@ -866,13 +866,6 @@ impl ProjectReview {
             (ignore, recipe.ignore),
         ];
         if let Some(compose) = recipe.compose {
-            if !root.join(Asset::Compose.name()).exists()
-                && ["compose.yml", "docker-compose.yaml", "docker-compose.yml"]
-                    .iter()
-                    .any(|name| root.join(name).symlink_metadata().is_ok())
-            {
-                return Err("This folder already has a Compose file under another name. Review the generated compose.yaml and merge it into the existing file manually.".into());
-            }
             files.push((Asset::Compose, compose));
         }
         self.save = files

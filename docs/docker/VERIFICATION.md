@@ -202,7 +202,9 @@ Repeat target-specific cases where the corresponding fixture exists.
    hand-off uses the original engine and progress appears only in the
    owning server's console. Compare checksums of any pre-existing
    Dockerfile, ignore file and Compose file before and after a temporary
-   build. Review an existing file diff and cancel its save. Repeat
+   build. Review an existing file diff and cancel its save. In another
+   copy, review a new `compose.yaml`, create `compose.yml` before saving,
+   and confirm that Dockerize refuses to add a second Compose file. Repeat
    detection on separate copies with the npm lockfile removed, with a
    second manager's lockfile present, and with incompatible Node
    requirements. Verify unlocked install needs opt-in and conflicting

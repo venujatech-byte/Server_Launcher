@@ -1,0 +1,46 @@
+name: Linux tarball
+
+on:
+  push:
+    branches:
+      - feat/docker-management
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config \
+            libayatana-appindicator3-dev libasound2-dev libgtk-3-dev libssl-dev \
+            libwebkit2gtk-4.1-dev librsvg2-dev libx11-dev libxcb-render0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxdo-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server_launcher_rust
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version '^2' --locked
+
+      - name: Build Linux release binary
+        working-directory: server_launcher_rust
+        run: cargo tauri build --no-bundle -- --locked
+
+      - name: Package Linux release
+        run: tar -czf server_launcher-linux-x86_64.tar.gz LICENSE -C server_launcher_rust/target/release server_launcher
+
+      - name: Upload Linux tarball
+        uses: actions/upload-artifact@v7
+        with:
+          path: server_launcher-linux-x86_64.tar.gz
+          archive: false
+          if-no-files-found: error

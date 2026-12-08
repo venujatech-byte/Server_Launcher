@@ -178,6 +178,16 @@ pub(crate) fn ssh_probe_output_cancellable(
     timeout: std::time::Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> std::io::Result<std::process::Output> {
+    ssh_probe_output_with_limit(host, command, timeout, cancel, 4 * 1024 * 1024)
+}
+
+pub(crate) fn ssh_probe_output_with_limit(
+    host: Option<&SshRemoteHost>,
+    command: Command,
+    timeout: std::time::Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    max_output: u64,
+) -> std::io::Result<std::process::Output> {
     let run = match host {
         Some(host) => {
             let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
@@ -186,7 +196,7 @@ pub(crate) fn ssh_probe_output_cancellable(
         }
         None => Run::new(&command, Source::System, None),
     };
-    ssh_probe_output_inner(command, timeout, cancel, None, None, 4 * 1024 * 1024, false, Some(run))
+    ssh_probe_output_inner(command, timeout, cancel, None, None, max_output, false, Some(run))
 }
 
 pub(crate) fn ssh_probe_output_with_diagnostics(

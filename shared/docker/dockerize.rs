@@ -109,7 +109,7 @@ pub(super) fn detect_remote(
     directory: &str,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(String, Facts), String> {
-    use crate::remote::{build_ssh_command, shell_quote, ssh_probe_output_cancellable};
+    use crate::remote::{build_ssh_command, shell_quote, ssh_probe_output_with_limit};
     use base64::Engine as _;
 
     let trimmed = directory.trim_end_matches('/');
@@ -144,6 +144,8 @@ pub(super) fn detect_remote(
 }
 "#,
     );
+    // Leave room for the working directory, then budget for each encoded record.
+    let mut max_output = 16 * 1024;
     for (file, limit) in std::iter::once(("package.json", CONFIG_LIMIT))
         .chain(VITE_CONFIG.iter().copied().map(|file| (file, CONFIG_LIMIT)))
         .chain(LOCKS.iter().map(|&(file, manager)| {
@@ -172,12 +174,14 @@ pub(super) fn detect_remote(
     {
         use std::fmt::Write as _;
         writeln!(script, "record {} {limit}", shell_quote(file)).unwrap();
+        max_output += file.len() as u64 + 2 + (limit + 1).div_ceil(3) * 4;
     }
-    let output = ssh_probe_output_cancellable(
+    let output = ssh_probe_output_with_limit(
         Some(host),
         build_ssh_command(host, &script),
         std::time::Duration::from_secs(15),
         Some(cancel),
+        max_output,
     )
     .map_err(|error| format!("Could not inspect the SSH project: {error}"))?;
     if !output.status.success() {

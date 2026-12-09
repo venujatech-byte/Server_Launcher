@@ -148,7 +148,7 @@ fn export(
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let archive = tempfile::NamedTempFile::new_in(parent)?;
-    let docker = DockerCommand::new(engine.target(), "image").args(["save", "--", reference]);
+    let docker = DockerCommand::new(engine.target(), "image").args(["save", "--", id]);
     let command = match engine {
         Engine::Local(_) => engine.command(docker),
         Engine::Remote(ssh) => {

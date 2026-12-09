@@ -335,7 +335,7 @@ impl ImageActions {
                     Action::Export { path, reference, .. } => {
                         ui.label(format!("Image: {reference}"));
                         ui.label(path.display().to_string());
-                        ui.label("The destination must be a new file.");
+                        ui.label("Choose a new file. The archive preserves the image ID. Apply a tag after import.");
                     }
                     Action::Tag { source, .. } => {
                         ui.label(format!("Source image: {source}"));

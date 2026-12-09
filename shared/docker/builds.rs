@@ -581,9 +581,9 @@ fn run_progress(
 
 fn update_progress(progress: &Arc<Mutex<Progress>>, text: &str) {
     let mut progress = progress.lock().unwrap();
-    progress.log = summarize(text);
     if progress.show_job_output {
-        progress.job_output = Some(super::jobs::redact(progress.log.as_bytes(), &[]).into());
+        progress.log = super::jobs::redact(summarize(text).as_bytes(), &[]);
+        progress.job_output = Some(progress.log.as_str().into());
     }
     let mut steps = std::collections::HashMap::<String, bool>::new();
     for line in text.lines() {
@@ -943,7 +943,13 @@ impl Builds {
                         }
                         ui.label("Docker applies the project’s .dockerignore when reading the context.");
                     }
-                    Tab::Log => { page::code(ui, if progress.log.is_empty() { "No build output yet." } else { &progress.log }); }
+                    Tab::Log => { page::code(ui, if !progress.show_job_output {
+                        "Build output is hidden for builds that use a secret file."
+                    } else if progress.log.is_empty() {
+                        "No build output yet."
+                    } else {
+                        &progress.log
+                    }); }
                     }
                 });
         });
@@ -1370,6 +1376,16 @@ mod tests {
         let progress = progress.lock().unwrap();
         assert_eq!(progress.summary.as_deref(), Some("#1 Reading context"));
         assert!(!progress.job_output.as_deref().unwrap().contains("fixture-secret"));
+        assert_eq!(progress.job_output.as_deref(), Some(progress.log.as_str()));
+    }
+
+    #[test]
+    fn builds_with_secret_files_do_not_retain_build_output() {
+        let progress = Arc::new(Mutex::new(Progress::default()));
+        update_progress(&progress, "arbitrary-value-printed-by-a-build-step\n");
+        let progress = progress.lock().unwrap();
+        assert!(progress.log.is_empty());
+        assert!(progress.job_output.is_none());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use super::{
-    compose::{capture, compose_command, Project},
+    compose::{capture, compose_command, effective_config_digest, Project},
     containers::{poll, spawn},
     jobs::{Job, JobQueue, JobState},
     page, parse_json_lines, Engine,
@@ -321,6 +321,7 @@ pub(super) fn logs_command(
 struct Confirm {
     action: Action,
     project: Project,
+    effective_digest: [u8; 32],
     check: Option<Receiver<Result<Footprint, String>>>,
     result: Option<Result<Footprint, String>>,
     options: Options,
@@ -350,7 +351,7 @@ impl Actions {
         engine: &Engine,
         project: &Project,
         stale: bool,
-        reviewed: bool,
+        reviewed: Option<[u8; 32]>,
     ) {
         let in_flight = self.records.iter().any(|record| {
             let job = record.job.snapshot();
@@ -361,8 +362,8 @@ impl Actions {
             Some("Wait for the engine connection before changing the project.")
         } else if in_flight {
             Some("Wait for the Compose job on this engine to finish.")
-        } else if !reviewed {
-            Some("Review a readable Compose config first.")
+        } else if reviewed.is_none() {
+            Some("Validate and review the Compose config before making changes.")
         } else {
             None
         };
@@ -384,10 +385,12 @@ impl Actions {
                     .on_disabled_hover_text(reason.unwrap_or_default())
                     .clicked()
                 {
+                    let Some(effective_digest) = reviewed else { continue };
                     let probe = project.clone();
                     self.confirm = Some(Confirm {
                         action,
                         project: project.clone(),
+                        effective_digest,
                         check: Some(spawn(ui, engine, move |engine| footprint(&engine, &probe))),
                         result: None,
                         options: Options::default(),
@@ -565,6 +568,7 @@ fn enqueue(engine: &Engine, queue: &mut JobQueue, confirm: &Confirm) -> Result<J
     let project = confirm.project.clone();
     let action = confirm.action;
     let remove_volumes = confirm.options.volumes;
+    let effective_digest = confirm.effective_digest;
     let check = Box::new(move || {
         let current = footprint(&target, &project)?;
         if current != reviewed {
@@ -576,6 +580,9 @@ fn enqueue(engine: &Engine, queue: &mut JobQueue, confirm: &Confirm) -> Result<J
             Action::Down => verify_managed_assets(&target, &project, &current, remove_volumes)?,
             Action::Up => verify_managed_assets(&target, &project, &current, true)?,
             _ => {}
+        }
+        if effective_config_digest(&target, &project)? != effective_digest {
+            return Err("The effective Compose config changed. Review it again before running this action.".into());
         }
         Ok(())
     });

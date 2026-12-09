@@ -263,8 +263,18 @@ pub(super) fn capture(mut command: Command, failure: &str) -> Result<String, Str
     String::from_utf8(bytes).map_err(|_| failure.to_owned())
 }
 
+pub(super) fn effective_config_digest(engine: &Engine, project: &Project) -> Result<[u8; 32], String> {
+    use sha2::{Digest, Sha256};
+    let resolved = zeroize::Zeroizing::new(capture(
+        compose_query(engine, project.docker(engine, "config").args(["--format", "json"])),
+        "Could not verify the effective Compose config. Validate it and review again.",
+    )?);
+    Ok(Sha256::digest(resolved.as_bytes()).into())
+}
+
 fn review(engine: Engine, project: &Project) -> Result<Review, String> {
     project.validate(&engine)?;
+    let digest_before = effective_config_digest(&engine, project).ok();
     let options = ["--no-interpolate", "--no-env-resolution"];
     let output = capture(
         compose_query(&engine, project.docker(&engine, "config").args(["--format", "json"]).args(options)),
@@ -288,6 +298,12 @@ fn review(engine: Engine, project: &Project) -> Result<Review, String> {
     drop(output);
     let mut review = Review::from_model(&model);
     drop(model);
+    if let Some(digest) = digest_before {
+        if effective_config_digest(&engine, project)? != digest {
+            return Err("The effective Compose config changed during review. Review it again.".into());
+        }
+        review.effective_digest = Some(digest);
+    }
     if review.summary[1].is_none() {
         // Compose assigns image names to build-only services.
         let images = capture(
@@ -374,6 +390,7 @@ struct Review {
     config: String,
     summary: [Option<usize>; 4],
     status_error: Option<String>,
+    effective_digest: Option<[u8; 32]>,
 }
 
 impl Review {
@@ -484,6 +501,7 @@ impl Review {
             config,
             summary,
             status_error: None,
+            effective_digest: None,
         }
     }
 }
@@ -934,7 +952,7 @@ impl Compose {
                 engine,
                 &project,
                 stale,
-                self.review.as_ref().is_some_and(Result::is_ok),
+                self.review.as_ref().and_then(|review| review.as_ref().ok()?.effective_digest),
             );
             self.actions.show_status(ui, engine, &project);
             ui.horizontal_wrapped(|ui| {

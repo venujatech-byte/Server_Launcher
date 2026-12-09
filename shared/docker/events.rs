@@ -44,7 +44,13 @@ impl Events {
             .spawn(move || {
                 let mut cursor = None;
                 while !worker_cancel.load(Ordering::Acquire) {
-                    let mut command = engine.command(event_command(&engine, cursor));
+                    let docker = event_command(&engine, cursor);
+                    let mut command = match &engine {
+                        Engine::Local(_) => engine.command(docker),
+                        Engine::Remote(ssh) => {
+                            super::remote_query_command(ssh, &super::remote_docker_command(&docker))
+                        }
+                    };
                     command
                         .stdin(Stdio::null())
                         .stdout(Stdio::piped())

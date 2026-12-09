@@ -468,12 +468,9 @@ pub struct EngineCapabilities {
     pub target: EngineTarget,
     pub context_name: String,
     pub docker_version: String,
-    pub api_version: Option<String>,
     pub os: String,
     pub architecture: String,
     pub rootless: Option<bool>,
-    pub buildx_version: Option<String>,
-    pub compose_version: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -535,29 +532,17 @@ fn is_local_engine_endpoint(endpoint: &str) -> bool {
     };
     endpoint
         .strip_prefix(prefix)
-        .is_some_and(|path| !path.is_empty())
+        .is_some_and(|path| !path.is_empty() && !path.contains(['\n', '\r', '\0']))
 }
 
-fn windows_desktop_contexts(input: &str) -> Result<Vec<String>, String> {
-    parse_json_lines(input).map(|rows| {
-        rows.iter()
-            .filter_map(|row| {
-                let name = row["Name"].as_str()?;
-                let endpoint = row["DockerEndpoint"].as_str()?;
-                let allowed = match name {
-                    "default" => endpoint.eq_ignore_ascii_case("npipe:////./pipe/docker_engine"),
-                    "desktop-linux" => {
-                        endpoint.eq_ignore_ascii_case("npipe:////./pipe/dockerDesktopLinuxEngine")
-                    }
-                    "desktop-windows" => {
-                        endpoint.eq_ignore_ascii_case("npipe:////./pipe/dockerDesktopWindowsEngine")
-                    }
-                    _ => false,
-                };
-                allowed.then(|| name.to_owned())
-            })
-            .collect()
-    })
+fn windows_desktop_context(name: &str, endpoint: &str) -> bool {
+    let pipe = match name {
+        "default" => "npipe:////./pipe/docker_engine",
+        "desktop-linux" => "npipe:////./pipe/dockerDesktopLinuxEngine",
+        "desktop-windows" => "npipe:////./pipe/dockerDesktopWindowsEngine",
+        _ => return false,
+    };
+    endpoint.eq_ignore_ascii_case(pipe)
 }
 
 fn engine_block_reason(os_type: &str) -> Option<&'static str> {
@@ -595,80 +580,45 @@ fn discover_local_engine(access: sudo::Access) -> LocalEngineDiscovery {
         );
     }
 
-    let mut context_command = Command::new("docker");
-    context_command.arg("context").arg("show");
-    for name in CLEARED_DOCKER_ENV {
-        context_command.env_remove(name);
-    }
-    let context = match run_probe(context_command) {
-        Ok(output) => String::from_utf8_lossy(&output).trim().to_owned(),
-        Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
-    };
-    let target = match EngineTarget::new(context) {
-        Ok(target) => target,
-        Err(error) => {
-            return LocalEngineDiscovery::Unavailable(ProbeFailure::CommandFailed(error.into()))
-        }
-    };
-
-    if cfg!(windows) {
-        let mut list = Command::new("docker");
-        list.args(["context", "ls", "--format", "{{json .}}"]);
-        for name in CLEARED_DOCKER_ENV {
-            list.env_remove(name);
-        }
-        let contexts = run_probe(list).and_then(|output| {
-            windows_desktop_contexts(&String::from_utf8_lossy(&output))
-                .map_err(ProbeFailure::CommandFailed)
-        });
-        match contexts {
-            Ok(contexts) if contexts.contains(&target.context) => {}
-            Ok(_) => return LocalEngineDiscovery::Blocked(
-                "The active context does not point to a supported Docker Desktop engine. Select a local Docker Desktop context, then refresh.".into(),
-            ),
-            Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
-        }
-    }
-
     let mut inspect = Command::new("docker");
-    inspect.args([
-        "context",
-        "inspect",
-        "--format",
-        "{{.Endpoints.docker.Host}}",
-        "--",
-        &target.context,
-    ]);
+    inspect.args(["context", "inspect", "--format", "{{json .}}"]);
     for name in CLEARED_DOCKER_ENV {
         inspect.env_remove(name);
     }
-    let endpoint = match run_probe(inspect) {
-        Ok(output) => String::from_utf8_lossy(&output).trim().to_owned(),
+    let context = match run_probe(inspect).and_then(|bytes| parse_json_output(&bytes)) {
+        Ok(value) => value,
         Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
     };
-    if !is_local_engine_endpoint(&endpoint) {
+    let context_name = match context["Name"]
+        .as_str()
+        .filter(|name| !name.trim().is_empty())
+    {
+        Some(name) => name,
+        None => {
+            return LocalEngineDiscovery::Unavailable(ProbeFailure::CommandFailed(
+                "The active Docker context did not report a name.".into(),
+            ));
+        }
+    };
+    let endpoint = context["Endpoints"]["docker"]["Host"]
+        .as_str()
+        .unwrap_or_default();
+    if cfg!(windows) && !windows_desktop_context(context_name, endpoint) {
+        return LocalEngineDiscovery::Blocked(
+            "The active context does not point to a supported Docker Desktop engine. Select a local Docker Desktop context, then refresh.".into(),
+        );
+    }
+    if !is_local_engine_endpoint(endpoint) {
         return LocalEngineDiscovery::Blocked(
             "The active Docker context does not point to a local socket. Select a local Docker context.".into(),
         );
     }
-    let context_name = target.context;
     let target = EngineTarget {
         option: "--host",
-        context: endpoint,
+        context: endpoint.to_owned(),
         access,
     };
 
-    let version = match run_probe(
-        DockerCommand::new(&target, "version")
-            .arg("--format")
-            .arg("{{json .}}")
-            .to_command(),
-    )
-    .and_then(|bytes| parse_json_output(&bytes))
-    {
-        Ok(value) => value,
-        Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
-    };
     let info = match run_probe(
         DockerCommand::new(&target, "info")
             .arg("--format")
@@ -685,50 +635,22 @@ fn discover_local_engine(access: sudo::Access) -> LocalEngineDiscovery {
         return LocalEngineDiscovery::Blocked(reason.into());
     }
 
-    let server = &version["Server"];
-    let docker_version = server["Version"]
-        .as_str()
-        .or_else(|| version["Client"]["Version"].as_str())
-        .unwrap_or("unknown")
-        .to_owned();
-    let security_options = info["SecurityOptions"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let buildx_version = plugin_version(&target, &["buildx", "version"]);
-    let compose_version = plugin_version(&target, &["compose", "version"]);
     LocalEngineDiscovery::Online(EngineCapabilities {
         target,
-        context_name,
-        docker_version,
-        api_version: server["ApiVersion"].as_str().map(str::to_owned),
-        os: info["OSType"].as_str().unwrap_or("unknown").to_owned(),
-        architecture: info["Architecture"]
+        context_name: context_name.to_owned(),
+        docker_version: info["ServerVersion"]
             .as_str()
             .unwrap_or("unknown")
             .to_owned(),
-        rootless: info["SecurityOptions"].as_array().map(|_| {
-            security_options
+        os: info["OSType"].as_str().unwrap_or("unknown").to_owned(),
+        architecture: info["Architecture"].as_str().unwrap_or("unknown").to_owned(),
+        rootless: info["SecurityOptions"].as_array().map(|options| {
+            options
                 .iter()
+                .filter_map(serde_json::Value::as_str)
                 .any(|value| value.contains("rootless"))
         }),
-        buildx_version,
-        compose_version,
     })
-}
-
-fn plugin_version(target: &EngineTarget, args: &[&str]) -> Option<String> {
-    let mut command = DockerCommand::new(target, args[0]);
-    command = command.args(args[1..].iter().copied());
-    run_probe(command.to_command())
-        .ok()
-        .map(|output| String::from_utf8_lossy(&output).trim().to_owned())
-        .filter(|value| !value.is_empty())
 }
 
 #[cfg(test)]
@@ -737,13 +659,11 @@ mod tests {
 
     #[test]
     fn desktop_contexts_accept_only_recognized_local_pipes() {
-        let rows = r#"{"Name":"desktop-linux","DockerEndpoint":"npipe:////./pipe/dockerDesktopLinuxEngine"}
-{"Name":"default","DockerEndpoint":"tcp://example.com:2375"}
-{"Name":"desktop-windows","DockerEndpoint":"npipe:////./pipe/dockerDesktopWindowsEngine"}"#;
-        assert_eq!(
-            windows_desktop_contexts(rows).unwrap(),
-            ["desktop-linux", "desktop-windows"]
-        );
+        assert!(windows_desktop_context("desktop-linux", "npipe:////./pipe/dockerDesktopLinuxEngine"));
+        assert!(windows_desktop_context("desktop-windows", "npipe:////./pipe/dockerDesktopWindowsEngine"));
+        assert!(!windows_desktop_context("default", "tcp://example.com:2375"));
+        assert!(!windows_desktop_context("default", "npipe:////./pipe/dockerDesktopLinuxEngine"));
+        assert!(!windows_desktop_context("other", "npipe:////./pipe/docker_engine"));
         assert!(engine_block_reason("linux").is_none());
         assert!(engine_block_reason("windows")
             .unwrap()

@@ -1,3 +1,5 @@
+//! Review image mutations and pass them to the engine job queue.
+
 use super::{
     images::{dependents, inspect_image, validate_id},
     jobs::{Job, JobEngine, JobOutput, JobQueue, JobState, Preflight},

@@ -1,0 +1,114 @@
+//! Regression tests for job dispatch, cancellation, and redaction.
+
+use super::*;
+use super::output::Tail;
+
+fn fixture_job(state: JobState) -> Job {
+    Job {
+        data: Arc::new(Mutex::new(JobSnapshot {
+            target: JobTarget {
+                machine: "This PC".into(),
+                endpoint: "default".into(),
+            },
+            operation: "stop".into(),
+            id: 0,
+            details: JobDetails::new("Stop container".into(), Probe::Engine),
+            state,
+            queued_at: SystemTime::now(),
+            started_at: None,
+            finished_at: None,
+            output: "".into(),
+        })),
+        cancel: Arc::new(AtomicBool::new(false)),
+        live: Arc::new(Mutex::new(Live::default())),
+        build: None,
+        queue: Weak::new(),
+    }
+}
+
+#[test]
+fn cancel_queued_job_records_a_terminal_state() {
+    let job = fixture_job(JobState::Queued);
+    job.cancel();
+    let snapshot = job.snapshot();
+    assert_eq!(snapshot.state, JobState::Canceled);
+    assert!(snapshot.started_at.is_none());
+    assert!(snapshot.finished_at.is_some());
+}
+
+#[test]
+fn canceling_pending_jobs_releases_capacity_while_the_worker_is_busy() {
+    let engine = EngineTarget::new("fixture").unwrap();
+    let mut queue = JobQueue::default();
+    let (entered, busy) = mpsc::channel();
+    let (release, wait) = mpsc::channel::<()>();
+    queue.submit_checked(JobEngine::Local(&engine), "version", &[], Duration::from_secs(1),
+        JobOutput::Hidden, Some(Box::new(move || {
+            entered.send(()).unwrap();
+            let _ = wait.recv();
+            Err("Fixture stopped before dispatch".into())
+        }))).unwrap();
+    busy.recv_timeout(Duration::from_secs(2)).unwrap();
+    let mut submit = || queue.submit_checked(JobEngine::Local(&engine), "version", &[],
+        Duration::from_secs(1), JobOutput::Hidden,
+        Some(Box::new(|| Err("Fixture stopped before dispatch".into()))));
+    let jobs = (0..16).map(|_| submit().unwrap()).collect::<Vec<_>>();
+    assert!(submit().is_err());
+    jobs[0].cancel();
+    assert!(submit().is_ok());
+    drop(release);
+}
+
+#[test]
+fn engine_dispatch_is_recorded_only_after_spawn() {
+    let test_binary = std::env::current_exe().unwrap();
+    let canceled = fixture_job(JobState::Running);
+    canceled.cancel();
+    let error = canceled
+        .spawn_engine(Command::new(&test_binary).arg("--help"))
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert!(!canceled.live.lock().unwrap().dispatched);
+
+    let running = fixture_job(JobState::Running);
+    let mut child = running
+        .spawn_engine(Command::new(test_binary).arg("--help").stdout(Stdio::null()))
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(running.live.lock().unwrap().dispatched);
+}
+
+#[test]
+fn network_creation_records_a_name_even_if_it_looks_like_an_id() {
+    let name = "a".repeat(64);
+    let create = JobDetails::from_args("network", &["create", "--", &name]);
+    let remove = JobDetails::from_args("network", &["rm", "--", &name]);
+    assert_eq!(create.probe, Probe::NetworkName(name.clone()));
+    assert_eq!(remove.probe, Probe::Network(name));
+}
+
+#[test]
+fn live_tail_does_not_publish_an_incomplete_credential_line() {
+    let mut tail = Tail::new();
+    tail.append(b"pulling layers\nAuthorization: Bear");
+    assert_eq!(tail.complete(false), b"pulling layers\n");
+    tail.append(b"er super-secret-value\n");
+    let output = redact(tail.complete(true), &[]);
+    assert!(output.contains("pulling layers"));
+    assert!(!output.contains("super-secret-value"));
+    assert!(!redact(
+        b"-----BEGIN PRIVATE KEY-----\nbase64-material\n-----END PRIVATE KEY-----\n",
+        &[]
+    )
+    .contains("base64-material"));
+}
+
+#[test]
+fn hidden_output_stays_private_and_known_secrets_are_redacted() {
+    assert_eq!(JobOutput::Hidden.render(b"secret"), "");
+    let policy = JobOutput::Redact(vec![zeroize::Zeroizing::new("secret".into())]);
+    assert_eq!(policy.render(b"token: secret"), "[redacted]\n");
+    assert!(!policy.render(b"plain secret line").contains("plain secret"));
+    assert!(!policy.render(b"authorization: plain").contains("plain"));
+    assert!(policy.render("☃".repeat(30_000).as_bytes()).len() <= 64 * 1024);
+}

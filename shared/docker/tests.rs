@@ -1,0 +1,201 @@
+//! Transport contract tests, context validation, and formatted output parsing.
+
+use super::*;
+use super::discovery::windows_desktop_context;
+use super::ssh_engine::{discover_remote_docker_target, remote_context_command};
+#[cfg(unix)]
+use super::ssh_engine::ssh_query_command;
+
+#[test]
+fn desktop_contexts_accept_only_recognized_local_pipes() {
+    assert!(windows_desktop_context("desktop-linux", "npipe:////./pipe/dockerDesktopLinuxEngine"));
+    assert!(windows_desktop_context("desktop-windows", "npipe:////./pipe/dockerDesktopWindowsEngine"));
+    assert!(!windows_desktop_context("default", "tcp://example.com:2375"));
+    assert!(!windows_desktop_context("default", "npipe:////./pipe/dockerDesktopLinuxEngine"));
+    assert!(!windows_desktop_context("other", "npipe:////./pipe/docker_engine"));
+    assert!(engine_block_reason("linux").is_none());
+    assert!(engine_block_reason("windows")
+        .unwrap()
+        .contains("Switch to Linux containers"));
+    assert!(engine_block_reason("").is_some());
+}
+
+#[test]
+fn command_uses_explicit_context_and_quotes_each_argument() {
+    let target = EngineTarget::new("dev box").unwrap();
+    let command = DockerCommand::new(&target, "run")
+        .arg("--name")
+        .arg("it's fine");
+    assert_eq!(
+        command.argv(),
+        ["--context", "dev box", "run", "--name", "it's fine"]
+    );
+    assert_eq!(
+        command.to_posix_shell(),
+        "'docker' '--context' 'dev box' 'run' '--name' 'it'\\''s fine'"
+    );
+}
+
+#[test]
+fn command_clears_ambient_target_overrides() {
+    let target = EngineTarget::new("desktop-linux").unwrap();
+    let command = DockerCommand::new(&target, "info").to_command();
+    for name in CLEARED_DOCKER_ENV {
+        assert!(command
+            .get_envs()
+            .any(|(key, value)| { key == name && value.is_none() }));
+    }
+}
+
+#[test]
+fn output_is_bounded() {
+    assert_eq!(bound_output(b"abcdef", 3), b"abc");
+    assert_eq!(bound_output(b"abc", 8), b"abc");
+}
+
+#[test]
+fn parses_json_lines_and_inspect_shapes() {
+    assert_eq!(
+        parse_json_lines("{\"a\":1}\n\n{\"b\":2}\n").unwrap().len(),
+        2
+    );
+    assert_eq!(parse_inspect("{\"Id\":\"abc\"}").unwrap().len(), 1);
+    assert_eq!(parse_inspect("[]").unwrap().len(), 0);
+    assert!(parse_json_lines("not json").is_err());
+    assert!(parse_inspect("null").is_err());
+}
+
+#[test]
+fn parses_formatted_bytes_without_losing_raw_value() {
+    assert_eq!(
+        parse_formatted_bytes("1.5kB"),
+        FormattedValue {
+            raw: "1.5kB".into(),
+            value: Some(1500)
+        }
+    );
+    assert_eq!(parse_formatted_bytes("2.352MiB").value, Some(2_466_250));
+    assert_eq!(parse_formatted_bytes("539kB / 606kB").value, None);
+    assert_eq!(parse_formatted_bytes("unknown").value, None);
+}
+
+#[test]
+fn parses_percent_values_defensively() {
+    assert_eq!(
+        parse_formatted_percent("0.03%"),
+        FormattedValue {
+            raw: "0.03%".into(),
+            value: Some(0.03)
+        }
+    );
+    assert_eq!(parse_formatted_percent("not available").value, None);
+    assert_eq!(parse_formatted_percent("NaN%").value, None);
+}
+
+#[test]
+fn classifies_probe_failures_without_hiding_permissions() {
+    assert_eq!(
+        classify_probe_failure("permission denied while connecting to docker.sock"),
+        ProbeFailure::PermissionDenied(
+            "permission denied while connecting to docker.sock".into()
+        )
+    );
+    assert!(matches!(
+        classify_probe_failure("Cannot connect to the Docker daemon"),
+        ProbeFailure::DaemonUnavailable(_)
+    ));
+    assert!(matches!(
+        classify_probe_failure("unsupported command"),
+        ProbeFailure::CommandFailed(_)
+    ));
+}
+
+#[test]
+fn docker_transport_reuses_saved_ssh_target_and_host_key_policy() {
+    let mut host = crate::remote::parse_ssh_config_str(
+        "Host docker\n HostName 192.0.2.4\n User deploy\n Port 2222\n IdentityFile ~/.ssh/docker_key\n",
+        std::path::Path::new("/home/testuser"),
+    )
+    .remove(0);
+    host.strict_host_key = true;
+    let command = crate::remote::build_docker_binary_ssh_command(&host, &remote_context_command());
+    let args = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    assert!(args.windows(2).any(|pair| pair == ["-p", "2222"]));
+    assert!(args
+        .windows(2)
+        .any(|pair| pair == ["-i", "/home/testuser/.ssh/docker_key"]));
+    assert!(args.iter().any(|arg| arg == "-T"));
+    assert!(args.iter().any(|arg| arg == "StrictHostKeyChecking=yes"));
+    assert!(args.iter().any(|arg| arg == "deploy@192.0.2.4"));
+    assert!(args
+        .last()
+        .unwrap()
+        .contains("unset DOCKER_HOST DOCKER_CONTEXT"));
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_ssh_queries_keep_host_policy_and_use_the_private_socket() {
+    let mut host = crate::remote::parse_ssh_config_str(
+        "Host docker\n HostName 192.0.2.4\n User deploy\n Port 2222\n",
+        std::path::Path::new("/home/testuser"),
+    )
+    .remove(0);
+    host.strict_host_key = true;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("ssh");
+    let request = remote_context_command();
+    let command = ssh_query_command(&host, &request, Some(&socket));
+    let args = command.get_args().collect::<Vec<_>>();
+    let target = args.iter().position(|&arg| arg == "deploy@192.0.2.4").unwrap();
+    assert!(args[..target].contains(&std::ffi::OsStr::new("ControlMaster=auto")));
+    assert!(args[..target].contains(&std::ffi::OsStr::new("StrictHostKeyChecking=yes")));
+    assert!(args[..target].windows(2).any(|pair| pair == ["-S".as_ref(), socket.as_os_str()]));
+    assert_eq!(args[target + 1], request.as_str());
+}
+
+#[test]
+fn remote_discovery_preserves_transport_errors() {
+    let failure = discover_remote_docker_target(|_| {
+        Err(SshDockerFailure::Transport("host key changed".into()))
+    });
+    assert_eq!(
+        failure,
+        Err(SshDockerFailure::Transport("host key changed".into()))
+    );
+}
+
+#[test]
+fn resolves_ssh_target_with_a_fake_remote_runner() {
+    let mut requests = Vec::new();
+    let target = discover_remote_docker_target(|request| {
+        requests.push(request.to_owned());
+        assert!(request.contains("docker context inspect --format"));
+        Ok(r#"{"Host":"unix:///run/user/1000/docker.sock"}"#.into())
+    })
+    .unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(target.context(), "unix:///run/user/1000/docker.sock");
+    assert_eq!(
+        DockerCommand::new(&target, "info").argv()[..2],
+        ["--host", "unix:///run/user/1000/docker.sock"]
+    );
+}
+
+#[test]
+fn rejects_remote_contexts_that_point_at_other_engines() {
+    assert!(parse_remote_docker_endpoint(r#"{"Host":"ssh://other-host"}"#).is_err());
+    assert!(parse_remote_docker_endpoint(r#"{"Host":"tcp://example:2376"}"#).is_err());
+}
+
+#[test]
+fn remote_commands_clear_docker_overrides_before_running() {
+    let target = EngineTarget::new("selected").unwrap();
+    let command = DockerCommand::new(&target, "info");
+    let shell = remote_docker_command(&command);
+    assert!(shell.starts_with("unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONFIG; exec "));
+    assert!(shell.contains("'--context' 'selected'"));
+}

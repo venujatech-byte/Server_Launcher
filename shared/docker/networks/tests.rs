@@ -1,0 +1,55 @@
+//! Regression tests for attachment and resource identity checks.
+
+use super::*;
+use super::actions::valid_name;
+
+fn network(name: &str) -> Network {
+    serde_json::from_value(serde_json::json!({
+        "id":"a".repeat(64), "name":name, "driver":"bridge", "scope":"local",
+        "containers":null
+    }))
+    .unwrap()
+}
+
+#[test]
+fn system_and_nonlocal_networks_are_protected() {
+    assert!(network("bridge").protected().is_some());
+    assert!(network("none").protected().is_some());
+    let mut network = network("project_default");
+    assert!(network.protected().is_none());
+    network.scope = Some("swarm".into());
+    assert!(network.protected().is_some());
+}
+
+#[test]
+fn configured_stopped_containers_are_still_attachments() {
+    let network = network("project_default");
+    let container: Container = serde_json::from_value(serde_json::json!({
+        "id": "b".repeat(64), "name": "/app", "state": "exited", "mode": "project_default",
+        "networks": {"project_default": {"NetworkID": network.id}}
+    }))
+    .unwrap();
+    let containers = [container];
+    assert!(containers[0].supports_connect());
+    let list = attachments(&network, &containers);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].name, "app");
+    assert!(list[0].endpoint.is_none());
+}
+
+#[test]
+fn network_editing_allows_created_and_exited_but_blocks_transitions() {
+    for state in ["created", "running", "exited"] {
+        assert!(editable_network_state(state), "{state}");
+    }
+    for state in ["paused", "restarting", "removing", "dead", "Unknown"] {
+        assert!(!editable_network_state(state), "{state}");
+    }
+}
+
+#[test]
+fn network_names_cannot_be_cli_flags() {
+    assert!(valid_name("app_bridge"));
+    assert!(!valid_name("--force"));
+    assert!(!valid_name("a b"));
+}

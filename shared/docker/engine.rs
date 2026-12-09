@@ -1,0 +1,76 @@
+//! Select the local or SSH transport for a pinned Docker engine.
+
+use super::{discovery::run_probe, *};
+use std::process::Command;
+#[cfg(unix)]
+use std::time::Duration;
+
+#[derive(Clone)]
+pub(super) enum Engine {
+    Local(EngineTarget),
+    Remote(SshEngine),
+}
+
+impl Engine {
+    pub(super) fn target(&self) -> &EngineTarget {
+        match self {
+            Self::Local(target) => target,
+            Self::Remote(engine) => &engine.endpoint,
+        }
+    }
+
+    pub(super) fn read(&self, operation: &str, args: &[&str]) -> Result<String, String> {
+        let result = match self {
+            Self::Local(target) => run_probe(
+                DockerCommand::new(target, operation)
+                    .args(args.iter().copied())
+                    .to_command(),
+            )
+            .map_err(SshDockerFailure::Docker),
+            Self::Remote(engine) => engine.probe(operation, args),
+        };
+        result
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .map_err(|failure| match failure {
+                SshDockerFailure::Transport(reason) => format!("SSH unavailable: {reason}"),
+                SshDockerFailure::Docker(ProbeFailure::PermissionDenied(_)) => {
+                    "Permission denied accessing the Docker socket.".into()
+                }
+                SshDockerFailure::Docker(ProbeFailure::CliMissing) => "Docker CLI missing.".into(),
+                SshDockerFailure::Docker(
+                    ProbeFailure::DaemonUnavailable(reason) | ProbeFailure::CommandFailed(reason),
+                ) => reason,
+            })
+    }
+
+    pub(super) fn command(&self, docker: DockerCommand) -> Command {
+        match self {
+            Self::Local(_) => {
+                let command = docker.to_command();
+                #[cfg(windows)]
+                let command = {
+                    let mut command = command;
+                    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
+                    command
+                };
+                command
+            }
+            Self::Remote(engine) => remote_binary_command(engine, &remote_docker_command(&docker)),
+        }
+    }
+}
+
+pub(super) fn stop_stream(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    unsafe {
+        // Let sudo relay termination to the elevated Docker process before killing the group.
+        let group = -(child.id() as i32);
+        if libc::kill(group, libc::SIGTERM) == 0 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // The unreaped child still owns this process group, including any sshpass child.
+        libc::kill(group, libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}

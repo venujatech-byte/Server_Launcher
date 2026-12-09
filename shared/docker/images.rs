@@ -1,3 +1,5 @@
+//! Read image inventory and inspection data for the Images tab.
+
 use super::{
     containers::{cell, chip, poll, spawn},
     page, parse_inspect, parse_json_lines, Engine,

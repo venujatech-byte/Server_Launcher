@@ -140,6 +140,7 @@ impl EnvironmentCreate {
         let Self { engine, mut args, environment } = self;
         let delimiter = args.iter().position(|arg| arg == "--").ok_or(io::ErrorKind::InvalidInput)?;
         let file;
+        // Docker reads the env file on the CLI host. A Linux CLI can read stdin directly.
         let (path, input) = if cfg!(windows) && matches!(engine, Engine::Local(_)) {
             let mut temporary = tempfile::NamedTempFile::new()?;
             temporary.write_all(environment.as_bytes())?;

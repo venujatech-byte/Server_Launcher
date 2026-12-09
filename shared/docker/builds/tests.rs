@@ -1,0 +1,161 @@
+//! Regression tests for build commands, output, and SSH staging.
+
+use super::*;
+use super::progress::{summarize, update_progress};
+#[cfg(unix)]
+use super::runner::remote_recipe_setup;
+use super::spec::{normalize_dockerfile, valid_dockerfile};
+
+#[test]
+fn opening_existing_dockerfile_keeps_local_upload_selected() {
+    let mut builds = Builds::default();
+    builds.open_existing("local project".into(), "app:dev".into(), true);
+    assert!(builds.open && builds.draft.upload);
+    assert_eq!(builds.draft.directory, "local project");
+    assert!(builds.manifest.is_none());
+
+    builds.open_existing("/remote/project".into(), "app:dev".into(), false);
+    assert!(builds.open && !builds.draft.upload);
+    assert_eq!(builds.draft.directory, "/remote/project");
+}
+
+#[test]
+fn build_command_keeps_options_and_paths_separate() {
+    let spec = BuildSpec {
+        dockerfile: "some folder/Dockerfile".into(),
+        tag: "fixture:dev".into(),
+        pull: true,
+        ..BuildSpec::default()
+    };
+    let engine = Engine::Local(super::super::EngineTarget::new("default").unwrap());
+    let command = spec.command(&engine, "rawjson", false);
+    assert!(command
+        .argv()
+        .windows(2)
+        .any(|pair| pair == ["--file", "some folder/Dockerfile"]));
+    assert!(command.argv().iter().any(|arg| arg == "--load"));
+    assert!(command.argv().iter().any(|arg| arg == "--pull"));
+    assert!(!valid_dockerfile("../outside"));
+}
+
+#[test]
+fn windows_project_paths_use_the_same_relative_name_in_the_manifest_and_build() {
+    assert_eq!(
+        normalize_dockerfile(r".\docker files\Dockerfile", true).as_deref(),
+        Some("docker files/Dockerfile"),
+    );
+    assert_eq!(
+        normalize_dockerfile("./docker files/Dockerfile", false).as_deref(),
+        Some("docker files/Dockerfile"),
+    );
+    assert!(normalize_dockerfile(r".\Dockerfile", false).is_none());
+    assert!(normalize_dockerfile(r"..\Dockerfile", true).is_none());
+    assert!(normalize_dockerfile(r"C:\Dockerfile", true).is_none());
+    assert!(normalize_dockerfile(r"\\host\share\Dockerfile", true).is_none());
+}
+
+#[test]
+fn progress_accepts_structured_vertices_and_plain_output() {
+    assert_eq!(
+        summarize("{\"vertexes\":[{\"name\":\"COPY . .\",\"cached\":true}]}\nplain"),
+        "Cached · COPY . .\nplain\n"
+    );
+}
+
+#[test]
+fn buildx_help_gates_check_and_falls_back_to_plain_progress() {
+    let modern = BuildxFeatures::from_help(
+        "Usage: docker buildx build [OPTIONS] PATH\n  --check  Run checks\n  --progress string (plain, rawjson)",
+    ).unwrap();
+    assert!(modern.check);
+    assert_eq!(modern.progress, "rawjson");
+    let older = BuildxFeatures::from_help(
+        "Usage: docker buildx build [OPTIONS] PATH\n  --check-unrelated\n  --progress string (auto, plain)",
+    ).unwrap();
+    assert!(!older.check);
+    assert_eq!(older.progress, "plain");
+    assert!(BuildxFeatures::from_help("Usage: docker [OPTIONS] COMMAND").is_none());
+}
+
+#[test]
+fn plain_build_progress_reports_the_last_redacted_line_in_jobs() {
+    let progress = Arc::new(Mutex::new(Progress {
+        show_job_output: true,
+        ..Progress::default()
+    }));
+    update_progress(
+        &progress,
+        "#1 Reading context\nAuthorization: Bearer fixture-secret\n",
+    );
+    let progress = progress.lock().unwrap();
+    assert_eq!(progress.summary.as_deref(), Some("#1 Reading context"));
+    assert!(!progress.job_output.as_deref().unwrap().contains("fixture-secret"));
+    assert_eq!(progress.job_output.as_deref(), Some(progress.log.as_str()));
+}
+
+#[test]
+fn builds_with_secret_files_do_not_retain_build_output() {
+    let progress = Arc::new(Mutex::new(Progress::default()));
+    update_progress(&progress, "arbitrary-value-printed-by-a-build-step\n");
+    let progress = progress.lock().unwrap();
+    assert!(progress.log.is_empty());
+    assert!(progress.job_output.is_none());
+}
+
+#[test]
+fn dockerize_progress_only_reaches_the_bound_console() {
+    let owner = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+    let other = Arc::new(Mutex::new(std::collections::VecDeque::<
+        crate::service::LogEntry,
+    >::new()));
+    let progress = Arc::new(Mutex::new(Progress {
+        show_job_output: true,
+        console: Some((
+            Arc::downgrade(&owner),
+            egui::Context::default(),
+            "fixture@example.invalid:2222 · rootless".into(),
+        )),
+        ..Progress::default()
+    }));
+    let text = r#"{"vertexes":[{"digest":"fixture","cached":true}]}"#;
+    update_progress(&progress, text);
+    update_progress(&progress, text);
+    let logs = owner.lock().unwrap();
+    assert_eq!(logs.len(), 1);
+    assert!(logs[0]
+        .text
+        .starts_with("[Dockerize · fixture@example.invalid:2222 · rootless] "));
+    assert!(other.lock().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn ssh_recipe_uses_a_private_stage_and_preserves_project_files() {
+    let root = tempfile::Builder::new()
+        .prefix("project's files ")
+        .tempdir()
+        .unwrap();
+    let existing = root.path().join("Dockerfile");
+    std::fs::write(&existing, "original\n").unwrap();
+    std::fs::write(root.path().join(".dockerignore"), "custom.txt\n").unwrap();
+    let recipe = super::super::dockerize_templates::Recipe {
+        dockerfile: "FROM scratch\n# $HOME and quotes ' \"\n".into(),
+        ignore: "**/.env*\n".into(),
+        compose: None,
+        warning: None,
+    };
+    let script = format!("{}\nprintf '%s\\n' \"$stage\"; cat -- \"$stage/Dockerfile\" \"$stage/Dockerfile.dockerignore\"", remote_recipe_setup(root.path().to_str().unwrap(), &recipe));
+    let output = Command::new("sh").args(["-c", &script]).output().unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let (stage, files) = stdout.split_once('\n').unwrap();
+    assert_eq!(
+        files,
+        format!(
+            "{}custom.txt\n\n{}\nDockerfile\nDockerfile.dockerignore\n.dockerignore\n",
+            recipe.dockerfile, recipe.ignore
+        )
+    );
+    assert!(!Path::new(stage).exists());
+    assert_eq!(std::fs::read_to_string(existing).unwrap(), "original\n");
+}

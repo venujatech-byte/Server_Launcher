@@ -1,3 +1,5 @@
+//! Import and export image archives without replacing existing files.
+
 use super::{
     image_actions::valid_reference,
     jobs::{Job, JobEngine, JobQueue},

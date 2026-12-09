@@ -1,0 +1,274 @@
+//! Coordinates engine discovery, the Docker navigation, and the active resource view.
+
+mod connection;
+mod header;
+mod workspace;
+mod widgets;
+#[cfg(test)]
+mod tests;
+
+pub use widgets::set_theme;
+pub(super) use connection::discover_build_engine;
+pub(super) use widgets::{code, column, dialog, dialog_style, filter, match_widgets, primary,
+    resource_panes, search, table_header, table_label, theme, theme_for, tile, Pane};
+
+use connection::Connection;
+use super::{events::{EventState, Events}, sudo::Secret, Engine};
+use crate::config::SshRemoteHost;
+use egui::{ComboBox, Frame, RichText, Ui};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use zeroize::{Zeroize, Zeroizing};
+
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+enum View {
+    #[default]
+    Containers,
+    Images,
+    Builds,
+    Compose,
+    Volumes,
+    Networks,
+    Jobs,
+}
+
+const VIEWS: &[View] = &[
+    View::Containers,
+    View::Images,
+    View::Builds,
+    View::Compose,
+    View::Volumes,
+    View::Networks,
+    View::Jobs,
+];
+
+#[derive(Clone, Copy)]
+pub(super) enum ImageHandoff {
+    View,
+    Create {
+        published: u16,
+        container: u16,
+        exposed: bool,
+    },
+    Tag,
+    Push,
+}
+
+pub(super) struct BuiltImageHandoff {
+    pub(super) machine: String,
+    pub(super) binding: Option<String>,
+    pub(super) target: super::jobs::JobTarget,
+    pub(super) id: String,
+    pub(super) tag: String,
+    pub(super) action: ImageHandoff,
+}
+
+#[derive(Default)]
+pub struct DockerPage {
+    target: String,
+    pending: Option<Receiver<(Connection, bool)>>,
+    connection: Option<Connection>,
+    sudo_hosts: BTreeSet<String>,
+    sudo_hosts_changed: bool,
+    sudo_passwords: HashMap<String, Secret>,
+    sudo_prompt: bool,
+    sudo_input: Zeroizing<String>,
+    events: Option<Events>,
+    view: View,
+    containers: super::containers::Containers,
+    images: super::images::Images,
+    image_actions: super::image_actions::ImageActions,
+    builds: super::builds::Builds,
+    compose: super::compose::Compose,
+    volumes: super::volumes::Volumes,
+    networks: super::networks::Networks,
+    lifecycle: super::lifecycle::Lifecycle,
+    jobs: super::jobs::JobQueue,
+    jobs_view: super::jobs_view::JobsView,
+    maintenance: super::maintenance::Maintenance,
+    create: super::create::Create,
+    creation_jobs: Vec<(super::jobs::Job, super::jobs::JobState)>,
+    dockerize_handoff: Option<BuiltImageHandoff>,
+    dockerize_existing: Option<ExistingBuildHandoff>,
+}
+
+pub(super) struct ExistingBuildHandoff {
+    pub(super) machine: String,
+    pub(super) binding: Option<String>,
+    pub(super) directory: String,
+    pub(super) image: String,
+    pub(super) upload: bool,
+}
+
+impl DockerPage {
+    pub(crate) fn with_sudo_hosts(sudo_hosts: BTreeSet<String>) -> Self {
+        Self { sudo_hosts, ..Self::default() }
+    }
+
+    pub(crate) fn sudo_hosts(&self) -> &BTreeSet<String> {
+        &self.sudo_hosts
+    }
+
+    pub(crate) fn take_sudo_hosts_changed(&mut self) -> bool {
+        std::mem::take(&mut self.sudo_hosts_changed)
+    }
+
+    pub(super) fn sudo_password(&self, host: Option<&SshRemoteHost>) -> Option<Secret> {
+        let binding = host.map_or_else(|| "local".into(), crate::ssh_credentials::binding);
+        self.sudo_passwords.get(&binding).cloned()
+    }
+
+    pub(super) fn submit_dockerize(
+        &mut self,
+        engine: Engine,
+        directory: String,
+        image: String,
+        context: super::builds::ReviewedContext,
+        console: (super::builds::ServerConsole, egui::Context),
+    ) -> Result<super::jobs::Job, String> {
+        self.builds
+            .submit_dockerize(&mut self.jobs, engine, directory, image, context, console)
+    }
+
+    pub(super) fn queue_image_handoff(&mut self, handoff: BuiltImageHandoff) {
+        self.dockerize_handoff = Some(handoff);
+        self.target.clear();
+    }
+
+    pub(super) fn queue_existing_build(&mut self, handoff: ExistingBuildHandoff) {
+        self.dockerize_existing = Some(handoff);
+        self.target.clear();
+    }
+
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        selected: &str,
+        hosts: &[SshRemoteHost],
+    ) -> Option<String> {
+        match_widgets(ui);
+        let p = theme(ui);
+        let host = hosts.iter().find(|host| host.id == selected);
+        let identity = host
+            .map(crate::ssh_credentials::binding)
+            .unwrap_or_else(|| selected.into());
+        if self.target != identity {
+            self.target = identity;
+            self.refresh(ui, selected, host);
+        }
+        if let Some(pending) = &self.pending {
+            match pending.try_recv() {
+                Ok((connection, needs_sudo)) => {
+                    self.sudo_hosts_changed |= if needs_sudo {
+                        self.sudo_hosts.insert(self.target.clone())
+                    } else {
+                        self.sudo_hosts.remove(&self.target)
+                    };
+                    if matches!(connection, Connection::SudoPassword(_)) {
+                        self.sudo_passwords.remove(&self.target);
+                        self.sudo_prompt = true;
+                    } else if !needs_sudo && matches!(connection, Connection::Online(..)) {
+                        self.sudo_passwords.remove(&self.target);
+                    }
+                    self.connection = Some(connection);
+                    self.pending = None;
+                }
+                Err(TryRecvError::Disconnected) => {
+                    self.connection = Some(Connection::Unavailable(
+                        "Probe failed",
+                        "Refresh to try again.".into(),
+                    ));
+                    self.pending = None;
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+
+        if let Some(Connection::Online(_, engine)) = &self.connection {
+            if self.events.is_none() {
+                self.events = Some(Events::start(engine.clone(), ui.ctx().clone()));
+                self.containers.invalidate();
+                self.images.invalidate();
+                self.compose.invalidate();
+                self.volumes.invalidate();
+                self.networks.invalidate();
+            }
+        }
+        let event_state = self.events.as_ref().map(Events::state).unwrap_or_default();
+
+        let connection = match &self.connection {
+            Some(Connection::Online(_, engine)) => Some((engine, event_state)),
+            _ => None,
+        };
+        self.jobs_view.reconcile(ui, &self.jobs, connection);
+        if let Some(Connection::Online(_, engine)) = &self.connection {
+            if let Some(handoff) = self.dockerize_existing.take() {
+                if handoff.machine == selected
+                    && handoff.binding == host.map(crate::ssh_credentials::binding)
+                {
+                    self.view = View::Builds;
+                    self.builds
+                        .open_existing(handoff.directory, handoff.image, handoff.upload);
+                } else {
+                    ui.colored_label(
+                        p.warning,
+                        "The build machine changed. Reopen Dockerize to review the project.",
+                    );
+                }
+            }
+            if let Some(BuiltImageHandoff {
+                machine,
+                binding,
+                target,
+                id,
+                tag,
+                action,
+            }) = self.dockerize_handoff.take()
+            {
+                if machine == selected
+                    && binding == host.map(crate::ssh_credentials::binding)
+                    && target == engine.job_target()
+                {
+                    self.view = View::Images;
+                    self.images.focus(id.clone(), tag.clone());
+                    match action {
+                        ImageHandoff::View => {}
+                        ImageHandoff::Create {
+                            published,
+                            container,
+                            exposed,
+                        } => {
+                            self.view = View::Containers;
+                            self.create = super::create::Create::from_image(id, tag);
+                            self.create
+                                .set_published_port(published, container, exposed);
+                        }
+                        ImageHandoff::Tag => self.image_actions.open_tag(id, tag),
+                        ImageHandoff::Push => self.image_actions.open_push(id, tag),
+                    }
+                } else {
+                    ui.colored_label(
+                        p.warning,
+                        "The selected engine changed since the build. Image action canceled.",
+                    );
+                }
+            }
+        }
+        let next = self.render_header(ui, selected, host, hosts, event_state);
+        self.render_workspace(ui, host, event_state);
+        next
+    }
+
+    pub fn stop_events(&mut self) {
+        self.events = None;
+        self.jobs_view.disconnected();
+        self.maintenance.close();
+        self.builds.reset_editor();
+        self.compose.close_editor();
+        self.volumes.close_form();
+        self.networks.close_form();
+        self.image_actions.close_review();
+        self.containers.close_streams();
+        self.create = Default::default();
+    }
+}

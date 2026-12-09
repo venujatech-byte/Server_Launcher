@@ -1,3 +1,5 @@
+//! Review and apply local Dockerize file changes with explicit replacement approval.
+
 use super::{
     context_upload::{is_link, open_regular},
     dockerize_templates::Recipe,

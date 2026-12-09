@@ -1,3 +1,5 @@
+//! Review container lifecycle actions and recheck their state before dispatch.
+
 use super::{
     jobs::{JobEngine, JobOutput, JobQueue, JobState},
     parse_inspect, valid_container_id, Engine,

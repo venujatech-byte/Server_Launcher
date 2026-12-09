@@ -1,3 +1,5 @@
+//! Show per-engine disk usage and confirm scoped cleanup.
+
 use super::{
     containers::{cell, poll, spawn},
     jobs::{Job, JobEngine, JobOutput, JobQueue, JobState, JobTarget},

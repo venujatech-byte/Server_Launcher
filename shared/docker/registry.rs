@@ -1,3 +1,5 @@
+//! Send registry credentials over protected input and queue authentication.
+
 use super::{
     image_actions::valid_reference,
     jobs::{Job, JobEngine, JobOutput, JobQueue},

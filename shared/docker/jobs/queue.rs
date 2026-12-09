@@ -1,0 +1,264 @@
+//! Serialize mutations per engine and remove canceled pending jobs immediately.
+
+use super::*;
+
+#[derive(Default)]
+pub struct JobQueue {
+    workers: HashMap<JobTarget, Worker>,
+    records: VecDeque<Job>,
+    next_id: u64,
+}
+
+struct Worker {
+    pending: Arc<Mutex<VecDeque<Pending>>>,
+    ready: SyncSender<()>,
+}
+
+impl Worker {
+    fn start() -> io::Result<Self> {
+        let pending = Arc::new(Mutex::new(VecDeque::<Pending>::new()));
+        let queue = Arc::clone(&pending);
+        let (ready, receive) = mpsc::sync_channel(1);
+        std::thread::Builder::new().name("docker-jobs".into()).spawn(move || {
+            for () in receive {
+                loop {
+                    let next = queue.lock().unwrap().pop_front();
+                    let Some(next) = next else { break };
+                    next.run();
+                }
+            }
+        })?;
+        Ok(Self { pending, ready })
+    }
+}
+
+impl JobQueue {
+    pub(in crate::docker) fn records(&self) -> &VecDeque<Job> {
+        &self.records
+    }
+
+    pub(in crate::docker) fn submit_create(
+        &mut self,
+        engine: &super::super::Engine,
+        args: Vec<String>,
+        environment: zeroize::Zeroizing<String>,
+    ) -> io::Result<Job> {
+        let target = match engine {
+            super::super::Engine::Local(target) => JobEngine::Local(target),
+            super::super::Engine::Remote(engine) => JobEngine::Ssh(engine),
+        };
+        let argv = args.iter().map(String::as_str).collect::<Vec<_>>();
+        let input = if environment.is_empty() {
+            Input::None
+        } else {
+            Input::Create(super::super::create::EnvironmentCreate {
+                engine: engine.clone(),
+                args: args.clone(),
+                environment,
+            })
+        };
+        self.enqueue(target, "container", &argv, Duration::from_secs(90), JobOutput::Hidden, None, input)
+    }
+
+    pub fn submit(
+        &mut self,
+        engine: JobEngine<'_>,
+        operation: &'static str,
+        args: &[&str],
+        timeout: Duration,
+        output: JobOutput,
+    ) -> io::Result<Job> {
+        self.submit_checked(engine, operation, args, timeout, output, None)
+    }
+
+    pub(in crate::docker) fn submit_checked(
+        &mut self,
+        engine: JobEngine<'_>,
+        operation: &'static str,
+        args: &[&str],
+        timeout: Duration,
+        output: JobOutput,
+        preflight: Option<Preflight>,
+    ) -> io::Result<Job> {
+        self.enqueue(
+            engine,
+            operation,
+            args,
+            timeout,
+            output,
+            preflight,
+            Input::None,
+        )
+    }
+
+    pub(in crate::docker) fn submit_login(
+        &mut self,
+        engine: JobEngine<'_>,
+        args: &[&str],
+        secret: zeroize::Zeroizing<String>,
+    ) -> io::Result<Job> {
+        self.enqueue(
+            engine,
+            "login",
+            args,
+            Duration::from_secs(45),
+            JobOutput::Hidden,
+            None,
+            Input::Login(secret),
+        )
+    }
+
+    pub(in crate::docker) fn submit_archive(
+        &mut self,
+        engine: JobEngine<'_>,
+        archive: super::super::archives::Archive,
+    ) -> io::Result<Job> {
+        self.enqueue(
+            engine,
+            archive.operation(),
+            &[],
+            Duration::from_secs(1200),
+            JobOutput::Redact(Vec::new()),
+            None,
+            Input::Archive(archive),
+        )
+    }
+
+    pub(in crate::docker) fn submit_build(
+        &mut self,
+        engine: JobEngine<'_>,
+        request: super::super::builds::Request,
+        check: bool,
+    ) -> io::Result<Job> {
+        self.enqueue(
+            engine,
+            if check { "check Dockerfile" } else { "build" },
+            &[],
+            Duration::from_secs(1800),
+            JobOutput::Redact(Vec::new()),
+            None,
+            Input::Build(request),
+        )
+    }
+
+    fn enqueue(
+        &mut self,
+        engine: JobEngine<'_>,
+        operation: &'static str,
+        args: &[&str],
+        timeout: Duration,
+        output: JobOutput,
+        preflight: Option<Preflight>,
+        input: Input,
+    ) -> io::Result<Job> {
+        let remote = matches!(engine, JobEngine::Ssh(_));
+        let (target, command) = engine.prepare(operation, args);
+        let label = if matches!(operation, "container" | "image" | "volume" | "network") {
+            args.first().copied().unwrap_or(operation)
+        } else {
+            operation
+        };
+        let details = match &input {
+            Input::Build(request) => request.job_details(),
+            Input::Archive(archive) => archive.job_details(),
+            _ => JobDetails::from_args(operation, args),
+        };
+        self.enqueue_prepared(
+            target, remote, command, label, details, timeout, output, preflight, input,
+        )
+    }
+
+    pub(in crate::docker) fn submit_compose(
+        &mut self,
+        engine: &super::super::Engine,
+        command: Command,
+        operation: &str,
+        project: &super::super::compose::Project,
+        timeout: Duration,
+        preflight: Preflight,
+    ) -> io::Result<Job> {
+        self.enqueue_prepared(
+            engine.job_target(),
+            matches!(engine, super::super::Engine::Remote(_)),
+            command,
+            operation,
+            JobDetails::new(
+                format!("{operation} · {}", project.name),
+                Probe::Compose(project.clone()),
+            ),
+            timeout,
+            JobOutput::Hidden,
+            Some(preflight),
+            Input::None,
+        )
+    }
+
+    fn enqueue_prepared(
+        &mut self,
+        target: JobTarget,
+        remote: bool,
+        command: Command,
+        operation: &str,
+        details: JobDetails,
+        timeout: Duration,
+        output: JobOutput,
+        preflight: Option<Preflight>,
+        input: Input,
+    ) -> io::Result<Job> {
+        let worker = match self.workers.entry(target.clone()) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Worker::start()?),
+        };
+        let mut pending = worker.pending.lock().unwrap();
+        if pending.len() >= 16 {
+            return Err(io::Error::other("Docker job queue is full"));
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let build = match &input {
+            Input::Build(request) => Some(request.job_progress()),
+            _ => None,
+        };
+        let job = Job {
+            data: Arc::new(Mutex::new(JobSnapshot {
+                target: target.clone(),
+                operation: operation.into(),
+                id,
+                details,
+                state: JobState::Queued,
+                queued_at: SystemTime::now(),
+                started_at: None,
+                finished_at: None,
+                output: "".into(),
+            })),
+            cancel: Arc::new(AtomicBool::new(false)),
+            live: Arc::new(Mutex::new(Live::default())),
+            build,
+            queue: Arc::downgrade(&worker.pending),
+        };
+        // A pending wake-up covers every item in the queue.
+        if matches!(worker.ready.try_send(()), Err(mpsc::TrySendError::Disconnected(()))) {
+            return Err(io::Error::other("Docker job queue is unavailable"));
+        }
+        pending.push_back(Pending {
+                job: job.clone(),
+                command,
+                timeout,
+                remote,
+                output,
+                preflight,
+                input,
+        });
+        drop(pending);
+        while self.records.len() >= 128 {
+            let Some(index) = self.records.iter().position(|job| {
+                !matches!(job.snapshot().state, JobState::Queued | JobState::Running)
+            }) else {
+                break;
+            };
+            self.records.remove(index);
+        }
+        self.records.push_back(job.clone());
+        Ok(job)
+    }
+}

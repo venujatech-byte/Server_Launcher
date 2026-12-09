@@ -1,3 +1,5 @@
+//! Read recent container or Compose logs and manage the follow stream.
+
 use super::{DockerCommand, Engine};
 use egui::{RichText, Ui};
 use std::{

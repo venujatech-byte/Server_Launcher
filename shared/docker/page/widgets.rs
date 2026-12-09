@@ -1,0 +1,256 @@
+//! Docker page styling, dialogs, and the shared list/detail layout.
+
+use crate::remote_desktop::ui_kit;
+use egui::{Frame, RichText, Ui};
+
+pub fn set_theme(ctx: &egui::Context, palette: &crate::theme::ThemePalette) {
+    let mut vivid = palette.clone();
+    if vivid.bg_main == crate::theme::ThemeMode::default().palette().bg_main {
+        // Vivid SVG surfaces for the default theme. Preserve the user's accent.
+        let rgb = egui::Color32::from_rgb;
+        vivid.bg_card = rgb(21, 25, 41);
+        vivid.bg_subtle = rgb(26, 31, 49);
+        vivid.bg_input = rgb(11, 14, 23);
+        vivid.bg_button = rgb(38, 44, 61);
+        vivid.terminal_bg = vivid.bg_input;
+        vivid.bg_card_active = vivid.bg_card.lerp_to_gamma(vivid.accent, 0.30);
+        vivid.text_muted = rgb(143, 152, 179);
+        vivid.success = rgb(46, 225, 154);
+    }
+    ctx.data_mut(|data| {
+        data.insert_temp(egui::Id::new("docker-theme"), vivid);
+        data.insert_temp(egui::Id::new("docker-dialog-theme"), palette.clone());
+    });
+}
+
+pub(in crate::docker) fn theme(ui: &Ui) -> crate::theme::ThemePalette {
+    theme_for(ui.ctx())
+}
+
+pub(in crate::docker) fn theme_for(ctx: &egui::Context) -> crate::theme::ThemePalette {
+    ctx.data(|data| data.get_temp(egui::Id::new("docker-theme")))
+        .unwrap_or_else(|| crate::theme::ThemeMode::default().palette())
+}
+
+fn dialog_palette(ctx: &egui::Context) -> crate::theme::ThemePalette {
+    ctx.data(|data| data.get_temp(egui::Id::new("docker-dialog-theme")))
+        .unwrap_or_else(|| crate::theme::ThemeMode::default().palette())
+}
+
+pub(in crate::docker) fn dialog(ctx: &egui::Context, id: &'static str, title: &str) -> egui::Window<'static> {
+    let id = egui::Id::new(id);
+    crate::modals::modal_backdrop(ctx, id);
+    egui::Window::new(RichText::new(title).size(14.0).strong())
+        .id(id)
+        .order(egui::Order::Foreground)
+        .collapsible(false)
+        .resizable(false)
+        .default_pos(ctx.screen_rect().center())
+        .pivot(egui::Align2::CENTER_CENTER)
+        .frame(ui_kit::dialog_frame(&dialog_palette(ctx)))
+}
+
+pub(in crate::docker) fn dialog_style(ui: &mut Ui) {
+    let palette = dialog_palette(ui.ctx());
+    ui_kit::apply_dialog_style(ui, &palette);
+    let widgets = &mut ui.visuals_mut().widgets;
+    widgets.inactive.weak_bg_fill = palette.bg_button;
+    widgets.hovered.weak_bg_fill = palette.bg_button_hover;
+    widgets.active.weak_bg_fill = palette.accent;
+    widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, palette.accent);
+}
+
+pub(in crate::docker) fn primary<'a>(ui: &Ui, label: &'a str) -> egui::Button<'a> {
+    let p = theme(ui);
+    egui::Button::new(RichText::new(label).strong().color(p.accent_text))
+        .fill(p.accent)
+        .stroke(egui::Stroke::NONE)
+        .rounding(8.0)
+}
+
+pub(in crate::docker) fn match_widgets(ui: &mut Ui) {
+    let p = theme(ui);
+    let style = ui.style_mut();
+    for (text_style, size) in [
+        (egui::TextStyle::Heading, 17.0),
+        (egui::TextStyle::Body, 12.5),
+        (egui::TextStyle::Button, 12.0),
+        (egui::TextStyle::Monospace, 11.5),
+    ] {
+        if let Some(font) = style.text_styles.get_mut(&text_style) {
+            font.size = size;
+        }
+    }
+    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
+    style.spacing.button_padding = egui::vec2(8.0, 3.0);
+    style.spacing.interact_size.y = 22.0;
+    style.spacing.icon_width = 12.0;
+    style.spacing.icon_width_inner = 7.0;
+    style.visuals.extreme_bg_color = p.bg_input;
+    style.visuals.selection.bg_fill = p.accent;
+    style.visuals.selection.stroke = egui::Stroke::new(1.0_f32, p.accent_text);
+    let widgets = &mut style.visuals.widgets;
+    widgets.noninteractive.weak_bg_fill = p.bg_button;
+    widgets.noninteractive.bg_stroke =
+        egui::Stroke::new(1.0_f32, p.bg_card.lerp_to_gamma(p.text_muted, 0.18));
+    widgets.inactive.bg_fill = p.bg_button;
+    widgets.inactive.weak_bg_fill = p.bg_button;
+    widgets.hovered.bg_fill = p.bg_button_hover;
+    widgets.hovered.weak_bg_fill = p.bg_button_hover;
+    widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, p.accent);
+}
+
+pub(in crate::docker) fn filter<T: PartialEq>(ui: &mut Ui, value: &mut T, option: T, label: &str) {
+    let p = theme(ui);
+    let active = *value == option;
+    let (fill, color) = if active {
+        (p.accent, p.accent_text)
+    } else {
+        (p.bg_button, p.text_secondary)
+    };
+    if ui
+        .add(
+            egui::Button::new(RichText::new(label).color(color))
+                .fill(fill)
+                .stroke(egui::Stroke::NONE)
+                .rounding(100.0)
+                .selected(active),
+        )
+        .clicked()
+    {
+        *value = option;
+    }
+}
+
+pub(in crate::docker) fn search(ui: &mut Ui, query: &mut String, hint: &str) {
+    let width = (ui.available_width() * 0.55).clamp(110.0, 345.0);
+    ui.add(
+        egui::TextEdit::singleline(query)
+            .hint_text(format!("{}  {hint}", crate::lucide::SEARCH))
+            .desired_width(width)
+            .min_size(egui::vec2(0.0, ui.spacing().interact_size.y)),
+    );
+}
+
+pub(in crate::docker) fn tile(ui: &mut Ui, label: &str, value: &str) {
+    let p = theme(ui);
+    Frame::none()
+        .fill(p.bg_subtle)
+        .rounding(8.0)
+        .inner_margin(8.0)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new(label).small().color(p.text_muted));
+            ui.add(egui::Label::new(value).truncate()).on_hover_text(value);
+        });
+}
+
+pub(in crate::docker) fn column<R>(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(width);
+            contents(ui)
+        },
+    ).inner
+}
+
+pub(in crate::docker) fn table_label(ui: &mut Ui, width: f32, label: egui::Label) -> egui::Response {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 20.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_width(width);
+            ui.add(label.truncate())
+        },
+    ).inner
+}
+
+pub(in crate::docker) fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
+    ui.scope(|ui| {
+        ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+        let p = theme(ui);
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            for &(label, width) in columns {
+                crate::docker::containers::cell(ui, label, width, p.text_muted);
+            }
+        });
+    });
+    ui.add(egui::Separator::default().spacing(2.0));
+}
+
+pub(in crate::docker) fn code(ui: &mut Ui, contents: &str) {
+    let p = theme(ui);
+    Frame::none()
+        .fill(p.terminal_bg)
+        .rounding(8.0)
+        .inner_margin(9.0)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.add(
+                egui::Label::new(RichText::new(contents).monospace().color(p.log_stdout))
+                    .wrap()
+                    .selectable(true),
+            );
+        });
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub(in crate::docker) enum Pane {
+    List,
+    Detail,
+}
+
+pub(in crate::docker) fn resource_panes(ui: &mut Ui, mut show: impl FnMut(&mut Ui, Pane)) {
+    let available = ui.available_size();
+    let minimum = if available.x < 790.0 { 560.0 } else { 350.0 };
+    if available.y < minimum {
+        egui::ScrollArea::vertical()
+            .id_salt("docker-compact-workspace")
+            .show(ui, |ui| {
+                draw_panes(
+                    ui,
+                    egui::vec2(ui.available_width(), minimum),
+                    &mut show,
+                );
+            });
+    } else {
+        draw_panes(ui, available, &mut show);
+    }
+}
+
+fn draw_panes(ui: &mut Ui, size: egui::Vec2, show: &mut impl FnMut(&mut Ui, Pane)) {
+    let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let gap = 14.0;
+    let (list, detail) = if size.x >= 790.0 {
+        let split = area.left() + (size.x - gap) * 0.55;
+        (
+            egui::Rect::from_min_max(area.min, egui::pos2(split, area.bottom())),
+            egui::Rect::from_min_max(egui::pos2(split + gap, area.top()), area.max),
+        )
+    } else {
+        let split = area.top() + (size.y - gap) * 0.45;
+        (
+            egui::Rect::from_min_max(area.min, egui::pos2(area.right(), split)),
+            egui::Rect::from_min_max(egui::pos2(area.left(), split + gap), area.max),
+        )
+    };
+    for (pane, rect) in [(Pane::List, list), (Pane::Detail, detail)] {
+        ui.painter().rect_filled(rect, 12.0, theme(ui).bg_card);
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(pane)
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        child.set_clip_rect(ui.clip_rect().intersect(rect));
+        show(&mut child, pane);
+    }
+}

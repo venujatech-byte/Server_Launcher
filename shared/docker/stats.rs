@@ -1,3 +1,5 @@
+//! Sample resource use only while the selected container Stats view is active.
+
 use super::{
     parse_formatted_bytes, parse_formatted_percent, DockerCommand, Engine, FormattedValue,
 };

@@ -1,3 +1,5 @@
+//! Keep elevated Docker access separate from direct access and handle its password input.
+
 use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::process::{Command, Stdio};

@@ -1,3 +1,5 @@
+//! Review and apply Dockerize file changes over SSH, checking for edits before saving.
+
 use super::{
     dockerize_files::{file_diff, Asset, FILE_LIMIT},
     dockerize_templates::Recipe,

@@ -1,3 +1,5 @@
+//! Read project metadata without executing project code.
+
 use super::context_upload::{is_link, open_regular};
 use serde_json::Value;
 use std::{

@@ -1,0 +1,116 @@
+//! Regression tests for safe projection, service identity, and target selection.
+
+use super::*;
+use super::projects::Listed;
+use super::review::{port, verify_status_ids, ServiceStatus};
+
+#[test]
+fn review_projects_only_safe_fields() {
+    let model = json!({
+        "services": {
+            "app": {
+                "image": "nginx:alpine",
+                "environment": {"PASSWORD": "never-display"},
+                "build": {"args": {"TOKEN": "never-display"}},
+                "command": "never-display",
+                "ports": [{"target": 80, "published": "8080", "host_ip": "127.0.0.1"}]
+            }
+        },
+        "volumes": {"cache": {"driver_opts": {"secret": "never-display"}}},
+        "networks": {"public": {}}
+    });
+    let review = Review::from_model(&model);
+    assert!(!review.config.contains("never-display"));
+    assert!(review.config.contains("[redacted]"));
+    assert!(review.config.contains("cache"));
+    assert_eq!(review.summary, [Some(1); 4]);
+    assert_eq!(review.services[0].ports[0].public, Some(false));
+    assert_eq!(
+        port(&json!({"target": 80, "published": "8080"}))
+            .unwrap()
+            .public,
+        Some(true)
+    );
+}
+
+#[test]
+fn compose_review_shows_port_ranges_and_dynamic_bind_addresses() {
+    let review = Review::from_model(&json!({
+        "services": { "app": { "image": "nginx:alpine", "ports": [
+            {"target": 80, "published": "8000-8009"},
+            {"target": 81, "host_ip": "127.0.0.1"},
+            {"target": 82},
+            {"target": 83, "published": "0", "host_ip": "::1", "protocol": "udp"},
+            "${BIND_HOST}:${APP_PORT}:84"
+        ] } }
+    }));
+    let ports = &review.services[0].ports;
+    assert_eq!(
+        ports
+            .iter()
+            .map(|port| (port.label.as_str(), port.public))
+            .collect::<Vec<_>>(),
+        [
+            ("0.0.0.0:8000-8009 → 80/tcp", Some(true)),
+            ("Dynamic host port on 127.0.0.1 → 81/tcp", Some(false)),
+            ("Dynamic host port on 0.0.0.0 → 82/tcp", Some(true)),
+            ("Dynamic host port on [::1] → 83/udp", Some(false)),
+            ("Unresolved port mapping", None),
+        ]
+    );
+    assert!(review.config.contains("Unresolved port mapping"));
+    assert!(!review.config.contains("BIND_HOST"));
+}
+
+#[test]
+fn compose_review_uses_only_identity_checked_service_status() {
+    let mut review = Review::from_model(&json!({
+        "services": { "app": { "image": "nginx:alpine" } }
+    }));
+    let id = "a".repeat(64);
+    let rows = vec![ServiceStatus {
+        id: id.clone(),
+        service: "app".into(),
+        state: "running".into(),
+    }];
+    assert!(verify_status_ids(&rows, ["b".repeat(64)].into()).is_err());
+    assert!(review.services[0].status.is_none());
+    verify_status_ids(&rows, [id].into()).unwrap();
+    review.set_service_status(&rows);
+    assert_eq!(review.services[0].status.as_deref(), Some("Running 1/1"));
+}
+
+#[test]
+fn compose_list_accepts_array_and_line_formats() {
+    let item = r#"{"Name":"fixture","Status":"running(1)","ConfigFiles":"/tmp/compose.yaml"}"#;
+    assert_eq!(rows::<Listed>(item).unwrap().len(), 1);
+    assert_eq!(
+        rows::<Listed>(&format!("[{item}]")).unwrap()[0].name,
+        "fixture"
+    );
+}
+
+#[test]
+fn compose_command_pins_explicit_file_directory_and_project() {
+    let engine = Engine::Local(super::super::EngineTarget::new("default").unwrap());
+    let project = Project {
+        name: "test".into(),
+        directory: "/tmp/my project".into(),
+        files: vec!["/tmp/my project/compose.yaml".into()],
+    };
+    assert_eq!(
+        project.docker(&engine, "config").argv(),
+        [
+            "--context",
+            "default",
+            "compose",
+            "--project-directory",
+            "/tmp/my project",
+            "-p",
+            "test",
+            "-f",
+            "/tmp/my project/compose.yaml",
+            "config"
+        ]
+    );
+}

@@ -1,3 +1,5 @@
+//! Generate production and development Docker recipes from reviewed project settings.
+
 use super::{
     dockerize::{Facts, LockStatus, PackageManager},
     registry::Destination,

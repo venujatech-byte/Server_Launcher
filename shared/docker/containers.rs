@@ -1,3 +1,5 @@
+//! List containers and coordinate Overview, Logs, Stats, and Exec for the selected one.
+
 use super::{parse_inspect, parse_json_lines, Engine};
 use egui::{Color32, RichText, Ui};
 use serde::Deserialize;

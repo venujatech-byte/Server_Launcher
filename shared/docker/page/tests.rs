@@ -1,0 +1,153 @@
+//! Shared layout and target-switch regression tests.
+use super::*;
+use super::connection::{probe_access, show_failure, AccessCheck};
+use crate::docker::{sudo::Access, ProbeFailure};
+
+#[test]
+fn sudo_is_attempted_only_after_docker_socket_denial() {
+    let mut attempts = Vec::new();
+    let (result, required) = probe_access(true, AccessCheck::default(), |access| {
+        attempts.push(access.clone());
+        match access {
+            Access::Direct => Connection::SocketDenied,
+            _ => Connection::SudoPassword("Required".into()),
+        }
+    });
+    assert_eq!(attempts, [Access::Direct, Access::Sudo]);
+    assert!(required && matches!(result, Connection::SudoPassword(_)));
+
+    attempts.clear();
+    let (_, required) = probe_access(true, AccessCheck::default(), |access| {
+        attempts.push(access);
+        Connection::Unavailable("Engine unavailable", "Daemon stopped".into())
+    });
+    assert_eq!(attempts, [Access::Direct]);
+    assert!(!required);
+}
+
+#[test]
+fn docker_dialog_uses_the_application_palette_and_modal_tint() {
+    let ctx = egui::Context::default();
+    let palette = crate::theme::ThemeMode::default().palette();
+    set_theme(&ctx, &palette);
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(800.0, 600.0),
+        )),
+        ..Default::default()
+    };
+    let _ = ctx.run(input.clone(), |ctx| {
+        dialog(ctx, "docker-style-test", "Docker").show(ctx, |ui| {
+            dialog_style(ui);
+            assert_eq!(ui.visuals().extreme_bg_color, palette.bg_input);
+            assert_eq!(ui.spacing().interact_size.y, 29.0);
+        });
+    });
+    let input = egui::RawInput { time: Some(1.0), ..input };
+    let output = ctx.run(input, |ctx| {
+        dialog(ctx, "docker-style-test", "Docker").show(ctx, |ui| {
+            dialog_style(ui);
+            ui.label("Dialog content");
+        });
+    });
+    assert!(output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == crate::modals::MODAL_BACKDROP_TINT)
+    }));
+}
+
+#[test]
+fn ssh_permission_error_and_refresh_stay_at_the_top() {
+    let host: SshRemoteHost = serde_json::from_value(serde_json::json!({
+        "id": "cloud",
+        "name": "Google cloud",
+        "host": "example.invalid"
+    }))
+    .unwrap();
+    let ctx = egui::Context::default();
+    let mut page = DockerPage {
+        target: crate::ssh_credentials::binding(&host),
+        connection: Some(show_failure(ProbeFailure::PermissionDenied(String::new()))),
+        ..Default::default()
+    };
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1301.0, 646.0),
+        )),
+        ..Default::default()
+    };
+    let output = ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            page.render(ui, &host.id, std::slice::from_ref(&host));
+        });
+    });
+    let text_rect = |label: &str| {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("Missing {label}"))
+    };
+    let title = text_rect("Docker");
+    let refresh = text_rect(&format!("{}  Refresh", crate::lucide::REFRESH_CW));
+    let message = text_rect("The selected account cannot access the Docker socket.");
+    assert!((refresh.top() - title.top()).abs() < 12.0);
+    assert!(refresh.left() > 1200.0);
+    assert!(message.top() >= refresh.bottom() && message.top() < title.top() + 70.0);
+}
+
+#[test]
+fn table_columns_stay_fixed_for_different_label_lengths() {
+    let ctx = egui::Context::default();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let mut positions = Vec::new();
+            for name in ["db", "long-project-name"] {
+                ui.horizontal(|ui| {
+                    column(ui, 180.0, 0.0, |ui| { ui.label(name); });
+                    positions.push(table_label(ui, 100.0, egui::Label::new("Running")).rect.left());
+                });
+            }
+            assert_eq!(positions[0], positions[1]);
+        });
+    });
+}
+
+#[test]
+fn resource_panes_stay_inside_the_workspace_and_stack_when_narrow() {
+    for (width, wide) in [(460.0, false), (1301.0, true)] {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 646.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let bounds = ui.available_rect_before_wrap();
+                let mut list_rect = egui::Rect::NOTHING;
+                resource_panes(ui, |pane_ui, pane| {
+                    let clip = pane_ui.clip_rect();
+                    assert!(bounds.contains_rect(clip));
+                    assert!(!pane_ui.layout().is_horizontal());
+                    let initial_height = pane_ui.available_height();
+                    pane_ui.label("Resource controls");
+                    assert!(pane_ui.available_height() < initial_height);
+                    match pane {
+                        Pane::List => list_rect = clip,
+                        Pane::Detail if wide => assert!(list_rect.right() < clip.left()),
+                        Pane::Detail => assert!(list_rect.bottom() < clip.top()),
+                    }
+                });
+            });
+        });
+    }
+}

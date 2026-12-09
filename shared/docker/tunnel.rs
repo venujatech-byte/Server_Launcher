@@ -1,3 +1,5 @@
+//! Own the SSH preview tunnel for a selected loopback port.
+
 use super::SshEngine;
 use egui::Ui;
 use serde_json::Value;

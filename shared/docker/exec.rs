@@ -1,3 +1,5 @@
+//! Open an interactive terminal on the selected container and engine.
+
 use super::{valid_container_id, DockerCommand, Engine, EngineTarget};
 use egui::{RichText, Ui};
 

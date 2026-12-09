@@ -1,0 +1,94 @@
+//! Parse Docker JSON and display units without treating formatted values as exact.
+
+pub fn bound_output(bytes: &[u8], max_bytes: usize) -> Vec<u8> {
+    bytes[..bytes.len().min(max_bytes)].to_vec()
+}
+
+pub fn parse_json_lines(input: &str) -> Result<Vec<serde_json::Value>, String> {
+    input
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).map_err(|error| error.to_string()))
+        .collect()
+}
+
+pub fn parse_inspect(input: &str) -> Result<Vec<serde_json::Value>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(input).map_err(|error| error.to_string())?;
+    match value {
+        serde_json::Value::Array(items) => Ok(items),
+        item @ serde_json::Value::Object(_) => Ok(vec![item]),
+        _ => Err("Docker inspect must return an object or array".into()),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormattedValue<T> {
+    pub raw: String,
+    pub value: Option<T>,
+}
+
+pub fn parse_formatted_bytes(raw: impl Into<String>) -> FormattedValue<u64> {
+    let raw = raw.into();
+    FormattedValue {
+        value: parse_bytes_value(&raw),
+        raw,
+    }
+}
+
+fn parse_bytes_value(raw: &str) -> Option<u64> {
+    let raw = raw.trim();
+    let split = raw.find(|ch: char| !ch.is_ascii_digit() && ch != '.')?;
+    let (number, unit) = raw.split_at(split);
+    if number.is_empty() || number.matches('.').count() > 1 {
+        return None;
+    }
+    let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+    if whole.is_empty()
+        || !whole.bytes().all(|byte| byte.is_ascii_digit())
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let (base, power) = match unit.trim().to_ascii_lowercase().as_str() {
+        "b" | "byte" | "bytes" => (1_u128, 0_u32),
+        "kb" => (1000, 1),
+        "mb" => (1000, 2),
+        "gb" => (1000, 3),
+        "tb" => (1000, 4),
+        "pb" => (1000, 5),
+        "kib" => (1024, 1),
+        "mib" => (1024, 2),
+        "gib" => (1024, 3),
+        "tib" => (1024, 4),
+        "pib" => (1024, 5),
+        _ => return None,
+    };
+    let multiplier = base.checked_pow(power)?;
+    let whole = whole.parse::<u128>().ok()?.checked_mul(multiplier)?;
+    let fraction = if fraction.is_empty() {
+        0
+    } else {
+        let denominator = 10_u128.checked_pow(fraction.len().try_into().ok()?)?;
+        fraction
+            .parse::<u128>()
+            .ok()?
+            .checked_mul(multiplier)?
+            .checked_div(denominator)?
+    };
+    u64::try_from(whole.checked_add(fraction)?).ok()
+}
+
+pub fn parse_formatted_percent(raw: impl Into<String>) -> FormattedValue<f64> {
+    let raw = raw.into();
+    let value = raw
+        .trim()
+        .strip_suffix('%')
+        .and_then(|number| number.trim().parse::<f64>().ok())
+        .filter(|number| number.is_finite() && *number >= 0.0);
+    FormattedValue { raw, value }
+}
+
+pub(super) fn valid_container_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}

@@ -1,0 +1,201 @@
+//! Coordinate the volumes inventory and its action dialogs.
+
+mod actions;
+mod inventory;
+mod views;
+#[cfg(test)]
+mod tests;
+
+use inventory::*;
+
+use super::{
+    containers::{cell, chip, poll, spawn},
+    jobs::{Job, JobEngine, JobQueue, JobState, JobTarget, Preflight},
+    page::{self, tile}, parse_json_lines, Engine,
+};
+use egui::{RichText, Ui};
+use serde::Deserialize;
+use std::{
+    collections::HashMap,
+    sync::mpsc::Receiver,
+    time::{Duration, Instant},
+};
+
+#[derive(Default, PartialEq)]
+enum Filter {
+    #[default]
+    All,
+    InUse,
+    Unused,
+}
+
+enum Form {
+    Create(String),
+    Remove(Details),
+}
+
+struct Record {
+    job: Job,
+    prior: JobState,
+}
+
+#[derive(Default)]
+pub struct Volumes {
+    target: Option<JobTarget>,
+    current: Option<Inventory>,
+    pending: Option<Receiver<Result<Inventory, String>>>,
+    list_error: Option<String>,
+    revision: u64,
+    refreshed: Option<Instant>,
+    search: String,
+    filter: Filter,
+    selected: Option<String>,
+    inspected: Option<Result<Inspection, String>>,
+    inspecting: Option<Receiver<Result<Inspection, String>>>,
+    form: Option<Form>,
+    form_error: Option<String>,
+    records: Vec<Record>,
+}
+
+impl Volumes {
+    pub fn count(&self, engine: &Engine) -> Option<usize> {
+        if self.target.as_ref() != Some(&engine.job_target()) {
+            return None;
+        }
+        self.current.as_ref().map(|inventory| inventory.rows.len())
+    }
+
+    pub fn invalidate(&mut self) {
+        self.refreshed = None;
+    }
+
+    pub fn close_form(&mut self) {
+        self.form = None;
+        self.form_error = None;
+    }
+
+    pub fn open_create(&mut self, engine: &Engine) {
+        self.switch_target(engine.job_target());
+        self.form = Some(Form::Create(String::new()));
+        self.form_error = None;
+    }
+
+    fn switch_target(&mut self, target: JobTarget) {
+        if self.target.as_ref() != Some(&target) {
+            let records = std::mem::take(&mut self.records);
+            *self = Self {
+                target: Some(target),
+                records,
+                ..Self::default()
+            };
+        }
+    }
+
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        engine_name: &str,
+        revision: u64,
+        queue: &mut JobQueue,
+        stale: bool,
+    ) -> Option<String> {
+        let target = engine.job_target();
+        self.switch_target(target.clone());
+        let mut changed = false;
+        let mut busy = false;
+        let mut latest = None;
+        for record in &mut self.records {
+            let job = record.job.snapshot();
+            if job.target != target {
+                continue;
+            }
+            if matches!(job.state, JobState::Queued | JobState::Running) {
+                busy = true;
+                ui.ctx().request_repaint_after(Duration::from_millis(250));
+            } else if job.state != record.prior {
+                changed = true;
+            }
+            record.prior = job.state;
+            latest = Some(job);
+        }
+        if changed {
+            self.invalidate();
+        }
+        if let Some(job) = latest {
+            let state = match job.state {
+                JobState::Queued => "Queued",
+                JobState::Running => "Running",
+                JobState::Succeeded => "Succeeded",
+                JobState::Failed => "Failed",
+                JobState::Canceled => "Canceled",
+                JobState::Unknown => "Outcome unknown. Refresh before retrying.",
+            };
+            ui.label(format!("Volume {} · {state}", job.operation));
+            if job.state == JobState::Failed {
+                ui.colored_label(page::theme(ui).danger, if job.output.trim().is_empty() {
+                    "Docker refused the volume operation. Refresh and check the volume and its attachments."
+                } else { job.output.trim() });
+            }
+        }
+        if let Some(result) = poll(&mut self.pending) {
+            match result {
+                Ok(inventory) => {
+                    if let Some(name) = self.selected.clone() {
+                        if inventory.rows.iter().any(|row| row.name == name) {
+                            if self.inspecting.is_none() {
+                                self.select(ui, engine, name);
+                            }
+                        } else {
+                            self.selected = None;
+                            self.inspected = None;
+                            self.inspecting = None;
+                            if matches!(self.form, Some(Form::Remove(_))) {
+                                self.close_form();
+                            }
+                        }
+                    }
+                    self.current = Some(inventory);
+                    self.list_error = None;
+                }
+                Err(error) => self.list_error = Some(error),
+            }
+        }
+        if let Some(result) = poll(&mut self.inspecting) {
+            self.inspected = Some(result);
+        }
+        if self.pending.is_none() && (self.refreshed.is_none() || self.revision != revision) {
+            let wait = self.refreshed.map_or(Duration::ZERO, |last| {
+                Duration::from_secs(2).saturating_sub(last.elapsed())
+            });
+            if wait.is_zero() {
+                self.refreshed = Some(Instant::now());
+                self.revision = revision;
+                self.pending = Some(spawn(ui, engine, read_inventory));
+            } else {
+                ui.ctx().request_repaint_after(wait);
+            }
+        }
+
+        let (mut selection, mut focus) = (None, None);
+        page::resource_panes(ui, |ui, pane| match pane {
+            page::Pane::List => selection = self.list(ui),
+            page::Pane::Detail => focus = self.details(ui, engine, engine_name, stale || busy),
+        });
+        if let Some(name) = selection {
+            self.close_form();
+            self.select(ui, engine, name);
+        }
+        self.confirm(ui, engine, engine_name, queue, stale || busy);
+        focus
+    }
+
+    fn select(&mut self, ui: &Ui, engine: &Engine, name: String) {
+        if self.selected.as_deref() != Some(&name) {
+            self.inspected = None;
+        }
+        self.selected = Some(name.clone());
+        self.inspecting = Some(spawn(ui, engine, move |engine| inspect(engine, &name)));
+    }
+
+}

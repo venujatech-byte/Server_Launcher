@@ -1,9 +1,15 @@
 use super::{
-    jobs::{Job, JobEngine, JobOutput, JobQueue, JobState},
-    Engine,
+    jobs::{capture_job, Job, JobOutput, JobQueue, JobState},
+    DockerCommand, Engine,
 };
 use egui::{RichText, Ui};
-use std::{net::IpAddr, time::Duration};
+use std::{
+    io::{self, Seek, Write},
+    net::IpAddr,
+    process::{Output, Stdio},
+    time::Duration,
+};
+use zeroize::Zeroizing;
 
 #[derive(Default)]
 struct Port {
@@ -96,7 +102,7 @@ pub struct Create {
     name: String,
     ports: Vec<Port>,
     mounts: Vec<Mount>,
-    environment: String,
+    environment: Zeroizing<String>,
     cpus: String,
     memory_mib: String,
     restart: Restart,
@@ -123,6 +129,36 @@ impl Restart {
     }
 }
 
+pub(super) struct EnvironmentCreate {
+    pub(super) engine: Engine,
+    pub(super) args: Vec<String>,
+    pub(super) environment: Zeroizing<String>,
+}
+
+impl EnvironmentCreate {
+    pub(super) fn run(self, job: &Job, timeout: Duration) -> io::Result<Output> {
+        let Self { engine, mut args, environment } = self;
+        let delimiter = args.iter().position(|arg| arg == "--").ok_or(io::ErrorKind::InvalidInput)?;
+        let file;
+        let (path, input) = if cfg!(windows) && matches!(engine, Engine::Local(_)) {
+            let mut temporary = tempfile::NamedTempFile::new()?;
+            temporary.write_all(environment.as_bytes())?;
+            file = temporary;
+            let path = file.path().to_str().ok_or(io::ErrorKind::InvalidInput)?;
+            (path, Stdio::null())
+        } else {
+            let mut temporary = tempfile::tempfile()?;
+            temporary.write_all(environment.as_bytes())?;
+            temporary.rewind()?;
+            ("/dev/stdin", Stdio::from(temporary))
+        };
+        drop(environment);
+        args.splice(delimiter..delimiter, ["--env-file".into(), path.into()]);
+        let command = engine.command(DockerCommand::new(engine.target(), "container").args(args));
+        capture_job(command, timeout, job, JobOutput::Hidden, input)
+    }
+}
+
 impl Create {
     pub(super) fn set_published_port(&mut self, published: u16, container: u16, exposed: bool) {
         self.ports = vec![Port {
@@ -142,7 +178,7 @@ impl Create {
         }
     }
 
-    fn flags(&self, windows_local: bool) -> Result<Vec<String>, String> {
+    fn flags(&self, windows_local: bool) -> Result<(Vec<String>, Zeroizing<String>), String> {
         let image = self.image.trim();
         let name = self.name.trim();
         if image.is_empty()
@@ -180,6 +216,7 @@ impl Create {
         for mount in &self.mounts {
             args.extend(["--mount".into(), mount.flag(windows_local)?]);
         }
+        let mut environment = Zeroizing::new(String::new());
         for line in self
             .environment
             .lines()
@@ -197,7 +234,8 @@ impl Create {
             {
                 return Err("An environment variable has an invalid name.".into());
             }
-            args.extend(["--env".into(), line.into()]);
+            environment.push_str(line);
+            environment.push('\n');
         }
         if !self.cpus.trim().is_empty() {
             let raw = self.cpus.trim();
@@ -223,7 +261,7 @@ impl Create {
             args.extend(["--memory".into(), format!("{memory}m")]);
         }
         args.extend(["--".into(), image.into()]);
-        Ok(args)
+        Ok((args, environment))
     }
 
     pub fn render(
@@ -309,11 +347,12 @@ impl Create {
 
                         ui.add_space(7.0);
                         ui.label(RichText::new("Environment").strong());
-                        ui.add(
-                            egui::TextEdit::multiline(&mut self.environment)
-                                .hint_text("NAME=value")
-                                .desired_rows(3),
-                        );
+                        let mut edit = egui::TextEdit::multiline(&mut *self.environment)
+                            .hint_text("NAME=value")
+                            .desired_rows(3)
+                            .show(ui);
+                        edit.state.clear_undoer();
+                        edit.state.store(ui.ctx(), edit.response.id);
                         ui.label(
                             RichText::new(
                                 "Engine users with inspect access can read these values.",
@@ -360,21 +399,8 @@ impl Create {
                         .clicked()
                     {
                         let windows_local = cfg!(windows) && matches!(engine, Engine::Local(_));
-                        match self.flags(windows_local).and_then(|args| {
-                            let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-                            let target = match engine {
-                                Engine::Local(target) => JobEngine::Local(target),
-                                Engine::Remote(engine) => JobEngine::Ssh(engine),
-                            };
-                            queue
-                                .submit(
-                                    target,
-                                    "container",
-                                    &args,
-                                    Duration::from_secs(90),
-                                    JobOutput::Hidden,
-                                )
-                                .map_err(|error| error.to_string())
+                        match self.flags(windows_local).and_then(|(args, environment)| {
+                            queue.submit_create(engine, args, environment).map_err(|error| error.to_string())
                         }) {
                             Ok(job) => {
                                 submitted = Some(job);
@@ -421,7 +447,7 @@ mod tests {
         let id = format!("sha256:{}", "a".repeat(64));
         let mut form = Create::from_image(id.clone(), "app:latest".into());
         form.name = "fixture".into();
-        assert_eq!(form.flags(false).unwrap().last(), Some(&id));
+        assert_eq!(form.flags(false).unwrap().0.last(), Some(&id));
     }
 
     #[test]
@@ -441,7 +467,10 @@ mod tests {
             }],
             ..Create::default()
         };
-        let flags = create.flags(false).unwrap();
+        create.environment.push_str("APP_VALUE=fixture value\n");
+        let (flags, environment) = create.flags(false).unwrap();
+        assert_eq!(environment.as_str(), "APP_VALUE=fixture value\n");
+        assert!(!flags.iter().any(|flag| flag.contains("fixture value")));
         assert!(flags.iter().any(|flag| flag == "127.0.0.1:8080:80/tcp"));
         assert!(flags
             .iter()

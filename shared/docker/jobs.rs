@@ -6,7 +6,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender},
-        Arc, Mutex,
+        Arc, Mutex, Weak,
     },
     time::{Duration, Instant, SystemTime},
 };
@@ -215,6 +215,7 @@ pub struct Job {
     cancel: Arc<AtomicBool>,
     live: Arc<Mutex<Live>>,
     build: Option<Arc<Mutex<super::builds::Progress>>>,
+    queue: Weak<Mutex<VecDeque<Pending>>>,
 }
 
 #[derive(Default)]
@@ -282,6 +283,9 @@ impl Job {
                 data.state = JobState::Canceled;
                 data.finished_at = Some(SystemTime::now());
                 drop(data);
+                if let Some(queue) = self.queue.upgrade() {
+                    queue.lock().unwrap().retain(|pending| !Arc::ptr_eq(&pending.job.data, &self.data));
+                }
                 self.mirror_build("Canceled before the build started.");
             }
             JobState::Running => self.cancel.store(true, Ordering::Release),
@@ -395,13 +399,14 @@ impl Tail {
     }
 }
 
-fn capture_job(
+pub(super) fn capture_job(
     mut command: Command,
     timeout: Duration,
     job: &Job,
     policy: JobOutput,
+    input: Stdio,
 ) -> io::Result<Output> {
-    command.stdin(Stdio::null());
+    command.stdin(input);
     let reader = if matches!(policy, JobOutput::Hidden) {
         command.stdout(Stdio::null()).stderr(Stdio::null());
         None
@@ -482,6 +487,7 @@ pub(super) type Preflight = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
 enum Input {
     None,
+    Create(super::create::EnvironmentCreate),
     Login(zeroize::Zeroizing<String>),
     Archive(super::archives::Archive),
     Build(super::builds::Request),
@@ -528,7 +534,7 @@ impl Pending {
             return;
         }
         self.job.live.lock().unwrap().stage = "Starting engine command";
-        let recorded_in_runner = matches!(&self.input, Input::None);
+        let recorded_in_runner = matches!(&self.input, Input::None | Input::Create(_));
         let mut output_policy = self.output;
         let result = match self.input {
             Input::Login(secret) => {
@@ -536,9 +542,10 @@ impl Pending {
             }
             Input::Archive(archive) => archive.run(&self.job, self.timeout),
             Input::Build(request) => request.run(&self.job, self.timeout),
+            Input::Create(request) => request.run(&self.job, self.timeout),
             Input::None => {
                 let output = std::mem::replace(&mut output_policy, JobOutput::Hidden);
-                capture_job(self.command, self.timeout, &self.job, output)
+                capture_job(self.command, self.timeout, &self.job, output, Stdio::null())
             }
         };
         let dispatched = self.job.live.lock().unwrap().dispatched;
@@ -620,14 +627,60 @@ impl Pending {
 
 #[derive(Default)]
 pub struct JobQueue {
-    workers: HashMap<JobTarget, SyncSender<Pending>>,
+    workers: HashMap<JobTarget, Worker>,
     records: VecDeque<Job>,
     next_id: u64,
+}
+
+struct Worker {
+    pending: Arc<Mutex<VecDeque<Pending>>>,
+    ready: SyncSender<()>,
+}
+
+impl Worker {
+    fn start() -> io::Result<Self> {
+        let pending = Arc::new(Mutex::new(VecDeque::<Pending>::new()));
+        let queue = Arc::clone(&pending);
+        let (ready, receive) = mpsc::sync_channel(1);
+        std::thread::Builder::new().name("docker-jobs".into()).spawn(move || {
+            for () in receive {
+                loop {
+                    let next = queue.lock().unwrap().pop_front();
+                    let Some(next) = next else { break };
+                    next.run();
+                }
+            }
+        })?;
+        Ok(Self { pending, ready })
+    }
 }
 
 impl JobQueue {
     pub(super) fn records(&self) -> &VecDeque<Job> {
         &self.records
+    }
+
+    pub(super) fn submit_create(
+        &mut self,
+        engine: &super::Engine,
+        args: Vec<String>,
+        environment: zeroize::Zeroizing<String>,
+    ) -> io::Result<Job> {
+        let target = match engine {
+            super::Engine::Local(target) => JobEngine::Local(target),
+            super::Engine::Remote(engine) => JobEngine::Ssh(engine),
+        };
+        let argv = args.iter().map(String::as_str).collect::<Vec<_>>();
+        let input = if environment.is_empty() {
+            Input::None
+        } else {
+            Input::Create(super::create::EnvironmentCreate {
+                engine: engine.clone(),
+                args: args.clone(),
+                environment,
+            })
+        };
+        self.enqueue(target, "container", &argv, Duration::from_secs(90), JobOutput::Hidden, None, input)
     }
 
     pub fn submit(
@@ -775,6 +828,14 @@ impl JobQueue {
         preflight: Option<Preflight>,
         input: Input,
     ) -> io::Result<Job> {
+        let worker = match self.workers.entry(target.clone()) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Worker::start()?),
+        };
+        let mut pending = worker.pending.lock().unwrap();
+        if pending.len() >= 16 {
+            return Err(io::Error::other("Docker job queue is full"));
+        }
         let id = self.next_id;
         self.next_id += 1;
         let build = match &input {
@@ -796,20 +857,13 @@ impl JobQueue {
             cancel: Arc::new(AtomicBool::new(false)),
             live: Arc::new(Mutex::new(Live::default())),
             build,
+            queue: Arc::downgrade(&worker.pending),
         };
-        if !self.workers.contains_key(&target) {
-            let (sender, receiver) = mpsc::sync_channel::<Pending>(16);
-            std::thread::Builder::new()
-                .name("docker-jobs".into())
-                .spawn(move || {
-                    for pending in receiver {
-                        pending.run();
-                    }
-                })?;
-            self.workers.insert(target.clone(), sender);
+        // A pending wake-up covers every item in the queue.
+        if matches!(worker.ready.try_send(()), Err(mpsc::TrySendError::Disconnected(()))) {
+            return Err(io::Error::other("Docker job queue is unavailable"));
         }
-        self.workers[&target]
-            .try_send(Pending {
+        pending.push_back(Pending {
                 job: job.clone(),
                 command,
                 timeout,
@@ -817,8 +871,8 @@ impl JobQueue {
                 output,
                 preflight,
                 input,
-            })
-            .map_err(|_| io::Error::other("Docker job queue is full or unavailable"))?;
+        });
+        drop(pending);
         while self.records.len() >= 128 {
             let Some(index) = self.records.iter().position(|job| {
                 !matches!(job.snapshot().state, JobState::Queued | JobState::Running)
@@ -855,6 +909,7 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             live: Arc::new(Mutex::new(Live::default())),
             build: None,
+            queue: Weak::new(),
         }
     }
 
@@ -866,6 +921,29 @@ mod tests {
         assert_eq!(snapshot.state, JobState::Canceled);
         assert!(snapshot.started_at.is_none());
         assert!(snapshot.finished_at.is_some());
+    }
+
+    #[test]
+    fn canceling_pending_jobs_releases_capacity_while_the_worker_is_busy() {
+        let engine = EngineTarget::new("fixture").unwrap();
+        let mut queue = JobQueue::default();
+        let (entered, busy) = mpsc::channel();
+        let (release, wait) = mpsc::channel::<()>();
+        queue.submit_checked(JobEngine::Local(&engine), "version", &[], Duration::from_secs(1),
+            JobOutput::Hidden, Some(Box::new(move || {
+                entered.send(()).unwrap();
+                let _ = wait.recv();
+                Err("Fixture stopped before dispatch".into())
+            }))).unwrap();
+        busy.recv_timeout(Duration::from_secs(2)).unwrap();
+        let mut submit = || queue.submit_checked(JobEngine::Local(&engine), "version", &[],
+            Duration::from_secs(1), JobOutput::Hidden,
+            Some(Box::new(|| Err("Fixture stopped before dispatch".into()))));
+        let jobs = (0..16).map(|_| submit().unwrap()).collect::<Vec<_>>();
+        assert!(submit().is_err());
+        jobs[0].cancel();
+        assert!(submit().is_ok());
+        drop(release);
     }
 
     #[test]

@@ -74,7 +74,7 @@ impl JobsView {
                 check.result = Some((SystemTime::now(), message));
             }
         }
-        let Some((engine, events)) = connection.filter(|(_, events)| events.live) else {
+        let Some((engine, events)) = connection.filter(|(_, events)| events.reachable) else {
             self.disconnected();
             return;
         };

@@ -528,13 +528,11 @@ impl DockerPage {
                 self.networks.invalidate();
             }
         }
-        let stale = self
-            .events
-            .as_ref()
-            .is_some_and(|events| !events.state().live);
+        let event_state = self.events.as_ref().map(Events::state).unwrap_or_default();
+        let stale = !event_state.reachable;
 
-        let connection = match (&self.connection, self.events.as_ref()) {
-            (Some(Connection::Online(_, engine)), Some(events)) => Some((engine, events.state())),
+        let connection = match &self.connection {
+            Some(Connection::Online(_, engine)) => Some((engine, event_state)),
             _ => None,
         };
         self.jobs_view.reconcile(ui, &self.jobs, connection);
@@ -602,9 +600,8 @@ impl DockerPage {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let (label, color) = match &self.connection {
-                    Some(Connection::Online(..)) if stale => {
-                        ("Live updates unavailable", p.warning)
-                    }
+                    Some(Connection::Online(..)) if stale => ("Reconnecting", p.warning),
+                    Some(Connection::Online(..)) if !event_state.live => ("Waiting for live updates", p.text_muted),
                     Some(Connection::Online(..)) => ("Engine online", p.success),
                     Some(Connection::Blocked(_)) => ("Blocked", p.warning),
                     Some(Connection::SocketDenied) => ("Permission denied", p.danger),
@@ -752,10 +749,7 @@ impl DockerPage {
                     });
                 });
             ui.add_space(6.0);
-            let revision = self
-                .events
-                .as_ref()
-                .map_or(0, |events| events.state().revision);
+            use super::events::Inventory;
             let name = host.map(target_label).unwrap_or_else(|| "This PC".into());
             let engine_name = format!("{name} · {}", engine.target().context());
             for (job, last_state) in &mut self.creation_jobs {
@@ -796,7 +790,7 @@ impl DockerPage {
                     self.containers.render(
                         ui,
                         engine,
-                        revision,
+                        event_state.revision(Inventory::Containers),
                         &mut self.lifecycle,
                         &mut self.jobs,
                         &engine_name,
@@ -811,7 +805,7 @@ impl DockerPage {
                         self.images.invalidate();
                     }
                     self.images
-                        .render(ui, engine, revision, &mut self.image_actions, stale);
+                        .render(ui, engine, event_state.revision(Inventory::Images), &mut self.image_actions, stale);
                     if let Some((id, label)) = self.image_actions.take_create_request() {
                         self.image_actions.close_review();
                         self.view = View::Containers;
@@ -824,14 +818,14 @@ impl DockerPage {
                     .render(ui, engine, &engine_name, &mut self.jobs, stale),
                 View::Compose => {
                     self.compose
-                        .render(ui, engine, &engine_name, revision, &mut self.jobs, stale)
+                        .render(ui, engine, &engine_name, event_state.revision(Inventory::Compose), &mut self.jobs, stale)
                 }
                 View::Volumes => {
                     if let Some(id) = self.volumes.render(
                         ui,
                         engine,
                         &engine_name,
-                        revision,
+                        event_state.revision(Inventory::Volumes),
                         &mut self.jobs,
                         stale,
                     ) {
@@ -847,7 +841,7 @@ impl DockerPage {
                         ui,
                         engine,
                         &engine_name,
-                        revision,
+                        event_state.revision(Inventory::Networks),
                         &mut self.jobs,
                         stale,
                     ) {

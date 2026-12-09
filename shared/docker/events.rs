@@ -11,9 +11,58 @@ use std::{
 
 #[derive(Clone, Copy, Default)]
 pub struct EventState {
+    pub reachable: bool,
     pub live: bool,
-    pub revision: u64,
     pub connections: u64,
+    revisions: [u64; 5],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Inventory {
+    Containers,
+    Images,
+    Compose,
+    Volumes,
+    Networks,
+}
+
+impl EventState {
+    pub(super) fn revision(self, inventory: Inventory) -> u64 {
+        self.revisions[inventory as usize]
+    }
+
+    fn invalidate_all(&mut self) {
+        for revision in &mut self.revisions {
+            *revision += 1;
+        }
+    }
+
+    fn mark_reachable(&mut self) {
+        if !self.reachable {
+            self.reachable = true;
+            self.connections += 1;
+            self.invalidate_all();
+        }
+    }
+
+    fn apply(&mut self, resource: Resource) {
+        use Inventory::*;
+        let inventories: &[_] = match resource {
+            // A container can affect the in-use counts on the other inventory pages.
+            Resource::Container => &[Containers, Images, Compose, Volumes, Networks],
+            Resource::Image => &[Images],
+            Resource::Volume => &[Volumes],
+            Resource::Network => &[Networks],
+            Resource::Attachment => &[Containers, Networks, Volumes],
+            Resource::Unknown => {
+                self.invalidate_all();
+                return;
+            }
+        };
+        for &inventory in inventories {
+            self.revisions[inventory as usize] += 1;
+        }
+    }
 }
 
 pub struct Events {
@@ -23,8 +72,18 @@ pub struct Events {
 
 #[derive(Debug, PartialEq)]
 enum Event {
-    Timed(u64),
+    Timed(u64, Resource),
     Oversized,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Resource {
+    Container,
+    Image,
+    Volume,
+    Network,
+    Attachment,
+    Unknown,
 }
 
 impl Drop for Events {
@@ -35,7 +94,8 @@ impl Drop for Events {
 
 impl Events {
     pub fn start(engine: Engine, ctx: egui::Context) -> Self {
-        let state = Arc::new(Mutex::new(EventState::default()));
+        // The page starts this worker only after Docker discovery verifies engine access.
+        let state = Arc::new(Mutex::new(EventState { reachable: true, connections: 1, ..Default::default() }));
         let canceled = Arc::new(AtomicBool::new(false));
         let worker_state = Arc::clone(&state);
         let worker_cancel = Arc::clone(&canceled);
@@ -69,38 +129,55 @@ impl Events {
                                 }
                             }
                         });
-                        let mut live = false;
                         while !worker_cancel.load(Ordering::Acquire) {
-                            let changed = match receive.recv_timeout(Duration::from_millis(250)) {
+                            match receive.recv_timeout(Duration::from_millis(250)) {
                                 Ok(event) => {
+                                    let mut state = worker_state.lock().unwrap();
+                                    state.mark_reachable();
+                                    if !state.live {
+                                        // Refresh once after the subscription has delivered data.
+                                        state.invalidate_all();
+                                        state.live = true;
+                                    }
                                     for event in
                                         std::iter::once(event).chain(receive.try_iter().take(32))
                                     {
-                                        if let Event::Timed(time) = event {
-                                            cursor = Some(time.max(cursor.unwrap_or_default()));
+                                        match event {
+                                            Event::Timed(time, resource) => {
+                                                cursor = Some(time.max(cursor.unwrap_or_default()));
+                                                state.apply(resource);
+                                            }
+                                            Event::Oversized => state.invalidate_all(),
                                         }
                                     }
-                                    true
+                                    ctx.request_repaint();
                                 }
-                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                    let reachable = worker_state.lock().unwrap().reachable;
+                                    if !reachable {
+                                        // An idle subscription emits no acknowledgment. A separate
+                                        // Docker read verifies reachability without claiming events work.
+                                        if !engine.read("info", &["--format", "{{.OSType}}"])
+                                            .is_ok_and(|os| os.trim() == "linux")
+                                        {
+                                            break;
+                                        }
+                                        worker_state.lock().unwrap().mark_reachable();
+                                        ctx.request_repaint();
+                                    }
+                                }
                                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                            };
-                            if changed || !live {
-                                let mut state = worker_state.lock().unwrap();
-                                if !live {
-                                    state.connections += 1;
-                                }
-                                live = true;
-                                state.live = true;
-                                state.revision += 1;
-                                ctx.request_repaint();
                             }
                         }
                         drop(receive);
                         super::stop_stream(&mut child);
                         let _ = reader.join();
                     }
-                    worker_state.lock().unwrap().live = false;
+                    {
+                        let mut state = worker_state.lock().unwrap();
+                        state.reachable = false;
+                        state.live = false;
+                    }
                     ctx.request_repaint();
                     for _ in 0..8 {
                         if worker_cancel.load(Ordering::Acquire) {
@@ -154,15 +231,25 @@ fn next_event(reader: &mut impl BufRead) -> io::Result<Option<Event>> {
             // Resume can replay this record. Drain it without growing the parse buffer.
             reader.skip_until(b'\n')?;
             return Ok(Some(Event::Oversized));
-        } else if let Some(time) = event_time(&line) {
-            return Ok(Some(Event::Timed(time)));
+        } else if let Some(event) = parse_event(&line) {
+            return Ok(Some(event));
         }
     }
 }
 
-fn event_time(line: &[u8]) -> Option<u64> {
+fn parse_event(line: &[u8]) -> Option<Event> {
     let event: serde_json::Value = serde_json::from_slice(line).ok()?;
-    event["timeNano"].as_u64().filter(|time| *time > 0)
+    let time = event["timeNano"].as_u64().filter(|time| *time > 0)?;
+    let resource = match (event["Type"].as_str(), event["Action"].as_str()) {
+        (Some("container"), _) => Resource::Container,
+        (Some("image"), _) => Resource::Image,
+        (Some("volume"), Some("mount" | "unmount")) => Resource::Attachment,
+        (Some("volume"), _) => Resource::Volume,
+        (Some("network"), Some("connect" | "disconnect")) => Resource::Attachment,
+        (Some("network"), _) => Resource::Network,
+        _ => Resource::Unknown,
+    };
+    Some(Event::Timed(time, resource))
 }
 
 #[cfg(test)]
@@ -172,12 +259,11 @@ mod tests {
     #[test]
     fn event_resume_preserves_subsecond_precision() {
         let engine = Engine::Local(super::super::EngineTarget::new("default").unwrap());
-        let cursor = event_time(br#"{"timeNano":1234567890}"#);
-        let command = event_command(&engine, cursor);
+        let command = event_command(&engine, Some(1234567890));
         assert!(command
             .argv()
             .ends_with(&["--since".into(), "1.234567890".into()]));
-        assert_eq!(event_time(b"invalid"), None);
+        assert_eq!(parse_event(b"invalid"), None);
     }
 
     #[test]
@@ -188,7 +274,23 @@ mod tests {
         );
         let mut input = input.as_bytes();
         assert_eq!(next_event(&mut input).unwrap(), Some(Event::Oversized));
-        assert_eq!(next_event(&mut input).unwrap(), Some(Event::Timed(456)));
+        assert_eq!(next_event(&mut input).unwrap(), Some(Event::Timed(456, Resource::Unknown)));
         assert_eq!(next_event(&mut input).unwrap(), None);
+    }
+
+    #[test]
+    fn engine_probe_and_image_events_have_separate_effects() {
+        let mut state = EventState::default();
+        state.mark_reachable();
+        assert!(state.reachable);
+        assert!(!state.live);
+        let Some(Event::Timed(_, resource)) = parse_event(br#"{"Type":"image","Action":"pull","timeNano":123}"#) else {
+            panic!("missing image event");
+        };
+        state.apply(resource);
+        assert_eq!(state.revision(Inventory::Containers), 1);
+        assert_eq!(state.revision(Inventory::Images), 2);
+        state.apply(Resource::Attachment);
+        assert_eq!(state.revision(Inventory::Containers), 2);
     }
 }

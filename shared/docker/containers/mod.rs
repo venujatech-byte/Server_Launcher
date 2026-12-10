@@ -1,5 +1,12 @@
 //! List containers and coordinate Overview, Logs, Stats, and Exec for the selected one.
 
+pub(super) mod dialog_create_container;
+pub(super) mod dialog_lifecycle;
+pub(super) mod tab_logs;
+pub(super) mod tab_stats;
+pub(super) mod tab_exec;
+pub(super) mod preview;
+
 use super::{parse_inspect, parse_json_lines, Engine};
 use egui::{Color32, RichText, Ui};
 use serde::Deserialize;

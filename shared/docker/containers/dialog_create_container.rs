@@ -1,4 +1,6 @@
-use super::{
+//! Draws the create container dialog and prepares its command.
+
+use crate::docker::{
     jobs::{capture_job, Job, JobOutput, JobQueue, JobState},
     DockerCommand, Engine,
 };
@@ -129,14 +131,14 @@ impl Restart {
     }
 }
 
-pub(super) struct EnvironmentCreate {
-    pub(super) engine: Engine,
-    pub(super) args: Vec<String>,
-    pub(super) environment: Zeroizing<String>,
+pub(in crate::docker) struct EnvironmentCreate {
+    pub(in crate::docker) engine: Engine,
+    pub(in crate::docker) args: Vec<String>,
+    pub(in crate::docker) environment: Zeroizing<String>,
 }
 
 impl EnvironmentCreate {
-    pub(super) fn run(self, job: &Job, timeout: Duration) -> io::Result<Output> {
+    pub(in crate::docker) fn run(self, job: &Job, timeout: Duration) -> io::Result<Output> {
         let Self { engine, mut args, environment } = self;
         let delimiter = args.iter().position(|arg| arg == "--").ok_or(io::ErrorKind::InvalidInput)?;
         let file;
@@ -161,7 +163,7 @@ impl EnvironmentCreate {
 }
 
 impl Create {
-    pub(super) fn set_published_port(&mut self, published: u16, container: u16, exposed: bool) {
+    pub(in crate::docker) fn set_published_port(&mut self, published: u16, container: u16, exposed: bool) {
         self.ports = vec![Port {
             bind: if exposed { "0.0.0.0" } else { "127.0.0.1" }.into(),
             host: published.to_string(),
@@ -278,12 +280,12 @@ impl Create {
         }
         let mut close = false;
         let mut submitted = None;
-        super::page::dialog(ui.ctx(), "docker-create", "New Container")
+        crate::docker::page::dialog(ui.ctx(), "docker-create", "New Container")
             .default_width(450.0)
             .max_height(ui.ctx().screen_rect().height() * 0.85)
             .show(ui.ctx(), |ui| {
-                super::page::dialog_style(ui);
-                ui.label(RichText::new(engine_name).color(super::page::theme(ui).text_muted));
+                crate::docker::page::dialog_style(ui);
+                ui.label(RichText::new(engine_name).color(crate::docker::page::theme(ui).text_muted));
                 ui.label("Creates a stopped container from an image already on this engine.");
                 egui::ScrollArea::vertical()
                     .max_height((ui.ctx().screen_rect().height() * 0.60).max(140.0))
@@ -293,7 +295,7 @@ impl Create {
                             ui.label(
                                 RichText::new(&self.image)
                                     .monospace()
-                                    .color(super::page::theme(ui).text_muted),
+                                    .color(crate::docker::page::theme(ui).text_muted),
                             );
                         } else {
                             field(ui, "Image", "nginx:latest", &mut self.image);
@@ -310,7 +312,7 @@ impl Create {
                                 ui.checkbox(&mut port.udp, "UDP");
                                 if port.address().is_ok_and(|address| !address.is_loopback()) {
                                     ui.colored_label(
-                                        super::page::theme(ui).warning,
+                                        crate::docker::page::theme(ui).warning,
                                         "Public · Published ports can bypass host firewall rules.",
                                     );
                                 }
@@ -358,7 +360,7 @@ impl Create {
                             RichText::new(
                                 "Engine users with inspect access can read these values.",
                             )
-                            .color(super::page::theme(ui).text_muted),
+                            .color(crate::docker::page::theme(ui).text_muted),
                         );
                         field(ui, "CPU limit", "Optional", &mut self.cpus);
                         field(ui, "Memory limit (MiB)", "Optional", &mut self.memory_mib);
@@ -383,11 +385,11 @@ impl Create {
                         });
                     });
                 if let Some(error) = &self.error {
-                    ui.colored_label(super::page::theme(ui).danger, error);
+                    ui.colored_label(crate::docker::page::theme(ui).danger, error);
                 }
                 if stale {
                     ui.colored_label(
-                        super::page::theme(ui).warning,
+                        crate::docker::page::theme(ui).warning,
                         "Wait for the engine connection before creating a container.",
                     );
                 }
@@ -396,7 +398,7 @@ impl Create {
                         close = true;
                     }
                     if ui
-                        .add_enabled(!stale, super::page::primary(ui, "Create container"))
+                        .add_enabled(!stale, crate::docker::page::primary(ui, "Create container"))
                         .clicked()
                     {
                         let windows_local = cfg!(windows) && matches!(engine, Engine::Local(_));

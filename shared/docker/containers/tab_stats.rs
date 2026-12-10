@@ -1,6 +1,6 @@
 //! Sample resource use only while the selected container Stats view is active.
 
-use super::{
+use crate::docker::{
     parse_formatted_bytes, parse_formatted_percent, DockerCommand, Engine, FormattedValue,
 };
 use egui::{RichText, Ui};
@@ -85,7 +85,7 @@ impl Stats {
     }
 
     pub fn render(&mut self, ui: &mut Ui, engine: &Engine, id: &str, running: bool, stale: bool) {
-        if !super::valid_container_id(id) || !running {
+        if !crate::docker::valid_container_id(id) || !running {
             self.close();
             ui.label("Stats are available for running containers.");
             return;
@@ -132,7 +132,7 @@ impl Stats {
             }
         }
 
-        let p = super::page::theme(ui);
+        let p = crate::docker::page::theme(ui);
         if stale {
             ui.colored_label(p.warning, "Waiting for the Docker connection.");
         } else if let Some(error) = &self.error {
@@ -248,7 +248,7 @@ fn start_stream(ui: &Ui, engine: &Engine, id: &str) -> io::Result<Pending> {
                         }
                     };
                     drop(samples);
-                    super::stop_stream(&mut child);
+                    crate::docker::stop_stream(&mut child);
                     if let Ok(reader) = reader {
                         let _ = reader.join();
                     }

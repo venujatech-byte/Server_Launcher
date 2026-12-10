@@ -1,6 +1,6 @@
 //! Review container lifecycle actions and recheck their state before dispatch.
 
-use super::{
+use crate::docker::{
     jobs::{JobEngine, JobOutput, JobQueue, JobState},
     parse_inspect, valid_container_id, Engine,
 };
@@ -77,7 +77,7 @@ struct Review {
 #[derive(Default)]
 pub struct Lifecycle {
     review: Option<Review>,
-    jobs: Vec<super::jobs::Job>,
+    jobs: Vec<crate::docker::jobs::Job>,
     error: Option<String>,
     busy: bool,
 }
@@ -128,20 +128,20 @@ impl Lifecycle {
             };
             ui.label(format!("{} · {status}", job.details.label));
             if job.state == JobState::Failed && !job.output.trim().is_empty() {
-                ui.colored_label(super::page::theme(ui).danger, job.output.trim());
+                ui.colored_label(crate::docker::page::theme(ui).danger, job.output.trim());
             }
         }
         if busy {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
         if let Some(error) = &self.error {
-            ui.colored_label(super::page::theme(ui).danger, error);
+            ui.colored_label(crate::docker::page::theme(ui).danger, error);
         }
         if !valid_container_id(id) || name.is_empty() {
             return changed;
         }
         let available = actions(state);
-        let p = super::page::theme(ui);
+        let p = crate::docker::page::theme(ui);
         ui.horizontal_wrapped(|ui| {
             for &action in available {
                 let (fill, text) = match action {
@@ -202,7 +202,7 @@ impl Lifecycle {
         }
         if review.action == Action::Remove {
             ui.colored_label(
-                super::page::theme(ui).warning,
+                crate::docker::page::theme(ui).warning,
                 "Removing the container deletes its writable layer. Volumes are kept.",
             );
         }

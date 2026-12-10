@@ -1,6 +1,6 @@
 //! Open an interactive terminal on the selected container and engine.
 
-use super::{valid_container_id, DockerCommand, Engine, EngineTarget};
+use crate::docker::{valid_container_id, DockerCommand, Engine, EngineTarget};
 use egui::{RichText, Ui};
 
 pub fn render(
@@ -21,7 +21,7 @@ pub fn render(
         .unwrap_or_default()
         .trim_start_matches('/');
     let running = info["State"]["Status"].as_str() == Some("running");
-    ui.label(RichText::new(format!("{name} · {engine_name}")).color(super::page::theme(ui).text_muted));
+    ui.label(RichText::new(format!("{name} · {engine_name}")).color(crate::docker::page::theme(ui).text_muted));
     let blocked = if stale {
         Some("Refresh the engine connection before opening a shell.")
     } else if !running || !valid_container_id(id) {
@@ -43,7 +43,7 @@ pub fn render(
         ui.label(reason);
     }
     if let Some(error) = error {
-        ui.colored_label(super::page::theme(ui).danger, error);
+        ui.colored_label(crate::docker::page::theme(ui).danger, error);
     }
 }
 
@@ -60,7 +60,7 @@ fn open(engine: &Engine, id: &str) -> Result<(), String> {
         Engine::Local(_) => open_local(docker),
         Engine::Remote(engine) => crate::remote::launch_external_ssh_command(
             &engine.host,
-            &format!("unset {}; exec {}", super::CLEARED_DOCKER_ENV.join(" "), docker.shell_command(true)),
+            &format!("unset {}; exec {}", crate::docker::CLEARED_DOCKER_ENV.join(" "), docker.shell_command(true)),
         ),
     }
 }
@@ -84,12 +84,12 @@ fn open_local(docker: DockerCommand) -> Result<(), String> {
     })?;
     let mut command = std::process::Command::new(terminal);
     command.args(prefix).arg("env");
-    for name in super::CLEARED_DOCKER_ENV {
+    for name in crate::docker::CLEARED_DOCKER_ENV {
         command.args(["-u", name]);
     }
-    if docker.access != super::sudo::Access::Direct {
+    if docker.access != crate::docker::sudo::Access::Direct {
         command.arg("sudo");
-        if docker.access == super::sudo::Access::Sudo {
+        if docker.access == crate::docker::sudo::Access::Sudo {
             command.arg("-n");
         }
         command.arg("--");

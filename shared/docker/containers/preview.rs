@@ -1,6 +1,6 @@
 //! Own the SSH preview tunnel for a selected loopback port.
 
-use super::SshEngine;
+use crate::docker::SshEngine;
 use egui::Ui;
 use serde_json::Value;
 use std::{
@@ -125,7 +125,7 @@ impl Preview {
             }
         }
         if let Some(error) = &self.error {
-            ui.colored_label(super::page::theme(ui).danger, error);
+            ui.colored_label(crate::docker::page::theme(ui).danger, error);
         }
     }
 }
@@ -199,14 +199,14 @@ fn start(ui: &Ui, engine: &SshEngine, remote: (IpAddr, u16)) -> std::io::Result<
         let mut confirmed = false;
         let error = loop {
             if worker_cancel.load(Ordering::Acquire) {
-                super::stop_stream(&mut child);
+                crate::docker::stop_stream(&mut child);
                 break None;
             }
             match child.try_wait() {
                 Ok(Some(_)) => break Some("SSH could not keep the local forward open. Check the saved host and forwarding permissions."),
                 Ok(None) => {}
                 Err(_) => {
-                    super::stop_stream(&mut child);
+                    crate::docker::stop_stream(&mut child);
                     break Some("Could not check the SSH tunnel process.");
                 }
             }
@@ -214,12 +214,12 @@ fn start(ui: &Ui, engine: &SshEngine, remote: (IpAddr, u16)) -> std::io::Result<
                 if receive_ready.try_recv().is_ok() {
                     confirmed = true;
                     if send.send(Ok(local)).is_err() {
-                        super::stop_stream(&mut child);
+                        crate::docker::stop_stream(&mut child);
                         break None;
                     }
                     ctx.request_repaint();
                 } else if Instant::now() >= deadline {
-                    super::stop_stream(&mut child);
+                    crate::docker::stop_stream(&mut child);
                     break Some("SSH did not confirm the loopback listener before the preview timed out.");
                 }
             }

@@ -1,6 +1,6 @@
 //! Read recent container or Compose logs and manage the follow stream.
 
-use super::{DockerCommand, Engine};
+use crate::docker::{DockerCommand, Engine};
 use egui::{RichText, Ui};
 use std::{
     collections::VecDeque,
@@ -27,7 +27,7 @@ impl Logs {
     }
 
     pub fn render(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool) {
-        if !super::valid_container_id(id) {
+        if !crate::docker::valid_container_id(id) {
             self.close();
             ui.label("Select a container to view its logs.");
             return;
@@ -37,8 +37,8 @@ impl Logs {
         self.render_with(ui, stale, move |follow| Ok(container_logs(&engine, &id, "200", follow)));
     }
 
-    pub(super) fn preview(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool) {
-        if stale || !super::valid_container_id(id) {
+    pub(in crate::docker) fn preview(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool) {
+        if stale || !crate::docker::valid_container_id(id) {
             self.close();
             ui.label("Recent logs are unavailable.");
             return;
@@ -53,7 +53,7 @@ impl Logs {
             (output.text(), output.error.clone(), output.done)
         };
         if let Some(error) = error {
-            ui.colored_label(super::page::theme(ui).warning, error);
+            ui.colored_label(crate::docker::page::theme(ui).warning, error);
         } else if text.is_empty() {
             ui.label(if done { "No logs were returned." } else { "Loading recent logs…" });
         } else {
@@ -61,11 +61,11 @@ impl Logs {
                 .id_salt("recent-container-logs")
                 .max_height(95.0)
                 .stick_to_bottom(true)
-                .show(ui, |ui| super::page::code(ui, &text));
+                .show(ui, |ui| crate::docker::page::code(ui, &text));
         }
     }
 
-    pub(super) fn render_with(
+    pub(in crate::docker) fn render_with(
         &mut self,
         ui: &mut Ui,
         stale: bool,
@@ -73,7 +73,7 @@ impl Logs {
     ) {
         const STALE_MESSAGE: &str = "Waiting for the engine connection before reading logs.";
         if stale {
-            ui.colored_label(super::page::theme(ui).warning, STALE_MESSAGE);
+            ui.colored_label(crate::docker::page::theme(ui).warning, STALE_MESSAGE);
             if let Some(session) = &self.session {
                 session.cancel.store(true, Ordering::Release);
             } else {
@@ -130,7 +130,7 @@ impl Logs {
             self.session = Some(Session::start(ui, make_command, follow));
         }
         if let Some(error) = error {
-            ui.colored_label(super::page::theme(ui).danger, error);
+            ui.colored_label(crate::docker::page::theme(ui).danger, error);
         } else if text.is_empty() && !stale {
             ui.label(if done {
                 "No logs were returned."
@@ -141,7 +141,7 @@ impl Logs {
         if clipped {
             ui.label(
                 RichText::new("Showing the latest 128 KiB.")
-                    .color(super::page::theme(ui).text_muted),
+                    .color(crate::docker::page::theme(ui).text_muted),
             );
         }
         egui::ScrollArea::vertical()
@@ -149,7 +149,7 @@ impl Logs {
             .max_height(ui.available_height())
             .stick_to_bottom(self.auto_scroll)
             .show(ui, |ui| {
-                super::page::code(ui, &text);
+                crate::docker::page::code(ui, &text);
             });
     }
 }
@@ -284,14 +284,14 @@ fn collect(
             || (!follow && started.elapsed() >= Duration::from_secs(15))
             || drain.is_err()
         {
-            super::stop_stream(&mut child);
+            crate::docker::stop_stream(&mut child);
             break Err("Reading recent logs timed out or was interrupted.".into());
         }
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
             Err(error) => {
-                super::stop_stream(&mut child);
+                crate::docker::stop_stream(&mut child);
                 break Err(open(error));
             }
         }

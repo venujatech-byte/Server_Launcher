@@ -2,7 +2,6 @@
 
 mod builds;
 mod compose;
-mod compose_actions;
 mod containers;
 mod context_upload;
 mod dockerize;
@@ -51,3 +50,5 @@ use images::dialog_actions as image_actions;
 use images::catalog as image_catalog;
 use images::archives;
 use images::registry;
+
+use compose::actions as compose_actions;

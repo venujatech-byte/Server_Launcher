@@ -84,7 +84,7 @@ fn containers(engine: &Engine, project: &Project) -> Result<Vec<Container>, Stri
         for id in batch {
             args.push(
                 id.as_str()
-                    .filter(|id| super::super::valid_container_id(id))
+                    .filter(|id| crate::docker::valid_container_id(id))
                     .ok_or("Docker returned an invalid container ID.")?,
             );
         }
@@ -102,7 +102,7 @@ fn containers(engine: &Engine, project: &Project) -> Result<Vec<Container>, Stri
             let item: Container = serde_json::from_value(row).map_err(|_| {
                 "An existing container lacks usable Compose identity labels.".to_owned()
             })?;
-            if !super::super::valid_container_id(&item.id)
+            if !crate::docker::valid_container_id(&item.id)
                 || !same_project(engine, project, &item.directory, &item.files)
             {
                 return Err("Project name collision: existing containers use a different Compose directory or file list. Open that project or choose a different project name.".into());

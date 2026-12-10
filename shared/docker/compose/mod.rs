@@ -1,5 +1,6 @@
 //! Wire Compose inventory, review, actions, and logs into the resource page.
 
+pub(super) mod actions;
 mod editor;
 mod projects;
 mod review;

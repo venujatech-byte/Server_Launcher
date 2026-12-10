@@ -1,10 +1,10 @@
 //! Review and queue Compose operations against a specific project.
 
 mod preflight;
-pub(super) use preflight::{logs_command, verified_container_ids};
+pub(in crate::docker) use preflight::{logs_command, verified_container_ids};
 use preflight::{footprint, verify_managed_assets, Footprint};
 
-use super::{
+use crate::docker::{
     compose::{capture, compose_command, effective_config_digest, Project},
     containers::{poll, spawn},
     jobs::{Job, JobQueue, JobState},
@@ -64,7 +64,7 @@ fn docker(
     project: &Project,
     action: Action,
     options: &Options,
-) -> super::DockerCommand {
+) -> crate::docker::DockerCommand {
     let mut docker = project.docker(engine, action.command());
     if action == Action::Up {
         docker = docker.args(["--detach", "--remove-orphans=false"]);
@@ -102,7 +102,7 @@ struct Record {
 }
 
 #[derive(Default)]
-pub(super) struct Actions {
+pub(in crate::docker) struct Actions {
     confirm: Option<Confirm>,
     records: Vec<Record>,
 }
@@ -240,7 +240,7 @@ impl Actions {
         egui::Window::new(format!("{} Compose Project", confirm.action.label()))
             .id(egui::Id::new("compose-action-confirm")).collapsible(false).default_width(400.0)
             .show(ui.ctx(), |ui| {
-                super::page::match_widgets(ui);
+                crate::docker::page::match_widgets(ui);
                 ui.label(RichText::new(&confirm.project.name).strong());
                 ui.label(engine_name);
                 ui.label(&confirm.project.directory);
@@ -378,7 +378,7 @@ mod tests {
 
     fn project() -> (Engine, Project) {
         (
-            Engine::Local(super::super::EngineTarget::new("default").unwrap()),
+            Engine::Local(crate::docker::EngineTarget::new("default").unwrap()),
             Project {
                 name: "fixture".into(),
                 directory: "/srv/fixture".into(),

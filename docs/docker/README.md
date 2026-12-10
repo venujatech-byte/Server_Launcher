@@ -12,15 +12,8 @@ Both desktop editions load the same [Docker module](../../shared/docker/mod.rs).
 The [Docker page](../../shared/docker/page/mod.rs) wires the machine picker,
 connection state, and resource tabs together.
 
-| To understand | Start here |
-| --- | --- |
-| Which Docker engine receives a command | [Local discovery](../../shared/docker/discovery.rs), [SSH discovery](../../shared/docker/ssh_engine.rs), [command arguments](../../shared/docker/command.rs) |
-| What refreshes when Docker changes | [Event stream and inventory revisions](../../shared/docker/events.rs) |
-| How a mutation runs and how it can be canceled | [Job state](../../shared/docker/jobs/mod.rs), [per-engine queue](../../shared/docker/jobs/queue.rs), [output redaction](../../shared/docker/jobs/output.rs) |
-| How an image is built or uploaded | [Build settings](../../shared/docker/builds/spec.rs), [Buildx runner](../../shared/docker/builds/runner.rs), [upload snapshot](../../shared/docker/context_upload/mod.rs) |
-| How Compose review and actions work | [Config review](../../shared/docker/compose/review.rs), [action confirmation](../../shared/docker/compose_actions/mod.rs) |
-| How Dockerize turns project metadata into Docker files | [Review dialog](../../shared/docker/dockerize_review/mod.rs), [template generation](../../shared/docker/dockerize_templates.rs), [file review](../../shared/docker/dockerize_review/files.rs) |
-| How Volumes and Networks check container attachments | [Volume inventory](../../shared/docker/volumes/inventory.rs), [network inventory](../../shared/docker/networks/inventory.rs) |
+See the [code map](CODE_MAP.md) for each tab, dialog, and backend, and the
+[audit](AUDIT.md) for transport and workspace findings.
 
 ## Engine support
 

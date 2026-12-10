@@ -1,0 +1,50 @@
+# Docker code map
+
+Both editions load [the shared Docker module](../../shared/docker/mod.rs).
+The paths below are relative to `shared/docker/`.
+
+| Tab or popup | UI file | Backend file |
+| --- | --- | --- |
+| Docker header and target picker | `page/header.rs` | `page/connection.rs`, `transport/discovery.rs`, `transport/ssh_engine.rs` |
+| Workspace navigation | `page/workspace.rs` | `page/connection.rs`, `transport/events.rs` |
+| Containers list | `containers/view.rs` | `containers/backend.rs` |
+| Container Overview | `containers/tab_overview.rs` | `containers/backend.rs`, `containers/preview.rs` |
+| Container Logs | `containers/tab_logs.rs` | `containers/tab_logs.rs`, `transport/engine.rs` |
+| Container Stats | `containers/tab_stats.rs` | `containers/tab_stats.rs`, `transport/engine.rs` |
+| Container Exec | `containers/tab_exec.rs` | `containers/tab_exec.rs`, `transport/command.rs` |
+| New Container | `containers/dialog_create_container.rs` | `containers/dialog_create_container.rs`, `jobs/queue.rs` |
+| Container lifecycle review | `containers/dialog_lifecycle.rs` | `containers/dialog_lifecycle.rs`, `jobs/queue.rs` |
+| Image list | `images/view.rs` | `images/backend.rs`, `inventory.rs` |
+| Image Overview | `images/tab_overview.rs` | `images/backend.rs` |
+| Image Layers | `images/tab_layers.rs` | `images/backend.rs` |
+| Image History | `images/tab_history.rs` | `images/backend.rs` |
+| Pull Image and catalog search | `images/dialog_pull_image.rs`, `images/catalog.rs` | `images/catalog.rs`, `images/mutation.rs` |
+| Tag Image | `images/dialog_tag.rs` | `images/mutation.rs` |
+| Remove Image or tag | `images/dialog_confirm_remove.rs` | `images/mutation.rs`, `images/backend.rs` |
+| Registry Login | `images/dialog_login.rs` | `images/registry.rs` |
+| Push Image | `images/dialog_push.rs` | `images/registry.rs` |
+| Import or export image archive | `images/dialog_archive.rs` | `images/archives.rs` |
+| Build history and New Build | `builds/history.rs`, `builds/editor.rs` | `builds/runner.rs`, `builds/spec.rs`, `context_upload/mod.rs` |
+| Build Dockerfile | `builds/tab_dockerfile.rs` | `builds/runner.rs` |
+| Build Context | `builds/tab_context.rs` | `builds/spec.rs`, `context_upload/mod.rs` |
+| Build log | `builds/tab_log.rs` | `builds/progress.rs`, `jobs/output.rs` |
+| Compose projects | `compose/view.rs` | `compose/projects.rs`, `compose/transport.rs` |
+| Compose Services | `compose/tab_services.rs` | `compose/review.rs`, `compose/projects.rs` |
+| Compose Config | `compose/tab_config.rs` | `compose/review.rs` |
+| Compose Logs | `compose/tab_logs.rs` | `compose/actions/mod.rs`, `containers/tab_logs.rs` |
+| Open or create Compose project | `compose/editor.rs` | `compose/projects.rs`, `compose/transport.rs` |
+| Compose action confirmation | `compose/actions/dialog_confirm.rs` | `compose/actions/preflight.rs`, `jobs/queue.rs` |
+| Volumes list and overview | `volumes/view.rs` | `volumes/backend.rs`, `inventory.rs` |
+| Volume action confirmation | `volumes/dialog_confirm.rs` | `volumes/actions.rs` |
+| Networks list and overview | `networks/view.rs` | `networks/backend.rs`, `inventory.rs` |
+| Network action confirmation | `networks/dialog_confirm.rs` | `networks/actions.rs` |
+| Jobs list | `jobs/view/list.rs` | `jobs/queue.rs` |
+| Job details and outcome recheck | `jobs/view/details.rs` | `jobs/view/reconcile.rs`, `jobs/output.rs` |
+| Disk Usage and Maintenance | `maintenance/dialog_prune.rs` | `maintenance/backend.rs` |
+| Dockerize project and template review | `dockerize/review/mod.rs`, `dockerize/review/form.rs`, `dockerize/review/preview.rs` | `dockerize/backend.rs`, `dockerize/templates.rs` |
+| Dockerize file review and save | `dockerize/review/files.rs` | `dockerize/files.rs`, `dockerize/remote_files.rs` |
+| Dockerize build review | `dockerize/review/build.rs` | `builds/runner.rs`, `jobs/queue.rs` |
+
+Shared Docker styling and layout live in `ui_kit/mod.rs`. Docker command
+construction, SSH transport, local discovery, sudo and events live in
+`transport/`. For ownership and timing findings, see [AUDIT.md](AUDIT.md).

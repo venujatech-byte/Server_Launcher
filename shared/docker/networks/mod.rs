@@ -1,12 +1,12 @@
 //! Coordinate the networks inventory and its action dialogs.
 
 mod actions;
-mod inventory;
-mod views;
+mod backend;
+mod view;
 #[cfg(test)]
 mod tests;
 
-use inventory::*;
+use backend::*;
 
 use super::{
     containers::{cell, chip, poll, spawn},

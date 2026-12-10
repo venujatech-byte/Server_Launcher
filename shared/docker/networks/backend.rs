@@ -1,6 +1,7 @@
 //! Read Docker resource details and reconcile container attachments.
 
 use super::*;
+use crate::docker::{inventory::remote_snapshot, DockerCommand};
 
 #[derive(Deserialize)]
 struct Listed {
@@ -150,7 +151,17 @@ const NETWORK_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"driver
 const CONTAINER_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"state":{{json .State.Status}},"mode":{{json .HostConfig.NetworkMode}},"networks":{{json .NetworkSettings.Networks}}}"#;
 
 pub(super) fn inventory(engine: Engine) -> Result<Inventory, String> {
-    let output = engine.read("network", &["ls", "--no-trunc", "--format", "{{json .}}"])?;
+    const LIST: &[&str] = &["ls", "--no-trunc", "--format", "{{json .}}"];
+    let command = DockerCommand::new(engine.target(), "network").args(LIST.iter().copied());
+    let snapshot = remote_snapshot(&engine, command, CONTAINER_FORMAT).transpose()?;
+    let (output, batched_containers) = if let Some(snapshot) = snapshot {
+        let containers = snapshot.attachments
+            .ok_or_else(|| "Could not verify container network settings.".to_owned())
+            .and_then(|(ids, rows)| checked_containers(&rows, &container_ids(&ids)?));
+        (snapshot.rows, Some(containers))
+    } else {
+        (engine.read("network", LIST)?, None)
+    };
     let ids = parse_json_lines(&output)?
         .into_iter()
         .map(|row| {
@@ -163,7 +174,7 @@ pub(super) fn inventory(engine: Engine) -> Result<Inventory, String> {
     let containers = if networks.is_empty() {
         Ok(Vec::new())
     } else {
-        inspect_containers(&engine)
+        batched_containers.unwrap_or_else(|| inspect_containers(&engine))
     };
     let counts = containers
         .as_ref()
@@ -214,7 +225,19 @@ pub(super) fn inspect_networks(engine: &Engine, ids: &[String]) -> Result<Vec<Ne
 
 pub(super) fn inspect_containers(engine: &Engine) -> Result<Vec<Container>, String> {
     let output = engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"])?;
-    let ids = parse_json_lines(&output)?
+    let ids = container_ids(&output)?;
+    let mut containers = Vec::new();
+    for batch in ids.chunks(48) {
+        let mut args = vec!["inspect", "--format", CONTAINER_FORMAT, "--"];
+        args.extend(batch.iter().map(String::as_str));
+        let output = engine.read("container", &args)?;
+        containers.extend(checked_containers(&output, batch)?);
+    }
+    Ok(containers)
+}
+
+fn container_ids(output: &str) -> Result<Vec<String>, String> {
+    parse_json_lines(output)?
         .into_iter()
         .map(|id| {
             id.as_str()
@@ -222,24 +245,26 @@ pub(super) fn inspect_containers(engine: &Engine) -> Result<Vec<Container>, Stri
                 .map(str::to_owned)
                 .ok_or_else(|| "Docker returned an invalid container ID.".to_owned())
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect()
+}
+
+pub(super) fn checked_containers(output: &str, requested: &[String]) -> Result<Vec<Container>, String> {
+    let changed = "Container inventory changed while checking network attachments. Refresh and try again.";
+    let mut expected = requested.iter().map(String::as_str).collect::<HashSet<_>>();
+    if expected.len() != requested.len() {
+        return Err(changed.into());
+    }
     let mut containers = Vec::new();
-    for batch in ids.chunks(48) {
-        let mut args = vec!["inspect", "--format", CONTAINER_FORMAT, "--"];
-        args.extend(batch.iter().map(String::as_str));
-        let output = engine.read("container", &args)?;
-        let mut checked = HashSet::new();
-        for row in parse_json_lines(&output)? {
-            let container: Container = serde_json::from_value(row)
-                .map_err(|_| "Docker returned unreadable container network settings.".to_owned())?;
-            if !batch.contains(&container.id) || !checked.insert(container.id.clone()) {
-                return Err("Docker returned inconsistent container network settings.".into());
-            }
-            containers.push(container);
+    for row in parse_json_lines(output)? {
+        let container: Container = serde_json::from_value(row)
+            .map_err(|_| "Docker returned unreadable container network settings.".to_owned())?;
+        if !expected.remove(container.id.as_str()) {
+            return Err("Docker returned inconsistent container network settings.".into());
         }
-        if checked.len() != batch.len() {
-            return Err("Container inventory changed while checking network attachments. Refresh and try again.".into());
-        }
+        containers.push(container);
+    }
+    if !expected.is_empty() {
+        return Err(changed.into());
     }
     Ok(containers)
 }

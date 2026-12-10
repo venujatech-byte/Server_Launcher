@@ -53,3 +53,14 @@ fn network_names_cannot_be_cli_flags() {
     assert!(!valid_name("--force"));
     assert!(!valid_name("a b"));
 }
+
+#[test]
+fn network_attachment_inventory_requires_every_requested_container() {
+    let id = "b".repeat(64);
+    let row = serde_json::json!({
+        "id": id, "name": "/app", "state": "exited", "mode": "bridge", "networks": null
+    }).to_string();
+    assert!(checked_containers(&row, &[id.clone()]).is_ok());
+    assert!(checked_containers("", &[id.clone()]).is_err());
+    assert!(checked_containers(&format!("{row}\n{row}"), &[id]).is_err());
+}

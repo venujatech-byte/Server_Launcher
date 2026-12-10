@@ -226,11 +226,12 @@ pub(crate) fn docker_ssh_probe_output(
     host: &SshRemoteHost,
     command: Command,
     timeout: std::time::Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
     partial: &mut (Vec<u8>, Vec<u8>),
 ) -> std::io::Result<std::process::Output> {
     let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
     run.redact_secret(&host.password);
-    ssh_probe_output_inner(command, timeout, None, None, Some(partial), 4 * 1024 * 1024, true, false, Some(run))
+    ssh_probe_output_inner(command, timeout, cancel, None, Some(partial), 4 * 1024 * 1024, true, false, Some(run))
 }
 
 pub(crate) fn docker_process_output(

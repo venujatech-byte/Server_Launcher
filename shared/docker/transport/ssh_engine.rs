@@ -2,7 +2,7 @@
 
 use crate::docker::{command::CLEARED_DOCKER_ENV, discovery::output_text, *};
 use crate::config::SshRemoteHost;
-use std::{process::{Command, Output}, time::{Duration, Instant, SystemTime}};
+use std::{process::{Command, Output}, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant, SystemTime}};
 
 const PROBE_STARTED: &str = "__SL_DOCKER_PROBE_STARTED__\n";
 
@@ -125,7 +125,7 @@ impl SshEngine {
         host.remote_cwd.clear();
         let socket = query.path();
         let request = probe_script(&remote_context_command());
-        let (mut output, uses_sshpass) = bounded_probe(&host, Duration::from_secs(12), || {
+        let (mut output, uses_sshpass) = bounded_probe(&host, Duration::from_secs(12), None, || {
             ssh_query_command(&host, &request, socket.as_deref())
         })?;
         let Some((endpoint, status_start)) = split_remote_discovery(&output.stdout) else {
@@ -142,17 +142,23 @@ impl SshEngine {
     }
 
     pub fn probe(&self, operation: &str, args: &[&str]) -> Result<Vec<u8>, SshDockerFailure> {
+        self.probe_with_cancel(operation, args, None)
+    }
+
+    pub(in crate::docker) fn probe_with_cancel(
+        &self, operation: &str, args: &[&str], cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<u8>, SshDockerFailure> {
         let command = DockerCommand::new(&self.endpoint, operation).args(args.iter().copied());
-        self.read_script(&remote_docker_command(&command), crate::docker::discovery::probe_budget(operation, args))
+        self.read_script(&remote_docker_command(&command), crate::docker::discovery::probe_budget(operation, args), cancel)
     }
 
     pub(in crate::docker) fn probe_script(&self, script: &str) -> Result<Vec<u8>, SshDockerFailure> {
-        self.read_script(script, Duration::from_secs(35))
+        self.read_script(script, Duration::from_secs(35), None)
     }
 
-    fn read_script(&self, script: &str, budget: Duration) -> Result<Vec<u8>, SshDockerFailure> {
+    fn read_script(&self, script: &str, budget: Duration, cancel: Option<&AtomicBool>) -> Result<Vec<u8>, SshDockerFailure> {
         let request = probe_script(script);
-        let (output, uses_sshpass) = bounded_probe(&self.host, budget, || remote_query_command(self, &request))?;
+        let (output, uses_sshpass) = bounded_probe(&self.host, budget, cancel, || remote_query_command(self, &request))?;
         checked_output(output, uses_sshpass)
     }
 }
@@ -214,17 +220,20 @@ fn probe_script(script: &str) -> String {
 fn bounded_probe(
     host: &SshRemoteHost,
     budget: Duration,
+    cancel: Option<&AtomicBool>,
     command: impl Fn() -> Command,
 ) -> Result<(Output, bool), SshDockerFailure> {
     let started = Instant::now();
-    let first = capture_probe(command(), host, budget);
+    let first = capture_probe(command(), host, budget, cancel);
     if first.as_ref().is_ok_and(|(output, _)| retryable_disconnect(output)) {
         let jitter = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().subsec_millis();
         let delay = Duration::from_millis(u64::from(35 + jitter % 65));
         let remaining = budget.saturating_sub(started.elapsed());
         if remaining > delay + Duration::from_secs(1) {
             std::thread::sleep(delay);
-            return capture_probe(command(), host, budget.saturating_sub(started.elapsed()));
+            if !cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                return capture_probe(command(), host, budget.saturating_sub(started.elapsed()), cancel);
+            }
         }
     }
     first
@@ -237,10 +246,10 @@ fn retryable_disconnect(output: &Output) -> bool {
     }
 }
 
-fn capture_probe(command: Command, host: &SshRemoteHost, budget: Duration) -> Result<(Output, bool), SshDockerFailure> {
+fn capture_probe(command: Command, host: &SshRemoteHost, budget: Duration, cancel: Option<&AtomicBool>) -> Result<(Output, bool), SshDockerFailure> {
     let uses_sshpass = command.get_program() == "sshpass" || command.get_args().nth(1).is_some_and(|arg| arg == "sshpass");
     let mut partial = (Vec::new(), Vec::new());
-    let mut output = crate::remote::docker_ssh_probe_output(host, command, budget, &mut partial)
+    let mut output = crate::remote::docker_ssh_probe_output(host, command, budget, cancel, &mut partial)
         .map_err(|error| remote_capture_failure(error, has_start_marker(&partial.1)))?;
     if let Some(marker) = output.stderr.windows(PROBE_STARTED.len()).position(|part| part == PROBE_STARTED.as_bytes()) {
         output.stderr.drain(marker..marker + PROBE_STARTED.len());

@@ -1,7 +1,7 @@
 //! Select the local or SSH transport for a pinned Docker engine.
 
 use crate::docker::{discovery::{probe_budget, run_probe_with_budget}, *};
-use std::process::Command;
+use std::{process::Command, sync::atomic::{AtomicBool, Ordering}};
 #[cfg(unix)]
 use std::time::Duration;
 
@@ -20,15 +20,25 @@ impl Engine {
     }
 
     pub(in crate::docker) fn read(&self, operation: &str, args: &[&str]) -> Result<String, String> {
+        self.read_with_cancel(operation, args, None)
+    }
+
+    pub(in crate::docker) fn read_with_cancel(
+        &self, operation: &str, args: &[&str], cancel: Option<&AtomicBool>,
+    ) -> Result<String, String> {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return Err("Docker read canceled.".into());
+        }
         let result = match self {
             Self::Local(target) => run_probe_with_budget(
                 DockerCommand::new(target, operation)
                     .args(args.iter().copied())
                     .to_command(),
                 probe_budget(operation, args),
+                cancel,
             )
             .map_err(SshDockerFailure::Docker),
-            Self::Remote(engine) => engine.probe(operation, args),
+            Self::Remote(engine) => engine.probe_with_cancel(operation, args, cancel),
         };
         result
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())

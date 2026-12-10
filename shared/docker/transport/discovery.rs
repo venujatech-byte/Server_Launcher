@@ -1,7 +1,7 @@
 //! Verify local socket ownership rules and the engine container mode.
 
 use crate::docker::*;
-use std::{process::{Command, Output}, time::Duration};
+use std::{process::{Command, Output}, sync::atomic::AtomicBool, time::Duration};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProbeFailure {
@@ -54,7 +54,7 @@ pub(in crate::docker) fn output_text(output: &Output) -> String {
 }
 
 pub(in crate::docker) fn run_probe(command: Command) -> Result<Vec<u8>, ProbeFailure> {
-    run_probe_with_budget(command, Duration::from_secs(12))
+    run_probe_with_budget(command, Duration::from_secs(12), None)
 }
 
 pub(in crate::docker) fn probe_budget(operation: &str, args: &[&str]) -> Duration {
@@ -65,8 +65,8 @@ pub(in crate::docker) fn probe_budget(operation: &str, args: &[&str]) -> Duratio
     })
 }
 
-pub(in crate::docker) fn run_probe_with_budget(command: Command, budget: Duration) -> Result<Vec<u8>, ProbeFailure> {
-    let output = crate::remote::docker_process_output(command, budget, None, None)
+pub(in crate::docker) fn run_probe_with_budget(command: Command, budget: Duration, cancel: Option<&AtomicBool>) -> Result<Vec<u8>, ProbeFailure> {
+    let output = crate::remote::docker_process_output(command, budget, cancel, None)
         .map_err(local_capture_failure)?;
     if !output.status.success() {
         return Err(classify_probe_failure(&output_text(&output)));

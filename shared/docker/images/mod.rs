@@ -1,12 +1,19 @@
 //! Read image inventory and inspection data for the Images tab.
 
 pub(super) mod dialog_actions;
-pub(super) mod catalog;
+mod catalog;
 pub(super) mod archives;
 pub(super) mod registry;
 
 mod backend;
 mod details;
+mod dialog_archive;
+mod dialog_confirm_remove;
+mod dialog_login;
+mod dialog_pull_image;
+mod dialog_push;
+mod dialog_tag;
+mod mutation;
 mod tab_history;
 mod tab_layers;
 mod tab_overview;

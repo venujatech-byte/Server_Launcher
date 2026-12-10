@@ -43,7 +43,6 @@ use containers::tab_stats as stats;
 use containers::tab_exec as exec;
 use containers::preview as tunnel;
 use images::dialog_actions as image_actions;
-use images::catalog as image_catalog;
 use images::archives;
 use images::registry;
 

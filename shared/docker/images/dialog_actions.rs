@@ -1,12 +1,14 @@
 //! Review image mutations and pass them to the engine job queue.
 
 use crate::docker::{
-    images::{dependents, inspect_image, validate_id},
-    jobs::{Job, JobEngine, JobOutput, JobQueue, JobState, Preflight},
+    images::validate_id,
+    jobs::{Job, JobQueue, JobState},
     page, Engine,
 };
 use egui::{RichText, Ui};
 use std::time::Duration;
+use super::{catalog::Catalog, dialog_archive, dialog_confirm_remove, dialog_login, dialog_pull_image, dialog_push, dialog_tag, mutation::{image_tags, submit}};
+pub(in crate::docker) use super::mutation::valid_reference;
 
 pub struct Selection<'a> {
     pub id: &'a str,
@@ -28,7 +30,7 @@ impl Selection<'_> {
 }
 
 #[derive(Clone)]
-enum Action {
+pub(super) enum Action {
     Pull,
     Import {
         path: std::path::PathBuf,
@@ -81,7 +83,7 @@ struct Review {
 #[derive(Default)]
 pub struct ImageActions {
     review: Option<Review>,
-    catalog: crate::docker::image_catalog::Catalog,
+    catalog: Catalog,
     jobs: Vec<(Job, JobState)>,
     create_from_image: Option<(String, String)>,
 }
@@ -316,62 +318,14 @@ impl ImageActions {
                 page::dialog_style(ui);
                 ui.label(RichText::new(engine_name).color(page::theme(ui).text_muted));
                 match &review.action {
-                    Action::Pull => {
-                        self.catalog.render(ui, engine, &mut review.input);
-                        ui.separator();
-                        ui.label("Image reference");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut review.input).hint_text("nginx:alpine"),
-                        ).on_hover_text(&review.input);
-                    }
-                    Action::Push { destination, .. } | Action::Login { destination } => {
-                        if let Some(target) = crate::docker::registry::Destination::parse(destination) {
-                            ui.label(format!("Registry: {}", target.registry));
-                            ui.label(format!("Repository: {}", target.repository));
-                            ui.label(format!("Tag: {}", target.tag));
-                        }
-                        if matches!(review.action, Action::Login { .. }) {
-                            ui.label("Username");
-                            ui.add(egui::TextEdit::singleline(&mut review.input));
-                            ui.label("Password or access token");
-                            let mut edit = egui::TextEdit::singleline(&mut *review.secret)
-                                .password(true).char_limit(480).show(ui);
-                            edit.state.clear_undoer();
-                            ui.label(RichText::new("Docker saves the login using the credential settings on this machine.").color(page::theme(ui).text_muted));
-                        }
-                    }
-                    Action::Import { path } => {
-                        ui.label("Load this archive into the selected engine.");
-                        ui.label(path.display().to_string());
-                        ui.colored_label(page::theme(ui).warning, "Existing tags in the archive may replace tags on this engine.");
-                    }
-                    Action::Export { path, reference, .. } => {
-                        ui.label(format!("Image: {reference}"));
-                        ui.label(path.display().to_string());
-                        ui.label("Choose a new file. The archive preserves the image ID. Apply a tag after import.");
-                    }
-                    Action::Tag { source, .. } => {
-                        ui.label(format!("Source image: {source}"));
-                        ui.label("New repository and tag");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut review.input)
-                                .hint_text("my-image:latest"),
-                        );
-                    }
-                    Action::Remove {
-                        id,
-                        reference,
-                        tag_only,
-                    } => {
-                        ui.label(reference.as_deref().unwrap_or(id));
-                        if *tag_only {
-                            ui.label("Docker will keep the other tags and image layers.");
-                        } else {
-                            ui.colored_label(
-                                page::theme(ui).warning,
-                                "This removes the image from the selected engine.",
-                            );
-                        }
+                    Action::Pull => dialog_pull_image::render(ui, engine, &mut self.catalog, &mut review.input),
+                    Action::Push { destination, .. } => dialog_push::render(ui, destination),
+                    Action::Login { destination } => dialog_login::render(ui, destination, &mut review.input, &mut review.secret),
+                    Action::Import { path } => dialog_archive::import(ui, path),
+                    Action::Export { path, reference, .. } => dialog_archive::export(ui, path, reference),
+                    Action::Tag { source, .. } => dialog_tag::render(ui, source, &mut review.input),
+                    Action::Remove { id, reference, tag_only } => {
+                        dialog_confirm_remove::render(ui, reference.as_deref().unwrap_or(id), *tag_only);
                     }
                 }
                 if let Some(error) = &review.error {
@@ -411,169 +365,5 @@ impl ImageActions {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
         refreshed
-    }
-}
-
-fn submit(
-    engine: &Engine,
-    queue: &mut JobQueue,
-    action: &Action,
-    input: &str,
-    secret: zeroize::Zeroizing<String>,
-) -> Result<Job, String> {
-    let mut check: Option<Preflight> = None;
-    let args = match action {
-        Action::Push { id, destination } => {
-            let destination = crate::docker::registry::Destination::parse(destination)
-                .ok_or("Invalid registry destination.")?;
-            return crate::docker::registry::push(engine, queue, id, &destination);
-        }
-        Action::Login { destination } => {
-            let destination = crate::docker::registry::Destination::parse(destination)
-                .ok_or("Invalid registry destination.")?;
-            return crate::docker::registry::login(engine, queue, &destination, input, secret);
-        }
-        Action::Import { path } => {
-            return crate::docker::archives::Archive::Import {
-                engine: engine.clone(),
-                path: path.clone(),
-            }
-            .enqueue(queue);
-        }
-        Action::Export {
-            path,
-            id,
-            reference,
-        } => {
-            return crate::docker::archives::Archive::Export {
-                engine: engine.clone(),
-                path: path.clone(),
-                id: id.clone(),
-                reference: reference.clone(),
-            }
-            .enqueue(queue);
-        }
-        Action::Pull if valid_reference(input) => vec!["pull", "--", input],
-        Action::Tag { id, .. } if valid_reference(input) && !input.contains('@') => {
-            vec!["tag", "--", id, input]
-        }
-        Action::Remove {
-            id,
-            reference,
-            tag_only,
-        } => {
-            let engine = engine.clone();
-            let selected_id = id.clone();
-            let selected_reference = reference.clone();
-            let tag_only = *tag_only;
-            check = Some(Box::new(move || {
-                verify_removal(
-                    &engine,
-                    &selected_id,
-                    selected_reference.as_deref(),
-                    tag_only,
-                )
-            }));
-            vec![
-                "rm",
-                "--no-prune",
-                "--",
-                if tag_only {
-                    reference.as_deref().ok_or("Select a tag to remove.")?
-                } else {
-                    id
-                },
-            ]
-        }
-        _ => return Err("Enter a valid image reference.".into()),
-    };
-    queue
-        .submit_checked(
-            match engine {
-                Engine::Local(target) => JobEngine::Local(target),
-                Engine::Remote(engine) => JobEngine::Ssh(engine),
-            },
-            "image",
-            &args,
-            Duration::from_secs(300),
-            JobOutput::Redact(Vec::new()),
-            check,
-        )
-        .map_err(|error| error.to_string())
-}
-
-fn verify_removal(
-    engine: &Engine,
-    id: &str,
-    reference: Option<&str>,
-    tag_only: bool,
-) -> Result<(), String> {
-    validate_id(id)?;
-    if !tag_only {
-        let uses = dependents(engine)
-            .map_err(|_| "Could not verify the image’s container dependencies.".to_owned())?;
-        if let Some(names) = uses.get(id) {
-            return Err(format!("Image is in use by {}.", names.join(", ")));
-        }
-    }
-    let selector = if tag_only {
-        reference.ok_or("Select a tag to remove.")?
-    } else {
-        id
-    };
-    let image = inspect_image(engine, selector)?;
-    if image["Id"].as_str() != Some(id) {
-        return Err("The tag changed. Refresh and review the image again.".into());
-    }
-    let tags = image_tags(&image).ok_or("Could not verify the image’s tags.")?;
-    let matches_review = if tag_only {
-        tags.len() > 1 && tags.iter().any(|tag| tag.as_str() == reference)
-    } else {
-        match reference {
-            Some(reference) => tags.len() == 1 && tags[0].as_str() == Some(reference),
-            None => tags.is_empty(),
-        }
-    };
-    if !matches_review {
-        return Err("The image’s tags changed. Refresh and review it again.".into());
-    }
-    // shortcut: Docker CLI cannot lock a tag across inspect and rm, use a conditional engine operation if one becomes available.
-    Ok(())
-}
-
-fn image_tags(image: &serde_json::Value) -> Option<&[serde_json::Value]> {
-    match image.get("RepoTags")? {
-        serde_json::Value::Null => Some(&[]),
-        serde_json::Value::Array(tags)
-            if tags
-                .iter()
-                .all(|tag| tag.as_str().is_some_and(valid_reference)) =>
-        {
-            Some(tags)
-        }
-        _ => None,
-    }
-}
-
-pub(in crate::docker) fn valid_reference(input: &str) -> bool {
-    input.len() <= 512
-        && input
-            .as_bytes()
-            .first()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric())
-        && input
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b".-_/+@[]:".contains(&byte))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn image_operands_cannot_be_cli_options_or_multiword() {
-        assert!(valid_reference("registry.example:5000/team/app:v1"));
-        assert!(!valid_reference("--force"));
-        assert!(!valid_reference("app v1"));
     }
 }

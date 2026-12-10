@@ -3,11 +3,13 @@
 use crate::docker::{DockerCommand, Engine};
 use std::{
     io::{self, BufRead, BufReader, Read},
-    process::Stdio,
+    process::{Child, ChildStdout, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, SyncSender},
         Arc, Mutex,
     },
+    thread::{Builder, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -114,7 +116,7 @@ impl Events {
         let canceled = Arc::new(AtomicBool::new(false));
         let worker_state = Arc::clone(&state);
         let worker_cancel = Arc::clone(&canceled);
-        let worker = std::thread::Builder::new()
+        let worker = Builder::new()
             .name("docker-events".into())
             .spawn(move || {
                 let mut cursor = None;
@@ -133,17 +135,10 @@ impl Events {
                     #[cfg(unix)]
                     std::os::unix::process::CommandExt::process_group(&mut command, 0);
 
-                    if let Ok(mut child) = command.spawn() {
-                        let stdout = child.stdout.take().expect("stdout is piped");
-                        let (send, receive) = std::sync::mpsc::sync_channel(32);
-                        let reader = std::thread::spawn(move || {
-                            let mut reader = BufReader::new(stdout);
-                            while let Ok(Some(event)) = next_event(&mut reader) {
-                                if send.send(event).is_err() {
-                                    break;
-                                }
-                            }
-                        });
+                    if let Ok((mut child, receive, reader)) = command.spawn().and_then(|mut child| {
+                        let (receive, reader) = start_reader(&mut child, spawn_reader)?;
+                        Ok((child, receive, reader))
+                    }) {
                         while !worker_cancel.load(Ordering::Acquire) {
                             match receive.recv_timeout(Duration::from_millis(250)) {
                                 Ok(event) => {
@@ -219,6 +214,36 @@ impl Events {
     }
 }
 
+fn start_reader(
+    child: &mut Child,
+    spawn: impl FnOnce(ChildStdout, SyncSender<Event>) -> io::Result<JoinHandle<()>>,
+) -> io::Result<(Receiver<Event>, JoinHandle<()>)> {
+    let (send, receive) = mpsc::sync_channel(32);
+    let reader = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("Docker events stdout pipe is missing"))
+        .and_then(|stdout| spawn(stdout, send));
+    match reader {
+        Ok(reader) => Ok((receive, reader)),
+        Err(error) => {
+            crate::docker::stop_stream(child);
+            Err(error)
+        }
+    }
+}
+
+fn spawn_reader(stdout: ChildStdout, send: SyncSender<Event>) -> io::Result<JoinHandle<()>> {
+    Builder::new().name("docker-event-reader".into()).spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        while let Ok(Some(event)) = next_event(&mut reader) {
+            if send.send(event).is_err() {
+                break;
+            }
+        }
+    })
+}
+
 fn event_command(engine: &Engine, cursor: Option<u64>) -> DockerCommand {
     let mut command =
         DockerCommand::new(engine.target(), "events").args(["--format", "{{json .}}"]);
@@ -282,6 +307,21 @@ fn parse_event(line: &[u8]) -> Option<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn reader_start_failure_reaps_the_event_process() {
+        use std::os::unix::process::CommandExt;
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let result = start_reader(&mut child, |_, _| Err(io::Error::other("reader unavailable")));
+        assert!(matches!(result, Err(error) if error.to_string() == "reader unavailable"));
+        assert!(child.try_wait().unwrap().is_some());
+    }
 
     #[test]
     fn dropped_subscription_can_cancel_verification_before_launch() {

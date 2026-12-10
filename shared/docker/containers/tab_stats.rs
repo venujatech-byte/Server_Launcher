@@ -1,73 +1,17 @@
-//! Sample resource use only while the selected container Stats view is active.
+//! Draws the selected container's statistics and tracks the visible subscription.
 
-use crate::docker::{
-    parse_formatted_bytes, parse_formatted_percent, DockerCommand, Engine, FormattedValue,
-};
+use crate::docker::{Engine, FormattedValue};
 use egui::{RichText, Ui};
-use serde_json::Value;
-use std::{
-    io::{self, BufRead, BufReader, Read},
-    process::Stdio,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, TryRecvError},
-        Arc, Mutex,
-    },
-    time::{Duration, Instant},
-};
+use std::{sync::mpsc::TryRecvError, time::{Duration, Instant}};
+use super::stats_backend::{start_stream, Pending, Sample};
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);
-const SAMPLE_DEADLINE: Duration = Duration::from_secs(20);
-
-struct Sample {
-    cpu: FormattedValue<f64>,
-    memory: FormattedValue<[u64; 2]>,
-    network: FormattedValue<[u64; 2]>,
-    block: FormattedValue<[u64; 2]>,
-}
-
-fn bytes_pair(raw: &str) -> FormattedValue<[u64; 2]> {
-    let value = raw.split_once('/').and_then(|(left, right)| {
-        Some([
-            parse_formatted_bytes(left).value?,
-            parse_formatted_bytes(right).value?,
-        ])
-    });
-    FormattedValue {
-        raw: raw.into(),
-        value,
-    }
-}
-
-impl Sample {
-    fn from_json(value: &Value) -> Self {
-        let field = |name: &str| value[name].as_str().unwrap_or_default();
-        Self {
-            cpu: parse_formatted_percent(field("CPUPerc")),
-            memory: bytes_pair(field("MemUsage")),
-            network: bytes_pair(field("NetIO")),
-            block: bytes_pair(field("BlockIO")),
-        }
-    }
-}
 
 fn display<T>(field: &FormattedValue<T>) -> &str {
     if field.value.is_some() {
         &field.raw
     } else {
         "Unavailable"
-    }
-}
-
-struct Pending {
-    latest: Arc<Mutex<Option<Sample>>>,
-    done: Receiver<String>,
-    cancel: Arc<AtomicBool>,
-}
-
-impl Drop for Pending {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
     }
 }
 
@@ -89,13 +33,12 @@ impl Stats {
         self.retry_at = None;
     }
 
-    pub(super) fn cached(&self, ui: &mut Ui) -> bool {
+    pub(super) fn cached(&self, ui: &mut Ui) {
         if self.latest.is_none() {
-            return false;
+            return;
         }
         ui.label("Last sample");
         self.metrics(ui);
-        true
     }
 
     pub fn render(&mut self, ui: &mut Ui, engine: &Engine, id: &str, running: bool, stale: bool) {
@@ -131,7 +74,8 @@ impl Stats {
                     deadline.saturating_duration_since(Instant::now())
                 });
                 if wait.is_zero() {
-                    match start_stream(ui, engine, id) {
+                    let ctx = ui.ctx().clone();
+                    match start_stream(engine, id, move || ctx.request_repaint()) {
                         Ok(pending) => self.pending = Some(pending),
                         Err(error) => {
                             self.error = Some(format!("Could not start Docker stats: {error}"));
@@ -212,136 +156,23 @@ impl Stats {
     }
 }
 
-fn start_stream(ui: &Ui, engine: &Engine, id: &str) -> io::Result<Pending> {
-    let mut command = engine
-        .command(DockerCommand::new(engine.target(), "stats").args(["--format", "json", "--", id]));
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-
-    let (done, receive) = mpsc::channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let latest = Arc::new(Mutex::new(None));
-    let worker_cancel = Arc::clone(&cancel);
-    let worker_latest = Arc::clone(&latest);
-    let ctx = ui.ctx().clone();
-    std::thread::Builder::new()
-        .name("docker-stats".into())
-        .spawn(move || {
-            let error = match command.spawn() {
-                Ok(mut child) => {
-                    let stdout = child.stdout.take().expect("stdout is piped");
-                    let (send, samples) = mpsc::sync_channel(1);
-                    let reader = std::thread::Builder::new()
-                        .name("docker-stats-reader".into())
-                        .spawn(move || {
-                            let mut reader = BufReader::new(stdout);
-                            while let Ok(Some(sample)) = read_sample(&mut reader) {
-                                if send.send(sample).is_err() {
-                                    break;
-                                }
-                            }
-                        });
-                    let mut last_sample = Instant::now();
-                    let error = loop {
-                        if worker_cancel.load(Ordering::Acquire) {
-                            break "Docker stats paused.";
-                        }
-                        if last_sample.elapsed() >= SAMPLE_DEADLINE {
-                            break "Docker stats did not return a sample within 20 seconds.";
-                        }
-                        match samples.recv_timeout(Duration::from_millis(250)) {
-                            Ok(sample) => {
-                                last_sample = Instant::now();
-                                *worker_latest.lock().unwrap() = Some(sample);
-                                ctx.request_repaint();
-                            }
-                            Err(RecvTimeoutError::Timeout) => {}
-                            Err(RecvTimeoutError::Disconnected) => {
-                                break "The Docker stats stream ended."
-                            }
-                        }
-                    };
-                    drop(samples);
-                    crate::docker::stop_stream(&mut child);
-                    if let Ok(reader) = reader {
-                        let _ = reader.join();
-                    }
-                    error.to_owned()
-                }
-                Err(error) => format!("Could not start Docker stats: {error}"),
-            };
-            let _ = done.send(error);
-            ctx.request_repaint();
-        })?;
-    Ok(Pending {
-        latest,
-        done: receive,
-        cancel,
-    })
-}
-
-fn read_sample(reader: &mut impl BufRead) -> io::Result<Option<Sample>> {
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        if (&mut *reader).take(8 * 1024).read_until(b'\n', &mut line)? == 0 {
-            return Ok(None);
-        }
-        if line.last() != Some(&b'\n') {
-            reader.skip_until(b'\n')?;
-            continue;
-        }
-        // Docker CLI can prefix streamed rows with terminal cursor and clear sequences.
-        if let Some(start) = line.iter().position(|&byte| byte == b'{') {
-            let json = &line[start..];
-            if let Some(end) = json.iter().rposition(|&byte| byte == b'}') {
-                if let Ok(value) = serde_json::from_slice::<Value>(&json[..=end]) {
-                    if value["CPUPerc"].is_string() {
-                        return Ok(Some(Sample::from_json(&value)));
-                    }
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn stream_reads_multiple_samples_after_terminal_controls_and_bad_rows() {
-        let input = format!(
-            "}} {{ bad\n{}\n\x1b[H\x1b[J{{\"CPUPerc\":\"1%\"}}\n{{\"CPUPerc\":\"2%\"}}\n",
-            "a".repeat(9 * 1024)
-        );
-        let mut reader = input.as_bytes();
-        assert_eq!(
-            read_sample(&mut reader).unwrap().unwrap().cpu.value,
-            Some(1.0)
-        );
-        assert_eq!(
-            read_sample(&mut reader).unwrap().unwrap().cpu.value,
-            Some(2.0)
-        );
-        assert!(read_sample(&mut reader).unwrap().is_none());
-    }
+    use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex};
 
     #[test]
     fn pausing_cancels_the_worker_and_keeps_the_last_sample() {
         let (_sent, done) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
+        let empty = FormattedValue { raw: String::new(), value: None };
         let mut stats = Stats {
             pending: Some(Pending {
                 latest: Arc::new(Mutex::new(None)),
                 done,
                 cancel: Arc::clone(&cancel),
             }),
-            latest: Some(Sample::from_json(&serde_json::json!({"CPUPerc": "1%"}))),
+            latest: Some(Sample { cpu: crate::docker::parse_formatted_percent("1%"), memory: empty.clone(), network: empty.clone(), block: empty }),
             error: None,
             retry_at: Some(Instant::now()),
         };
@@ -349,19 +180,5 @@ mod tests {
         assert!(cancel.load(Ordering::Acquire));
         assert!(stats.retry_at.is_none());
         assert_eq!(stats.latest.unwrap().cpu.value, Some(1.0));
-    }
-
-    #[test]
-    fn stats_keep_the_display_values_when_units_parse() {
-        let sample = Sample::from_json(&serde_json::json!({
-            "CPUPerc": "0.03%",
-            "MemUsage": "2MiB / 1GiB",
-            "NetIO": "539kB / 606kB",
-            "BlockIO": "unavailable"
-        }));
-        assert_eq!(sample.cpu.value, Some(0.03));
-        assert_eq!(sample.memory.value, Some([2_097_152, 1_073_741_824]));
-        assert_eq!(display(&sample.network), "539kB / 606kB");
-        assert_eq!(display(&sample.block), "Unavailable");
     }
 }

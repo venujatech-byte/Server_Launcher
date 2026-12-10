@@ -8,6 +8,9 @@ pub(super) mod tab_exec;
 pub(super) mod preview;
 
 mod backend;
+mod exec_backend;
+mod logs_backend;
+mod stats_backend;
 mod details;
 mod tab_overview;
 mod view;

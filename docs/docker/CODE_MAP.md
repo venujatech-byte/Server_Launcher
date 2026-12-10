@@ -9,9 +9,9 @@ The paths below are relative to `shared/docker/`.
 | Workspace navigation | `page/workspace.rs` | `page/connection.rs`, `transport/events.rs` |
 | Containers list | `containers/view.rs` | `containers/backend.rs` |
 | Container Overview | `containers/tab_overview.rs` | `containers/backend.rs`, `containers/preview.rs` |
-| Container Logs | `containers/tab_logs.rs` | `containers/tab_logs.rs`, `transport/engine.rs` |
-| Container Stats | `containers/tab_stats.rs` | `containers/tab_stats.rs`, `transport/engine.rs` |
-| Container Exec | `containers/tab_exec.rs` | `containers/tab_exec.rs`, `transport/command.rs` |
+| Container Logs | `containers/tab_logs.rs` | `containers/logs_backend.rs`, `transport/engine.rs` |
+| Container Stats | `containers/tab_stats.rs` | `containers/stats_backend.rs`, `transport/engine.rs` |
+| Container Exec | `containers/tab_exec.rs` | `containers/exec_backend.rs`, `transport/command.rs` |
 | New Container | `containers/dialog_create_container.rs` | `containers/dialog_create_container.rs`, `jobs/queue.rs` |
 | Container lifecycle review | `containers/dialog_lifecycle.rs` | `containers/dialog_lifecycle.rs`, `jobs/queue.rs` |
 | Image list | `images/view.rs` | `images/backend.rs`, `inventory.rs` |
@@ -31,7 +31,7 @@ The paths below are relative to `shared/docker/`.
 | Compose projects | `compose/view.rs` | `compose/projects.rs`, `compose/transport.rs` |
 | Compose Services | `compose/tab_services.rs` | `compose/review.rs`, `compose/projects.rs` |
 | Compose Config | `compose/tab_config.rs` | `compose/review.rs` |
-| Compose Logs | `compose/tab_logs.rs` | `compose/actions/mod.rs`, `containers/tab_logs.rs` |
+| Compose Logs | `compose/tab_logs.rs` | `compose/actions/mod.rs`, `containers/logs_backend.rs` |
 | Open or create Compose project | `compose/editor.rs` | `compose/projects.rs`, `compose/transport.rs` |
 | Compose action confirmation | `compose/actions/dialog_confirm.rs` | `compose/actions/preflight.rs`, `jobs/queue.rs` |
 | Volumes list and overview | `volumes/view.rs` | `volumes/backend.rs`, `inventory.rs` |

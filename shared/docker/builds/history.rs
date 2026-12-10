@@ -1,4 +1,4 @@
-//! Render the build list and the selected build details.
+//! Render the build list and its filter controls.
 
 use super::*;
 
@@ -116,53 +116,4 @@ impl Builds {
                 });
         });
     }
-
-    pub(super) fn build_details(&mut self, ui: &mut Ui) {
-        let Some(index) = self.selected else { return };
-        let record = &self.history[index];
-        let job = record.job.snapshot();
-        egui::Frame::none().fill(page::theme(ui).bg_card).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(&record.spec.tag).text_style(egui::TextStyle::Heading).strong().color(page::theme(ui).text_primary));
-            ui.label(RichText::new(&record.engine_name).small().color(page::theme(ui).text_muted));
-            ui.columns(2, |columns| {
-                page::tile(&mut columns[0], "Project folder", &record.spec.directory);
-                page::tile(&mut columns[1], "Image tag", &record.spec.tag);
-            });
-            if matches!(job.state, JobState::Queued | JobState::Running) && ui.button("Cancel build").clicked() {
-                record.job.cancel();
-            }
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Dockerfile, "Dockerfile");
-                ui.selectable_value(&mut self.tab, Tab::Context, "Context");
-                ui.selectable_value(&mut self.tab, Tab::Log, "Build log");
-            });
-            let progress = record.progress.lock().unwrap();
-            if let Some(id) = &progress.image_id { ui.label(format!("Verified image: {id}")); }
-            egui::ScrollArea::vertical().id_salt("docker-build-details")
-                .max_height(ui.available_height())
-                .stick_to_bottom(self.tab == Tab::Log).show(ui, |ui| {
-                    if !job.output.trim().is_empty() { ui.label(job.output.trim()); }
-                    match self.tab {
-                    Tab::Dockerfile => { page::code(ui, if progress.dockerfile.is_empty() { "Preview unavailable." } else { &progress.dockerfile }); }
-                    Tab::Context => {
-                        ui.label(format!("Project folder: {}", record.spec.directory));
-                        ui.label(format!("Dockerfile: {}", record.spec.dockerfile));
-                        if let Some((count, bytes)) = record.upload {
-                            ui.label(format!("Reviewed local snapshot: {count} files · {bytes} bytes"));
-                        }
-                        ui.label("Docker applies the project’s .dockerignore when reading the context.");
-                    }
-                    Tab::Log => { page::code(ui, if !progress.show_job_output {
-                        "Build output is hidden for builds that use a secret file."
-                    } else if progress.log.is_empty() {
-                        "No build output yet."
-                    } else {
-                        &progress.log
-                    }); }
-                    }
-                });
-        });
-    }
-
 }

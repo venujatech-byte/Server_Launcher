@@ -65,14 +65,8 @@ pub(super) fn list(engine: Engine) -> Result<Inventory, String> {
         ),
         "Could not list Compose projects on the selected engine. Verify engine access and refresh.",
     );
-    if output.is_err() && capture(
-        compose_query(
-            &engine,
-            DockerCommand::new(engine.target(), "compose").arg("version"),
-        ),
-        "Could not check Docker Compose.",
-    )
-    .is_err()
+    if output.is_err()
+        && engine.read("compose", &["version"]).is_err_and(|error| missing_compose(&error))
     {
         return Ok(Inventory::PluginUnavailable);
     }
@@ -121,6 +115,13 @@ pub(super) fn list(engine: Engine) -> Result<Inventory, String> {
         })
         .collect();
     Ok(Inventory::Available(projects))
+}
+
+pub(super) fn missing_compose(error: &str) -> bool {
+    error.lines().any(|line| {
+        let diagnostic = line.trim().trim_end_matches('.');
+        matches!(diagnostic, "docker: unknown command: docker compose" | "docker: 'compose' is not a docker command")
+    })
 }
 
 pub(super) fn rows<T: serde::de::DeserializeOwned>(text: &str) -> Result<Vec<T>, String> {

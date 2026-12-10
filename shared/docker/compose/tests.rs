@@ -1,8 +1,16 @@
 //! Regression tests for safe projection, service identity, and target selection.
 
 use super::*;
-use super::projects::Listed;
+use super::projects::{missing_compose, Listed};
 use super::review::{port, verify_status_ids, ServiceStatus};
+
+#[test]
+fn missing_compose_requires_a_cli_diagnostic() {
+    assert!(missing_compose("docker: unknown command: docker compose\n\nRun 'docker --help'"));
+    assert!(missing_compose("docker: 'compose' is not a docker command."));
+    assert!(!missing_compose("SSH unavailable: probe exceeded its deadline"));
+    assert!(!missing_compose("Permission denied accessing the Docker socket."));
+}
 
 #[test]
 fn review_projects_only_safe_fields() {

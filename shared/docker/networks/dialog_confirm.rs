@@ -21,63 +21,22 @@ impl Networks {
                 ui.label(engine_name);
                 let ready = match form {
                     Action::Create { name } => {
-                        ui.label("Name");
-                        ui.add(
-                            egui::TextEdit::singleline(name)
-                                .hint_text("application-network")
-                                .char_limit(255),
-                        );
-                        ui.label("Driver: bridge. Docker assigns the subnet and gateway.");
+                        dialog_create::render(ui, name);
                         true
                     }
                     Action::Remove { network } => {
-                        ui.label(RichText::new(&network.name).strong());
-                        ui.colored_label(
-                            page::theme(ui).warning,
-                            "Removing this network deletes its configuration.",
-                        );
+                        dialog_remove::render(ui, &network.name);
                         true
                     }
                     Action::Connect { network, container } => {
-                        ui.label(RichText::new(&network.name).strong());
                         let candidates = self
                             .inventory
                             .as_ref()
                             .and_then(|inventory| inventory.containers.as_ref().ok());
-                        let live = candidates.map_or(&[][..], Vec::as_slice);
-                        let attached = attachments(network, live);
-                        let attached_ids =
-                            attached.iter().map(|row| row.id).collect::<HashSet<_>>();
-                        egui::ComboBox::from_id_salt("network-connect-container")
-                            .selected_text(
-                                container
-                                    .as_ref()
-                                    .map_or("Select a container", |(_, name)| name.as_str()),
-                            )
-                            .show_ui(ui, |ui| {
-                                for row in live.iter().filter(|row| {
-                                    row.supports_connect()
-                                        && !attached_ids.contains(row.id.as_str())
-                                }) {
-                                    let name = row.name.trim_start_matches('/');
-                                    ui.selectable_value(
-                                        container,
-                                        Some((row.id.clone(), name.into())),
-                                        format!("{name} · {}", row.state),
-                                    );
-                                }
-                            });
-                        container.is_some()
+                        dialog_connect::render(ui, network, container, candidates.map_or(&[], Vec::as_slice))
                     }
-                    Action::Disconnect {
-                        network,
-                        container: (_, name),
-                    } => {
-                        ui.label(RichText::new(format!("{name} · {}", network.name)).strong());
-                        ui.colored_label(
-                            page::theme(ui).warning,
-                            "Disconnecting can interrupt traffic to this container.",
-                        );
+                    Action::Disconnect { network, container: (_, name) } => {
+                        dialog_disconnect::render(ui, &network.name, name);
                         true
                     }
                 };

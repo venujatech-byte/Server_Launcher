@@ -38,7 +38,10 @@ The paths below are relative to `shared/docker/`.
 | Create volume | `volumes/dialog_create.rs` | `volumes/actions.rs` |
 | Remove volume | `volumes/dialog_remove.rs` | `volumes/actions.rs` |
 | Networks list and overview | `networks/view.rs` | `networks/backend.rs`, `inventory.rs` |
-| Network action confirmation | `networks/dialog_confirm.rs` | `networks/actions.rs` |
+| Create network | `networks/dialog_create.rs` | `networks/actions.rs` |
+| Remove network | `networks/dialog_remove.rs` | `networks/actions.rs` |
+| Connect network | `networks/dialog_connect.rs` | `networks/actions.rs` |
+| Disconnect network | `networks/dialog_disconnect.rs` | `networks/actions.rs` |
 | Jobs list | `jobs/view/list.rs` | `jobs/queue.rs` |
 | Job details and outcome recheck | `jobs/view/details.rs` | `jobs/view/reconcile.rs`, `jobs/output.rs` |
 | Disk Usage and Maintenance | `maintenance/dialog_prune.rs` | `maintenance/backend.rs` |

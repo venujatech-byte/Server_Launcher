@@ -4,6 +4,23 @@ use super::connection::{probe_access, show_failure, AccessCheck};
 use crate::docker::{sudo::Access, ProbeFailure};
 
 #[test]
+fn removing_an_ssh_profile_drops_its_cached_docker_secret() {
+    let host = crate::remote::parse_ssh_config_str("Host fixture\n HostName example.invalid\n User deploy\n",
+        std::path::Path::new("/home/testuser")).remove(0);
+    let remote = crate::docker::ssh_engine::profile_binding(&host);
+    let mut page = DockerPage { target: remote.clone(), ..Default::default() };
+    for key in [remote, "local".into()] {
+        page.sudo_passwords.insert(key, Secret::new(Zeroizing::new("fixture only".into())).unwrap());
+    }
+    page.retain_ssh_profiles(std::slice::from_ref(&host));
+    assert!(page.sudo_password(Some(&host)).is_some());
+    page.retain_ssh_profiles(&[]);
+    assert!(page.sudo_password(Some(&host)).is_none());
+    assert!(page.sudo_password(None).is_some());
+    assert!(page.target.is_empty());
+}
+
+#[test]
 fn sudo_is_attempted_only_after_docker_socket_denial() {
     let mut attempts = Vec::new();
     let (result, required) = probe_access(true, AccessCheck::default(), |access| {

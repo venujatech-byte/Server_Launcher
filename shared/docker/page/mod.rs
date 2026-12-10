@@ -118,6 +118,19 @@ impl DockerPage {
         self.sudo_passwords.get(&binding).cloned()
     }
 
+    pub(crate) fn retain_ssh_profiles(&mut self, hosts: &[SshRemoteHost]) {
+        let profiles = hosts.iter().map(crate::docker::ssh_engine::profile_binding).collect::<BTreeSet<_>>();
+        self.sudo_passwords.retain(|key, _| key == "local" || profiles.contains(key));
+        if !self.target.is_empty() && self.target != "local" && !profiles.contains(&self.target) {
+            self.target.clear();
+            self.pending = None;
+            self.connection = None;
+            self.sudo_prompt = false;
+            self.sudo_input.zeroize();
+            self.stop_events();
+        }
+    }
+
     pub(super) fn submit_dockerize(
         &mut self,
         engine: Engine,

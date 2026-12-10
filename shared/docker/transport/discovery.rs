@@ -189,7 +189,7 @@ pub(in crate::docker) fn discover_local_engine(access: sudo::Access) -> LocalEng
     let info = match run_probe(
         DockerCommand::new(&target, "info")
             .arg("--format")
-            .arg("{{json .}}")
+            .arg(ssh_engine::STATUS_FORMAT)
             .to_command(),
     )
     .and_then(|bytes| parse_json_output(&bytes))

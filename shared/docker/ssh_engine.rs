@@ -4,6 +4,20 @@ use super::{command::CLEARED_DOCKER_ENV, discovery::output_text, *};
 use crate::config::SshRemoteHost;
 use std::{process::Command, time::Duration};
 
+pub(super) fn profile_binding(host: &SshRemoteHost) -> String {
+    use sha2::{Digest, Sha256};
+
+    // This identity is used in memory. Saved sudo preferences keep their original key.
+    let mut digest = Sha256::new();
+    digest.update(crate::ssh_credentials::binding(host));
+    for value in [host.key_path.as_str(), host.credential_ref.as_deref().unwrap_or_default(), host.password.as_str()] {
+        digest.update((value.len() as u64).to_le_bytes());
+        digest.update(value.as_bytes());
+    }
+    digest.update([u8::from(host.use_agent), u8::from(host.strict_host_key)]);
+    format!("{:x}", digest.finalize())
+}
+
 pub(super) fn remote_context_command() -> String {
     format!(
         "unset {}; exec docker context inspect --format {}",

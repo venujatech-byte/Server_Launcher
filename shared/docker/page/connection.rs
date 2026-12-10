@@ -207,7 +207,7 @@ impl DockerPage {
         let host = host.cloned();
         let check = AccessCheck {
             password: self.sudo_passwords.get(&self.target).cloned(),
-            previously_required: self.sudo_hosts.contains(&self.target),
+            previously_required: self.sudo_hosts.contains(&host.as_ref().map_or_else(|| selected.into(), crate::ssh_credentials::binding)),
         };
         let ctx = ui.ctx().clone();
         let (tx, rx) = mpsc::channel();

@@ -192,6 +192,24 @@ fn rejects_remote_contexts_that_point_at_other_engines() {
 }
 
 #[test]
+fn docker_connection_identity_includes_authentication_settings() {
+    let host = crate::remote::parse_ssh_config_str(
+        "Host fixture\n HostName example.invalid\n User deploy\n Port 2222\n",
+        std::path::Path::new("/home/testuser"),
+    ).remove(0);
+    let mut edited = host.clone();
+    edited.strict_host_key = !host.strict_host_key;
+    assert_eq!(crate::ssh_credentials::binding(&host), crate::ssh_credentials::binding(&edited));
+    assert_ne!(ssh_engine::profile_binding(&host), ssh_engine::profile_binding(&edited));
+    edited = host.clone();
+    edited.key_path = "other identity".into();
+    assert_ne!(ssh_engine::profile_binding(&host), ssh_engine::profile_binding(&edited));
+    edited = host.clone();
+    edited.password = "fixture only".into();
+    assert_ne!(ssh_engine::profile_binding(&host), ssh_engine::profile_binding(&edited));
+}
+
+#[test]
 fn remote_commands_clear_docker_overrides_before_running() {
     let target = EngineTarget::new("selected").unwrap();
     let command = DockerCommand::new(&target, "info");

@@ -114,7 +114,7 @@ impl DockerPage {
     }
 
     pub(super) fn sudo_password(&self, host: Option<&SshRemoteHost>) -> Option<Secret> {
-        let binding = host.map_or_else(|| "local".into(), crate::ssh_credentials::binding);
+        let binding = host.map_or_else(|| "local".into(), crate::docker::ssh_engine::profile_binding);
         self.sudo_passwords.get(&binding).cloned()
     }
 
@@ -150,7 +150,7 @@ impl DockerPage {
         let p = theme(ui);
         let host = hosts.iter().find(|host| host.id == selected);
         let identity = host
-            .map(crate::ssh_credentials::binding)
+            .map(crate::docker::ssh_engine::profile_binding)
             .unwrap_or_else(|| selected.into());
         if self.target != identity {
             self.target = identity;
@@ -159,10 +159,11 @@ impl DockerPage {
         if let Some(pending) = &self.pending {
             match pending.try_recv() {
                 Ok((connection, needs_sudo)) => {
+                    let preference_key = host.map_or_else(|| selected.into(), crate::ssh_credentials::binding);
                     self.sudo_hosts_changed |= if needs_sudo {
-                        self.sudo_hosts.insert(self.target.clone())
+                        self.sudo_hosts.insert(preference_key.clone())
                     } else {
-                        self.sudo_hosts.remove(&self.target)
+                        self.sudo_hosts.remove(&preference_key)
                     };
                     if matches!(connection, Connection::SudoPassword(_)) {
                         self.sudo_passwords.remove(&self.target);
@@ -204,7 +205,7 @@ impl DockerPage {
         if let Some(Connection::Online(_, engine)) = &self.connection {
             if let Some(handoff) = self.dockerize_existing.take() {
                 if handoff.machine == selected
-                    && handoff.binding == host.map(crate::ssh_credentials::binding)
+                    && handoff.binding == host.map(crate::docker::ssh_engine::profile_binding)
                 {
                     self.view = View::Builds;
                     self.builds
@@ -226,7 +227,7 @@ impl DockerPage {
             }) = self.dockerize_handoff.take()
             {
                 if machine == selected
-                    && binding == host.map(crate::ssh_credentials::binding)
+                    && binding == host.map(crate::docker::ssh_engine::profile_binding)
                     && target == engine.job_target()
                 {
                     self.view = View::Images;

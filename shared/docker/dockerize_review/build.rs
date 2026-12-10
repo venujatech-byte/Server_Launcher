@@ -80,7 +80,7 @@ impl ProjectReview {
         let binding = hosts
             .iter()
             .find(|host| host.id == build.machine)
-            .map(crate::ssh_credentials::binding);
+            .map(crate::docker::ssh_engine::profile_binding);
         let available = build.machine == "local" || binding.is_some() && binding == build.binding;
         ui.horizontal_wrapped(|ui| {
             for (label, action) in [

@@ -296,7 +296,7 @@ impl ProjectReview {
         let binding = hosts
             .iter()
             .find(|host| host.id == self.source)
-            .map(crate::ssh_credentials::binding);
+            .map(crate::docker::ssh_engine::profile_binding);
         if binding != self.source_binding {
             self.source_binding = binding;
             self.clear_detection();
@@ -304,7 +304,7 @@ impl ProjectReview {
         let binding = hosts
             .iter()
             .find(|host| host.id == self.target)
-            .map(crate::ssh_credentials::binding);
+            .map(crate::docker::ssh_engine::profile_binding);
         if binding != self.target_binding {
             self.target_binding = binding;
             self.clear_preview();

@@ -66,7 +66,7 @@ fn ssh_permission_error_and_refresh_stay_at_the_top() {
     .unwrap();
     let ctx = egui::Context::default();
     let mut page = DockerPage {
-        target: crate::ssh_credentials::binding(&host),
+        target: crate::docker::ssh_engine::profile_binding(&host),
         connection: Some(show_failure(ProbeFailure::PermissionDenied(String::new()))),
         ..Default::default()
     };

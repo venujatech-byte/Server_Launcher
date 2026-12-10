@@ -30,7 +30,7 @@ impl ProjectReview {
                 self.source_binding = hosts
                     .iter()
                     .find(|host| host.id == self.source)
-                    .map(crate::ssh_credentials::binding);
+                    .map(crate::docker::ssh_engine::profile_binding);
                 self.clear_detection();
             }
             ui.horizontal_wrapped(|ui| {
@@ -47,7 +47,7 @@ impl ProjectReview {
                 self.target_binding = hosts
                     .iter()
                     .find(|host| host.id == self.target)
-                    .map(crate::ssh_credentials::binding);
+                    .map(crate::docker::ssh_engine::profile_binding);
                 changed = true;
             }
             egui::Grid::new("dockerize-review-facts")

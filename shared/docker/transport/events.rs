@@ -49,9 +49,11 @@ impl EventState {
         }
     }
 
-    fn mark_unreachable(&mut self) {
+    fn mark_unreachable(&mut self) -> bool {
+        let changed = self.reachable || self.live;
         self.reachable = false;
         self.live = false;
+        changed
     }
 
     fn apply(&mut self, resource: Resource) -> bool {
@@ -193,8 +195,10 @@ impl Events {
                         crate::docker::stop_stream(&mut child);
                         let _ = reader.join();
                     }
-                    worker_state.lock().unwrap().mark_unreachable();
-                    ctx.request_repaint();
+                    let changed = worker_state.lock().unwrap().mark_unreachable();
+                    if changed {
+                        ctx.request_repaint();
+                    }
                     for _ in 0..8 {
                         if worker_cancel.load(Ordering::Acquire) {
                             return;
@@ -387,7 +391,8 @@ mod tests {
     #[test]
     fn unavailable_event_worker_clears_seeded_reachability() {
         let mut state = EventState { reachable: true, connections: 1, ..Default::default() };
-        state.mark_unreachable();
+        assert!(state.mark_unreachable());
+        assert!(!state.mark_unreachable());
         assert!(!state.reachable && !state.live);
         assert_eq!(state.connections, 1);
     }

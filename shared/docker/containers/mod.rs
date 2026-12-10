@@ -8,7 +8,10 @@ pub(super) mod tab_exec;
 pub(super) mod preview;
 
 mod backend;
+mod dialog_remove;
+mod dialog_rename;
 mod exec_backend;
+mod lifecycle_backend;
 mod logs_backend;
 mod stats_backend;
 mod details;

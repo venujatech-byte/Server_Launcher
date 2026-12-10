@@ -1,6 +1,5 @@
 //! Shared Docker feature used by the Linux and Windows desktop editions.
 
-mod archives;
 mod builds;
 mod compose;
 mod compose_actions;
@@ -11,8 +10,6 @@ mod dockerize_templates;
 mod dockerize_files;
 mod dockerize_remote_files;
 pub mod dockerize_review;
-mod image_actions;
-mod image_catalog;
 mod inventory;
 mod images;
 pub mod jobs;
@@ -20,7 +17,6 @@ mod jobs_view;
 mod maintenance;
 mod networks;
 pub mod page;
-mod registry;
 mod volumes;
 
 #[cfg(test)]
@@ -51,3 +47,7 @@ use containers::tab_logs as logs;
 use containers::tab_stats as stats;
 use containers::tab_exec as exec;
 use containers::preview as tunnel;
+use images::dialog_actions as image_actions;
+use images::catalog as image_catalog;
+use images::archives;
+use images::registry;

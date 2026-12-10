@@ -1,6 +1,6 @@
 //! Import and export image archives without replacing existing files.
 
-use super::{
+use crate::docker::{
     image_actions::valid_reference,
     jobs::{Job, JobEngine, JobQueue},
     DockerCommand, Engine,
@@ -29,14 +29,14 @@ pub enum Archive {
 }
 
 impl Archive {
-    pub(super) fn operation(&self) -> &'static str {
+    pub(in crate::docker) fn operation(&self) -> &'static str {
         match self {
             Self::Import { .. } => "import",
             Self::Export { .. } => "export",
         }
     }
 
-    pub(super) fn job_details(&self) -> super::jobs::JobDetails {
+    pub(in crate::docker) fn job_details(&self) -> crate::docker::jobs::JobDetails {
         let (label, path) = match self {
             Self::Import { path, .. } => ("Import image archive", path),
             Self::Export { path, .. } => ("Export image archive", path),
@@ -49,13 +49,13 @@ impl Archive {
             .filter(|ch| !ch.is_control())
             .take(180)
             .collect::<String>();
-        super::jobs::JobDetails::new(
+        crate::docker::jobs::JobDetails::new(
             if name.is_empty() {
                 label.into()
             } else {
                 format!("{label} · {name}")
             },
-            super::jobs::Probe::Engine,
+            crate::docker::jobs::Probe::Engine,
         )
     }
 
@@ -96,7 +96,7 @@ fn import(engine: &Engine, path: &Path, job: &Job, timeout: Duration) -> io::Res
             let digest = hash_archive(&mut file, job.cancel_flag())?;
             file.rewind()?;
             let script = verified_load_script(&docker, &digest);
-            super::remote_binary_command(ssh, &script)
+            crate::docker::remote_binary_command(ssh, &script)
         }
     };
     run(command, Stdio::from(file), None, job, timeout)
@@ -135,11 +135,11 @@ fn export(
             "An archive already exists at that path.",
         ));
     }
-    super::images::validate_id(id).map_err(invalid)?;
+    crate::docker::images::validate_id(id).map_err(invalid)?;
     if reference != id && !valid_reference(reference) {
         return Err(invalid("Select a valid image tag or ID."));
     }
-    let info = super::images::inspect_image(engine, reference).map_err(invalid)?;
+    let info = crate::docker::images::inspect_image(engine, reference).map_err(invalid)?;
     if info["Id"].as_str() != Some(id) {
         return Err(invalid(
             "The selected image changed. Refresh and review it again.",
@@ -154,7 +154,7 @@ fn export(
     let command = match engine {
         Engine::Local(_) => engine.command(docker),
         Engine::Remote(ssh) => {
-            super::remote_binary_command(ssh, &super::remote_docker_command(&docker))
+            crate::docker::remote_binary_command(ssh, &crate::docker::remote_docker_command(&docker))
         }
     };
     let output = run(
@@ -224,8 +224,8 @@ if [ "${{actual%% *}}" != {} ]; then
 fi
 {} --input "$stage/archive.tar"
 "#,
-        super::CLEARED_DOCKER_ENV.join(" "),
-        super::quote_posix(digest),
+        crate::docker::CLEARED_DOCKER_ENV.join(" "),
+        crate::docker::quote_posix(digest),
         docker.to_posix_shell()
     )
 }
@@ -255,7 +255,7 @@ fn run(
                 std::thread::sleep(Duration::from_millis(100));
             }
             result => {
-                super::stop_stream(&mut child);
+                crate::docker::stop_stream(&mut child);
                 return Err(result
                     .err()
                     .unwrap_or_else(|| io::ErrorKind::TimedOut.into()));
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn remote_load_checks_the_staged_bytes_before_dispatch() {
-        let target = super::super::EngineTarget::endpoint("unix:///var/run/docker.sock").unwrap();
+        let target = crate::docker::EngineTarget::endpoint("unix:///var/run/docker.sock").unwrap();
         let script =
             verified_load_script(&DockerCommand::new(&target, "image").arg("load"), "digest");
         assert!(script.find("sha256sum").unwrap() < script.find("'load'").unwrap());

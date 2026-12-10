@@ -1,5 +1,10 @@
 //! Read image inventory and inspection data for the Images tab.
 
+pub(super) mod dialog_actions;
+pub(super) mod catalog;
+pub(super) mod archives;
+pub(super) mod registry;
+
 use super::{
     containers::{cell, chip, poll, spawn},
     page, parse_inspect, parse_json_lines, DockerCommand, Engine,

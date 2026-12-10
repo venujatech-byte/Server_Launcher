@@ -1,6 +1,6 @@
 //! Browse public Docker Hub repositories and fill the existing pull review.
 
-use super::{
+use crate::docker::{
     containers::{poll, spawn},
     images::validate_id,
     page, Engine,
@@ -49,7 +49,7 @@ struct Tags {
 type Request<T> = Option<Receiver<Result<T, String>>>;
 
 #[derive(Default)]
-pub(super) struct Catalog {
+pub(in crate::docker) struct Catalog {
     query: String,
     search: Request<Vec<Repository>>,
     repositories: Option<Result<Vec<Repository>, String>>,
@@ -60,7 +60,7 @@ pub(super) struct Catalog {
 }
 
 impl Catalog {
-    pub(super) fn render(&mut self, ui: &mut Ui, engine: &Engine, reference: &mut String) {
+    pub(in crate::docker) fn render(&mut self, ui: &mut Ui, engine: &Engine, reference: &mut String) {
         if let Some(result) = poll(&mut self.search) {
             self.repositories = Some(result);
         }

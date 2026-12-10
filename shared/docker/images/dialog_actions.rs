@@ -1,6 +1,6 @@
 //! Review image mutations and pass them to the engine job queue.
 
-use super::{
+use crate::docker::{
     images::{dependents, inspect_image, validate_id},
     jobs::{Job, JobEngine, JobOutput, JobQueue, JobState, Preflight},
     page, Engine,
@@ -81,13 +81,13 @@ struct Review {
 #[derive(Default)]
 pub struct ImageActions {
     review: Option<Review>,
-    catalog: super::image_catalog::Catalog,
+    catalog: crate::docker::image_catalog::Catalog,
     jobs: Vec<(Job, JobState)>,
     create_from_image: Option<(String, String)>,
 }
 
 impl ImageActions {
-    pub(super) fn open_tag(&mut self, id: String, source: String) {
+    pub(in crate::docker) fn open_tag(&mut self, id: String, source: String) {
         self.review = Some(Review {
             action: Action::Tag { id, source },
             input: String::new(),
@@ -96,7 +96,7 @@ impl ImageActions {
         });
     }
 
-    pub(super) fn open_push(&mut self, id: String, destination: String) {
+    pub(in crate::docker) fn open_push(&mut self, id: String, destination: String) {
         self.review = Some(Review {
             action: Action::Push { id, destination },
             input: String::new(),
@@ -192,7 +192,7 @@ impl ImageActions {
                 );
             }
             if let Some(reference) = reference
-                .filter(|reference| super::registry::Destination::parse(reference).is_some())
+                .filter(|reference| crate::docker::registry::Destination::parse(reference).is_some())
             {
                 if ui
                     .add_enabled(id_ok && !stale, egui::Button::new("Push"))
@@ -325,7 +325,7 @@ impl ImageActions {
                         ).on_hover_text(&review.input);
                     }
                     Action::Push { destination, .. } | Action::Login { destination } => {
-                        if let Some(target) = super::registry::Destination::parse(destination) {
+                        if let Some(target) = crate::docker::registry::Destination::parse(destination) {
                             ui.label(format!("Registry: {}", target.registry));
                             ui.label(format!("Repository: {}", target.repository));
                             ui.label(format!("Tag: {}", target.tag));
@@ -424,17 +424,17 @@ fn submit(
     let mut check: Option<Preflight> = None;
     let args = match action {
         Action::Push { id, destination } => {
-            let destination = super::registry::Destination::parse(destination)
+            let destination = crate::docker::registry::Destination::parse(destination)
                 .ok_or("Invalid registry destination.")?;
-            return super::registry::push(engine, queue, id, &destination);
+            return crate::docker::registry::push(engine, queue, id, &destination);
         }
         Action::Login { destination } => {
-            let destination = super::registry::Destination::parse(destination)
+            let destination = crate::docker::registry::Destination::parse(destination)
                 .ok_or("Invalid registry destination.")?;
-            return super::registry::login(engine, queue, &destination, input, secret);
+            return crate::docker::registry::login(engine, queue, &destination, input, secret);
         }
         Action::Import { path } => {
-            return super::archives::Archive::Import {
+            return crate::docker::archives::Archive::Import {
                 engine: engine.clone(),
                 path: path.clone(),
             }
@@ -445,7 +445,7 @@ fn submit(
             id,
             reference,
         } => {
-            return super::archives::Archive::Export {
+            return crate::docker::archives::Archive::Export {
                 engine: engine.clone(),
                 path: path.clone(),
                 id: id.clone(),
@@ -555,7 +555,7 @@ fn image_tags(image: &serde_json::Value) -> Option<&[serde_json::Value]> {
     }
 }
 
-pub(super) fn valid_reference(input: &str) -> bool {
+pub(in crate::docker) fn valid_reference(input: &str) -> bool {
     input.len() <= 512
         && input
             .as_bytes()

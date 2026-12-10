@@ -1,6 +1,6 @@
 //! Send registry credentials over protected input and queue authentication.
 
-use super::{
+use crate::docker::{
     image_actions::valid_reference,
     jobs::{Job, JobEngine, JobOutput, JobQueue},
     Engine,
@@ -84,7 +84,7 @@ pub fn push(
     id: &str,
     destination: &Destination,
 ) -> Result<Job, String> {
-    super::images::validate_id(id)?;
+    crate::docker::images::validate_id(id)?;
     let target = engine.clone();
     let expected = id.to_owned();
     let reference = destination.reference.clone();
@@ -96,7 +96,7 @@ pub fn push(
             Duration::from_secs(900),
             JobOutput::Redact(Vec::new()),
             Some(Box::new(move || {
-                let info = super::images::inspect_image(&target, &reference)?;
+                let info = crate::docker::images::inspect_image(&target, &reference)?;
                 if info["Id"].as_str() == Some(&expected) {
                     Ok(())
                 } else {
@@ -193,7 +193,7 @@ pub fn login_process(
                 std::thread::sleep(Duration::from_millis(100));
             }
             state => {
-                super::stop_stream(&mut child);
+                crate::docker::stop_stream(&mut child);
                 return Err(state.err().unwrap_or_else(|| {
                     io::Error::new(io::ErrorKind::TimedOut, "Registry login did not finish.")
                 }));

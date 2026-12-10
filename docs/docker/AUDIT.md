@@ -54,6 +54,11 @@ the per-command SSH channel and remote process.
 | Individual inventory commands | Not measured | Not measured |
 | Batched inventory commands | Not measured | Not measured |
 
-Awaiting an approved benchmark alias. No built tests or desktop measurements
-ran. Both requested offline `cargo check --tests` commands passed at baseline
-on this host. Existing desktop verification is tracked in [VERIFICATION.md](VERIFICATION.md).
+The SSH baseline is unmeasured. OpenSSH rejected the first connection because
+its ED25519 host key was absent from the local known-hosts file. No Docker
+benchmark command ran. The harness takes its target from `DOCKER_BENCH_HOST`
+at runtime.
+
+No built tests or desktop measurements ran. Both requested offline
+`cargo check --tests` commands passed at baseline on this host. Existing
+desktop verification is tracked in [VERIFICATION.md](VERIFICATION.md).

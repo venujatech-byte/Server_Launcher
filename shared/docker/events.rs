@@ -45,6 +45,11 @@ impl EventState {
         }
     }
 
+    fn mark_unreachable(&mut self) {
+        self.reachable = false;
+        self.live = false;
+    }
+
     fn apply(&mut self, resource: Resource) {
         use Inventory::*;
         let inventories: &[_] = match resource {
@@ -99,7 +104,7 @@ impl Events {
         let canceled = Arc::new(AtomicBool::new(false));
         let worker_state = Arc::clone(&state);
         let worker_cancel = Arc::clone(&canceled);
-        let _ = std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("docker-events".into())
             .spawn(move || {
                 let mut cursor = None;
@@ -173,11 +178,7 @@ impl Events {
                         super::stop_stream(&mut child);
                         let _ = reader.join();
                     }
-                    {
-                        let mut state = worker_state.lock().unwrap();
-                        state.reachable = false;
-                        state.live = false;
-                    }
+                    worker_state.lock().unwrap().mark_unreachable();
                     ctx.request_repaint();
                     for _ in 0..8 {
                         if worker_cancel.load(Ordering::Acquire) {
@@ -187,6 +188,9 @@ impl Events {
                     }
                 }
             });
+        if worker.is_err() {
+            state.lock().unwrap().mark_unreachable();
+        }
         Self { state, canceled }
     }
 
@@ -292,5 +296,13 @@ mod tests {
         assert_eq!(state.revision(Inventory::Images), 2);
         state.apply(Resource::Attachment);
         assert_eq!(state.revision(Inventory::Containers), 2);
+    }
+
+    #[test]
+    fn unavailable_event_worker_clears_seeded_reachability() {
+        let mut state = EventState { reachable: true, connections: 1, ..Default::default() };
+        state.mark_unreachable();
+        assert!(!state.reachable && !state.live);
+        assert_eq!(state.connections, 1);
     }
 }

@@ -8,7 +8,7 @@ impl ProjectReview {
         ctx: &Context,
         hosts: &[SshRemoteHost],
         recipe: Recipe,
-        docker: &DockerPage,
+        docker: &mut DockerPage,
     ) -> Result<(), String> {
         self.target_allowed(hosts)?;
         let directory = self.directory.clone();
@@ -16,8 +16,9 @@ impl ProjectReview {
         let host = hosts.iter().find(|host| host.id == self.target).cloned();
         let facts = self.facts.clone().ok_or("Detect the project again.")?;
         let password = docker.sudo_password(host.as_ref());
+        let query = docker.ssh_query(host.as_ref());
         self.preparing = Some(ReviewTask::start(ctx, move |cancel| {
-            let engine = page::discover_build_engine(host.clone(), password)?;
+            let engine = page::discover_build_engine(host.clone(), password, query)?;
             builds::BuildxFeatures::probe(&engine)?;
             if cancel.load(Ordering::Acquire) {
                 return Err("Build review canceled.".into());

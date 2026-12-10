@@ -8,6 +8,7 @@ use crate::{
         sudo::{Access, Secret},
     },
 };
+use crate::docker::ssh_engine::QuerySession;
 
 pub(super) enum Connection {
     Online(String, Engine),
@@ -27,6 +28,7 @@ pub(super) fn check_access(
     local: bool,
     host: Option<SshRemoteHost>,
     check: AccessCheck,
+    query: QuerySession,
 ) -> (Connection, bool) {
     if local {
         return probe_access(cfg!(unix), check, local_connection);
@@ -37,7 +39,7 @@ pub(super) fn check_access(
             check.previously_required,
         );
     };
-    match SshEngine::discover(host) {
+    match SshEngine::discover(host, query) {
         Ok(engine) => probe_access(true, check, |access| remote_connection(engine.clone(), access)),
         Err(error) => (remote_failure(error, &Access::Direct), check.previously_required),
     }
@@ -90,11 +92,13 @@ fn access_failure(failure: ProbeFailure, access: &Access) -> Connection {
 pub(in crate::docker) fn discover_build_engine(
     host: Option<SshRemoteHost>,
     password: Option<Secret>,
+    query: QuerySession,
 ) -> Result<Engine, String> {
     let (connection, _) = check_access(
         host.is_none(),
         host,
         AccessCheck { password, previously_required: false },
+        query,
     );
     match connection {
         Connection::Online(_, engine) => Ok(engine),
@@ -204,6 +208,7 @@ impl DockerPage {
         self.images = Default::default();
         self.lifecycle.clear_review();
         let local = selected == "local";
+        let query = self.ssh_query(host);
         let host = host.cloned();
         let check = AccessCheck {
             password: self.sudo_passwords.get(&self.target).cloned(),
@@ -215,7 +220,7 @@ impl DockerPage {
         let _ = std::thread::Builder::new()
             .name("docker-discovery".into())
             .spawn(move || {
-                let result = check_access(local, host, check);
+                let result = check_access(local, host, check, query);
                 let _ = tx.send(result);
                 ctx.request_repaint();
             });

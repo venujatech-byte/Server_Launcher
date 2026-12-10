@@ -13,7 +13,7 @@ pub(super) use widgets::{code, column, dialog, dialog_style, filter, match_widge
     resource_panes, search, table_header, table_label, theme, theme_for, tile, Pane};
 
 use connection::Connection;
-use super::{events::{EventState, Events}, sudo::Secret, Engine};
+use super::{events::{EventState, Events}, ssh_engine::QuerySession, sudo::Secret, Engine};
 use crate::config::SshRemoteHost;
 use egui::{ComboBox, Frame, RichText, Ui};
 use std::collections::{BTreeSet, HashMap};
@@ -71,6 +71,7 @@ pub struct DockerPage {
     sudo_hosts: BTreeSet<String>,
     sudo_hosts_changed: bool,
     sudo_passwords: HashMap<String, Secret>,
+    ssh_queries: HashMap<String, QuerySession>,
     sudo_prompt: bool,
     sudo_input: Zeroizing<String>,
     events: Option<Events>,
@@ -121,6 +122,7 @@ impl DockerPage {
     pub(crate) fn retain_ssh_profiles(&mut self, hosts: &[SshRemoteHost]) {
         let profiles = hosts.iter().map(crate::docker::ssh_engine::profile_binding).collect::<BTreeSet<_>>();
         self.sudo_passwords.retain(|key, _| key == "local" || profiles.contains(key));
+        self.ssh_queries.retain(|key, _| profiles.contains(key));
         if !self.target.is_empty() && self.target != "local" && !profiles.contains(&self.target) {
             self.target.clear();
             self.pending = None;
@@ -129,6 +131,14 @@ impl DockerPage {
             self.sudo_input.zeroize();
             self.stop_events();
         }
+    }
+
+    pub(super) fn ssh_query(&mut self, host: Option<&SshRemoteHost>) -> QuerySession {
+        if let Some(host) = host.filter(|_| cfg!(unix)) {
+            return self.ssh_queries.entry(crate::docker::ssh_engine::profile_binding(host))
+                .or_insert_with(QuerySession::new).clone();
+        }
+        QuerySession::default()
     }
 
     pub(super) fn submit_dockerize(

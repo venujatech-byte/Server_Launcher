@@ -20,6 +20,19 @@ fn removing_an_ssh_profile_drops_its_cached_docker_secret() {
     assert!(page.target.is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn docker_ssh_queries_reuse_the_profile_socket_until_eviction() {
+    let host = crate::remote::parse_ssh_config_str("Host fixture\n HostName example.invalid\n User deploy\n",
+        std::path::Path::new("/home/testuser")).remove(0);
+    let mut page = DockerPage::default();
+    let path = page.ssh_query(Some(&host)).path().unwrap();
+    assert_eq!(page.ssh_query(Some(&host)).path().unwrap(), path);
+    page.retain_ssh_profiles(&[]);
+    assert!(!path.parent().unwrap().exists());
+    assert_ne!(page.ssh_query(Some(&host)).path().unwrap(), path);
+}
+
 #[test]
 fn sudo_is_attempted_only_after_docker_socket_denial() {
     let mut attempts = Vec::new();

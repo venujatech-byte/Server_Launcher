@@ -66,34 +66,64 @@ pub enum SshDockerFailure {
 pub struct SshEngine {
     pub(super) host: SshRemoteHost,
     pub(super) endpoint: EngineTarget,
+    query: QuerySession,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct QuerySession {
     #[cfg(unix)]
-    query_socket_dir: Option<std::sync::Arc<tempfile::TempDir>>,
+    socket: Option<std::sync::Arc<QuerySocket>>,
+}
+
+impl QuerySession {
+    pub(super) fn new() -> Self {
+        #[cfg(unix)]
+        return Self {
+            socket: tempfile::Builder::new().prefix("sl-docker-").tempdir_in("/tmp")
+                .ok().map(|dir| std::sync::Arc::new(QuerySocket(Some(dir)))),
+        };
+        #[cfg(not(unix))]
+        Self::default()
+    }
+
+    pub(super) fn path(&self) -> Option<std::path::PathBuf> {
+        #[cfg(unix)]
+        return self.socket.as_deref()?.0.as_ref().map(|dir| dir.path().join("ssh"));
+        #[cfg(not(unix))]
+        None
+    }
+}
+
+#[cfg(unix)]
+struct QuerySocket(Option<tempfile::TempDir>);
+
+#[cfg(unix)]
+impl Drop for QuerySocket {
+    fn drop(&mut self) {
+        let Some(directory) = self.0.take() else { return };
+        let path = directory.path().join("ssh");
+        if path.exists() {
+            // Ask the private master to exit before unlinking its socket.
+            let mut command = Command::new("ssh");
+            command.args(["-F", "/dev/null", "-S"]).arg(path)
+                .args(["-O", "exit", "--", "docker-control"]);
+            let _ = std::thread::Builder::new().name("docker-ssh-close".into()).spawn(move || {
+                let _ = crate::remote::docker_process_output(command, Duration::from_secs(2), None, None);
+                drop(directory);
+            });
+        }
+    }
 }
 
 impl SshEngine {
-    pub fn discover(mut host: SshRemoteHost) -> Result<Self, SshDockerFailure> {
+    pub(super) fn discover(mut host: SshRemoteHost, query: QuerySession) -> Result<Self, SshDockerFailure> {
         host.remote_cwd.clear();
-        // A short, private path scopes the authenticated master to this engine.
-        #[cfg(unix)]
-        let query_socket_dir = tempfile::Builder::new()
-            .prefix("sl-docker-")
-            .tempdir_in("/tmp")
-            .ok()
-            .map(std::sync::Arc::new);
-        #[cfg(unix)]
-        let socket = query_socket_dir.as_deref().map(|dir| dir.path().join("ssh"));
-        #[cfg(not(unix))]
-        let socket: Option<std::path::PathBuf> = None;
+        let socket = query.path();
         let endpoint = discover_remote_docker_target(|request| {
             docker_probe(ssh_query_command(&host, request, socket.as_deref()), &host)
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         })?;
-        Ok(Self {
-            host,
-            endpoint,
-            #[cfg(unix)]
-            query_socket_dir,
-        })
+        Ok(Self { host, endpoint, query })
     }
 
     pub fn probe(&self, operation: &str, args: &[&str]) -> Result<Vec<u8>, SshDockerFailure> {
@@ -123,10 +153,7 @@ pub(super) fn remote_binary_command(engine: &SshEngine, script: &str) -> Command
 }
 
 pub(super) fn remote_query_command(engine: &SshEngine, script: &str) -> Command {
-    #[cfg(unix)]
-    let socket = engine.query_socket_dir.as_deref().map(|dir| dir.path().join("ssh"));
-    #[cfg(not(unix))]
-    let socket: Option<std::path::PathBuf> = None;
+    let socket = engine.query.path();
     sudo::ssh_command(script, &engine.endpoint.access, |request| {
         ssh_query_command(&engine.host, request, socket.as_deref())
     })

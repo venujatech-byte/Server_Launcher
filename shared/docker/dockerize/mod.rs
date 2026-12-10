@@ -1,5 +1,10 @@
 //! Read project metadata without executing project code.
 
+pub(super) mod files;
+pub(super) mod remote_files;
+pub(super) mod templates;
+pub mod review;
+
 use super::context_upload::{is_link, open_regular};
 use serde_json::Value;
 use std::{

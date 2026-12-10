@@ -1,6 +1,6 @@
 //! Review and apply Dockerize file changes over SSH, checking for edits before saving.
 
-use super::{
+use crate::docker::{
     dockerize_files::{file_diff, Asset, FILE_LIMIT},
     dockerize_templates::Recipe,
     quote_posix,
@@ -23,7 +23,7 @@ struct Existing {
 }
 
 #[derive(Clone)]
-pub(super) struct RemoteWriteReview {
+pub(in crate::docker) struct RemoteWriteReview {
     host: Arc<SshRemoteHost>,
     directory: Arc<str>,
     directory_id: Arc<str>,
@@ -93,7 +93,7 @@ done
     )
 }
 
-pub(super) fn prepare(
+pub(in crate::docker) fn prepare(
     host: SshRemoteHost,
     directory: String,
     recipe: Recipe,
@@ -201,11 +201,11 @@ pub(super) fn prepare(
 }
 
 impl RemoteWriteReview {
-    pub(super) fn diff(&self) -> Option<String> {
+    pub(in crate::docker) fn diff(&self) -> Option<String> {
         file_diff(self.asset, &self.original.as_ref()?.text, &self.proposed)
     }
 
-    pub(super) fn apply(&self, approved: bool) -> Result<(), String> {
+    pub(in crate::docker) fn apply(&self, approved: bool) -> Result<(), String> {
         let unchanged = self
             .original
             .as_ref()

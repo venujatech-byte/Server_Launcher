@@ -258,7 +258,7 @@ impl ProjectReview {
         if let Some(reason) = facts.manual_reason {
             return Err(reason.into());
         }
-        if super::super::registry::Destination::parse(&self.image).is_none() {
+        if crate::docker::registry::Destination::parse(&self.image).is_none() {
             return Err("Enter an image tag such as my-app:dev.".into());
         }
         let startup: Vec<String>;

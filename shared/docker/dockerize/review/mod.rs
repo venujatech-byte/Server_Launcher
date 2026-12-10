@@ -12,7 +12,7 @@ pub use ssh_project::SshProject;
 use files::{FileReview, SaveFile};
 use form::dev_command_json;
 
-use super::{
+use crate::docker::{
     builds::{self, ReviewedContext},
     context_upload::Manifest,
     dockerize::{self, Facts, LockStatus},
@@ -24,7 +24,7 @@ use super::{
     Engine,
 };
 
-pub use super::builds::ServerConsole;
+pub use crate::docker::builds::ServerConsole;
 use crate::config::SshRemoteHost;
 use egui::{Color32, Context, RichText, Ui};
 use std::{
@@ -188,7 +188,7 @@ impl ProjectReview {
                     self.output = facts.output.clone().unwrap_or_default();
                     self.image = facts.name.as_ref().map_or_else(String::new, |name| {
                         let tag = format!("{}:dev", name.trim_start_matches('@'));
-                        super::registry::Destination::parse(&tag).map_or(String::new(), |_| tag)
+                        crate::docker::registry::Destination::parse(&tag).map_or(String::new(), |_| tag)
                     });
                     self.facts = Some(facts);
                 }

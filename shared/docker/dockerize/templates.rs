@@ -1,38 +1,38 @@
 //! Generate production and development Docker recipes from reviewed project settings.
 
-use super::{
+use crate::docker::{
     dockerize::{Facts, LockStatus, PackageManager},
     registry::Destination,
 };
 
-pub(super) const DEFAULT_NODE: &str = "24";
-pub(super) const INSTALL_WARNING: &str =
+pub(in crate::docker) const DEFAULT_NODE: &str = "24";
+pub(in crate::docker) const INSTALL_WARNING: &str =
     "npm install can resolve different dependencies on future builds. Commit a lockfile for reproducible installs.";
 
 const IGNORE: &str = ".git\n**/.git\n**/node_modules\n**/.env*\n**/.npmrc\n**/.netrc\n**/.ssh\n**/*.pem\n**/*.key\n**/*.p12\n**/*.pfx\ndist\ncoverage\n";
 const SPA: &str = r#"RUN printf '%s\n' 'server { listen 80; root /usr/share/nginx/html; location / { try_files $uri $uri/ /index.html; } }' > /etc/nginx/conf.d/default.conf
 "#;
 
-pub(super) enum Mode<'a> {
+pub(in crate::docker) enum Mode<'a> {
     Production { output: &'a str, spa: bool },
     Development { startup: &'a [String], port: u16 },
 }
 
-pub(super) struct Compose<'a> {
-    pub(super) image: &'a str,
-    pub(super) published_port: u16,
-    pub(super) expose_on_network: bool,
+pub(in crate::docker) struct Compose<'a> {
+    pub(in crate::docker) image: &'a str,
+    pub(in crate::docker) published_port: u16,
+    pub(in crate::docker) expose_on_network: bool,
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Recipe {
-    pub(super) dockerfile: String,
-    pub(super) ignore: String,
-    pub(super) compose: Option<String>,
-    pub(super) warning: Option<&'static str>,
+pub(in crate::docker) struct Recipe {
+    pub(in crate::docker) dockerfile: String,
+    pub(in crate::docker) ignore: String,
+    pub(in crate::docker) compose: Option<String>,
+    pub(in crate::docker) warning: Option<&'static str>,
 }
 
-pub(super) fn development_startup(port: u16) -> Vec<String> {
+pub(in crate::docker) fn development_startup(port: u16) -> Vec<String> {
     ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port"]
         .into_iter()
         .map(str::to_owned)
@@ -40,7 +40,7 @@ pub(super) fn development_startup(port: u16) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn generate(
+pub(in crate::docker) fn generate(
     facts: &Facts,
     mode: Mode<'_>,
     node: &str,

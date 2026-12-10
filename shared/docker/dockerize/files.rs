@@ -1,6 +1,6 @@
 //! Review and apply local Dockerize file changes with explicit replacement approval.
 
-use super::{
+use crate::docker::{
     context_upload::{is_link, open_regular},
     dockerize_templates::Recipe,
 };
@@ -10,10 +10,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) const FILE_LIMIT: u64 = 256 * 1024;
+pub(in crate::docker) const FILE_LIMIT: u64 = 256 * 1024;
 
 #[derive(Clone, Copy)]
-pub(super) enum Asset {
+pub(in crate::docker) enum Asset {
     Dockerfile,
     Ignore,
     RecipeIgnore,
@@ -21,7 +21,7 @@ pub(super) enum Asset {
 }
 
 impl Asset {
-    pub(super) fn name(self) -> &'static str {
+    pub(in crate::docker) fn name(self) -> &'static str {
         match self {
             Self::Dockerfile => "Dockerfile",
             Self::Ignore => ".dockerignore",
@@ -36,7 +36,7 @@ struct Existing {
     metadata: Metadata,
 }
 
-pub(super) struct WriteReview {
+pub(in crate::docker) struct WriteReview {
     root: PathBuf,
     root_metadata: Metadata,
     asset: Asset,
@@ -45,7 +45,7 @@ pub(super) struct WriteReview {
 }
 
 impl WriteReview {
-    pub(super) fn prepare(root: &Path, asset: Asset, proposed: String) -> Result<Self, String> {
+    pub(in crate::docker) fn prepare(root: &Path, asset: Asset, proposed: String) -> Result<Self, String> {
         if proposed.len() as u64 > FILE_LIMIT {
             return Err("The proposed Dockerize file exceeds 256 KiB.".into());
         }
@@ -73,11 +73,11 @@ impl WriteReview {
         Ok(review)
     }
 
-    pub(super) fn diff(&self) -> Option<String> {
+    pub(in crate::docker) fn diff(&self) -> Option<String> {
         file_diff(self.asset, &self.original.as_ref()?.text, &self.proposed)
     }
 
-    pub(super) fn apply(&self, approve_replacement: bool) -> Result<(), String> {
+    pub(in crate::docker) fn apply(&self, approve_replacement: bool) -> Result<(), String> {
         self.check_directory()?;
         let path = self.root.join(self.asset.name());
         let original = self.original.as_ref();
@@ -162,7 +162,7 @@ impl WriteReview {
     }
 }
 
-pub(super) fn file_diff(asset: Asset, before: &str, proposed: &str) -> Option<String> {
+pub(in crate::docker) fn file_diff(asset: Asset, before: &str, proposed: &str) -> Option<String> {
     if before == proposed {
         return None;
     }
@@ -222,10 +222,10 @@ fn read_existing(path: &Path) -> Result<Option<Existing>, String> {
     Ok(Some(Existing { text, metadata }))
 }
 
-pub(super) struct TempRecipe(tempfile::TempDir);
+pub(in crate::docker) struct TempRecipe(tempfile::TempDir);
 
 impl TempRecipe {
-    pub(super) fn new(recipe: &Recipe) -> Result<Self, String> {
+    pub(in crate::docker) fn new(recipe: &Recipe) -> Result<Self, String> {
         let folder = tempfile::tempdir().map_err(problem)?;
         let files = [
             (Asset::Dockerfile, Some(recipe.dockerfile.as_str())),
@@ -246,7 +246,7 @@ impl TempRecipe {
         Ok(Self(folder))
     }
 
-    pub(super) fn directory(&self) -> &Path {
+    pub(in crate::docker) fn directory(&self) -> &Path {
         self.0.path()
     }
 }

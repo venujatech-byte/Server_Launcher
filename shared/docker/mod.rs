@@ -5,10 +5,6 @@ mod compose;
 mod containers;
 mod context_upload;
 mod dockerize;
-mod dockerize_templates;
-mod dockerize_files;
-mod dockerize_remote_files;
-pub mod dockerize_review;
 mod inventory;
 mod images;
 pub mod jobs;
@@ -53,3 +49,7 @@ use images::registry;
 use compose::actions as compose_actions;
 
 use jobs::view as jobs_view;
+use dockerize::files as dockerize_files;
+use dockerize::remote_files as dockerize_remote_files;
+use dockerize::templates as dockerize_templates;
+pub use dockerize::review as dockerize_review;

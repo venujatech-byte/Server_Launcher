@@ -8,7 +8,7 @@ use egui::{RichText, Ui};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
@@ -32,6 +32,7 @@ struct Inventory {
 
 #[derive(Deserialize)]
 struct Use {
+    id: String,
     image: String,
     name: String,
 }
@@ -58,7 +59,7 @@ pub(super) fn dependents(engine: &Engine) -> Result<HashMap<String, Vec<String>>
         let mut args = vec![
             "inspect",
             "--format",
-            r#"{"image":{{json .Image}},"name":{{json .Name}}}"#,
+            r#"{"id":{{json .Id}},"image":{{json .Image}},"name":{{json .Name}}}"#,
             "--",
         ];
         for id in batch {
@@ -69,8 +70,7 @@ pub(super) fn dependents(engine: &Engine) -> Result<HashMap<String, Vec<String>>
             args.push(id);
         }
         let lines = engine.read("container", &args)?;
-        for row in parse_json_lines(&lines)? {
-            let row: Use = serde_json::from_value(row).map_err(|error| error.to_string())?;
+        for row in verified_uses(&lines, &args[4..])? {
             result
                 .entry(row.image)
                 .or_default()
@@ -78,6 +78,22 @@ pub(super) fn dependents(engine: &Engine) -> Result<HashMap<String, Vec<String>>
         }
     }
     Ok(result)
+}
+
+fn verified_uses(lines: &str, requested: &[&str]) -> Result<Vec<Use>, String> {
+    let changed = "Container inventory changed while checking image dependencies. Refresh and try again.";
+    let mut expected = requested.iter().copied().collect::<HashSet<_>>();
+    if expected.len() != requested.len() {
+        return Err(changed.into());
+    }
+    let rows = lines.lines().filter(|line| !line.trim().is_empty())
+        .map(serde_json::from_str::<Use>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "Docker returned unreadable image dependencies.".to_owned())?;
+    if !rows.iter().all(|row| expected.remove(row.id.as_str())) || !expected.is_empty() {
+        return Err(changed.into());
+    }
+    Ok(rows)
 }
 
 #[derive(Default, PartialEq)]
@@ -545,5 +561,16 @@ mod tests {
         assert!(validate_id(&format!("sha256:{}", "a".repeat(64))).is_ok());
         assert!(validate_id("sha256:abc").is_err());
         assert!(validate_id("--format").is_err());
+    }
+
+    #[test]
+    fn image_dependencies_require_exactly_the_requested_containers() {
+        let record = |id: &str| serde_json::json!({"id": id, "image": "image-id", "name": "/app"}).to_string();
+        let first = record("first");
+        let second = record("second");
+        assert!(verified_uses(&format!("{second}\n{first}"), &["first", "second"]).is_ok());
+        assert!(verified_uses(&first, &["first", "second"]).is_err());
+        assert!(verified_uses(&format!("{first}\n{first}"), &["first", "second"]).is_err());
+        assert!(verified_uses(&second, &["first"]).is_err());
     }
 }

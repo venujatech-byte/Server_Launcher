@@ -581,7 +581,7 @@ fn build_docker_ssh_command(
     if let Some(socket) = socket {
         command.args([
             "-o", "ControlMaster=auto",
-            "-o", "ControlPersist=30s",
+            "-o", "ControlPersist=120s",
             "-o", "ClearAllForwardings=yes",
             "-o", "ForwardAgent=no",
             "-o", "ForwardX11=no",

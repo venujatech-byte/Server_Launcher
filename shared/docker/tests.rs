@@ -152,6 +152,7 @@ fn shared_ssh_queries_keep_host_policy_and_use_the_private_socket() {
     let args = command.get_args().collect::<Vec<_>>();
     let target = args.iter().position(|&arg| arg == "deploy@192.0.2.4").unwrap();
     assert!(args[..target].contains(&std::ffi::OsStr::new("ControlMaster=auto")));
+    assert!(args[..target].contains(&std::ffi::OsStr::new("ControlPersist=120s")));
     assert!(args[..target].contains(&std::ffi::OsStr::new("StrictHostKeyChecking=yes")));
     assert!(args[..target].windows(2).any(|pair| pair == ["-S".as_ref(), socket.as_os_str()]));
     assert_eq!(args[target + 1], request.as_str());

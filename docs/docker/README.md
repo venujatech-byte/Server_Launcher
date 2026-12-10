@@ -89,6 +89,19 @@ IPv4 interfaces. Docker network rules can bypass host firewall rules, so check
 reachability from the networks that matter to you.
 [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
 
+## Find an image on Docker Hub
+
+Open **Images → Pull Image** and search for a repository like `nginx` or a
+specific tag like `nginx:alpine`. Select a result to see recent tags, or use
+**Find tag** for an older tag. The dialog checks available platform metadata
+against the selected Docker engine. **Use tag** fills in the image reference.
+**Pin by digest** fills in a fixed reference when Docker Hub supplies one.
+
+Review the reference and target before clicking **Pull Image**. The pull runs
+on **This PC** or the selected SSH engine, and **Jobs** shows its progress.
+Tag lookup uses `curl` on the desktop. You can enter a reference directly for
+private registries or when the public search is unavailable.
+
 ## Dockerize a Vite project
 
 1. Open **Dockerize** beside **Folder**. The server's machine and working

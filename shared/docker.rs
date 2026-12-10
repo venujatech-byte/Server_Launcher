@@ -30,6 +30,8 @@ mod events;
 mod exec;
 #[path = "docker/image_actions.rs"]
 mod image_actions;
+#[path = "docker/image_catalog.rs"]
+mod image_catalog;
 #[path = "docker/images.rs"]
 mod images;
 #[path = "docker/jobs/mod.rs"]

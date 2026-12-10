@@ -81,6 +81,7 @@ struct Review {
 #[derive(Default)]
 pub struct ImageActions {
     review: Option<Review>,
+    catalog: super::image_catalog::Catalog,
     jobs: Vec<(Job, JobState)>,
     create_from_image: Option<(String, String)>,
 }
@@ -105,6 +106,7 @@ impl ImageActions {
     }
 
     pub fn open_pull(&mut self) {
+        self.catalog = Default::default();
         self.review = Some(Review {
             action: Action::Pull,
             input: String::new(),
@@ -133,6 +135,7 @@ impl ImageActions {
 
     pub fn close_review(&mut self) {
         self.review = None;
+        self.catalog = Default::default();
         self.create_from_image = None;
     }
 
@@ -302,16 +305,24 @@ impl ImageActions {
         };
         let mut close = false;
         let mut job = None;
-        page::dialog(ui.ctx(), "docker-image-action", review.action.label())
+        let dialog = page::dialog(ui.ctx(), "docker-image-action", review.action.label());
+        let dialog = if matches!(review.action, Action::Pull) {
+            dialog.vscroll(true).max_height((ui.ctx().screen_rect().height() - 72.0).max(170.0))
+        } else {
+            dialog
+        };
+        dialog
             .show(ui.ctx(), |ui| {
                 page::dialog_style(ui);
                 ui.label(RichText::new(engine_name).color(page::theme(ui).text_muted));
                 match &review.action {
                     Action::Pull => {
+                        self.catalog.render(ui, engine, &mut review.input);
+                        ui.separator();
                         ui.label("Image reference");
                         ui.add(
                             egui::TextEdit::singleline(&mut review.input).hint_text("nginx:alpine"),
-                        );
+                        ).on_hover_text(&review.input);
                     }
                     Action::Push { destination, .. } | Action::Login { destination } => {
                         if let Some(target) = super::registry::Destination::parse(destination) {
@@ -393,6 +404,7 @@ impl ImageActions {
             });
         if close {
             self.review = None;
+            self.catalog = Default::default();
         }
         if let Some(job) = job {
             self.jobs.push((job, JobState::Queued));

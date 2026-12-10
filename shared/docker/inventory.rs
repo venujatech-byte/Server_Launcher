@@ -25,13 +25,7 @@ pub(super) fn remote_snapshot(
     let command = snapshot_script(engine, list, inspect_format);
     Some(
         ssh.probe_script(&command)
-            .map_err(|error| match error {
-                super::SshDockerFailure::Transport(reason) => format!("SSH unavailable: {reason}"),
-                super::SshDockerFailure::Docker(super::ProbeFailure::CommandFailed(reason)) => {
-                    reason
-                }
-                _ => "Could not read the Docker inventory on this engine.".into(),
-            })
+            .map_err(super::engine::read_failure)
             .and_then(|bytes| {
                 let output = String::from_utf8(bytes)
                     .map_err(|_| "Docker returned unreadable inventory.")?;
@@ -110,6 +104,17 @@ fn split_snapshot(output: String) -> Result<InventoryRead, String> {
 mod tests {
     use super::*;
     use crate::docker::EngineTarget;
+
+    #[test]
+    fn batched_inventory_keeps_the_engine_failure_reason() {
+        let failure = |reason: &str| {
+            crate::docker::SshDockerFailure::Docker(
+                crate::docker::ProbeFailure::DaemonUnavailable(reason.into()),
+            )
+        };
+        let timeout = "Docker command exceeded the engine deadline.";
+        assert_eq!(crate::docker::engine::read_failure(failure(timeout)), timeout);
+    }
 
     #[test]
     fn inventory_batches_keep_listing_and_attachment_results_separate() {

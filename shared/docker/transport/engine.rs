@@ -32,16 +32,7 @@ impl Engine {
         };
         result
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .map_err(|failure| match failure {
-                SshDockerFailure::Transport(reason) => format!("SSH unavailable: {reason}"),
-                SshDockerFailure::Docker(ProbeFailure::PermissionDenied(_)) => {
-                    "Permission denied accessing the Docker socket.".into()
-                }
-                SshDockerFailure::Docker(ProbeFailure::CliMissing) => "Docker CLI missing.".into(),
-                SshDockerFailure::Docker(
-                    ProbeFailure::DaemonUnavailable(reason) | ProbeFailure::CommandFailed(reason),
-                ) => reason,
-            })
+            .map_err(read_failure)
     }
 
     pub(in crate::docker) fn command(&self, docker: DockerCommand) -> Command {
@@ -74,4 +65,17 @@ pub(in crate::docker) fn stop_stream(child: &mut std::process::Child) {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+pub(in crate::docker) fn read_failure(failure: SshDockerFailure) -> String {
+    match failure {
+        SshDockerFailure::Transport(reason) => format!("SSH unavailable: {reason}"),
+        SshDockerFailure::Docker(ProbeFailure::PermissionDenied(_)) => {
+            "Permission denied accessing the Docker socket.".into()
+        }
+        SshDockerFailure::Docker(ProbeFailure::CliMissing) => "Docker CLI missing.".into(),
+        SshDockerFailure::Docker(
+            ProbeFailure::DaemonUnavailable(reason) | ProbeFailure::CommandFailed(reason),
+        ) => reason,
+    }
 }

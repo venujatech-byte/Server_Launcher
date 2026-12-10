@@ -12,6 +12,7 @@ mod maintenance;
 mod networks;
 pub mod page;
 mod volumes;
+mod ui_kit;
 
 #[cfg(test)]
 mod tests;

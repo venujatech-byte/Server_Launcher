@@ -3,7 +3,7 @@
 mod connection;
 mod header;
 mod workspace;
-mod widgets;
+use super::ui_kit as widgets;
 #[cfg(test)]
 mod tests;
 

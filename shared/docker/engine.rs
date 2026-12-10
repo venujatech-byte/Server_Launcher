@@ -1,6 +1,6 @@
 //! Select the local or SSH transport for a pinned Docker engine.
 
-use super::{discovery::run_probe, *};
+use super::{discovery::{probe_budget, run_probe_with_budget}, *};
 use std::process::Command;
 #[cfg(unix)]
 use std::time::Duration;
@@ -21,10 +21,11 @@ impl Engine {
 
     pub(super) fn read(&self, operation: &str, args: &[&str]) -> Result<String, String> {
         let result = match self {
-            Self::Local(target) => run_probe(
+            Self::Local(target) => run_probe_with_budget(
                 DockerCommand::new(target, operation)
                     .args(args.iter().copied())
                     .to_command(),
+                probe_budget(operation, args),
             )
             .map_err(SshDockerFailure::Docker),
             Self::Remote(engine) => engine.probe(operation, args),

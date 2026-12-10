@@ -8,7 +8,15 @@ use super::ssh_engine::{remote_context_command, split_remote_discovery};
 fn excessive_inventory_has_the_same_docker_error_on_local_and_ssh_targets() {
     let too_large = || std::io::Error::from(std::io::ErrorKind::FileTooLarge);
     let local = discovery::local_capture_failure(too_large());
-    assert_eq!(ssh_engine::remote_capture_failure(too_large()), SshDockerFailure::Docker(local));
+    assert_eq!(ssh_engine::remote_capture_failure(too_large(), false), SshDockerFailure::Docker(local));
+}
+
+#[test]
+fn docker_timeouts_distinguish_a_started_remote_read_and_allow_more_time_for_inventory() {
+    let timeout = || std::io::Error::from(std::io::ErrorKind::TimedOut);
+    assert!(matches!(ssh_engine::remote_capture_failure(timeout(), false), SshDockerFailure::Transport(_)));
+    assert!(matches!(ssh_engine::remote_capture_failure(timeout(), true), SshDockerFailure::Docker(ProbeFailure::CommandFailed(_))));
+    assert!(discovery::probe_budget("ps", &["--all"]) > discovery::probe_budget("info", &[]));
 }
 #[cfg(unix)]
 use super::ssh_engine::ssh_query_command;

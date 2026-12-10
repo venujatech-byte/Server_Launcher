@@ -2,7 +2,9 @@
 
 use super::{command::CLEARED_DOCKER_ENV, discovery::output_text, *};
 use crate::config::SshRemoteHost;
-use std::{process::{Command, Output}, time::Duration};
+use std::{process::{Command, Output}, time::{Duration, Instant, SystemTime}};
+
+const PROBE_STARTED: &str = "__SL_DOCKER_PROBE_STARTED__\n";
 
 pub(super) fn profile_binding(host: &SshRemoteHost) -> String {
     use sha2::{Digest, Sha256};
@@ -122,8 +124,10 @@ impl SshEngine {
     ) -> Result<(Self, RemoteStatus), SshDockerFailure> {
         host.remote_cwd.clear();
         let socket = query.path();
-        let command = ssh_query_command(&host, &remote_context_command(), socket.as_deref());
-        let (mut output, uses_sshpass) = capture_probe(command, &host)?;
+        let request = probe_script(&remote_context_command());
+        let (mut output, uses_sshpass) = bounded_probe(&host, Duration::from_secs(12), || {
+            ssh_query_command(&host, &request, socket.as_deref())
+        })?;
         let Some((endpoint, status_start)) = split_remote_discovery(&output.stdout) else {
             checked_output(output, uses_sshpass)?;
             return Err(SshDockerFailure::Docker(ProbeFailure::CommandFailed(
@@ -139,11 +143,17 @@ impl SshEngine {
 
     pub fn probe(&self, operation: &str, args: &[&str]) -> Result<Vec<u8>, SshDockerFailure> {
         let command = DockerCommand::new(&self.endpoint, operation).args(args.iter().copied());
-        self.probe_script(&remote_docker_command(&command))
+        self.read_script(&remote_docker_command(&command), super::discovery::probe_budget(operation, args))
     }
 
     pub(super) fn probe_script(&self, script: &str) -> Result<Vec<u8>, SshDockerFailure> {
-        docker_probe(remote_query_command(self, script), &self.host)
+        self.read_script(script, Duration::from_secs(35))
+    }
+
+    fn read_script(&self, script: &str, budget: Duration) -> Result<Vec<u8>, SshDockerFailure> {
+        let request = probe_script(script);
+        let (output, uses_sshpass) = bounded_probe(&self.host, budget, || remote_query_command(self, &request))?;
+        checked_output(output, uses_sshpass)
     }
 }
 
@@ -174,23 +184,59 @@ pub(super) fn remote_query_command(engine: &SshEngine, script: &str) -> Command 
     })
 }
 
-fn docker_probe(command: Command, host: &SshRemoteHost) -> Result<Vec<u8>, SshDockerFailure> {
-    let (output, uses_sshpass) = capture_probe(command, host)?;
-    checked_output(output, uses_sshpass)
+fn probe_script(script: &str) -> String {
+    format!("printf '%s\\n' {} >&2\n{script}", quote_posix(PROBE_STARTED.trim_end()))
 }
 
-fn capture_probe(command: Command, host: &SshRemoteHost) -> Result<(Output, bool), SshDockerFailure> {
+fn bounded_probe(
+    host: &SshRemoteHost,
+    budget: Duration,
+    command: impl Fn() -> Command,
+) -> Result<(Output, bool), SshDockerFailure> {
+    let started = Instant::now();
+    let first = capture_probe(command(), host, budget);
+    if first.as_ref().is_ok_and(|(output, _)| retryable_disconnect(output)) {
+        let jitter = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().subsec_millis();
+        let delay = Duration::from_millis(u64::from(35 + jitter % 65));
+        let remaining = budget.saturating_sub(started.elapsed());
+        if remaining > delay + Duration::from_secs(1) {
+            std::thread::sleep(delay);
+            return capture_probe(command(), host, budget.saturating_sub(started.elapsed()));
+        }
+    }
+    first
+}
+
+fn retryable_disconnect(output: &Output) -> bool {
+    output.status.code() == Some(255) && {
+        let reason = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        reason.contains("connection reset by peer") || reason.contains("broken pipe")
+    }
+}
+
+fn capture_probe(command: Command, host: &SshRemoteHost, budget: Duration) -> Result<(Output, bool), SshDockerFailure> {
     let uses_sshpass = command.get_program() == "sshpass" || command.get_args().nth(1).is_some_and(|arg| arg == "sshpass");
-    let output = crate::remote::docker_ssh_probe_output(host, command, Duration::from_secs(15))
-        .map_err(remote_capture_failure)?;
+    let mut partial = (Vec::new(), Vec::new());
+    let mut output = crate::remote::docker_ssh_probe_output(host, command, budget, &mut partial)
+        .map_err(|error| remote_capture_failure(error, has_start_marker(&partial.1)))?;
+    if let Some(marker) = output.stderr.windows(PROBE_STARTED.len()).position(|part| part == PROBE_STARTED.as_bytes()) {
+        output.stderr.drain(marker..marker + PROBE_STARTED.len());
+    }
     Ok((output, uses_sshpass))
 }
 
-pub(super) fn remote_capture_failure(error: std::io::Error) -> SshDockerFailure {
-    if error.kind() == std::io::ErrorKind::FileTooLarge {
-        SshDockerFailure::Docker(super::discovery::output_limit_failure())
-    } else {
-        SshDockerFailure::Transport(error.to_string())
+fn has_start_marker(stderr: &[u8]) -> bool {
+    stderr.windows(PROBE_STARTED.len()).any(|part| part == PROBE_STARTED.as_bytes())
+}
+
+pub(super) fn remote_capture_failure(error: std::io::Error, started: bool) -> SshDockerFailure {
+    match (error.kind(), started) {
+        (std::io::ErrorKind::FileTooLarge, _) => SshDockerFailure::Docker(super::discovery::output_limit_failure()),
+        (std::io::ErrorKind::TimedOut, true) => SshDockerFailure::Docker(ProbeFailure::CommandFailed(
+            "The SSH host answered, but Docker exceeded the read deadline.".into())),
+        (std::io::ErrorKind::TimedOut, false) => SshDockerFailure::Transport(
+            "SSH did not confirm that the remote Docker probe started before its deadline.".into()),
+        _ => SshDockerFailure::Transport(error.to_string()),
     }
 }
 

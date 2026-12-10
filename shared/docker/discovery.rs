@@ -53,7 +53,19 @@ pub(super) fn output_text(output: &Output) -> String {
 }
 
 pub(super) fn run_probe(command: Command) -> Result<Vec<u8>, ProbeFailure> {
-    let output = crate::remote::docker_process_output(command, Duration::from_secs(15), None, None)
+    run_probe_with_budget(command, Duration::from_secs(12))
+}
+
+pub(super) fn probe_budget(operation: &str, args: &[&str]) -> Duration {
+    Duration::from_secs(match (operation, args.first().copied()) {
+        ("info" | "version", _) => 12,
+        ("ps" | "images" | "inspect", _) | (_, Some("ls" | "inspect")) => 30,
+        _ => 20,
+    })
+}
+
+pub(super) fn run_probe_with_budget(command: Command, budget: Duration) -> Result<Vec<u8>, ProbeFailure> {
+    let output = crate::remote::docker_process_output(command, budget, None, None)
         .map_err(local_capture_failure)?;
     if !output.status.success() {
         return Err(classify_probe_failure(&output_text(&output)));
@@ -65,6 +77,7 @@ pub(super) fn local_capture_failure(error: std::io::Error) -> ProbeFailure {
     match error.kind() {
         std::io::ErrorKind::NotFound => ProbeFailure::CliMissing,
         std::io::ErrorKind::FileTooLarge => output_limit_failure(),
+        std::io::ErrorKind::TimedOut => ProbeFailure::CommandFailed("Docker exceeded the local read deadline.".into()),
         _ => classify_probe_failure(&error.to_string()),
     }
 }

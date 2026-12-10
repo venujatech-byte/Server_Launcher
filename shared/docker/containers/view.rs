@@ -79,11 +79,16 @@ impl Containers {
                         "Public bindings can bypass host firewall rules.",
                     );
                 }
+                let text_height = ui.text_style_height(&egui::TextStyle::Body)
+                    + ui.text_style_height(&egui::TextStyle::Small)
+                    + ui.spacing().item_spacing.y;
+                let content_height = text_height.max(ui.spacing().interact_size.y).ceil();
+                let row_height = content_height + 8.0;
                 egui::ScrollArea::vertical()
                     .max_height(ui.available_height())
-                    .show(ui, |ui| {
-                        for (index, &row_index) in self.visible.rows.iter().enumerate() {
-                            let row = &self.rows[row_index];
+                    .show_rows(ui, row_height, self.visible.rows.len(), |ui, range| {
+                        for index in range {
+                            let row = &self.rows[self.visible.rows[index]];
                             let fill = if self.selected.as_deref() == Some(&row.id) {
                                 page::theme(ui).bg_card_active
                             } else if index % 2 == 0 {
@@ -98,6 +103,7 @@ impl Containers {
                                     .inner_margin(egui::Margin::symmetric(6.0, 4.0))
                                     .show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
+                                        ui.set_min_height(content_height);
                                         ui.horizontal(|ui| {
                                             page::column(ui, name_width, 0.0,
                                                 |ui| {

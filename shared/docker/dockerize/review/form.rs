@@ -180,7 +180,7 @@ impl ProjectReview {
         card(page::theme(ui).bg_subtle).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.heading("What will happen");
-            ui.separator();
+            ui.add_space(4.0);
             ui.label("Generate a Dockerfile and .dockerignore for this project.");
             if self.production {
                 ui.label("Build the static app and serve the reviewed output with Nginx.");

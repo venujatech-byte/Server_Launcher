@@ -39,7 +39,7 @@ impl Containers {
                 ui.selectable_value(&mut self.tab, DetailTab::Stats, "Stats");
                 ui.selectable_value(&mut self.tab, DetailTab::Exec, "Exec");
             });
-            ui.separator();
+            ui.add_space(4.0);
             if !matches!(self.tab, DetailTab::Overview | DetailTab::Stats) { self.stats.close(); }
             if self.tab != DetailTab::Overview { self.recent_logs.close(); }
             if self.tab == DetailTab::Logs {

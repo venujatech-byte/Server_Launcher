@@ -216,7 +216,7 @@ pub(in crate::docker) fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
             }
         });
     });
-    ui.add(egui::Separator::default().spacing(2.0));
+    ui.add_space(2.0);
 }
 
 pub(in crate::docker) fn code(ui: &mut Ui, contents: &str) {

@@ -3,6 +3,39 @@
 use crate::remote_desktop::ui_kit;
 use egui::{Frame, RichText, Ui};
 
+#[derive(Default)]
+pub(in crate::docker) struct FilteredIndex<F> {
+    query: String,
+    filter: Option<F>,
+    pub(in crate::docker) rows: Vec<usize>,
+}
+
+impl<F: Copy + PartialEq> FilteredIndex<F> {
+    pub(in crate::docker) fn invalidate(&mut self) {
+        self.filter = None;
+    }
+
+    pub(in crate::docker) fn update<T>(
+        &mut self,
+        query: &str,
+        filter: F,
+        rows: &[T],
+        matches: impl Fn(&T, F, &str) -> bool,
+    ) -> bool {
+        if self.query == query && self.filter == Some(filter) {
+            return false;
+        }
+        self.query = query.into();
+        self.filter = Some(filter);
+        let query = query.trim().to_lowercase();
+        self.rows.clear();
+        self.rows.extend(rows.iter().enumerate().filter_map(|(index, row)| {
+            matches(row, filter, &query).then_some(index)
+        }));
+        true
+    }
+}
+
 pub fn set_theme(ctx: &egui::Context, palette: &crate::theme::ThemePalette) {
     let mut vivid = palette.clone();
     if vivid.bg_main == crate::theme::ThemeMode::default().palette().bg_main {

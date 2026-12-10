@@ -121,7 +121,7 @@ fn verified_uses(lines: &str, requested: &[&str]) -> Result<Vec<Use>, String> {
     Ok(rows)
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 enum Filter {
     #[default]
     All,
@@ -143,6 +143,7 @@ pub struct Images {
     tab: Tab,
     query: String,
     current: Option<Inventory>,
+    visible: page::FilteredIndex<Filter>,
     pending: Option<Receiver<Result<Inventory, String>>>,
     error: Option<String>,
     selected: Option<(String, String, String)>,
@@ -213,6 +214,7 @@ impl Images {
                         }
                     }
                     self.current = Some(inventory);
+                    self.visible.invalidate();
                 }
                 Err(error) => self.error = Some(error),
             }
@@ -296,25 +298,24 @@ impl Images {
                 ("SIZE", widths[2]),
                 ("IN USE", 62.0),
             ]);
-            let search = self.query.trim().to_lowercase();
-            let mut visible = 0;
+            self.visible.update(&self.query, self.filter, &inventory.images, |image, filter, search| {
+                let used = inventory.dependents.as_ref().map(|deps| deps.contains_key(&image.id));
+                (filter != Filter::InUse || used == Some(true))
+                    && (filter != Filter::Unused || used == Some(false))
+                    && (search.is_empty() || format!("{}:{} {}", image.repository, image.tag, image.id)
+                        .to_lowercase().contains(search))
+            });
+            if self.visible.rows.is_empty() {
+                ui.label("No images match these filters.");
+                return;
+            }
             egui::ScrollArea::vertical()
                 .id_salt("docker-image-list")
                 .max_height(ui.available_height())
                 .show(ui, |ui| {
-                    for image in &inventory.images {
-                        let used = inventory
-                            .dependents
-                            .as_ref()
-                            .map(|deps| deps.contains_key(&image.id));
-                        if (self.filter == Filter::InUse && used != Some(true))
-                            || (self.filter == Filter::Unused && used != Some(false))
-                            || !format!("{}:{} {}", image.repository, image.tag, image.id)
-                                .to_lowercase()
-                                .contains(&search)
-                        {
-                            continue;
-                        }
+                    for (visible, &index) in self.visible.rows.iter().enumerate() {
+                        let image = &inventory.images[index];
+                        let used = inventory.dependents.as_ref().map(|deps| deps.contains_key(&image.id));
                         let selected = self
                             .selected
                             .as_ref()
@@ -326,7 +327,6 @@ impl Images {
                         } else {
                             page::theme(ui).bg_card
                         };
-                        visible += 1;
                         ui.push_id((&image.id, &image.repository, &image.tag), |ui| {
                             egui::Frame::none()
                                 .fill(fill)
@@ -387,9 +387,6 @@ impl Images {
                                     });
                                 });
                         });
-                    }
-                    if visible == 0 {
-                        ui.label("No images match these filters.");
                     }
                 });
         });

@@ -10,7 +10,7 @@ mod tests;
 pub use widgets::set_theme;
 pub(super) use connection::discover_build_engine;
 pub(super) use widgets::{code, column, dialog, dialog_style, filter, match_widgets, primary,
-    resource_panes, search, table_header, table_label, theme, theme_for, tile, Pane};
+    resource_panes, search, table_header, table_label, theme, theme_for, tile, FilteredIndex, Pane};
 
 use connection::Connection;
 use super::{events::{EventState, Events}, ssh_engine::QuerySession, sudo::Secret, Engine};

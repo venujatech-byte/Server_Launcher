@@ -4,6 +4,17 @@ use super::connection::{probe_access, show_failure, AccessCheck};
 use crate::docker::{sudo::Access, ProbeFailure};
 
 #[test]
+fn table_matches_recompute_only_after_filter_or_snapshot_changes() {
+    let mut visible = FilteredIndex::<bool>::default();
+    assert!(visible.update("ABC", true, &["abc", "other"], |row, _, query| *row == query));
+    assert_eq!(visible.rows, [0]);
+    assert!(!visible.update("ABC", true, &["abc"], |_, _, _| unreachable!()));
+    visible.invalidate();
+    assert!(visible.update("ABC", true, &["other", "abc"], |row, _, query| *row == query));
+    assert_eq!(visible.rows, [1]);
+}
+
+#[test]
 fn only_the_selected_target_restores_its_cached_inventory() {
     let mut page = DockerPage { target: "first".into(), ..Default::default() };
     let engine = |socket| Engine::Local(crate::docker::EngineTarget::endpoint(socket).unwrap());

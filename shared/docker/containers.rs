@@ -23,7 +23,7 @@ struct Container {
     ports: String,
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 enum Filter {
     #[default]
     All,
@@ -45,6 +45,8 @@ pub struct Containers {
     filter: Filter,
     search: String,
     rows: Vec<Container>,
+    visible: super::page::FilteredIndex<Filter>,
+    public_visible: bool,
     inventory: Option<Receiver<Result<Vec<Container>, String>>>,
     inventory_error: Option<String>,
     selected: Option<String>,
@@ -97,6 +99,7 @@ impl Containers {
             match result {
                 Ok(rows) => {
                     self.rows = rows;
+                    self.visible.invalidate();
                     self.inventory_error = None;
                     if let Some(id) = self.selected.clone() {
                         if self.rows.iter().any(|row| row.id == id) {
@@ -204,22 +207,20 @@ impl Containers {
                     }
                     return;
                 }
-                let search = self.search.trim().to_lowercase();
-                let matches = self.rows.iter().filter(|row| {
-                    let state = match self.filter {
+                if self.visible.update(&self.search, self.filter, &self.rows, |row, filter, search| {
+                    let state = match filter {
                         Filter::All => true,
                         Filter::Running => row.state == "running",
-                        Filter::Stopped => {
-                            matches!(row.state.as_str(), "exited" | "dead" | "created")
-                        }
+                        Filter::Stopped => matches!(row.state.as_str(), "exited" | "dead" | "created"),
                     };
-                    state
-                        && (row.name.to_lowercase().contains(&search)
-                            || row.image.to_lowercase().contains(&search)
-                            || row.id.contains(&search))
-                });
-                let rows = matches.collect::<Vec<_>>();
-                if rows.is_empty() {
+                    state && (search.is_empty()
+                        || row.name.to_lowercase().contains(search)
+                        || row.image.to_lowercase().contains(search)
+                        || row.id.contains(search))
+                }) {
+                    self.public_visible = self.visible.rows.iter().any(|&index| public_summary(&self.rows[index].ports));
+                }
+                if self.visible.rows.is_empty() {
                     ui.label("No containers match these filters.");
                     return;
                 }
@@ -250,7 +251,7 @@ impl Containers {
                     columns.push(("PORTS", ports_width));
                 }
                 super::page::table_header(ui, &columns);
-                if rows.iter().any(|row| public_summary(&row.ports)) {
+                if self.public_visible {
                     ui.colored_label(
                         super::page::theme(ui).warning,
                         "Public bindings can bypass host firewall rules.",
@@ -259,7 +260,8 @@ impl Containers {
                 egui::ScrollArea::vertical()
                     .max_height(ui.available_height())
                     .show(ui, |ui| {
-                        for (index, row) in rows.iter().enumerate() {
+                        for (index, &row_index) in self.visible.rows.iter().enumerate() {
+                            let row = &self.rows[row_index];
                             let fill = if self.selected.as_deref() == Some(&row.id) {
                                 super::page::theme(ui).bg_card_active
                             } else if index % 2 == 0 {

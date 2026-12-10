@@ -18,6 +18,7 @@ use crate::config::SshRemoteHost;
 use egui::{ComboBox, Frame, RichText, Ui};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Instant;
 use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -68,6 +69,8 @@ pub struct DockerPage {
     target: String,
     pending: Option<Receiver<(Connection, bool)>>,
     connection: Option<Connection>,
+    inventory_cache: HashMap<String, CachedInventory>,
+    verified_at: Option<Instant>,
     sudo_hosts: BTreeSet<String>,
     sudo_hosts_changed: bool,
     sudo_passwords: HashMap<String, Secret>,
@@ -91,6 +94,17 @@ pub struct DockerPage {
     creation_jobs: Vec<(super::jobs::Job, super::jobs::JobState)>,
     dockerize_handoff: Option<BuiltImageHandoff>,
     dockerize_existing: Option<ExistingBuildHandoff>,
+}
+
+#[derive(Default)]
+struct CachedInventory {
+    connection: Option<Connection>,
+    verified_at: Option<Instant>,
+    containers: super::containers::Containers,
+    images: super::images::Images,
+    compose: super::compose::Compose,
+    volumes: super::volumes::Volumes,
+    networks: super::networks::Networks,
 }
 
 pub(super) struct ExistingBuildHandoff {
@@ -123,6 +137,7 @@ impl DockerPage {
         let profiles = hosts.iter().map(crate::docker::ssh_engine::profile_binding).collect::<BTreeSet<_>>();
         self.sudo_passwords.retain(|key, _| key == "local" || profiles.contains(key));
         self.ssh_queries.retain(|key, _| profiles.contains(key));
+        self.inventory_cache.retain(|key, _| key == "local" || profiles.contains(key));
         if !self.target.is_empty() && self.target != "local" && !profiles.contains(&self.target) {
             self.target.clear();
             self.pending = None;
@@ -131,6 +146,47 @@ impl DockerPage {
             self.sudo_input.zeroize();
             self.stop_events();
         }
+    }
+
+    fn take_inventory(&mut self) -> CachedInventory {
+        CachedInventory {
+            connection: self.connection.take(),
+            verified_at: self.verified_at.take(),
+            containers: std::mem::take(&mut self.containers),
+            images: std::mem::take(&mut self.images),
+            compose: std::mem::take(&mut self.compose),
+            volumes: std::mem::take(&mut self.volumes),
+            networks: std::mem::take(&mut self.networks),
+        }
+    }
+
+    fn switch_inventory(&mut self, identity: String) {
+        // Tear down streams and confirmations before caching a target's display state.
+        self.stop_events();
+        let previous = std::mem::replace(&mut self.target, identity);
+        let old = self.take_inventory();
+        if !previous.is_empty() && matches!(old.connection, Some(Connection::Online(..))) {
+            self.inventory_cache.insert(previous, old);
+        }
+        if let Some(cached) = self.inventory_cache.remove(&self.target) {
+            self.connection = cached.connection;
+            self.verified_at = cached.verified_at;
+            self.containers = cached.containers;
+            self.images = cached.images;
+            self.compose = cached.compose;
+            self.volumes = cached.volumes;
+            self.networks = cached.networks;
+        }
+    }
+
+    fn apply_connection(&mut self, connection: Connection) {
+        if let Connection::Online(_, verified) = &connection {
+            if matches!(&self.connection, Some(Connection::Online(_, previous)) if previous.job_target() != verified.job_target()) {
+                self.take_inventory();
+            }
+            self.verified_at = Some(Instant::now());
+        }
+        self.connection = Some(connection);
     }
 
     pub(super) fn ssh_query(&mut self, host: Option<&SshRemoteHost>) -> QuerySession {
@@ -176,7 +232,7 @@ impl DockerPage {
             .map(crate::docker::ssh_engine::profile_binding)
             .unwrap_or_else(|| selected.into());
         if self.target != identity {
-            self.target = identity;
+            self.switch_inventory(identity);
             self.refresh(ui, selected, host);
         }
         if let Some(pending) = &self.pending {
@@ -194,7 +250,7 @@ impl DockerPage {
                     } else if !needs_sudo && matches!(connection, Connection::Online(..)) {
                         self.sudo_passwords.remove(&self.target);
                     }
-                    self.connection = Some(connection);
+                    self.apply_connection(connection);
                     self.pending = None;
                 }
                 Err(TryRecvError::Disconnected) => {
@@ -209,7 +265,7 @@ impl DockerPage {
         }
 
         if let Some(Connection::Online(_, engine)) = &self.connection {
-            if self.events.is_none() {
+            if self.events.is_none() && self.pending.is_none() {
                 self.events = Some(Events::start(engine.clone(), ui.ctx().clone()));
                 self.containers.invalidate();
                 self.images.invalidate();
@@ -225,7 +281,7 @@ impl DockerPage {
             _ => None,
         };
         self.jobs_view.reconcile(ui, &self.jobs, connection);
-        if let Some(Connection::Online(_, engine)) = &self.connection {
+        if let Some(Connection::Online(_, engine)) = self.connection.as_ref().filter(|_| self.pending.is_none()) {
             if let Some(handoff) = self.dockerize_existing.take() {
                 if handoff.machine == selected
                     && handoff.binding == host.map(crate::docker::ssh_engine::profile_binding)

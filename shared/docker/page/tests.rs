@@ -4,6 +4,21 @@ use super::connection::{probe_access, show_failure, AccessCheck};
 use crate::docker::{sudo::Access, ProbeFailure};
 
 #[test]
+fn only_the_selected_target_restores_its_cached_inventory() {
+    let mut page = DockerPage { target: "first".into(), ..Default::default() };
+    let engine = |socket| Engine::Local(crate::docker::EngineTarget::endpoint(socket).unwrap());
+    page.apply_connection(Connection::Online("first".into(), engine("unix:///first")));
+    page.switch_inventory("second".into());
+    assert!(page.connection.is_none());
+    page.apply_connection(Connection::Online("second".into(), engine("unix:///second")));
+    page.switch_inventory("first".into());
+    assert!(matches!(&page.connection, Some(Connection::Online(label, _)) if label == "first"));
+    assert!(page.events.is_none());
+    page.apply_connection(Connection::Online("replacement".into(), engine("unix:///replacement")));
+    assert!(matches!(&page.connection, Some(Connection::Online(label, _)) if label == "replacement"));
+}
+
+#[test]
 fn removing_an_ssh_profile_drops_its_cached_docker_secret() {
     let host = crate::remote::parse_ssh_config_str("Host fixture\n HostName example.invalid\n User deploy\n",
         std::path::Path::new("/home/testuser")).remove(0);

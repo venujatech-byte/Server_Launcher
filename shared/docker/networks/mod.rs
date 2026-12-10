@@ -184,7 +184,7 @@ impl Networks {
                 Err(error) => self.error = Some(error),
             }
         }
-        if self.pending.is_none() && (self.refreshed.is_none() || self.revision != revision) {
+        if !stale && self.pending.is_none() && (self.refreshed.is_none() || self.revision != revision) {
             let delay = self.refreshed.map_or(Duration::ZERO, |time| {
                 Duration::from_secs(2).saturating_sub(time.elapsed())
             });

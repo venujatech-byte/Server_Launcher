@@ -185,7 +185,7 @@ impl Compose {
                 }
             }
         }
-        if self.list_request.is_none()
+        if !stale && self.list_request.is_none()
             && (self.list_at.is_none() || (!self.unavailable && self.list_revision != revision))
         {
             let wait = self.list_at.map_or(Duration::ZERO, |time| {

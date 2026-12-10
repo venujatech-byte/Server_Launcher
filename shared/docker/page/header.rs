@@ -19,7 +19,10 @@ impl DockerPage {
         let stale = !event_state.reachable;
         let mut next = selected.to_owned();
         let metadata = match &self.connection {
-            Some(Connection::Online(meta, _)) => Some(meta.clone()),
+            Some(Connection::Online(meta, _)) => Some(match (stale, self.verified_at) {
+                (true, Some(when)) => format!("{meta} · stale, verified {}s ago", when.elapsed().as_secs()),
+                _ => meta.clone(),
+            }),
             _ => None,
         };
         Frame::none()

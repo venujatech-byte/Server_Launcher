@@ -119,7 +119,7 @@ impl Containers {
             self.overview = Some(result);
         }
 
-        if self.inventory.is_none() && (self.last_refresh.is_none() || revision != self.revision) {
+        if !stale && self.inventory.is_none() && (self.last_refresh.is_none() || revision != self.revision) {
             let delay = self
                 .last_refresh
                 .map(|time| Duration::from_secs(1).saturating_sub(time.elapsed()))

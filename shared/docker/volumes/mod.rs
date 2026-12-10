@@ -164,7 +164,7 @@ impl Volumes {
         if let Some(result) = poll(&mut self.inspecting) {
             self.inspected = Some(result);
         }
-        if self.pending.is_none() && (self.refreshed.is_none() || self.revision != revision) {
+        if !stale && self.pending.is_none() && (self.refreshed.is_none() || self.revision != revision) {
             let wait = self.refreshed.map_or(Duration::ZERO, |last| {
                 Duration::from_secs(2).saturating_sub(last.elapsed())
             });

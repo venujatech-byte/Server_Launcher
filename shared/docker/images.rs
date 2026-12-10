@@ -223,7 +223,7 @@ impl Images {
         if let Some(result) = poll(&mut self.history_pending) {
             self.history = Some(result);
         }
-        if self.pending.is_none() && (self.updated.is_none() || self.revision != revision) {
+        if !stale && self.pending.is_none() && (self.updated.is_none() || self.revision != revision) {
             let wait = self.updated.map_or(Duration::ZERO, |then| {
                 Duration::from_secs(1).saturating_sub(then.elapsed())
             });

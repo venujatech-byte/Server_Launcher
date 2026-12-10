@@ -203,12 +203,9 @@ use zeroize::Zeroize;
 impl DockerPage {
     // Discard outstanding results for the old target before starting a new probe.
     pub(super) fn refresh(&mut self, ui: &Ui, selected: &str, host: Option<&SshRemoteHost>) {
-        self.connection = None;
         self.sudo_prompt = false;
         self.sudo_input.zeroize();
         self.stop_events();
-        self.containers = Default::default();
-        self.images = Default::default();
         self.lifecycle.clear_review();
         let local = selected == "local";
         let query = self.ssh_query(host);

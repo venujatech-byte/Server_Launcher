@@ -2,7 +2,7 @@
 
 use super::{
     containers::{cell, chip, poll, spawn},
-    page, parse_inspect, parse_json_lines, Engine,
+    page, parse_inspect, parse_json_lines, DockerCommand, Engine,
 };
 use egui::{RichText, Ui};
 use serde::Deserialize;
@@ -37,12 +37,28 @@ struct Use {
     name: String,
 }
 
+const LIST_FLAGS: &[&str] = &["--no-trunc", "--format", "{{json .}}"];
+const USE_FORMAT: &str = r#"{"id":{{json .Id}},"image":{{json .Image}},"name":{{json .Name}}}"#;
+
 fn inventory(engine: Engine) -> Result<Inventory, String> {
-    let images = engine.read("images", &["--no-trunc", "--format", "{{json .}}"])?;
-    let images = parse_json_lines(&images)?
-        .into_iter()
-        .map(|item| serde_json::from_value(item).map_err(|error| error.to_string()))
-        .collect::<Result<Vec<Image>, _>>()?;
+    let list = DockerCommand::new(engine.target(), "images").args(LIST_FLAGS.iter().copied());
+    if let Some(snapshot) = super::inventory::remote_snapshot(&engine, list, USE_FORMAT) {
+        let snapshot = snapshot?;
+        let images = image_rows(&snapshot.rows)?;
+        let dependents = if images.is_empty() {
+            Some(HashMap::new())
+        } else {
+            snapshot.attachments.and_then(|(ids, inspected)| {
+                let requested = parse_json_lines(&ids).ok()?;
+                let requested = container_ids(&requested).ok()?;
+                let mut result = HashMap::new();
+                add_uses(&mut result, verified_uses(&inspected, &requested).ok()?);
+                Some(result)
+            })
+        };
+        return Ok(Inventory { images, dependents });
+    }
+    let images = image_rows(&engine.read("images", LIST_FLAGS)?)?;
     let dependents = if images.is_empty() {
         Some(HashMap::new())
     } else {
@@ -51,31 +67,40 @@ fn inventory(engine: Engine) -> Result<Inventory, String> {
     Ok(Inventory { images, dependents })
 }
 
+fn image_rows(output: &str) -> Result<Vec<Image>, String> {
+    output.lines().filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).map_err(|error| error.to_string()))
+        .collect()
+}
+
+fn container_ids(rows: &[Value]) -> Result<Vec<&str>, String> {
+    rows.iter().map(|id| id.as_str()
+        .filter(|id| super::valid_container_id(id))
+        .ok_or_else(|| "Docker returned an invalid container ID.".to_owned()))
+        .collect()
+}
+
+fn add_uses(result: &mut HashMap<String, Vec<String>>, uses: Vec<Use>) {
+    for row in uses {
+        result.entry(row.image).or_default().push(row.name.trim_start_matches('/').into());
+    }
+}
+
 pub(super) fn dependents(engine: &Engine) -> Result<HashMap<String, Vec<String>>, String> {
     let rows = engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"])?;
     let ids = parse_json_lines(&rows)?;
+    let ids = container_ids(&ids)?;
     let mut result: HashMap<String, Vec<String>> = HashMap::new();
     for batch in ids.chunks(64) {
         let mut args = vec![
             "inspect",
             "--format",
-            r#"{"id":{{json .Id}},"image":{{json .Image}},"name":{{json .Name}}}"#,
+            USE_FORMAT,
             "--",
         ];
-        for id in batch {
-            let id = id
-                .as_str()
-                .filter(|id| super::valid_container_id(id))
-                .ok_or_else(|| "Docker returned an invalid container ID.".to_owned())?;
-            args.push(id);
-        }
+        args.extend_from_slice(batch);
         let lines = engine.read("container", &args)?;
-        for row in verified_uses(&lines, &args[4..])? {
-            result
-                .entry(row.image)
-                .or_default()
-                .push(row.name.trim_start_matches('/').into());
-        }
+        add_uses(&mut result, verified_uses(&lines, batch)?);
     }
     Ok(result)
 }

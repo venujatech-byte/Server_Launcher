@@ -139,7 +139,11 @@ impl SshEngine {
 
     pub fn probe(&self, operation: &str, args: &[&str]) -> Result<Vec<u8>, SshDockerFailure> {
         let command = DockerCommand::new(&self.endpoint, operation).args(args.iter().copied());
-        docker_probe(remote_query_command(self, &remote_docker_command(&command)), &self.host)
+        self.probe_script(&remote_docker_command(&command))
+    }
+
+    pub(super) fn probe_script(&self, script: &str) -> Result<Vec<u8>, SshDockerFailure> {
+        docker_probe(remote_query_command(self, script), &self.host)
     }
 }
 

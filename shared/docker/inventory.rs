@@ -1,0 +1,139 @@
+//! Batch a resource list and its container attachments over one SSH session.
+
+use super::{sudo::Access, DockerCommand, Engine, CLEARED_DOCKER_ENV};
+
+const SEPARATOR: &str = "\x1e\n";
+const FAILED: &str = "\x1efailed\n";
+
+pub(super) struct InventoryRead {
+    pub rows: String,
+    pub attachments: Option<(String, String)>,
+}
+
+pub(super) fn remote_snapshot(
+    engine: &Engine,
+    list: DockerCommand,
+    inspect_format: &str,
+) -> Option<Result<InventoryRead, String>> {
+    let Engine::Remote(ssh) = engine else {
+        return None;
+    };
+    // A password-backed askpass session authorizes one Docker command at a time.
+    if matches!(engine.target().access, Access::Password(_)) {
+        return None;
+    }
+    let command = snapshot_script(engine, list, inspect_format);
+    Some(
+        ssh.probe_script(&command)
+            .map_err(|error| match error {
+                super::SshDockerFailure::Transport(reason) => format!("SSH unavailable: {reason}"),
+                super::SshDockerFailure::Docker(super::ProbeFailure::CommandFailed(reason)) => {
+                    reason
+                }
+                _ => "Could not read the Docker inventory on this engine.".into(),
+            })
+            .and_then(|bytes| {
+                let output = String::from_utf8(bytes)
+                    .map_err(|_| "Docker returned unreadable inventory.")?;
+                split_snapshot(output)
+            }),
+    )
+}
+
+fn snapshot_script(engine: &Engine, list: DockerCommand, inspect_format: &str) -> String {
+    let ps = DockerCommand::new(engine.target(), "ps").args([
+        "--all",
+        "--no-trunc",
+        "--format",
+        "{{json .ID}}",
+    ]);
+    let inspect = DockerCommand::new(engine.target(), "container").args([
+        "inspect",
+        "--format",
+        inspect_format,
+        "--",
+    ]);
+    format!(
+        r#"unset {}
+set -f
+{} || exit "$?"
+printf '\036\n'
+read_attachments() {{
+    ids=$({}) || return 1
+    printf '%s\n\036\n' "$ids"
+    set --
+    for record in $ids; do
+        case "$record" in '"'*'"') ;; *) return 1 ;; esac
+        id=${{record#\"}}
+        id=${{id%\"}}
+        case "$id" in *[!0-9A-Fa-f]*) return 1 ;; esac
+        [ "${{#id}}" -eq 64 ] || return 1
+        set -- "$@" "$id"
+        if [ "$#" -eq 64 ]; then
+            {} "$@" || return 1
+            set --
+        fi
+    done
+    if [ "$#" -ne 0 ]; then
+        {} "$@" || return 1
+    fi
+}}
+read_attachments || printf '\036failed\n'
+"#,
+        CLEARED_DOCKER_ENV.join(" "),
+        list.to_posix_shell(),
+        ps.to_posix_shell(),
+        inspect.to_posix_shell(),
+        inspect.to_posix_shell(),
+    )
+}
+
+fn split_snapshot(output: String) -> Result<InventoryRead, String> {
+    let (rows, rest) = output
+        .split_once(SEPARATOR)
+        .ok_or("Docker returned an incomplete inventory.")?;
+    let attachments = if rest.ends_with(FAILED) {
+        None
+    } else {
+        let (ids, inspected) = rest
+            .split_once(SEPARATOR)
+            .ok_or("Docker returned incomplete attachments.")?;
+        Some((ids.into(), inspected.into()))
+    };
+    Ok(InventoryRead {
+        rows: rows.into(),
+        attachments,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::docker::EngineTarget;
+
+    #[test]
+    fn inventory_batches_keep_listing_and_attachment_results_separate() {
+        let full = split_snapshot(format!("rows\n{SEPARATOR}ids\n{SEPARATOR}inspected\n")).unwrap();
+        assert_eq!(full.rows, "rows\n");
+        assert_eq!(
+            full.attachments,
+            Some(("ids\n".into(), "inspected\n".into()))
+        );
+        assert!(split_snapshot(format!(
+            "rows\n{SEPARATOR}ids\n{SEPARATOR}partial\n{FAILED}"
+        ))
+        .unwrap()
+        .attachments
+        .is_none());
+        assert!(split_snapshot("rows without separator".into()).is_err());
+        let engine =
+            Engine::Local(EngineTarget::endpoint("unix:///path with spaces/docker.sock").unwrap());
+        let script = snapshot_script(
+            &engine,
+            DockerCommand::new(engine.target(), "images"),
+            "{{json .}}",
+        );
+        assert!(script.contains("'--host' 'unix:///path with spaces/docker.sock'"));
+        assert!(script.contains(r#"case "$id" in *[!0-9A-Fa-f]*) return 1 ;; esac"#));
+    }
+}

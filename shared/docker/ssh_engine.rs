@@ -162,18 +162,41 @@ pub(super) fn ssh_query_command(
     request: &str,
     socket: Option<&std::path::Path>,
 ) -> Command {
-    #[cfg(unix)]
+    let mut command = crate::remote::ssh_transport(host, 5);
     if let Some(socket) = socket {
-        return crate::remote::build_docker_cached_ssh_command(host, request, socket);
+        command.args([
+            "-o", "ControlMaster=auto", "-o", "ControlPersist=120s",
+            "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no",
+            "-o", "ForwardX11=no", "-S",
+        ]).arg(socket);
     }
-    #[cfg(not(unix))]
-    let _ = socket;
-    crate::remote::build_docker_binary_ssh_command(host, request)
+    command.args(["-T", "--"]).arg(destination(host)).arg(request);
+    #[cfg(windows)]
+    crate::commands::hide_console(&mut command);
+    command
+}
+
+fn destination(host: &SshRemoteHost) -> String {
+    format!("{}@{}", host.user.trim(), host.host.trim())
+}
+
+pub(crate) fn build_docker_binary_ssh_command(host: &SshRemoteHost, script: &str) -> Command {
+    ssh_query_command(host, script, None)
+}
+
+// A preview owns its connection and only the forward the user selected.
+pub(crate) fn build_docker_forward_command(host: &SshRemoteHost, forward: &str) -> Command {
+    let mut command = crate::remote::ssh_transport(host, 5);
+    command.args(["-F", "none", "-v", "-N", "-T", "-o", "ExitOnForwardFailure=yes", "-L", forward])
+        .arg("--").arg(destination(host));
+    #[cfg(windows)]
+    crate::commands::hide_console(&mut command);
+    command
 }
 
 pub(super) fn remote_binary_command(engine: &SshEngine, script: &str) -> Command {
     sudo::ssh_command(script, &engine.endpoint.access, |request| {
-        crate::remote::build_docker_binary_ssh_command(&engine.host, request)
+        build_docker_binary_ssh_command(&engine.host, request)
     })
 }
 

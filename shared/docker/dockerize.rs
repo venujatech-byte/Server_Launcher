@@ -111,7 +111,8 @@ pub(super) fn detect_remote(
     directory: &str,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(String, Facts), String> {
-    use crate::remote::{build_docker_binary_ssh_command, shell_quote, ssh_probe_output_with_limit};
+    use crate::docker::ssh_engine::build_docker_binary_ssh_command;
+    use crate::remote::{shell_quote, ssh_probe_output_with_limit};
     use base64::Engine as _;
 
     let trimmed = directory.trim_end_matches('/');

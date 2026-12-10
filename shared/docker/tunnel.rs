@@ -152,7 +152,7 @@ fn start(ui: &Ui, engine: &SshEngine, remote: (IpAddr, u16)) -> std::io::Result<
         IpAddr::V4(ip) => format!("127.0.0.1:{local}:{ip}:{port}"),
         IpAddr::V6(ip) => format!("127.0.0.1:{local}:[{ip}]:{port}"),
     };
-    let mut command = crate::remote::build_docker_forward_command(&engine.host, &forward);
+    let mut command = crate::docker::ssh_engine::build_docker_forward_command(&engine.host, &forward);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())

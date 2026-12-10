@@ -111,7 +111,7 @@ impl Request {
             let file = super::super::quote_posix(self.spec.dockerfile.trim());
             let preview =
                 format!("cd -- {directory} && test -f {file} && head -c {PREVIEW_LIMIT} -- {file}");
-            let command = crate::remote::build_docker_binary_ssh_command(&ssh.host, &preview);
+            let command = crate::docker::ssh_engine::build_docker_binary_ssh_command(&ssh.host, &preview);
             let file_output = crate::remote::docker_process_output(
                 command,
                 Duration::from_secs(15),

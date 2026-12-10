@@ -102,7 +102,7 @@ pub(super) fn prepare(
     let script = prepare_script(&directory, recipe.compose.is_some());
     let output = remote::ssh_probe_output_with_limit(
         Some(&host),
-        remote::build_docker_binary_ssh_command(&host, &script),
+        crate::docker::ssh_engine::build_docker_binary_ssh_command(&host, &script),
         IO_TIMEOUT,
         Some(cancel),
         4 * 1024 * 1024,
@@ -215,7 +215,7 @@ impl RemoteWriteReview {
         }
         let script = self.write_script(unchanged);
         let output = remote::docker_process_input(
-            remote::build_docker_binary_ssh_command(&self.host, &script),
+            crate::docker::ssh_engine::build_docker_binary_ssh_command(&self.host, &script),
             IO_TIMEOUT,
             self.proposed.as_bytes(),
         )

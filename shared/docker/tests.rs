@@ -133,7 +133,7 @@ fn docker_transport_reuses_saved_ssh_target_and_host_key_policy() {
     )
     .remove(0);
     host.strict_host_key = true;
-    let command = crate::remote::build_docker_binary_ssh_command(&host, &remote_context_command());
+    let command = crate::docker::ssh_engine::build_docker_binary_ssh_command(&host, &remote_context_command());
     let args = command
         .get_args()
         .map(|arg| arg.to_string_lossy().into_owned())

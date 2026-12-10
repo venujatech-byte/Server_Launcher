@@ -504,51 +504,7 @@ pub(crate) fn build_ssh_command_with_connect_timeout(
     cmd
 }
 
-// A preview owns its connection and only the forward the user selected.
-pub(crate) fn build_docker_forward_command(host: &SshRemoteHost, forward: &str) -> Command {
-    let mut command = ssh_transport(host, 5);
-    command.args(["-F", "none", "-v", "-N", "-T", "-o", "ExitOnForwardFailure=yes", "-L", forward])
-        .arg("--")
-        .arg(format!("{}@{}", host.user.trim(), host.host.trim()));
-    command
-}
-
-pub(crate) fn build_docker_binary_ssh_command(host: &SshRemoteHost, script: &str) -> Command {
-    build_docker_ssh_command(host, script, None)
-}
-
-#[cfg(unix)]
-pub(crate) fn build_docker_cached_ssh_command(
-    host: &SshRemoteHost,
-    script: &str,
-    socket: &std::path::Path,
-) -> Command {
-    build_docker_ssh_command(host, script, Some(socket))
-}
-
-fn build_docker_ssh_command(
-    host: &SshRemoteHost,
-    script: &str,
-    socket: Option<&std::path::Path>,
-) -> Command {
-    let mut command = ssh_transport(host, 5);
-    if let Some(socket) = socket {
-        command.args([
-            "-o", "ControlMaster=auto",
-            "-o", "ControlPersist=120s",
-            "-o", "ClearAllForwardings=yes",
-            "-o", "ForwardAgent=no",
-            "-o", "ForwardX11=no",
-            "-S",
-        ]).arg(socket);
-    }
-    command.arg("-T").arg("--")
-        .arg(format!("{}@{}", host.user.trim(), host.host.trim()))
-        .arg(script);
-    command
-}
-
-fn ssh_transport(host: &SshRemoteHost, connect_timeout_seconds: u64) -> Command {
+pub(crate) fn ssh_transport(host: &SshRemoteHost, connect_timeout_seconds: u64) -> Command {
     let has_password = !host.password.trim().is_empty();
     let mut cmd;
 

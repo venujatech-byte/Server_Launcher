@@ -44,7 +44,7 @@ ln -T -- "$temp" {}
                 super::super::quote_posix(&content),
                 super::super::quote_posix(file)
             );
-            capture(crate::remote::build_docker_binary_ssh_command(&ssh.host, &script),
+            capture(crate::docker::ssh_engine::build_docker_binary_ssh_command(&ssh.host, &script),
                 "Could not confirm creation of the remote Compose file. Check the path and whether the file already exists.")?;
         }
     }

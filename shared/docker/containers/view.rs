@@ -23,7 +23,7 @@ impl Containers {
                 }
                 if self.rows.is_empty() {
                     if self.inventory.is_some() {
-                        ui.spinner();
+                        page::loading_rows(ui, "Loading containers…");
                     } else if self.inventory_error.is_none() {
                         ui.label("No containers on this engine.");
                     }

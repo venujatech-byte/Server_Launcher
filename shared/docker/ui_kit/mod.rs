@@ -209,6 +209,22 @@ pub(in crate::docker) fn table_label(ui: &mut Ui, width: f32, label: egui::Label
     ).inner
 }
 
+pub(in crate::docker) fn loading_rows(ui: &mut Ui, label: &str) {
+    let palette = theme(ui);
+    ui.colored_label(palette.text_muted, label);
+    let height = ui.spacing().interact_size.y;
+    let width = ui.available_width();
+    for fraction in [0.70, 0.48, 0.59] {
+        let (row, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+        ui.painter().rect_filled(row, 6.0, palette.bg_subtle);
+        let placeholder = egui::Rect::from_min_size(
+            row.left_center() + egui::vec2(6.0, -2.0),
+            egui::vec2((width - 12.0).max(0.0) * fraction, 4.0),
+        );
+        ui.painter().rect_filled(placeholder, 2.0, palette.bg_button);
+    }
+}
+
 pub(in crate::docker) fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
     ui.scope(|ui| {
         ui.style_mut().override_text_style = Some(egui::TextStyle::Small);

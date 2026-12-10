@@ -17,7 +17,7 @@ impl Networks {
             }
             let Some(inventory) = &self.inventory else {
                 if self.pending.is_some() {
-                    ui.spinner();
+                    page::loading_rows(ui, "Loading networks…");
                 }
                 return;
             };

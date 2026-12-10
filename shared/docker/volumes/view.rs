@@ -17,7 +17,7 @@ impl Volumes {
             }
             let Some(inventory) = &self.current else {
                 if self.pending.is_some() {
-                    ui.spinner();
+                    page::loading_rows(ui, "Loading volumes…");
                 }
                 return;
             };

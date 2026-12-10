@@ -177,9 +177,17 @@ fn docker_probe(command: Command, host: &SshRemoteHost) -> Result<Vec<u8>, SshDo
 
 fn capture_probe(command: Command, host: &SshRemoteHost) -> Result<(Output, bool), SshDockerFailure> {
     let uses_sshpass = command.get_program() == "sshpass" || command.get_args().nth(1).is_some_and(|arg| arg == "sshpass");
-    let output = crate::remote::ssh_probe_output(Some(host), command, Duration::from_secs(15))
-        .map_err(|error| SshDockerFailure::Transport(error.to_string()))?;
+    let output = crate::remote::docker_ssh_probe_output(host, command, Duration::from_secs(15))
+        .map_err(remote_capture_failure)?;
     Ok((output, uses_sshpass))
+}
+
+pub(super) fn remote_capture_failure(error: std::io::Error) -> SshDockerFailure {
+    if error.kind() == std::io::ErrorKind::FileTooLarge {
+        SshDockerFailure::Docker(super::discovery::output_limit_failure())
+    } else {
+        SshDockerFailure::Transport(error.to_string())
+    }
 }
 
 fn checked_output(output: Output, uses_sshpass: bool) -> Result<Vec<u8>, SshDockerFailure> {

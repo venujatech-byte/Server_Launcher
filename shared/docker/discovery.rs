@@ -54,17 +54,23 @@ pub(super) fn output_text(output: &Output) -> String {
 
 pub(super) fn run_probe(command: Command) -> Result<Vec<u8>, ProbeFailure> {
     let output = crate::remote::docker_process_output(command, Duration::from_secs(15), None, None)
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                ProbeFailure::CliMissing
-            } else {
-                classify_probe_failure(&error.to_string())
-            }
-        })?;
+        .map_err(local_capture_failure)?;
     if !output.status.success() {
         return Err(classify_probe_failure(&output_text(&output)));
     }
     Ok(output.stdout)
+}
+
+pub(super) fn local_capture_failure(error: std::io::Error) -> ProbeFailure {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => ProbeFailure::CliMissing,
+        std::io::ErrorKind::FileTooLarge => output_limit_failure(),
+        _ => classify_probe_failure(&error.to_string()),
+    }
+}
+
+pub(super) fn output_limit_failure() -> ProbeFailure {
+    ProbeFailure::CommandFailed("Docker returned more inventory data than the launcher can capture. Narrow the inventory or use the CLI for this read.".into())
 }
 
 pub(super) fn parse_json_output(bytes: &[u8]) -> Result<serde_json::Value, ProbeFailure> {

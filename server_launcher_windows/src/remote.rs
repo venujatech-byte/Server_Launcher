@@ -223,7 +223,7 @@ pub(crate) fn ssh_probe_output_with_limit(
         }
         None => Run::new(&command, Source::System, None),
     };
-    ssh_probe_output_inner(command, timeout, cancel, None, None, max_output, false, Some(run), None)
+    ssh_probe_output_inner(command, timeout, cancel, None, None, max_output, false, false, Some(run), None)
 }
 
 pub(crate) fn ssh_probe_output_with_diagnostics(
@@ -235,7 +235,7 @@ pub(crate) fn ssh_probe_output_with_diagnostics(
 ) -> std::io::Result<std::process::Output> {
     let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
     run.redact_secret(&host.password);
-    ssh_probe_output_inner(command, timeout, None, input, Some(partial), 4 * 1024 * 1024, false, Some(run), None)
+    ssh_probe_output_inner(command, timeout, None, input, Some(partial), 4 * 1024 * 1024, false, false, Some(run), None)
 }
 
 pub(crate) fn ssh_clipboard_output(
@@ -247,7 +247,17 @@ pub(crate) fn ssh_clipboard_output(
     progress: Option<&dyn Fn(u64)>,
 ) -> std::io::Result<std::process::Output> {
     // The probe transports clipboard payloads, including bytes and private paths.
-    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false, None, progress)
+    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false, false, None, progress)
+}
+
+pub(crate) fn docker_ssh_probe_output(
+    host: &SshRemoteHost,
+    command: Command,
+    timeout: std::time::Duration,
+) -> std::io::Result<std::process::Output> {
+    let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
+    run.redact_secret(&host.password);
+    ssh_probe_output_inner(command, timeout, None, None, None, 4 * 1024 * 1024, true, false, Some(run), None)
 }
 
 pub(crate) fn docker_process_output(
@@ -257,14 +267,14 @@ pub(crate) fn docker_process_output(
     partial: Option<&mut (Vec<u8>, Vec<u8>)>,
 ) -> std::io::Result<std::process::Output> {
     crate::commands::hide_console(&mut command);
-    ssh_probe_output_inner(command, timeout, cancel, None, partial, 1024 * 1024, false, None, None)
+    ssh_probe_output_inner(command, timeout, cancel, None, partial, 1024 * 1024, true, false, None, None)
 }
 
 pub(crate) fn docker_process_input(
     mut command: Command, timeout: std::time::Duration, input: &[u8],
 ) -> std::io::Result<std::process::Output> {
     crate::commands::hide_console(&mut command);
-    ssh_probe_output_inner(command, timeout, None, Some(input), None, 1024 * 1024, false, None, None)
+    ssh_probe_output_inner(command, timeout, None, Some(input), None, 1024 * 1024, true, false, None, None)
 }
 
 fn ssh_probe_output_inner(
@@ -274,6 +284,7 @@ fn ssh_probe_output_inner(
     input: Option<&[u8]>,
     partial: Option<&mut (Vec<u8>, Vec<u8>)>,
     max_output: u64,
+    enforce_live_output_limit: bool,
     open_ssh_auth_prompt: bool,
     run: Option<Run>,
     progress: Option<&dyn Fn(u64)>,
@@ -336,6 +347,10 @@ fn ssh_probe_output_inner(
                 }
             }
         }
+        let too_large = enforce_live_output_limit
+            && [&stdout, &stderr].into_iter().any(|file| {
+                file.metadata().is_ok_and(|metadata| metadata.len() > max_output)
+            });
         match child.try_wait() {
             Ok(Some(status)) => {
                 if let Some(run) = &run {
@@ -343,7 +358,7 @@ fn ssh_probe_output_inner(
                 }
                 break Ok(status);
             }
-            Ok(None) if Instant::now() < deadline && !cancelled() => std::thread::sleep(Duration::from_millis(25)),
+            Ok(None) if !too_large && Instant::now() < deadline && !cancelled() => std::thread::sleep(Duration::from_millis(25)),
             result => {
                 #[cfg(unix)]
                 unsafe {
@@ -358,6 +373,8 @@ fn ssh_probe_output_inner(
                 break Err(result.err().unwrap_or_else(|| {
                     if cancelled() {
                         std::io::Error::new(std::io::ErrorKind::Interrupted, "Transfer cancelled")
+                    } else if too_large {
+                        std::io::Error::new(std::io::ErrorKind::FileTooLarge, "Docker command output exceeded the configured limit")
                     } else {
                         std::io::Error::new(std::io::ErrorKind::TimedOut, "SSH probe exceeded its deadline")
                     }
@@ -371,7 +388,11 @@ fn ssh_probe_output_inner(
         let mut bytes = Vec::new();
         file.take(max_output + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > max_output {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "SSH command output exceeded the configured limit"));
+            return Err(if enforce_live_output_limit {
+                std::io::Error::new(std::io::ErrorKind::FileTooLarge, "Docker command output exceeded the configured limit")
+            } else {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "SSH command output exceeded the configured limit")
+            });
         }
         Ok(bytes)
     };
@@ -443,6 +464,7 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
         None,
         None,
         4 * 1024 * 1024,
+        false,
         true,
         Some(run),
         None,
@@ -664,7 +686,7 @@ printf '%s\n' "$metrics"
     let cmd = build_ssh_command(host, remote_script);
     let timeout = std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120)));
     let run = Run::remote(&cmd, Source::System, &host.id, Some(&host.name));
-    let out = ssh_probe_output_inner(cmd, timeout, None, None, None, 4 * 1024 * 1024, false, Some(run), None)
+    let out = ssh_probe_output_inner(cmd, timeout, None, None, None, 4 * 1024 * 1024, false, false, Some(run), None)
         .map_err(|error| format!("SSH error: {error}"))?;
 
     if !out.status.success() {

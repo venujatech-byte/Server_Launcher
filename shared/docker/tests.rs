@@ -3,6 +3,13 @@
 use super::*;
 use super::discovery::windows_desktop_context;
 use super::ssh_engine::{remote_context_command, split_remote_discovery};
+
+#[test]
+fn excessive_inventory_has_the_same_docker_error_on_local_and_ssh_targets() {
+    let too_large = || std::io::Error::from(std::io::ErrorKind::FileTooLarge);
+    let local = discovery::local_capture_failure(too_large());
+    assert_eq!(ssh_engine::remote_capture_failure(too_large()), SshDockerFailure::Docker(local));
+}
 #[cfg(unix)]
 use super::ssh_engine::ssh_query_command;
 

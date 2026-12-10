@@ -77,7 +77,7 @@ pub use command::{quote_posix, DockerCommand, EngineTarget};
 pub use discovery::{classify_probe_failure, LocalEngineDiscovery, ProbeFailure};
 pub use parsers::{bound_output, parse_formatted_bytes, parse_formatted_percent, parse_inspect,
     parse_json_lines, FormattedValue};
-pub use ssh_engine::{parse_remote_docker_endpoint, remote_docker_command, SshDockerFailure, SshEngine};
+pub use ssh_engine::{remote_docker_command, SshDockerFailure, SshEngine};
 
 use command::CLEARED_DOCKER_ENV;
 use discovery::{discover_local_engine, engine_block_reason, parse_json_output};

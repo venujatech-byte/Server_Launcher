@@ -8,7 +8,7 @@ use crate::{
         sudo::{Access, Secret},
     },
 };
-use crate::docker::ssh_engine::QuerySession;
+use crate::docker::ssh_engine::{QuerySession, RemoteStatus, STATUS_FORMAT};
 
 pub(super) enum Connection {
     Online(String, Engine),
@@ -40,7 +40,10 @@ pub(super) fn check_access(
         );
     };
     match SshEngine::discover(host, query) {
-        Ok(engine) => probe_access(true, check, |access| remote_connection(engine.clone(), access)),
+        Ok((engine, direct)) => {
+            let mut direct = Some(direct);
+            probe_access(true, check, |access| remote_connection(engine.clone(), access, direct.take()))
+        }
         Err(error) => (remote_failure(error, &Access::Direct), check.previously_required),
     }
 }
@@ -146,10 +149,10 @@ fn local_connection(access: Access) -> Connection {
     }
 }
 
-fn remote_connection(mut engine: SshEngine, access: Access) -> Connection {
+fn remote_connection(mut engine: SshEngine, access: Access, direct: Option<RemoteStatus>) -> Connection {
     engine.endpoint.access = access.clone();
-    let probe = engine.probe("info", &["--format", "{{json .}}"])
-        .and_then(|output| crate::docker::parse_json_output(&output).map_err(SshDockerFailure::Docker));
+    let probe = direct.unwrap_or_else(|| engine.probe("info", &["--format", STATUS_FORMAT])
+        .and_then(|output| crate::docker::parse_json_output(&output).map_err(SshDockerFailure::Docker)));
     match probe {
         Ok(info) => {
             let os = info["OSType"].as_str().unwrap_or_default();

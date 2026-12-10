@@ -2,7 +2,7 @@
 
 use super::*;
 use super::discovery::windows_desktop_context;
-use super::ssh_engine::{discover_remote_docker_target, remote_context_command};
+use super::ssh_engine::{remote_context_command, split_remote_discovery};
 #[cfg(unix)]
 use super::ssh_engine::ssh_query_command;
 
@@ -158,37 +158,25 @@ fn shared_ssh_queries_keep_host_policy_and_use_the_private_socket() {
 }
 
 #[test]
-fn remote_discovery_preserves_transport_errors() {
-    let failure = discover_remote_docker_target(|_| {
-        Err(SshDockerFailure::Transport("host key changed".into()))
-    });
-    assert_eq!(
-        failure,
-        Err(SshDockerFailure::Transport("host key changed".into()))
-    );
-}
-
-#[test]
-fn resolves_ssh_target_with_a_fake_remote_runner() {
-    let mut requests = Vec::new();
-    let target = discover_remote_docker_target(|request| {
-        requests.push(request.to_owned());
-        assert!(request.contains("docker context inspect --format"));
-        Ok(r#"{"Host":"unix:///run/user/1000/docker.sock"}"#.into())
-    })
-    .unwrap();
-    assert_eq!(requests.len(), 1);
+fn combined_ssh_discovery_splits_and_pins_the_reported_socket() {
+    let request = remote_context_command();
+    assert!(request.contains("docker context inspect --format"));
+    assert!(request.contains(r#"docker --host "$endpoint" info --format"#));
+    let output = b"unix:///run/user/1000/docker.sock\n{\"OSType\":\"linux\"}\n";
+    let (target, start) = split_remote_discovery(output).unwrap();
     assert_eq!(target.context(), "unix:///run/user/1000/docker.sock");
-    assert_eq!(
-        DockerCommand::new(&target, "info").argv()[..2],
-        ["--host", "unix:///run/user/1000/docker.sock"]
-    );
+    assert_eq!(DockerCommand::new(&target, "info").argv()[..2],
+        ["--host", "unix:///run/user/1000/docker.sock"]);
+    assert_eq!(&output[start..], b"{\"OSType\":\"linux\"}\n");
+    // A permission error can produce a socket line without a status object.
+    assert!(split_remote_discovery(b"unix:///var/run/docker.sock\n").is_some());
 }
 
 #[test]
 fn rejects_remote_contexts_that_point_at_other_engines() {
-    assert!(parse_remote_docker_endpoint(r#"{"Host":"ssh://other-host"}"#).is_err());
-    assert!(parse_remote_docker_endpoint(r#"{"Host":"tcp://example:2376"}"#).is_err());
+    assert!(split_remote_discovery(b"ssh://other-host\n").is_none());
+    assert!(split_remote_discovery(b"tcp://example:2376\n").is_none());
+    assert!(split_remote_discovery(b"unix:///\n").is_none());
 }
 
 #[test]

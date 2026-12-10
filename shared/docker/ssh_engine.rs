@@ -2,7 +2,7 @@
 
 use super::{command::CLEARED_DOCKER_ENV, discovery::output_text, *};
 use crate::config::SshRemoteHost;
-use std::{process::Command, time::Duration};
+use std::{process::{Command, Output}, time::Duration};
 
 pub(super) fn profile_binding(host: &SshRemoteHost) -> String {
     use sha2::{Digest, Sha256};
@@ -18,11 +18,21 @@ pub(super) fn profile_binding(host: &SshRemoteHost) -> String {
     format!("{:x}", digest.finalize())
 }
 
+pub(super) const STATUS_FORMAT: &str = r#"{"ServerVersion":{{json .ServerVersion}},"OSType":{{json .OSType}},"Architecture":{{json .Architecture}},"SecurityOptions":{{json .SecurityOptions}}}"#;
+
 pub(super) fn remote_context_command() -> String {
     format!(
-        "unset {}; exec docker context inspect --format {}",
+        r#"unset {}
+endpoint=$(docker context inspect --format {}) || exit "$?"
+case "$endpoint" in
+    unix:///?*) ;;
+    *) printf '%s\n' 'Remote Docker context must point to a local Unix socket' >&2; exit 1 ;;
+esac
+printf '%s\n' "$endpoint"
+exec docker --host "$endpoint" info --format {}"#,
         CLEARED_DOCKER_ENV.join(" "),
-        quote_posix("{{json .Endpoints.docker}}"),
+        quote_posix("{{.Endpoints.docker.Host}}"),
+        quote_posix(STATUS_FORMAT),
     )
 }
 
@@ -34,26 +44,14 @@ pub fn remote_docker_command(command: &DockerCommand) -> String {
     )
 }
 
-pub fn parse_remote_docker_endpoint(output: &str) -> Result<EngineTarget, String> {
-    let value: serde_json::Value = serde_json::from_str(output.trim())
-        .map_err(|error| format!("Invalid Docker context endpoint: {error}"))?;
-    let endpoint = value["Host"]
-        .as_str()
-        .filter(|endpoint| {
-            endpoint
-                .strip_prefix("unix:///")
-                .is_some_and(|path| !path.is_empty() && !path.contains(['\n', '\r', '\0']))
-        })
-        .ok_or_else(|| "Remote Docker context must point to a local Unix socket".to_owned())?;
-    EngineTarget::endpoint(endpoint).map_err(str::to_owned)
-}
-
-pub(super) fn discover_remote_docker_target(
-    run: impl FnOnce(&str) -> Result<String, SshDockerFailure>,
-) -> Result<EngineTarget, SshDockerFailure> {
-    let endpoint = run(&remote_context_command())?;
-    parse_remote_docker_endpoint(&endpoint)
-        .map_err(|message| SshDockerFailure::Docker(ProbeFailure::CommandFailed(message)))
+pub(super) fn split_remote_discovery(output: &[u8]) -> Option<(EngineTarget, usize)> {
+    let line_end = output.iter().position(|&byte| byte == b'\n')?;
+    let endpoint = std::str::from_utf8(&output[..line_end]).ok()?;
+    let path = endpoint.strip_prefix("unix:///")?;
+    if path.is_empty() || path.chars().any(char::is_control) {
+        return None;
+    }
+    Some((EngineTarget::endpoint(endpoint).ok()?, line_end + 1))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -61,6 +59,8 @@ pub enum SshDockerFailure {
     Transport(String),
     Docker(ProbeFailure),
 }
+
+pub(super) type RemoteStatus = Result<serde_json::Value, SshDockerFailure>;
 
 #[derive(Clone)]
 pub struct SshEngine {
@@ -116,14 +116,25 @@ impl Drop for QuerySocket {
 }
 
 impl SshEngine {
-    pub(super) fn discover(mut host: SshRemoteHost, query: QuerySession) -> Result<Self, SshDockerFailure> {
+    pub(super) fn discover(
+        mut host: SshRemoteHost,
+        query: QuerySession,
+    ) -> Result<(Self, RemoteStatus), SshDockerFailure> {
         host.remote_cwd.clear();
         let socket = query.path();
-        let endpoint = discover_remote_docker_target(|request| {
-            docker_probe(ssh_query_command(&host, request, socket.as_deref()), &host)
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        })?;
-        Ok(Self { host, endpoint, query })
+        let command = ssh_query_command(&host, &remote_context_command(), socket.as_deref());
+        let (mut output, uses_sshpass) = capture_probe(command, &host)?;
+        let Some((endpoint, status_start)) = split_remote_discovery(&output.stdout) else {
+            checked_output(output, uses_sshpass)?;
+            return Err(SshDockerFailure::Docker(ProbeFailure::CommandFailed(
+                "Remote Docker did not report a local Unix socket.".into(),
+            )));
+        };
+        // Preserve the verified endpoint for a sudo retry if direct access was denied.
+        output.stdout = output.stdout.split_off(status_start);
+        let status = checked_output(output, uses_sshpass)
+            .and_then(|bytes| super::parse_json_output(&bytes).map_err(SshDockerFailure::Docker));
+        Ok((Self { host, endpoint, query }, status))
     }
 
     pub fn probe(&self, operation: &str, args: &[&str]) -> Result<Vec<u8>, SshDockerFailure> {
@@ -160,9 +171,18 @@ pub(super) fn remote_query_command(engine: &SshEngine, script: &str) -> Command 
 }
 
 fn docker_probe(command: Command, host: &SshRemoteHost) -> Result<Vec<u8>, SshDockerFailure> {
+    let (output, uses_sshpass) = capture_probe(command, host)?;
+    checked_output(output, uses_sshpass)
+}
+
+fn capture_probe(command: Command, host: &SshRemoteHost) -> Result<(Output, bool), SshDockerFailure> {
     let uses_sshpass = command.get_program() == "sshpass" || command.get_args().nth(1).is_some_and(|arg| arg == "sshpass");
     let output = crate::remote::ssh_probe_output(Some(host), command, Duration::from_secs(15))
         .map_err(|error| SshDockerFailure::Transport(error.to_string()))?;
+    Ok((output, uses_sshpass))
+}
+
+fn checked_output(output: Output, uses_sshpass: bool) -> Result<Vec<u8>, SshDockerFailure> {
     match output.status.code() {
         Some(0) => Ok(output.stdout),
         Some(255) | None => Err(SshDockerFailure::Transport(output_text(&output))),

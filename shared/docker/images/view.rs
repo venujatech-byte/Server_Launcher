@@ -33,14 +33,21 @@ impl Images {
                     "The engine could not verify which images are in use.",
                 );
             }
-            let width = (ui.available_width() - 118.0).max(0.0);
-            let widths = [width * 0.55, width * 0.21, width * 0.24];
-            page::table_header(ui, &[
-                ("REPOSITORY", widths[0]),
-                ("TAG", widths[1]),
-                ("SIZE", widths[2]),
-                ("IN USE", 62.0),
-            ]);
+            let show_size = ui.available_width() >= 290.0;
+            let spaces = if show_size { 4.0 } else { 3.0 };
+            let in_use_width = 62.0;
+            let menu_width = 30.0;
+            let width = (ui.available_width() - 12.0 - in_use_width - menu_width
+                - spaces * ui.spacing().item_spacing.x).max(0.0);
+            let tag_width = width * if show_size { 0.21 } else { 0.31 };
+            let size_width = if show_size { width * 0.24 } else { 0.0 };
+            let repo_width = width - tag_width - size_width;
+            let mut columns = vec![("REPOSITORY", repo_width), ("TAG", tag_width)];
+            if show_size {
+                columns.push(("SIZE", size_width));
+            }
+            columns.push(("IN USE", in_use_width));
+            page::table_header(ui, &columns);
             self.visible.update(&self.query, self.filter, &inventory.images, |image, filter, search| {
                 let used = inventory.dependents.as_ref().map(|deps| deps.contains_key(&image.id));
                 (filter != Filter::InUse || used == Some(true))
@@ -52,12 +59,13 @@ impl Images {
                 ui.label("No images match these filters.");
                 return;
             }
+            let row_content = ui.spacing().interact_size.y.max(20.0);
             egui::ScrollArea::vertical()
                 .id_salt("docker-image-list")
                 .max_height(ui.available_height())
-                .show(ui, |ui| {
-                    for (visible, &index) in self.visible.rows.iter().enumerate() {
-                        let image = &inventory.images[index];
+                .show_rows(ui, row_content + 8.0, self.visible.rows.len(), |ui, range| {
+                    for visible in range {
+                        let image = &inventory.images[self.visible.rows[visible]];
                         let used = inventory.dependents.as_ref().map(|deps| deps.contains_key(&image.id));
                         let selected = self
                             .selected
@@ -77,7 +85,8 @@ impl Images {
                                 .inner_margin(egui::Margin::symmetric(6.0, 4.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
-                                    ui.horizontal_wrapped(|ui| {
+                                    ui.set_min_height(row_content);
+                                    ui.horizontal(|ui| {
                                         let name = egui::Label::new(
                                             RichText::new(&image.repository)
                                                 .strong()
@@ -86,7 +95,7 @@ impl Images {
                                         .truncate()
                                         .halign(egui::Align::Min)
                                         .sense(egui::Sense::click());
-                                        if page::table_label(ui, widths[0], name)
+                                        if page::table_label(ui, repo_width, name)
                                             .on_hover_text(&image.repository)
                                             .clicked()
                                         {
@@ -96,20 +105,14 @@ impl Images {
                                                 image.tag.clone(),
                                             ));
                                         }
-                                        cell(ui, &image.tag, widths[1], page::theme(ui).text_primary);
+                                        cell(ui, &image.tag, tag_width, page::theme(ui).text_primary);
                                         let size =
                                             crate::docker::parse_formatted_bytes(image.size.as_str());
-                                        cell(
-                                            ui,
-                                            if size.value.is_some() {
-                                                &size.raw
-                                            } else {
-                                                "Unavailable"
-                                            },
-                                            widths[2],
-                                            page::theme(ui).text_primary,
-                                        );
-                                        page::column(ui, 62.0, 20.0,
+                                        let size = if size.value.is_some() { &size.raw } else { "Unavailable" };
+                                        if show_size {
+                                            cell(ui, size, size_width, page::theme(ui).text_primary);
+                                        }
+                                        page::column(ui, in_use_width, 20.0,
                                             |ui| match used {
                                                 Some(true) => chip(ui, "● Yes", page::theme(ui).success),
                                                 Some(false) => chip(ui, "No", page::theme(ui).text_muted),
@@ -117,6 +120,9 @@ impl Images {
                                             },
                                         );
                                         ui.menu_button("⋯", |ui| {
+                                            if !show_size {
+                                                ui.label(format!("Size: {size}"));
+                                            }
                                             if ui.button("View overview").clicked() {
                                                 self.tab = Tab::Overview;
                                                 chosen = Some((

@@ -6,7 +6,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy, Default)]
@@ -50,23 +50,27 @@ impl EventState {
         self.live = false;
     }
 
-    fn apply(&mut self, resource: Resource) {
+    fn apply(&mut self, resource: Resource) -> bool {
         use Inventory::*;
         let inventories: &[_] = match resource {
-            // A container can affect the in-use counts on the other inventory pages.
-            Resource::Container => &[Containers, Images, Compose, Volumes, Networks],
+            Resource::Container => &[Containers],
+            Resource::ContainerMembership => &[Containers, Images, Compose, Volumes, Networks],
+            Resource::ContainerState => &[Containers, Compose, Volumes, Networks],
             Resource::Image => &[Images],
             Resource::Volume => &[Volumes],
             Resource::Network => &[Networks],
-            Resource::Attachment => &[Containers, Networks, Volumes],
+            Resource::NetworkAttachment => &[Containers, Networks],
+            Resource::VolumeAttachment => &[Containers, Volumes],
+            Resource::Ignored => return false,
             Resource::Unknown => {
                 self.invalidate_all();
-                return;
+                return true;
             }
         };
         for &inventory in inventories {
             self.revisions[inventory as usize] += 1;
         }
+        true
     }
 }
 
@@ -84,10 +88,14 @@ enum Event {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Resource {
     Container,
+    ContainerMembership,
+    ContainerState,
     Image,
     Volume,
     Network,
-    Attachment,
+    NetworkAttachment,
+    VolumeAttachment,
+    Ignored,
     Unknown,
 }
 
@@ -137,25 +145,34 @@ impl Events {
                         while !worker_cancel.load(Ordering::Acquire) {
                             match receive.recv_timeout(Duration::from_millis(250)) {
                                 Ok(event) => {
+                                    // Set a deadline from the first event so a busy stream cannot starve publication.
+                                    let deadline = Instant::now() + Duration::from_millis(75);
+                                    let burst = std::iter::once(event).chain((0..32).map_while(|_| {
+                                        receive.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()
+                                    })).collect::<Vec<_>>();
                                     let mut state = worker_state.lock().unwrap();
+                                    let mut changed = !state.reachable || !state.live;
                                     state.mark_reachable();
                                     if !state.live {
                                         // Refresh once after the subscription has delivered data.
                                         state.invalidate_all();
                                         state.live = true;
                                     }
-                                    for event in
-                                        std::iter::once(event).chain(receive.try_iter().take(32))
-                                    {
+                                    for event in burst {
                                         match event {
                                             Event::Timed(time, resource) => {
                                                 cursor = Some(time.max(cursor.unwrap_or_default()));
-                                                state.apply(resource);
+                                                changed |= state.apply(resource);
                                             }
-                                            Event::Oversized => state.invalidate_all(),
+                                            Event::Oversized => {
+                                                state.invalidate_all();
+                                                changed = true;
+                                            }
                                         }
                                     }
-                                    ctx.request_repaint();
+                                    if changed {
+                                        ctx.request_repaint();
+                                    }
                                 }
                                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                                     let reachable = worker_state.lock().unwrap().reachable;
@@ -245,11 +262,14 @@ fn parse_event(line: &[u8]) -> Option<Event> {
     let event: serde_json::Value = serde_json::from_slice(line).ok()?;
     let time = event["timeNano"].as_u64().filter(|time| *time > 0)?;
     let resource = match (event["Type"].as_str(), event["Action"].as_str()) {
+        (Some("container"), Some("create" | "destroy" | "rename")) => Resource::ContainerMembership,
+        (Some("container"), Some("start" | "stop" | "die" | "pause" | "unpause" | "restart" | "kill" | "oom")) => Resource::ContainerState,
+        (Some("container"), Some(action)) if action.starts_with("exec_") || matches!(action, "attach" | "detach" | "top") => Resource::Ignored,
         (Some("container"), _) => Resource::Container,
         (Some("image"), _) => Resource::Image,
-        (Some("volume"), Some("mount" | "unmount")) => Resource::Attachment,
+        (Some("volume"), Some("mount" | "unmount")) => Resource::VolumeAttachment,
         (Some("volume"), _) => Resource::Volume,
-        (Some("network"), Some("connect" | "disconnect")) => Resource::Attachment,
+        (Some("network"), Some("connect" | "disconnect")) => Resource::NetworkAttachment,
         (Some("network"), _) => Resource::Network,
         _ => Resource::Unknown,
     };
@@ -294,8 +314,21 @@ mod tests {
         state.apply(resource);
         assert_eq!(state.revision(Inventory::Containers), 1);
         assert_eq!(state.revision(Inventory::Images), 2);
-        state.apply(Resource::Attachment);
+        state.apply(Resource::NetworkAttachment);
         assert_eq!(state.revision(Inventory::Containers), 2);
+    }
+
+    #[test]
+    fn container_health_and_exec_events_do_not_invalidate_unrelated_inventories() {
+        let mut state = EventState::default();
+        for action in ["exec_start: sh", "health_status: healthy"] {
+            let json = format!(r#"{{"Type":"container","Action":"{action}","timeNano":123}}"#);
+            let Some(Event::Timed(_, resource)) = parse_event(json.as_bytes()) else { panic!("event missing") };
+            state.apply(resource);
+        }
+        assert_eq!(state.revision(Inventory::Containers), 1);
+        assert_eq!(state.revision(Inventory::Images), 0);
+        assert_eq!(state.revision(Inventory::Volumes), 0);
     }
 
     #[test]

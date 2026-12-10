@@ -1,7 +1,12 @@
 //! Wire Compose inventory, review, actions, and logs into the resource page.
 
 pub(super) mod actions;
+mod details;
 mod editor;
+mod tab_config;
+mod tab_logs;
+mod tab_services;
+mod view;
 mod projects;
 mod review;
 mod transport;
@@ -12,8 +17,9 @@ pub(super) use review::{effective_config_digest, observed_project_status};
 pub(super) use transport::{capture, compose_command};
 
 use projects::{list, parent, rows, valid_name, Inventory, ProjectRow};
-use review::{review, service_rows, Review};
+use review::{review, Review};
 use transport::compose_query;
+use view::frame;
 
 use super::{
     containers::{chip, poll, spawn},
@@ -243,211 +249,4 @@ impl Compose {
         self.review = None;
         self.pending_review = Some(spawn(ui, engine, move |engine| review(engine, &project)));
     }
-
-    fn projects(&mut self, ui: &mut Ui, target: &JobTarget) -> Option<Project> {
-        let mut chosen = None;
-        frame(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                page::search(ui, &mut self.search, "Search projects");
-                page::filter(ui, &mut self.filter, Filter::All, "All");
-                page::filter(ui, &mut self.filter, Filter::Running, "Running");
-                page::filter(ui, &mut self.filter, Filter::Stopped, "Stopped");
-            });
-            if let Some(error) = &self.list_error {
-                ui.colored_label(page::theme(ui).danger, error);
-            }
-            if !self.list_loaded && self.list_request.is_some() {
-                ui.spinner();
-            }
-            let query = self.search.trim().to_lowercase();
-            let name_width = ui.available_width() * 0.59;
-            let status_width = (ui.available_width() - name_width - 26.0).max(0.0);
-            page::table_header(ui, &[("PROJECT", name_width), ("STATUS", status_width)]);
-            egui::ScrollArea::vertical()
-                .id_salt("compose-projects")
-                .max_height(ui.available_height())
-                .show(ui, |ui| {
-                    let mut index = 0;
-                    let mut record =
-                        |ui: &mut Ui, project: &Project, status: &str, running: Option<bool>| {
-                            if (self.filter == Filter::Running && running != Some(true))
-                                || (self.filter == Filter::Stopped && running != Some(false))
-                                || !(project.name.contains(&query)
-                                    || project.directory.to_lowercase().contains(&query))
-                            {
-                                return;
-                            }
-                            let selected = self.selected.as_ref() == Some(project);
-                            let fill = if selected {
-                                page::theme(ui).bg_card_active
-                            } else if index % 2 == 0 {
-                                page::theme(ui).bg_subtle
-                            } else {
-                                page::theme(ui).bg_card
-                            };
-                            index += 1;
-                            egui::Frame::none()
-                                .fill(fill)
-                                .rounding(7.0)
-                                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    ui.horizontal(|ui| {
-                                        page::column(ui, name_width, 0.0,
-                                            |ui| {
-                                                let name = egui::Label::new(RichText::new(&project.name).strong())
-                                                    .truncate()
-                                                    .sense(egui::Sense::click());
-                                                if ui.add(name).on_hover_text(&project.name).clicked() {
-                                                    chosen = Some(project.clone());
-                                                }
-                                                ui.add(egui::Label::new(
-                                                    RichText::new(&project.directory).small().color(page::theme(ui).text_muted),
-                                                ).truncate()).on_hover_text(&project.directory);
-                                            },
-                                        );
-                                        page::column(ui, status_width, 20.0, |ui| {
-                                            let p = page::theme(ui);
-                                            chip(ui, status, if running == Some(true) { p.success } else { p.text_muted });
-                                        });
-                                    });
-                                });
-                        };
-                    for row in &self.rows {
-                        record(ui, &row.project, &row.status, Some(row.running));
-                    }
-                    for (engine, project) in &self.opened {
-                        if engine == target && !self.rows.iter().any(|row| &row.project == project)
-                        {
-                            record(ui, project, "Opened", None);
-                        }
-                    }
-                    if index == 0 && self.list_loaded {
-                        ui.label("No Compose projects match these filters.");
-                    }
-                });
-        });
-        chosen
-    }
-
-    fn details(
-        &mut self,
-        ui: &mut Ui,
-        engine: &Engine,
-        engine_name: &str,
-        stale: bool,
-    ) {
-        frame(ui, |ui| {
-            let Some(project) = self.selected.clone() else {
-                ui.label("Open or select a Compose project to review it.");
-                return;
-            };
-            ui.label(
-                RichText::new(&project.name)
-                    .text_style(egui::TextStyle::Heading)
-                    .strong()
-                    .color(page::theme(ui).text_primary),
-            );
-            ui.label(RichText::new(engine_name).color(page::theme(ui).text_muted));
-            for file in &project.files {
-                ui.add(egui::Label::new(RichText::new(file).color(page::theme(ui).text_muted)).truncate())
-                    .on_hover_text(file);
-            }
-            self.actions.controls(
-                ui,
-                engine,
-                &project,
-                stale,
-                self.review.as_ref().and_then(|review| review.as_ref().ok()?.effective_digest),
-            );
-            self.actions.show_status(ui, engine, &project);
-            ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(self.pending_review.is_none(), egui::Button::new("Review config"))
-                    .on_disabled_hover_text("A config review is running.").clicked() {
-                    let project = project.clone();
-                    self.pending_review = Some(spawn(ui, engine, move |engine| review(engine, &project)));
-                }
-                if ui.add_enabled(self.pending_validation.is_none(), egui::Button::new("Validate config"))
-                    .on_disabled_hover_text("Validation is running.").clicked() {
-                    self.validation = None;
-                    let project = project.clone();
-                    self.pending_validation = Some(spawn(ui, engine, move |engine| {
-                        capture(compose_query(&engine, project.docker(&engine, "config").arg("--quiet")),
-                            "Compose could not validate the config. Check the YAML, required variables and related files.").map(|_| ())
-                    }));
-                }
-                match &self.validation {
-                    Some(Ok(())) => chip(ui, "Config valid", page::theme(ui).success),
-                    Some(Err(error)) => { ui.colored_label(page::theme(ui).danger, error); }
-                    None if self.pending_validation.is_some() => { ui.spinner(); }
-                    None => {}
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.detail, Detail::Services, "Services");
-                ui.selectable_value(&mut self.detail, Detail::Config, "Config");
-                ui.selectable_value(&mut self.detail, Detail::Logs, "Logs");
-            });
-            if self.detail == Detail::Logs {
-                let engine = engine.clone();
-                self.logs.render_with(ui, stale, move |follow| {
-                    super::compose_actions::logs_command(&engine, &project, follow)
-                });
-                return;
-            }
-            self.logs.close();
-            egui::ScrollArea::vertical()
-                .id_salt("compose-details")
-                .max_height(ui.available_height())
-                .show(ui, |ui| match &self.review {
-                    Some(Ok(review)) if self.detail == Detail::Config => {
-                        ui.horizontal_wrapped(|ui| {
-                            for (name, count) in ["Services", "Images", "Volumes", "Networks"]
-                                .into_iter()
-                                .zip(review.summary)
-                            {
-                                if let Some(count) = count {
-                                    chip(ui, &format!("{name} {count}"), page::theme(ui).text_muted);
-                                }
-                            }
-                        });
-                        ui.label(
-                            RichText::new(
-                                "Redacted config summary · variables are not interpolated",
-                            )
-                            .color(page::theme(ui).text_muted),
-                        );
-                        page::code(ui, &review.config);
-                    }
-                    Some(Ok(review)) => {
-                        if let Some(error) = &review.status_error {
-                            ui.colored_label(page::theme(ui).warning, error);
-                        }
-                        if review.services.is_empty() {
-                            ui.label("The config has no available service definitions.");
-                        } else {
-                            service_rows(ui, &review.services);
-                        }
-                    }
-                    Some(Err(error)) => {
-                        ui.colored_label(page::theme(ui).danger, error);
-                    }
-                    None => {
-                        ui.spinner();
-                    }
-                });
-        });
-    }
-
-}
-
-fn frame(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
-    egui::Frame::none()
-        .fill(page::theme(ui).bg_card)
-        .rounding(12.0)
-        .inner_margin(12.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            content(ui);
-        });
 }

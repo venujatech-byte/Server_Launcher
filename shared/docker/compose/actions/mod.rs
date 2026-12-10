@@ -1,6 +1,8 @@
 //! Review and queue Compose operations against a specific project.
 
 mod dialog_confirm;
+mod dialog_down;
+mod dialog_up;
 mod preflight;
 pub(in crate::docker) use preflight::{logs_command, verified_container_ids};
 use preflight::{footprint, verify_managed_assets, Footprint};

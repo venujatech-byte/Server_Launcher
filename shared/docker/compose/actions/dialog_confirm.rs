@@ -35,23 +35,10 @@ impl Actions {
                             list_resource(ui, "Networks", resources.networks.iter().map(String::as_str));
                         }
                         if confirm.action == Action::Down && !resources.containers.is_empty() {
-                            ui.colored_label(page::theme(ui).warning, "Down removes the selected project’s service containers and its Compose networks.");
-                            ui.checkbox(&mut confirm.options.volumes, "Also remove volumes");
-                            if confirm.options.volumes {
-                                ui.colored_label(page::theme(ui).danger, "Deletes named volumes declared in these files and anonymous volumes attached to this project’s containers.");
-                            } else {
-                                ui.label("Volumes will be kept.");
-                            }
-                            ui.checkbox(&mut confirm.options.orphans, "Also remove orphan containers");
-                            if confirm.options.orphans {
-                                ui.colored_label(page::theme(ui).warning, "Removes containers whose services are absent from these files.");
-                            } else {
-                                ui.label("Orphan containers will be kept.");
-                            }
+                            dialog_down::render(ui, &mut confirm.options);
                         }
                         if confirm.action == Action::Up && resources.needs_reuse() {
-                            ui.colored_label(page::theme(ui).warning, "This name already has labeled resources without containers. Their original Compose files cannot be verified.");
-                            ui.checkbox(&mut confirm.options.reuse, "Reuse these volumes and networks");
+                            dialog_up::render(ui, &mut confirm.options);
                         }
                         if confirm.action.needs_containers() && resources.containers.is_empty() {
                             ui.label("No verified containers belong to this project.");

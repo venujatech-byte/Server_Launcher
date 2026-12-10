@@ -3,7 +3,7 @@
 mod reconcile;
 use reconcile::start_check;
 
-use super::{
+use crate::docker::{
     containers::{cell, chip, poll, spawn},
     events::EventState,
     jobs::{JobQueue, JobSnapshot, JobState, JobTarget, Probe},

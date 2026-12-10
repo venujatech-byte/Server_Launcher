@@ -1,5 +1,6 @@
 //! Track Docker job targets, state transitions, execution, and reconciliation details.
 
+pub(super) mod view;
 mod output;
 mod queue;
 #[cfg(test)]

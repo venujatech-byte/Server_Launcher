@@ -6,7 +6,7 @@ pub(super) fn start_check(ui: &Ui, engine: &Engine, probe: Probe, check: &mut Ch
     check.epoch = epoch;
     check.pending = Some(spawn(ui, engine, move |engine| {
         if let Probe::Compose(project) = &probe {
-            return super::super::compose::observed_project_status(&engine, project);
+            return crate::docker::compose::observed_project_status(&engine, project);
         }
         observe(&probe, |operation, args| engine.read(operation, args))
     }));
@@ -92,7 +92,7 @@ pub(super) fn observe(
                 "The engine did not confirm a local image for this reference.".to_owned()
             })?;
             let image: String = serde_json::from_str(&output).map_err(|_| unavailable())?;
-            super::super::images::validate_id(&image).map_err(|_| unavailable())?;
+            crate::docker::images::validate_id(&image).map_err(|_| unavailable())?;
             Ok(format!("Local image currently resolves to {image}."))
         }
         Probe::Volume(name) if !name.is_empty() => {

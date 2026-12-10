@@ -12,7 +12,6 @@ pub mod dockerize_review;
 mod inventory;
 mod images;
 pub mod jobs;
-mod jobs_view;
 mod maintenance;
 mod networks;
 pub mod page;
@@ -52,3 +51,5 @@ use images::archives;
 use images::registry;
 
 use compose::actions as compose_actions;
+
+use jobs::view as jobs_view;

@@ -1,6 +1,7 @@
 //! Coordinate the networks inventory and its action dialogs.
 
 mod actions;
+mod dialog_confirm;
 mod backend;
 mod view;
 #[cfg(test)]

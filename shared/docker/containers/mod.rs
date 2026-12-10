@@ -184,12 +184,14 @@ pub(super) fn spawn<T: Send + 'static>(
     let (tx, rx) = mpsc::channel();
     let engine = engine.clone();
     let context = ui.ctx().clone();
-    let _ = std::thread::Builder::new()
+    let worker = std::thread::Builder::new()
         .name("docker-containers".into())
         .spawn(move || {
             let _ = tx.send(run(engine));
             context.request_repaint();
         });
-    ui.ctx().request_repaint_after(Duration::from_millis(250));
+    if worker.is_err() {
+        ui.ctx().request_repaint();
+    }
     rx
 }

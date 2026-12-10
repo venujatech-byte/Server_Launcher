@@ -221,13 +221,15 @@ impl DockerPage {
         let ctx = ui.ctx().clone();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
-        let _ = std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("docker-discovery".into())
             .spawn(move || {
                 let result = check_access(local, host, check, query);
                 let _ = tx.send(result);
                 ctx.request_repaint();
             });
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        if worker.is_err() {
+            ui.ctx().request_repaint();
+        }
     }
 }

@@ -10,7 +10,7 @@ const PASSWORD_ENV: &str = "SERVER_LAUNCHER_DOCKER_SUDO_PASSWORD";
 const PIPE_ARG: &str = "--docker-sudo-ssh";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) enum Access {
+pub(in crate::docker) enum Access {
     #[default]
     Direct,
     Sudo,
@@ -18,10 +18,10 @@ pub(super) enum Access {
 }
 
 #[derive(Clone)]
-pub(super) struct Secret(Arc<Zeroizing<String>>);
+pub(in crate::docker) struct Secret(Arc<Zeroizing<String>>);
 
 impl Secret {
-    pub(super) fn new(value: Zeroizing<String>) -> Option<Self> {
+    pub(in crate::docker) fn new(value: Zeroizing<String>) -> Option<Self> {
         if value.is_empty() || value.contains(['\n', '\r', '\0']) {
             return None;
         }
@@ -47,7 +47,7 @@ impl std::fmt::Debug for Secret {
 }
 
 impl Access {
-    pub(super) fn local_command(&self) -> Command {
+    pub(in crate::docker) fn local_command(&self) -> Command {
         match self {
             Self::Direct => Command::new("docker"),
             Self::Sudo => {
@@ -67,7 +67,7 @@ impl Access {
         }
     }
 
-    pub(super) fn shell_prefix(&self, interactive: bool) -> &'static str {
+    pub(in crate::docker) fn shell_prefix(&self, interactive: bool) -> &'static str {
         match (self, interactive) {
             (Self::Direct, _) => "",
             (Self::Sudo, _) => "sudo -n -- ",
@@ -77,7 +77,7 @@ impl Access {
     }
 }
 
-pub(super) fn socket_denied(error: &str) -> bool {
+pub(in crate::docker) fn socket_denied(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
     error.contains("docker.sock")
         || error.contains("docker daemon socket")
@@ -85,7 +85,7 @@ pub(super) fn socket_denied(error: &str) -> bool {
         || error.contains("dial unix ")
 }
 
-pub(super) fn ssh_command(
+pub(in crate::docker) fn ssh_command(
     script: &str,
     access: &Access,
     connect: impl FnOnce(&str) -> Command,
@@ -195,9 +195,9 @@ mod tests {
     #[test]
     fn elevated_command_preserves_the_explicit_socket() {
         let mut target =
-            super::super::EngineTarget::endpoint("unix:///var/run/docker.sock").unwrap();
+            crate::docker::EngineTarget::endpoint("unix:///var/run/docker.sock").unwrap();
         target.access = Access::Sudo;
-        let docker = super::super::DockerCommand::new(&target, "info");
+        let docker = crate::docker::DockerCommand::new(&target, "info");
         let local = docker.to_command();
         assert_eq!(local.get_program(), "sudo");
         assert_eq!(

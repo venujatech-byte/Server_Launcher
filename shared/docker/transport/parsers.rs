@@ -89,6 +89,6 @@ pub fn parse_formatted_percent(raw: impl Into<String>) -> FormattedValue<f64> {
     FormattedValue { raw, value }
 }
 
-pub(super) fn valid_container_id(id: &str) -> bool {
+pub(in crate::docker) fn valid_container_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

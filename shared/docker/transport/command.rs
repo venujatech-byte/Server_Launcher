@@ -1,9 +1,9 @@
 //! Build explicit Docker argument vectors and clear inherited endpoint overrides.
 
-use super::sudo;
+use crate::docker::sudo;
 use std::process::Command;
 
-pub(super) const CLEARED_DOCKER_ENV: [&str; 5] = [
+pub(in crate::docker) const CLEARED_DOCKER_ENV: [&str; 5] = [
     "DOCKER_HOST",
     "DOCKER_CONTEXT",
     "DOCKER_TLS_VERIFY",
@@ -13,9 +13,9 @@ pub(super) const CLEARED_DOCKER_ENV: [&str; 5] = [
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EngineTarget {
-    pub(super) option: &'static str,
-    pub(super) context: String,
-    pub(super) access: sudo::Access,
+    pub(in crate::docker) option: &'static str,
+    pub(in crate::docker) context: String,
+    pub(in crate::docker) access: sudo::Access,
 }
 
 impl EngineTarget {
@@ -51,7 +51,7 @@ impl EngineTarget {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DockerCommand {
     args: Vec<String>,
-    pub(super) access: sudo::Access,
+    pub(in crate::docker) access: sudo::Access,
 }
 
 impl DockerCommand {
@@ -93,7 +93,7 @@ impl DockerCommand {
         self.shell_command(false)
     }
 
-    pub(super) fn shell_command(&self, interactive: bool) -> String {
+    pub(in crate::docker) fn shell_command(&self, interactive: bool) -> String {
         let args = self.args.iter().map(|arg| quote_posix(arg)).collect::<Vec<_>>().join(" ");
         format!("{}'docker' {}", self.access.shell_prefix(interactive), args)
     }

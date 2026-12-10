@@ -1,6 +1,6 @@
 //! Verify local socket ownership rules and the engine container mode.
 
-use super::*;
+use crate::docker::*;
 use std::{process::{Command, Output}, time::Duration};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -43,7 +43,7 @@ pub fn classify_probe_failure(message: &str) -> ProbeFailure {
     }
 }
 
-pub(super) fn output_text(output: &Output) -> String {
+pub(in crate::docker) fn output_text(output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     if stderr.trim().is_empty() {
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
@@ -52,11 +52,11 @@ pub(super) fn output_text(output: &Output) -> String {
     }
 }
 
-pub(super) fn run_probe(command: Command) -> Result<Vec<u8>, ProbeFailure> {
+pub(in crate::docker) fn run_probe(command: Command) -> Result<Vec<u8>, ProbeFailure> {
     run_probe_with_budget(command, Duration::from_secs(12))
 }
 
-pub(super) fn probe_budget(operation: &str, args: &[&str]) -> Duration {
+pub(in crate::docker) fn probe_budget(operation: &str, args: &[&str]) -> Duration {
     Duration::from_secs(match (operation, args.first().copied()) {
         ("info" | "version", _) => 12,
         ("ps" | "images" | "inspect", _) | (_, Some("ls" | "inspect")) => 30,
@@ -64,7 +64,7 @@ pub(super) fn probe_budget(operation: &str, args: &[&str]) -> Duration {
     })
 }
 
-pub(super) fn run_probe_with_budget(command: Command, budget: Duration) -> Result<Vec<u8>, ProbeFailure> {
+pub(in crate::docker) fn run_probe_with_budget(command: Command, budget: Duration) -> Result<Vec<u8>, ProbeFailure> {
     let output = crate::remote::docker_process_output(command, budget, None, None)
         .map_err(local_capture_failure)?;
     if !output.status.success() {
@@ -73,7 +73,7 @@ pub(super) fn run_probe_with_budget(command: Command, budget: Duration) -> Resul
     Ok(output.stdout)
 }
 
-pub(super) fn local_capture_failure(error: std::io::Error) -> ProbeFailure {
+pub(in crate::docker) fn local_capture_failure(error: std::io::Error) -> ProbeFailure {
     match error.kind() {
         std::io::ErrorKind::NotFound => ProbeFailure::CliMissing,
         std::io::ErrorKind::FileTooLarge => output_limit_failure(),
@@ -82,11 +82,11 @@ pub(super) fn local_capture_failure(error: std::io::Error) -> ProbeFailure {
     }
 }
 
-pub(super) fn output_limit_failure() -> ProbeFailure {
+pub(in crate::docker) fn output_limit_failure() -> ProbeFailure {
     ProbeFailure::CommandFailed("Docker returned more inventory data than the launcher can capture. Narrow the inventory or use the CLI for this read.".into())
 }
 
-pub(super) fn parse_json_output(bytes: &[u8]) -> Result<serde_json::Value, ProbeFailure> {
+pub(in crate::docker) fn parse_json_output(bytes: &[u8]) -> Result<serde_json::Value, ProbeFailure> {
     serde_json::from_slice(bytes)
         .map_err(|error| ProbeFailure::CommandFailed(format!("Invalid Docker JSON: {error}")))
 }
@@ -102,7 +102,7 @@ fn is_local_engine_endpoint(endpoint: &str) -> bool {
         .is_some_and(|path| !path.is_empty() && !path.contains(['\n', '\r', '\0']))
 }
 
-pub(super) fn windows_desktop_context(name: &str, endpoint: &str) -> bool {
+pub(in crate::docker) fn windows_desktop_context(name: &str, endpoint: &str) -> bool {
     let pipe = match name {
         "default" => "npipe:////./pipe/docker_engine",
         "desktop-linux" => "npipe:////./pipe/dockerDesktopLinuxEngine",
@@ -112,7 +112,7 @@ pub(super) fn windows_desktop_context(name: &str, endpoint: &str) -> bool {
     endpoint.eq_ignore_ascii_case(pipe)
 }
 
-pub(super) fn engine_block_reason(os_type: &str) -> Option<&'static str> {
+pub(in crate::docker) fn engine_block_reason(os_type: &str) -> Option<&'static str> {
     match os_type {
         "linux" => None,
         "windows" => Some("Docker is using Windows containers. In the Docker Desktop tray menu, choose Switch to Linux containers, then refresh. Windows containers require Windows 10 or 11 Pro or Enterprise."),
@@ -138,7 +138,7 @@ fn is_windows_server() -> bool {
     })
 }
 
-pub(super) fn discover_local_engine(access: sudo::Access) -> LocalEngineDiscovery {
+pub(in crate::docker) fn discover_local_engine(access: sudo::Access) -> LocalEngineDiscovery {
     #[cfg(windows)]
     if is_windows_server() {
         return LocalEngineDiscovery::Blocked(

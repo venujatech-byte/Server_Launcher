@@ -1,25 +1,25 @@
 //! Select the local or SSH transport for a pinned Docker engine.
 
-use super::{discovery::{probe_budget, run_probe_with_budget}, *};
+use crate::docker::{discovery::{probe_budget, run_probe_with_budget}, *};
 use std::process::Command;
 #[cfg(unix)]
 use std::time::Duration;
 
 #[derive(Clone)]
-pub(super) enum Engine {
+pub(in crate::docker) enum Engine {
     Local(EngineTarget),
     Remote(SshEngine),
 }
 
 impl Engine {
-    pub(super) fn target(&self) -> &EngineTarget {
+    pub(in crate::docker) fn target(&self) -> &EngineTarget {
         match self {
             Self::Local(target) => target,
             Self::Remote(engine) => &engine.endpoint,
         }
     }
 
-    pub(super) fn read(&self, operation: &str, args: &[&str]) -> Result<String, String> {
+    pub(in crate::docker) fn read(&self, operation: &str, args: &[&str]) -> Result<String, String> {
         let result = match self {
             Self::Local(target) => run_probe_with_budget(
                 DockerCommand::new(target, operation)
@@ -44,7 +44,7 @@ impl Engine {
             })
     }
 
-    pub(super) fn command(&self, docker: DockerCommand) -> Command {
+    pub(in crate::docker) fn command(&self, docker: DockerCommand) -> Command {
         match self {
             Self::Local(_) => {
                 let command = docker.to_command();
@@ -61,7 +61,7 @@ impl Engine {
     }
 }
 
-pub(super) fn stop_stream(child: &mut std::process::Child) {
+pub(in crate::docker) fn stop_stream(child: &mut std::process::Child) {
     #[cfg(unix)]
     unsafe {
         // Let sudo relay termination to the elevated Docker process before killing the group.

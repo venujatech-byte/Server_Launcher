@@ -1,4 +1,6 @@
-use super::{DockerCommand, Engine};
+//! Implements Docker events.
+
+use crate::docker::{DockerCommand, Engine};
 use std::{
     io::{self, BufRead, BufReader, Read},
     process::Stdio,
@@ -18,7 +20,7 @@ pub struct EventState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Inventory {
+pub(in crate::docker) enum Inventory {
     Containers,
     Images,
     Compose,
@@ -27,7 +29,7 @@ pub(super) enum Inventory {
 }
 
 impl EventState {
-    pub(super) fn revision(self, inventory: Inventory) -> u64 {
+    pub(in crate::docker) fn revision(self, inventory: Inventory) -> u64 {
         self.revisions[inventory as usize]
     }
 
@@ -121,7 +123,7 @@ impl Events {
                     let mut command = match &engine {
                         Engine::Local(_) => engine.command(docker),
                         Engine::Remote(ssh) => {
-                            super::remote_query_command(ssh, &super::remote_docker_command(&docker))
+                            crate::docker::remote_query_command(ssh, &crate::docker::remote_docker_command(&docker))
                         }
                     };
                     command
@@ -192,7 +194,7 @@ impl Events {
                             }
                         }
                         drop(receive);
-                        super::stop_stream(&mut child);
+                        crate::docker::stop_stream(&mut child);
                         let _ = reader.join();
                     }
                     worker_state.lock().unwrap().mark_unreachable();
@@ -282,7 +284,7 @@ mod tests {
 
     #[test]
     fn event_resume_preserves_subsecond_precision() {
-        let engine = Engine::Local(super::super::EngineTarget::new("default").unwrap());
+        let engine = Engine::Local(crate::docker::EngineTarget::new("default").unwrap());
         let command = event_command(&engine, Some(1234567890));
         assert!(command
             .argv()

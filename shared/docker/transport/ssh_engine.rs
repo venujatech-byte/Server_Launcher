@@ -1,12 +1,12 @@
 //! Resolve a saved SSH profile to a pinned Unix socket and reuse read connections.
 
-use super::{command::CLEARED_DOCKER_ENV, discovery::output_text, *};
+use crate::docker::{command::CLEARED_DOCKER_ENV, discovery::output_text, *};
 use crate::config::SshRemoteHost;
 use std::{process::{Command, Output}, time::{Duration, Instant, SystemTime}};
 
 const PROBE_STARTED: &str = "__SL_DOCKER_PROBE_STARTED__\n";
 
-pub(super) fn profile_binding(host: &SshRemoteHost) -> String {
+pub(in crate::docker) fn profile_binding(host: &SshRemoteHost) -> String {
     use sha2::{Digest, Sha256};
 
     // This identity is used in memory. Saved sudo preferences keep their original key.
@@ -20,9 +20,9 @@ pub(super) fn profile_binding(host: &SshRemoteHost) -> String {
     format!("{:x}", digest.finalize())
 }
 
-pub(super) const STATUS_FORMAT: &str = r#"{"ServerVersion":{{json .ServerVersion}},"OSType":{{json .OSType}},"Architecture":{{json .Architecture}},"SecurityOptions":{{json .SecurityOptions}}}"#;
+pub(in crate::docker) const STATUS_FORMAT: &str = r#"{"ServerVersion":{{json .ServerVersion}},"OSType":{{json .OSType}},"Architecture":{{json .Architecture}},"SecurityOptions":{{json .SecurityOptions}}}"#;
 
-pub(super) fn remote_context_command() -> String {
+pub(in crate::docker) fn remote_context_command() -> String {
     format!(
         r#"unset {}
 endpoint=$(docker context inspect --format {}) || exit "$?"
@@ -46,7 +46,7 @@ pub fn remote_docker_command(command: &DockerCommand) -> String {
     )
 }
 
-pub(super) fn split_remote_discovery(output: &[u8]) -> Option<(EngineTarget, usize)> {
+pub(in crate::docker) fn split_remote_discovery(output: &[u8]) -> Option<(EngineTarget, usize)> {
     let line_end = output.iter().position(|&byte| byte == b'\n')?;
     let endpoint = std::str::from_utf8(&output[..line_end]).ok()?;
     let path = endpoint.strip_prefix("unix:///")?;
@@ -62,23 +62,23 @@ pub enum SshDockerFailure {
     Docker(ProbeFailure),
 }
 
-pub(super) type RemoteStatus = Result<serde_json::Value, SshDockerFailure>;
+pub(in crate::docker) type RemoteStatus = Result<serde_json::Value, SshDockerFailure>;
 
 #[derive(Clone)]
 pub struct SshEngine {
-    pub(super) host: SshRemoteHost,
-    pub(super) endpoint: EngineTarget,
+    pub(in crate::docker) host: SshRemoteHost,
+    pub(in crate::docker) endpoint: EngineTarget,
     query: QuerySession,
 }
 
 #[derive(Clone, Default)]
-pub(super) struct QuerySession {
+pub(in crate::docker) struct QuerySession {
     #[cfg(unix)]
     socket: Option<std::sync::Arc<QuerySocket>>,
 }
 
 impl QuerySession {
-    pub(super) fn new() -> Self {
+    pub(in crate::docker) fn new() -> Self {
         #[cfg(unix)]
         return Self {
             socket: tempfile::Builder::new().prefix("sl-docker-").tempdir_in("/tmp")
@@ -88,7 +88,7 @@ impl QuerySession {
         Self::default()
     }
 
-    pub(super) fn path(&self) -> Option<std::path::PathBuf> {
+    pub(in crate::docker) fn path(&self) -> Option<std::path::PathBuf> {
         #[cfg(unix)]
         return self.socket.as_deref()?.0.as_ref().map(|dir| dir.path().join("ssh"));
         #[cfg(not(unix))]
@@ -118,7 +118,7 @@ impl Drop for QuerySocket {
 }
 
 impl SshEngine {
-    pub(super) fn discover(
+    pub(in crate::docker) fn discover(
         mut host: SshRemoteHost,
         query: QuerySession,
     ) -> Result<(Self, RemoteStatus), SshDockerFailure> {
@@ -137,16 +137,16 @@ impl SshEngine {
         // Preserve the verified endpoint for a sudo retry if direct access was denied.
         output.stdout = output.stdout.split_off(status_start);
         let status = checked_output(output, uses_sshpass)
-            .and_then(|bytes| super::parse_json_output(&bytes).map_err(SshDockerFailure::Docker));
+            .and_then(|bytes| crate::docker::parse_json_output(&bytes).map_err(SshDockerFailure::Docker));
         Ok((Self { host, endpoint, query }, status))
     }
 
     pub fn probe(&self, operation: &str, args: &[&str]) -> Result<Vec<u8>, SshDockerFailure> {
         let command = DockerCommand::new(&self.endpoint, operation).args(args.iter().copied());
-        self.read_script(&remote_docker_command(&command), super::discovery::probe_budget(operation, args))
+        self.read_script(&remote_docker_command(&command), crate::docker::discovery::probe_budget(operation, args))
     }
 
-    pub(super) fn probe_script(&self, script: &str) -> Result<Vec<u8>, SshDockerFailure> {
+    pub(in crate::docker) fn probe_script(&self, script: &str) -> Result<Vec<u8>, SshDockerFailure> {
         self.read_script(script, Duration::from_secs(35))
     }
 
@@ -157,7 +157,7 @@ impl SshEngine {
     }
 }
 
-pub(super) fn ssh_query_command(
+pub(in crate::docker) fn ssh_query_command(
     host: &SshRemoteHost,
     request: &str,
     socket: Option<&std::path::Path>,
@@ -194,13 +194,13 @@ pub(crate) fn build_docker_forward_command(host: &SshRemoteHost, forward: &str) 
     command
 }
 
-pub(super) fn remote_binary_command(engine: &SshEngine, script: &str) -> Command {
+pub(in crate::docker) fn remote_binary_command(engine: &SshEngine, script: &str) -> Command {
     sudo::ssh_command(script, &engine.endpoint.access, |request| {
         build_docker_binary_ssh_command(&engine.host, request)
     })
 }
 
-pub(super) fn remote_query_command(engine: &SshEngine, script: &str) -> Command {
+pub(in crate::docker) fn remote_query_command(engine: &SshEngine, script: &str) -> Command {
     let socket = engine.query.path();
     sudo::ssh_command(script, &engine.endpoint.access, |request| {
         ssh_query_command(&engine.host, request, socket.as_deref())
@@ -252,9 +252,9 @@ fn has_start_marker(stderr: &[u8]) -> bool {
     stderr.windows(PROBE_STARTED.len()).any(|part| part == PROBE_STARTED.as_bytes())
 }
 
-pub(super) fn remote_capture_failure(error: std::io::Error, started: bool) -> SshDockerFailure {
+pub(in crate::docker) fn remote_capture_failure(error: std::io::Error, started: bool) -> SshDockerFailure {
     match (error.kind(), started) {
-        (std::io::ErrorKind::FileTooLarge, _) => SshDockerFailure::Docker(super::discovery::output_limit_failure()),
+        (std::io::ErrorKind::FileTooLarge, _) => SshDockerFailure::Docker(crate::docker::discovery::output_limit_failure()),
         (std::io::ErrorKind::TimedOut, true) => SshDockerFailure::Docker(ProbeFailure::CommandFailed(
             "The SSH host answered, but Docker exceeded the read deadline.".into())),
         (std::io::ErrorKind::TimedOut, false) => SshDockerFailure::Transport(

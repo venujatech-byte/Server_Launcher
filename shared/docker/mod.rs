@@ -12,7 +12,6 @@ mod dockerize_templates;
 mod dockerize_files;
 mod dockerize_remote_files;
 pub mod dockerize_review;
-mod events;
 mod exec;
 mod image_actions;
 mod image_catalog;
@@ -26,18 +25,13 @@ mod maintenance;
 mod networks;
 pub mod page;
 mod registry;
-pub(crate) mod sudo;
 mod stats;
 mod tunnel;
 mod volumes;
 
-mod command;
-mod discovery;
-mod engine;
-mod parsers;
-mod ssh_engine;
 #[cfg(test)]
 mod tests;
+mod transport;
 
 pub use command::{quote_posix, DockerCommand, EngineTarget};
 pub use discovery::{classify_probe_failure, LocalEngineDiscovery, ProbeFailure};
@@ -50,3 +44,10 @@ use discovery::{discover_local_engine, engine_block_reason, parse_json_output};
 use engine::{stop_stream, Engine};
 use parsers::valid_container_id;
 use ssh_engine::{remote_binary_command, remote_query_command};
+use transport::command;
+use transport::discovery;
+use transport::engine;
+use transport::events;
+use transport::parsers;
+use transport::ssh_engine;
+pub(crate) use transport::sudo;

@@ -24,23 +24,8 @@ impl Volumes {
                 page::dialog_style(ui);
                 ui.label(engine_name);
                 match form {
-                    Form::Create(name) => {
-                        ui.label("Name");
-                        ui.add(
-                            egui::TextEdit::singleline(name)
-                                .hint_text("application-data")
-                                .char_limit(255),
-                        );
-                        ui.label("Driver: local");
-                    }
-                    Form::Remove(volume) => {
-                        ui.label(RichText::new(&volume.name).strong());
-                        ui.colored_label(
-                            page::theme(ui).warning,
-                            "Removing this volume permanently deletes its data.",
-                        );
-                        ui.label("Docker will recheck that no containers are attached.");
-                    }
+                    Form::Create(name) => dialog_create::render(ui, name),
+                    Form::Remove(volume) => dialog_remove::render(ui, &volume.name),
                 }
                 if let Some(error) = &self.form_error {
                     ui.colored_label(page::theme(ui).danger, error);

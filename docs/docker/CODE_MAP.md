@@ -35,7 +35,8 @@ The paths below are relative to `shared/docker/`.
 | Open or create Compose project | `compose/editor.rs` | `compose/projects.rs`, `compose/transport.rs` |
 | Compose action confirmation | `compose/actions/dialog_confirm.rs` | `compose/actions/preflight.rs`, `jobs/queue.rs` |
 | Volumes list and overview | `volumes/view.rs` | `volumes/backend.rs`, `inventory.rs` |
-| Volume action confirmation | `volumes/dialog_confirm.rs` | `volumes/actions.rs` |
+| Create volume | `volumes/dialog_create.rs` | `volumes/actions.rs` |
+| Remove volume | `volumes/dialog_remove.rs` | `volumes/actions.rs` |
 | Networks list and overview | `networks/view.rs` | `networks/backend.rs`, `inventory.rs` |
 | Network action confirmation | `networks/dialog_confirm.rs` | `networks/actions.rs` |
 | Jobs list | `jobs/view/list.rs` | `jobs/queue.rs` |

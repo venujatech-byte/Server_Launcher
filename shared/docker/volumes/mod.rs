@@ -2,6 +2,8 @@
 
 mod actions;
 mod dialog_confirm;
+mod dialog_create;
+mod dialog_remove;
 mod backend;
 mod view;
 #[cfg(test)]

@@ -225,6 +225,8 @@ impl DockerPage {
         selected: &str,
         hosts: &[SshRemoteHost],
     ) -> Option<String> {
+        let ctx = ui.ctx().clone();
+        self.jobs.wake_on_change(move || ctx.request_repaint());
         match_widgets(ui);
         let p = theme(ui);
         let host = hosts.iter().find(|host| host.id == selected);

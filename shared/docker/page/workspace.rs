@@ -83,13 +83,10 @@ impl DockerPage {
                 if snapshot.target != engine.job_target() {
                     continue;
                 }
-                if matches!(
+                if !matches!(
                     snapshot.state,
                     super::super::jobs::JobState::Queued | super::super::jobs::JobState::Running
-                ) {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(250));
-                } else if snapshot.state != *last_state {
+                ) && snapshot.state != *last_state {
                     self.containers.invalidate();
                 }
                 *last_state = snapshot.state;
@@ -108,8 +105,6 @@ impl DockerPage {
             {
                 self.creation_jobs
                     .push((job, super::super::jobs::JobState::Queued));
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(250));
             }
             match self.view {
                 View::Containers => {

@@ -5,6 +5,7 @@ use super::output::Tail;
 
 fn fixture_job(state: JobState) -> Job {
     Job {
+        wake: None,
         data: Arc::new(Mutex::new(JobSnapshot {
             target: JobTarget {
                 machine: "This PC".into(),

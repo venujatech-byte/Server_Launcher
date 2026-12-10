@@ -68,9 +68,6 @@ impl JobsView {
         connection: Option<(&Engine, EventState)>,
     ) {
         let records = jobs.records();
-        if records.iter().any(|job| active(job.snapshot().state)) {
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
-        }
         self.checks
             .retain(|id, _| records.iter().any(|job| job.snapshot().id == *id));
         for check in self.checks.values_mut() {
@@ -120,6 +117,9 @@ impl JobsView {
     }
 
     pub fn render(&mut self, ui: &mut Ui, queue: &JobQueue, connected: Option<&Engine>) {
+        if self.active_count(queue) != 0 {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        }
         page::resource_panes(ui, |ui, pane| match pane {
             page::Pane::List => self.list(ui, queue),
             page::Pane::Detail => self.details(ui, queue, connected),

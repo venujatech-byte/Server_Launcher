@@ -133,7 +133,7 @@ pub(in crate::docker) fn capture_job(
     drop(command);
     let (sent, received) = mpsc::channel();
     if let Some(mut reader) = reader {
-        let live = Arc::clone(&job.live);
+        let job = job.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("docker-job-output".into())
             .spawn(move || {
@@ -148,7 +148,8 @@ pub(in crate::docker) fn capture_job(
                     if published
                         .is_none_or(|time: Instant| time.elapsed() >= Duration::from_millis(125))
                     {
-                        live.lock().unwrap().output = policy.render(tail.complete(false)).into();
+                        job.live.lock().unwrap().output = policy.render(tail.complete(false)).into();
+                        job.wake();
                         published = Some(Instant::now());
                     }
                 }

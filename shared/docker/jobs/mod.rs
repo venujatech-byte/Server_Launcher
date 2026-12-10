@@ -222,8 +222,11 @@ pub struct JobSnapshot {
     pub output: Arc<str>,
 }
 
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Job {
+    wake: Option<Wake>,
     data: Arc<Mutex<JobSnapshot>>,
     cancel: Arc<AtomicBool>,
     live: Arc<Mutex<Live>>,
@@ -239,6 +242,12 @@ struct Live {
 }
 
 impl Job {
+    fn wake(&self) {
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
+
     pub fn snapshot(&self) -> JobSnapshot {
         self.data.lock().unwrap().clone()
     }
@@ -259,6 +268,8 @@ impl Job {
         let mut live = self.live.lock().unwrap();
         live.dispatched = true;
         live.stage = "Running on engine";
+        drop(live);
+        self.wake();
         Ok(child)
     }
 
@@ -301,6 +312,7 @@ impl Job {
                     queue.lock().unwrap().retain(|pending| !Arc::ptr_eq(&pending.job.data, &self.data));
                 }
                 self.mirror_build("Canceled before the build started.");
+                self.wake();
             }
             JobState::Running => self.cancel.store(true, Ordering::Release),
             _ => {}
@@ -343,6 +355,7 @@ impl Pending {
             self.job.snapshot().target.label()
         ));
         self.job.live.lock().unwrap().stage = "Checking prerequisites";
+        self.job.wake();
         let check = self.preflight.map_or(Ok(()), |check| check());
         if check.is_err() || self.job.cancel_requested() {
             let mut data = self.job.data.lock().unwrap();
@@ -356,6 +369,7 @@ impl Pending {
             let state = data.state;
             drop(data);
             self.job.mirror_build(super::builds::state(state));
+            self.job.wake();
             return;
         }
         self.job.live.lock().unwrap().stage = "Starting engine command";
@@ -447,5 +461,6 @@ impl Pending {
         data.output = output.into();
         drop(data);
         self.job.mirror_build(super::builds::state(state));
+        self.job.wake();
     }
 }

@@ -1,0 +1,73 @@
+//! Draws the selected container header and dispatches its detail tabs.
+
+use crate::docker::{exec, jobs, lifecycle, page, Engine};
+use egui::{RichText, Ui};
+use super::{chip, Containers, DetailTab};
+
+impl Containers {
+    pub(super) fn details(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        lifecycle: &mut lifecycle::Lifecycle,
+        queue: &mut jobs::JobQueue,
+        engine_name: &str,
+        stale: bool,
+    ) -> bool {
+        let mut finished = false;
+        egui::Frame::none().fill(page::theme(ui).bg_card).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let p = page::theme(ui);
+            if let Some(Ok(info)) = &self.overview {
+                let name = info["Name"].as_str().unwrap_or_default().trim_start_matches('/');
+                let state = info["State"]["Status"].as_str().unwrap_or("Unavailable");
+                let image = info["Config"]["Image"].as_str().unwrap_or("Unavailable");
+                ui.horizontal_wrapped(|ui| {
+                    ui.heading(name);
+                    let color = if state == "running" { p.success } else { p.text_muted };
+                    chip(ui, &format!("● {state}"), color);
+                });
+                ui.add(egui::Label::new(RichText::new(image).small().color(p.text_muted)).truncate()).on_hover_text(image);
+            }
+            if self.selected.is_none() {
+                ui.colored_label(p.text_muted, "Select a container to see its details.");
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut self.tab, DetailTab::Overview, "Overview");
+                ui.selectable_value(&mut self.tab, DetailTab::Logs, "Logs");
+                ui.selectable_value(&mut self.tab, DetailTab::Stats, "Stats");
+                ui.selectable_value(&mut self.tab, DetailTab::Exec, "Exec");
+            });
+            ui.separator();
+            if !matches!(self.tab, DetailTab::Overview | DetailTab::Stats) { self.stats.close(); }
+            if self.tab != DetailTab::Overview { self.recent_logs.close(); }
+            if self.tab == DetailTab::Logs {
+                if let Some(id) = &self.selected {
+                    self.logs.render(ui, engine, id, stale);
+                } else {
+                    ui.label("Select a container to view its logs.");
+                }
+                return;
+            }
+            self.logs.close();
+            if self.tab == DetailTab::Stats {
+                if let Some(id) = &self.selected {
+                    let running = self.rows.iter().any(|row| row.id == *id && row.state == "running");
+                    self.stats.render(ui, engine, id, running, stale || self.inventory_error.is_some());
+                } else {
+                    ui.label("Select a running container to view its stats.");
+                }
+                return;
+            }
+            if self.tab == DetailTab::Exec {
+                let info = self.overview.as_ref().and_then(|value| value.as_ref().ok());
+                let blocked = stale || self.inventory_error.is_some() || self.detail.is_some();
+                exec::render(ui, engine, engine_name, info, blocked, &mut self.exec_error);
+                return;
+            }
+            finished = self.overview(ui, engine, lifecycle, queue, engine_name, stale);
+        });
+        finished
+    }
+}

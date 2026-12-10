@@ -60,21 +60,47 @@ pub(super) struct Inspection {
     pub(super) attachments: Vec<Attachment>,
 }
 
+const MOUNT_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"state":{{json .State.Status}},"mounts":{{json .Mounts}}}"#;
+const LIST_FLAGS: &[&str] = &["ls", "--format", "{{json .}}"];
+
 pub(super) fn read_inventory(engine: Engine) -> Result<Inventory, String> {
-    let output = engine.read("volume", &["ls", "--format", "{{json .}}"])?;
-    let rows = parse_json_lines(&output)?
-        .into_iter()
-        .map(|json| {
-            serde_json::from_value(json)
-                .map_err(|_| "Docker returned an unreadable volume.".to_owned())
-        })
-        .collect::<Result<Vec<Volume>, String>>()?;
+    let list = crate::docker::DockerCommand::new(engine.target(), "volume").args(LIST_FLAGS.iter().copied());
+    if let Some(snapshot) = crate::docker::inventory::remote_snapshot(&engine, list, MOUNT_FORMAT) {
+        let snapshot = snapshot?;
+        let rows = volume_rows(&snapshot.rows)?;
+        let attachments = match snapshot.attachments {
+            Some((ids, inspected)) if !rows.is_empty() => (|| {
+                let ids = parse_json_lines(&ids)?;
+                let ids = container_ids(&ids)?;
+                let mut index = HashMap::new();
+                verified_attachments(&inspected, &ids, &mut index)?;
+                Ok(index)
+            })(),
+            _ if rows.is_empty() => Ok(HashMap::new()),
+            _ => Err("Could not inspect volume attachments on the selected engine. Refresh to retry.".into()),
+        };
+        return Ok(Inventory { rows, attachments });
+    }
+    let rows = volume_rows(&engine.read("volume", LIST_FLAGS)?)?;
     let attachments = if rows.is_empty() {
         Ok(HashMap::new())
     } else {
         read_attachments(&engine, None)
     };
     Ok(Inventory { rows, attachments })
+}
+
+fn volume_rows(output: &str) -> Result<Vec<Volume>, String> {
+    output.lines().filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).map_err(|_| "Docker returned an unreadable volume.".into()))
+        .collect()
+}
+
+fn container_ids(rows: &[serde_json::Value]) -> Result<Vec<&str>, String> {
+    rows.iter().map(|id| id.as_str()
+        .filter(|id| crate::docker::valid_container_id(id))
+        .ok_or_else(|| "Docker returned an invalid container ID while checking volume attachments.".to_owned()))
+        .collect()
 }
 
 pub(super) fn read_attachments(engine: &Engine, volume: Option<&str>) -> Result<AttachmentIndex, String> {
@@ -84,48 +110,40 @@ pub(super) fn read_attachments(engine: &Engine, volume: Option<&str>) -> Result<
         args.extend(["--filter", filter]);
     }
     let ids = parse_json_lines(
-        &engine
-            .read("ps", &args)
-            .map_err(|error| format!("Could not verify volume attachments: {error}"))?,
+        &engine.read("ps", &args).map_err(|error| format!("Could not verify volume attachments: {error}"))?,
     )?;
+    let ids = container_ids(&ids)?;
     let mut index = HashMap::new();
     for batch in ids.chunks(64) {
-        let format = r#"{"id":{{json .Id}},"name":{{json .Name}},"state":{{json .State.Status}},"mounts":{{json .Mounts}}}"#;
-        let mut args = vec!["inspect", "--format", format, "--"];
-        for id in batch {
-            args.push(
-                id.as_str()
-                    .filter(|id| super::super::valid_container_id(id))
-                    .ok_or(
-                    "Docker returned an invalid container ID while checking volume attachments.",
-                )?,
-            );
-        }
-        let output = engine
-            .read("container", &args)
+        let mut args = vec!["inspect", "--format", MOUNT_FORMAT, "--"];
+        args.extend_from_slice(batch);
+        let output = engine.read("container", &args)
             .map_err(|error| format!("Could not inspect volume attachments: {error}"))?;
-        let rows = parse_json_lines(&output)?;
-        if rows.len() != batch.len() {
-            return Err("Container inventory changed while checking volume attachments. Refresh and try again.".into());
-        }
-        let mut checked = std::collections::HashSet::new();
-        for row in rows {
-            let container: Container = serde_json::from_value(row)
-                .map_err(|_| "Docker returned an unreadable mount list.".to_owned())?;
-            if !super::super::valid_container_id(&container.id)
-                || !batch
-                    .iter()
-                    .any(|id| id.as_str() == Some(container.id.as_str()))
-                || !checked.insert(container.id.clone())
-            {
-                return Err(
-                    "Docker returned an invalid container ID while inspecting attachments.".into(),
-                );
-            }
-            add_attachments(&mut index, container)?;
-        }
+        verified_attachments(&output, batch, &mut index)?;
     }
     Ok(index)
+}
+
+pub(super) fn verified_attachments(
+    output: &str, ids: &[&str], index: &mut AttachmentIndex,
+) -> Result<(), String> {
+    let mut expected = ids.iter().copied().collect::<std::collections::HashSet<_>>();
+    let invalid = "Container inventory changed while checking volume attachments. Refresh and try again.";
+    if expected.len() != ids.len() {
+        return Err(invalid.into());
+    }
+    for line in output.lines().filter(|line| !line.trim().is_empty()) {
+        let container: Container = serde_json::from_str(line)
+            .map_err(|_| "Docker returned an unreadable mount list.".to_owned())?;
+        if !expected.remove(container.id.as_str()) {
+            return Err(invalid.into());
+        }
+        add_attachments(index, container)?;
+    }
+    if !expected.is_empty() {
+        return Err(invalid.into());
+    }
+    Ok(())
 }
 
 pub(super) fn add_attachments(index: &mut AttachmentIndex, container: Container) -> Result<(), String> {

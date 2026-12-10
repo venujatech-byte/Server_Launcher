@@ -1,6 +1,13 @@
 //! Regression tests for attachment and resource identity checks.
 
 use super::*;
+
+#[test]
+fn a_volume_snapshot_requires_complete_attachment_data() {
+    let mut index = HashMap::new();
+    assert!(verified_attachments("", &["missing"], &mut index).is_err());
+    assert!(verified_attachments("", &[], &mut index).is_ok());
+}
 use super::actions::same_identity;
 
 #[test]

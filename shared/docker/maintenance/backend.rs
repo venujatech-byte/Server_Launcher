@@ -1,0 +1,100 @@
+//! Reads disk usage and submits a scoped build-cache cleanup to the queue.
+
+use crate::docker::{jobs::{Job, JobEngine, JobOutput, JobQueue}, parse_formatted_bytes, parse_json_lines, Engine};
+use serde::Deserialize;
+use serde_json::Value;
+use std::time::Duration;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub(super) struct Usage {
+    #[serde(rename = "Type")]
+    pub(super) kind: String,
+    pub(super) total_count: Value,
+    pub(super) active: Value,
+    pub(super) size: String,
+    pub(super) reclaimable: String,
+}
+
+pub(super) struct Report {
+    pub(super) rows: Vec<Usage>,
+    pub(super) prune_support: Result<(), String>,
+}
+
+pub(super) fn report(engine: Engine) -> Result<Report, String> {
+    let output = engine.read("system", &["df", "--format", "{{json .}}"])?;
+    let rows: Vec<Usage> = parse_json_lines(&output)?
+        .into_iter()
+        .map(|item| {
+            serde_json::from_value(item)
+                .map_err(|_| "Docker returned unreadable disk usage.".to_owned())
+        })
+        .collect::<Result<_, _>>()?;
+    if rows.is_empty() {
+        return Err("Docker returned no disk usage rows.".into());
+    }
+    let prune_support = require_filtered_prune(&engine);
+    Ok(Report { rows, prune_support })
+}
+
+fn require_filtered_prune(engine: &Engine) -> Result<(), String> {
+    let help = engine
+        .read("buildx", &["prune", "--help"])
+        .map_err(|_| "Build cache cleanup requires Docker Buildx on this machine.".to_owned())?;
+    if !help.contains("--filter") {
+        return Err("Update Docker Buildx to use filtered cache cleanup on this machine.".into());
+    }
+    Ok(())
+}
+
+pub(super) fn count(value: &Value) -> String {
+    value
+        .as_u64()
+        .or_else(|| value.as_str()?.parse().ok())
+        .map_or("Unavailable".into(), |value| value.to_string())
+}
+
+pub(super) fn readable_size(raw: &str) -> &str {
+    let value = raw.split_once(" (").map_or(raw, |(value, _)| value);
+    if parse_formatted_bytes(value).value.is_some() {
+        raw
+    } else {
+        "Unavailable"
+    }
+}
+
+pub(super) fn cache_filter(days: u16) -> Option<String> {
+    (1..=365)
+        .contains(&days)
+        .then(|| format!("until={}h", u32::from(days) * 24))
+}
+
+pub(super) fn prune_args(filter: &str) -> [&str; 6] {
+    [
+        "prune",
+        "--builder",
+        "default",
+        "--filter",
+        filter,
+        "--force",
+    ]
+}
+
+pub(super) fn submit(queue: &mut JobQueue, engine: &Engine, days: u16) -> Result<Job, String> {
+    let filter = cache_filter(days).ok_or("Choose a cache age from 1 to 365 days.")?;
+    let target = engine.clone();
+    let check = Box::new(move || require_filtered_prune(&target));
+    queue
+        .submit_checked(
+            match engine {
+                Engine::Local(target) => JobEngine::Local(target),
+                Engine::Remote(engine) => JobEngine::Ssh(engine),
+            },
+            "buildx",
+            &prune_args(&filter),
+            Duration::from_secs(300),
+            JobOutput::Redact(Vec::new()),
+            Some(check),
+        )
+        .map_err(|error| error.to_string())
+}

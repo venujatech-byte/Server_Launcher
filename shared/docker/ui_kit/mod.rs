@@ -86,6 +86,9 @@ pub(in crate::docker) fn dialog(ctx: &egui::Context, id: &'static str, title: &s
 pub(in crate::docker) fn dialog_style(ui: &mut Ui) {
     let palette = dialog_palette(ui.ctx());
     ui_kit::apply_dialog_style(ui, &palette);
+    for font in ui.style_mut().text_styles.values_mut() {
+        font.size = font.size.max(11.0);
+    }
     let widgets = &mut ui.visuals_mut().widgets;
     widgets.inactive.weak_bg_fill = palette.bg_button;
     widgets.hovered.weak_bg_fill = palette.bg_button_hover;
@@ -108,6 +111,7 @@ pub(in crate::docker) fn match_widgets(ui: &mut Ui) {
         (egui::TextStyle::Heading, 17.0),
         (egui::TextStyle::Body, 12.5),
         (egui::TextStyle::Button, 12.0),
+        (egui::TextStyle::Small, 11.0),
         (egui::TextStyle::Monospace, 11.5),
     ] {
         if let Some(font) = style.text_styles.get_mut(&text_style) {

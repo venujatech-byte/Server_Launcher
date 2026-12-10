@@ -5,7 +5,7 @@ mod app;
 mod launcher_logs;
 #[path = "../../shared/launcher_logs_view.rs"]
 mod launcher_logs_view;
-#[path = "../../shared/docker.rs"]
+#[path = "../../shared/docker/mod.rs"]
 #[allow(dead_code)]
 mod docker;
 #[cfg(target_os = "linux")]

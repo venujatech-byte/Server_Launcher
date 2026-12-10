@@ -8,7 +8,7 @@ Volumes, Networks, and Jobs. To generate Docker files for a server project, open
 
 ## Where the code lives
 
-Both desktop editions load the same [Docker module](../../shared/docker.rs).
+Both desktop editions load the same [Docker module](../../shared/docker/mod.rs).
 The [Docker page](../../shared/docker/page/mod.rs) wires the machine picker,
 connection state, and resource tabs together.
 

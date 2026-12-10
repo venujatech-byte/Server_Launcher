@@ -3,6 +3,7 @@
 use super::{DockerCommand, Engine};
 use egui::{RichText, Ui};
 use std::{
+    collections::VecDeque,
     io::{self, Read},
     process::Stdio,
     sync::{
@@ -48,8 +49,8 @@ impl Logs {
             Session::start(ui, move |_| Ok(container_logs(&engine, &id, "3", false)), false)
         });
         let (text, error, done) = {
-            let output = session.output.lock().unwrap();
-            (String::from_utf8_lossy(&output.bytes).into_owned(), output.error.clone(), output.done)
+            let mut output = session.output.lock().unwrap();
+            (output.text(), output.error.clone(), output.done)
         };
         if let Some(error) = error {
             ui.colored_label(super::page::theme(ui).warning, error);
@@ -85,9 +86,9 @@ impl Logs {
         }
         let session = self.session.as_ref().unwrap();
         let (text, error, done, clipped) = {
-            let output = session.output.lock().unwrap();
+            let mut output = session.output.lock().unwrap();
             (
-                String::from_utf8_lossy(&output.bytes).into_owned(),
+                output.text(),
                 output.error.clone(),
                 output.done,
                 output.clipped,
@@ -122,7 +123,7 @@ impl Logs {
                 .add_enabled(!text.is_empty(), egui::Button::new("Copy logs"))
                 .clicked()
             {
-                ui.ctx().copy_text(text.clone());
+                ui.ctx().copy_text(text.to_string());
             }
         });
         if let Some(follow) = restart {
@@ -164,7 +165,8 @@ fn container_logs(engine: &Engine, id: &str, tail: &str, follow: bool) -> std::p
 
 #[derive(Default)]
 struct Output {
-    bytes: Vec<u8>,
+    bytes: VecDeque<u8>,
+    text: Option<Arc<str>>,
     clipped: bool,
     done: bool,
     error: Option<String>,
@@ -181,7 +183,14 @@ impl Output {
         let excess = (self.bytes.len() + bytes.len()).saturating_sub(LIMIT);
         self.clipped |= excess > 0;
         self.bytes.drain(..excess);
-        self.bytes.extend_from_slice(bytes);
+        self.bytes.extend(bytes);
+        self.text = None;
+    }
+
+    fn text(&mut self) -> Arc<str> {
+        Arc::clone(self.text.get_or_insert_with(|| {
+            String::from_utf8_lossy(self.bytes.make_contiguous()).as_ref().into()
+        }))
     }
 }
 
@@ -296,9 +305,8 @@ fn collect(
     if status?.success() {
         return Ok(());
     }
-    let output = output.lock().unwrap();
-    let raw = String::from_utf8_lossy(&output.bytes);
-    let lower = raw.to_ascii_lowercase();
+    let text = output.lock().unwrap().text();
+    let lower = text.to_ascii_lowercase();
     if lower.contains("logging driver")
         && (lower.contains("does not support reading") || lower.contains("doesn't support reading"))
     {
@@ -333,7 +341,7 @@ mod tests {
             });
         });
         assert!(cancel.load(Ordering::Acquire));
-        assert_eq!(output.lock().unwrap().bytes, b"last log line\n");
+        assert_eq!(output.lock().unwrap().text().as_ref(), "last log line\n");
         assert!(logs.session.is_some());
         assert!(empty.session.is_none());
     }
@@ -344,7 +352,18 @@ mod tests {
         output.append(&vec![b'x'; LIMIT + 1]);
         output.append(b"end");
         assert_eq!(output.bytes.len(), LIMIT);
-        assert!(output.bytes.ends_with(b"end"));
+        assert!(output.text().ends_with("end"));
         assert!(output.clipped);
+    }
+
+    #[test]
+    fn log_text_is_shared_until_the_stream_changes() {
+        let mut output = Output::default();
+        output.append(b"one\n");
+        let first = output.text();
+        assert!(Arc::ptr_eq(&first, &output.text()));
+        output.append(b"two\n");
+        assert_eq!(first.as_ref(), "one\n");
+        assert_eq!(output.text().as_ref(), "one\ntwo\n");
     }
 }

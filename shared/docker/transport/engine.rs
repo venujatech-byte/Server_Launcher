@@ -73,6 +73,7 @@ pub(in crate::docker) fn read_failure(failure: SshDockerFailure) -> String {
         SshDockerFailure::Docker(ProbeFailure::PermissionDenied(_)) => {
             "Permission denied accessing the Docker socket.".into()
         }
+        SshDockerFailure::Docker(ProbeFailure::OutputLimit) => discovery::OUTPUT_LIMIT_MESSAGE.into(),
         SshDockerFailure::Docker(ProbeFailure::CliMissing) => "Docker CLI missing.".into(),
         SshDockerFailure::Docker(
             ProbeFailure::DaemonUnavailable(reason) | ProbeFailure::CommandFailed(reason),

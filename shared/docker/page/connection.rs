@@ -125,6 +125,10 @@ pub(super) fn show_failure(failure: ProbeFailure) -> Connection {
             "Engine unavailable",
             "Start Docker on the selected machine, then refresh.".into(),
         ),
+        ProbeFailure::OutputLimit => Connection::Unavailable(
+            "Docker output limit",
+            crate::docker::discovery::OUTPUT_LIMIT_MESSAGE.into(),
+        ),
         ProbeFailure::CommandFailed(message) => Connection::Unavailable("Probe failed", message),
     }
 }

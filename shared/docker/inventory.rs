@@ -1,6 +1,6 @@
 //! Batch a resource list and its container attachments over one SSH session.
 
-use super::{sudo::Access, DockerCommand, Engine, CLEARED_DOCKER_ENV};
+use super::{sudo::Access, DockerCommand, Engine, ProbeFailure, SshDockerFailure, CLEARED_DOCKER_ENV};
 
 const SEPARATOR: &str = "\x1e\n";
 const FAILED: &str = "\x1efailed\n";
@@ -23,15 +23,18 @@ pub(super) fn remote_snapshot(
         return None;
     }
     let command = snapshot_script(engine, list, inspect_format);
-    Some(
-        ssh.probe_script(&command)
-            .map_err(super::engine::read_failure)
-            .and_then(|bytes| {
-                let output = String::from_utf8(bytes)
-                    .map_err(|_| "Docker returned unreadable inventory.")?;
-                split_snapshot(output)
-            }),
-    )
+    snapshot_result(ssh.probe_script(&command))
+}
+
+fn snapshot_result(result: Result<Vec<u8>, SshDockerFailure>) -> Option<Result<InventoryRead, String>> {
+    // Separate reads keep the same per-command limits when the combined output is too large.
+    if matches!(result, Err(SshDockerFailure::Docker(ProbeFailure::OutputLimit))) {
+        return None;
+    }
+    Some(result.map_err(super::engine::read_failure).and_then(|bytes| {
+        let output = String::from_utf8(bytes).map_err(|_| "Docker returned unreadable inventory.")?;
+        split_snapshot(output)
+    }))
 }
 
 fn snapshot_script(engine: &Engine, list: DockerCommand, inspect_format: &str) -> String {
@@ -104,6 +107,13 @@ fn split_snapshot(output: String) -> Result<InventoryRead, String> {
 mod tests {
     use super::*;
     use crate::docker::EngineTarget;
+
+    #[test]
+    fn only_an_oversize_snapshot_falls_back_to_separate_reads() {
+        assert!(snapshot_result(Err(SshDockerFailure::Docker(ProbeFailure::OutputLimit))).is_none());
+        assert!(matches!(snapshot_result(Err(SshDockerFailure::Transport("disconnected".into()))), Some(Err(_))));
+        assert!(matches!(snapshot_result(Ok(Vec::new())), Some(Err(_))));
+    }
 
     #[test]
     fn batched_inventory_keeps_the_engine_failure_reason() {

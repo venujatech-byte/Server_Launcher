@@ -254,7 +254,7 @@ fn has_start_marker(stderr: &[u8]) -> bool {
 
 pub(in crate::docker) fn remote_capture_failure(error: std::io::Error, started: bool) -> SshDockerFailure {
     match (error.kind(), started) {
-        (std::io::ErrorKind::FileTooLarge, _) => SshDockerFailure::Docker(crate::docker::discovery::output_limit_failure()),
+        (std::io::ErrorKind::FileTooLarge, _) => SshDockerFailure::Docker(ProbeFailure::OutputLimit),
         (std::io::ErrorKind::TimedOut, true) => SshDockerFailure::Docker(ProbeFailure::CommandFailed(
             "The SSH host answered, but Docker exceeded the read deadline.".into())),
         (std::io::ErrorKind::TimedOut, false) => SshDockerFailure::Transport(

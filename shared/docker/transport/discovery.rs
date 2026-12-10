@@ -6,6 +6,7 @@ use std::{process::{Command, Output}, time::Duration};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProbeFailure {
     CliMissing,
+    OutputLimit,
     PermissionDenied(String),
     DaemonUnavailable(String),
     CommandFailed(String),
@@ -76,15 +77,14 @@ pub(in crate::docker) fn run_probe_with_budget(command: Command, budget: Duratio
 pub(in crate::docker) fn local_capture_failure(error: std::io::Error) -> ProbeFailure {
     match error.kind() {
         std::io::ErrorKind::NotFound => ProbeFailure::CliMissing,
-        std::io::ErrorKind::FileTooLarge => output_limit_failure(),
+        std::io::ErrorKind::FileTooLarge => ProbeFailure::OutputLimit,
         std::io::ErrorKind::TimedOut => ProbeFailure::CommandFailed("Docker exceeded the local read deadline.".into()),
         _ => classify_probe_failure(&error.to_string()),
     }
 }
 
-pub(in crate::docker) fn output_limit_failure() -> ProbeFailure {
-    ProbeFailure::CommandFailed("Docker returned more inventory data than the launcher can capture. Narrow the inventory or use the CLI for this read.".into())
-}
+pub(in crate::docker) const OUTPUT_LIMIT_MESSAGE: &str =
+    "Docker returned more inventory data than the launcher can capture. Narrow the inventory or use the CLI for this read.";
 
 pub(in crate::docker) fn parse_json_output(bytes: &[u8]) -> Result<serde_json::Value, ProbeFailure> {
     serde_json::from_slice(bytes)

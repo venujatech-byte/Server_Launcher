@@ -24,13 +24,16 @@ impl Containers {
                     if self.detail.is_none() {
                         finished = lifecycle.render(ui, engine, engine_name, info, queue, blocked);
                     }
-                    if let Some(id) = &self.selected {
-                        let running = self.rows.iter().any(|row| row.id == *id && row.state == "running");
-                        if running {
-                            self.stats.render(ui, engine, id, true, blocked);
-                        } else {
-                            self.stats.close();
+                    let running = self.selected.as_ref().is_some_and(|id| {
+                        self.rows.iter().any(|row| row.id == *id && row.state == "running")
+                    });
+                    if running {
+                        self.stats.cached(ui);
+                        if ui.small_button("Open Stats").clicked() {
+                            self.tab = DetailTab::Stats;
                         }
+                    } else {
+                        self.stats.close();
                     }
                     let created = info["Created"].as_str().unwrap_or("Unavailable");
                     let policy = info["HostConfig"]["RestartPolicy"]["Name"].as_str().unwrap_or("Unavailable");

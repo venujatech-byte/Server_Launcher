@@ -84,6 +84,20 @@ impl Stats {
         *self = Self::default();
     }
 
+    pub(super) fn pause(&mut self) {
+        self.pending = None;
+        self.retry_at = None;
+    }
+
+    pub(super) fn cached(&self, ui: &mut Ui) -> bool {
+        if self.latest.is_none() {
+            return false;
+        }
+        ui.label("Last sample");
+        self.metrics(ui);
+        true
+    }
+
     pub fn render(&mut self, ui: &mut Ui, engine: &Engine, id: &str, running: bool, stale: bool) {
         if !crate::docker::valid_container_id(id) || !running {
             self.close();
@@ -92,8 +106,7 @@ impl Stats {
         }
 
         if stale {
-            self.pending = None;
-            self.retry_at = None;
+            self.pause();
         } else {
             if let Some(pending) = &self.pending {
                 if let Some(sample) = pending.latest.lock().unwrap().take() {
@@ -149,6 +162,11 @@ impl Stats {
             });
         }
 
+        self.metrics(ui);
+    }
+
+    fn metrics(&self, ui: &mut Ui) {
+        let p = crate::docker::page::theme(ui);
         let values = self
             .latest
             .as_ref()
@@ -311,6 +329,26 @@ mod tests {
             Some(2.0)
         );
         assert!(read_sample(&mut reader).unwrap().is_none());
+    }
+
+    #[test]
+    fn pausing_cancels_the_worker_and_keeps_the_last_sample() {
+        let (_sent, done) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut stats = Stats {
+            pending: Some(Pending {
+                latest: Arc::new(Mutex::new(None)),
+                done,
+                cancel: Arc::clone(&cancel),
+            }),
+            latest: Some(Sample::from_json(&serde_json::json!({"CPUPerc": "1%"}))),
+            error: None,
+            retry_at: Some(Instant::now()),
+        };
+        stats.pause();
+        assert!(cancel.load(Ordering::Acquire));
+        assert!(stats.retry_at.is_none());
+        assert_eq!(stats.latest.unwrap().cpu.value, Some(1.0));
     }
 
     #[test]

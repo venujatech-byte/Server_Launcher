@@ -40,7 +40,7 @@ impl Containers {
                 ui.selectable_value(&mut self.tab, DetailTab::Exec, "Exec");
             });
             ui.add_space(4.0);
-            if !matches!(self.tab, DetailTab::Overview | DetailTab::Stats) { self.stats.close(); }
+            if self.tab != DetailTab::Stats { self.stats.pause(); }
             if self.tab != DetailTab::Overview { self.recent_logs.close(); }
             if self.tab == DetailTab::Logs {
                 if let Some(id) = &self.selected {

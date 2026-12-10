@@ -7,7 +7,7 @@ use super::{matches_key, Filter, Images, Tab};
 impl Images {
     pub(super) fn list(&mut self, ui: &mut Ui) -> Option<(String, String, String)> {
         let mut chosen = None;
-        panel(ui, |ui| {
+        page::panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 page::search(ui, &mut self.query, "Search images");
                 page::filter(ui, &mut self.filter, Filter::All, "All");
@@ -143,16 +143,6 @@ impl Images {
     }
 }
 
-pub(super) fn panel(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
-    egui::Frame::none()
-        .fill(page::theme(ui).bg_card)
-        .rounding(12.0)
-        .inner_margin(12.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            contents(ui);
-        });
-}
 
 pub(super) fn tile(ui: &mut Ui, label: &str, value: &str) {
     egui::Frame::none()

@@ -5,7 +5,7 @@ use super::*;
 impl Networks {
     pub(super) fn list(&mut self, ui: &mut Ui) -> Option<String> {
         let mut selection = None;
-        panel(ui, |ui| {
+        page::panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 page::search(ui, &mut self.search, "Search networks");
                 page::filter(ui, &mut self.filter, Filter::All, "All");
@@ -100,7 +100,7 @@ impl Networks {
     pub(super) fn details(&self, ui: &mut Ui, blocked: bool) -> (Option<Action>, Option<String>) {
         let mut action = None;
         let mut focus = None;
-        panel(ui, |ui| {
+        page::panel(ui, |ui| {
             let Some((id, inventory)) = self.selected.as_ref().zip(self.inventory.as_ref()) else {
                 ui.label("Select a network to inspect it.");
                 return;
@@ -289,15 +289,4 @@ fn subnet_text(network: &Network) -> String {
     } else {
         list.join(", ")
     }
-}
-
-fn panel(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
-    egui::Frame::none()
-        .fill(page::theme(ui).bg_card)
-        .rounding(12.0)
-        .inner_margin(12.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            content(ui);
-        });
 }

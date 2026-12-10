@@ -19,7 +19,6 @@ pub(super) use transport::{capture, compose_command};
 use projects::{list, parent, rows, valid_name, Inventory, ProjectRow};
 use review::{review, Review};
 use transport::compose_query;
-use view::frame;
 
 use super::{
     containers::{chip, poll, spawn},
@@ -207,7 +206,7 @@ impl Compose {
             }
         }
         if self.unavailable {
-            frame(ui, |ui| {
+            page::panel(ui, |ui| {
                 ui.colored_label(page::theme(ui).warning, "Docker Compose plugin unavailable");
                 ui.label("Install or update the Docker Compose plugin on this engine’s machine, then refresh.");
             });

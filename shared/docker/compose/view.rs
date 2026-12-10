@@ -5,7 +5,7 @@ use super::*;
 impl Compose {
     pub(super) fn projects(&mut self, ui: &mut Ui, target: &JobTarget) -> Option<Project> {
         let mut chosen = None;
-        frame(ui, |ui| {
+        page::panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 page::search(ui, &mut self.search, "Search projects");
                 page::filter(ui, &mut self.filter, Filter::All, "All");
@@ -88,15 +88,4 @@ impl Compose {
         });
         chosen
     }
-}
-
-pub(super) fn frame(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
-    egui::Frame::none()
-        .fill(page::theme(ui).bg_card)
-        .rounding(12.0)
-        .inner_margin(12.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            content(ui);
-        });
 }

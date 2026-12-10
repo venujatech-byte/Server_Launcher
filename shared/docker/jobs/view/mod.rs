@@ -167,16 +167,6 @@ fn elapsed(snapshot: &JobSnapshot) -> String {
     }
 }
 
-fn panel(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
-    egui::Frame::none()
-        .fill(page::theme(ui).bg_card)
-        .rounding(12.0)
-        .inner_margin(12.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            content(ui);
-        });
-}
 
 fn tile(ui: &mut Ui, label: &str, value: &str) {
     egui::Frame::none()

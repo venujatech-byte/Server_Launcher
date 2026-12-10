@@ -5,7 +5,7 @@ use super::*;
 impl Volumes {
     pub(super) fn list(&mut self, ui: &mut Ui) -> Option<String> {
         let mut chosen = None;
-        panel(ui, |ui| {
+        page::panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 page::search(ui, &mut self.search, "Search volumes");
                 page::filter(ui, &mut self.filter, Filter::All, "All");
@@ -115,7 +115,7 @@ impl Volumes {
         blocked: bool,
     ) -> Option<String> {
         let mut focus = None;
-        panel(ui, |ui| {
+        page::panel(ui, |ui| {
             let Some(name) = self.selected.clone() else {
                 ui.label("Select a volume to inspect it.");
                 return;
@@ -271,15 +271,4 @@ impl Volumes {
         focus
     }
 
-}
-
-fn panel(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
-    egui::Frame::none()
-        .fill(page::theme(ui).bg_card)
-        .rounding(12.0)
-        .inner_margin(12.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            content(ui);
-        });
 }

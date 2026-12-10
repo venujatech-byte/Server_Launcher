@@ -4,7 +4,7 @@ use super::*;
 
 impl JobsView {
     pub(super) fn details(&mut self, ui: &mut Ui, queue: &JobQueue, connected: Option<&Engine>) {
-        panel(ui, |ui| {
+        page::panel(ui, |ui| {
             let id = self.selected;
             let job = queue
                 .records()

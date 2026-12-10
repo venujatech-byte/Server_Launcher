@@ -4,7 +4,7 @@ use super::*;
 
 impl JobsView {
     pub(super) fn list(&mut self, ui: &mut Ui, queue: &JobQueue) {
-        panel(ui, |ui| {
+        page::panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 page::search(ui, &mut self.search, "Search jobs");
                 for (filter, label) in [

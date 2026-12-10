@@ -10,7 +10,7 @@ impl Compose {
         engine_name: &str,
         stale: bool,
     ) {
-        frame(ui, |ui| {
+        page::panel(ui, |ui| {
             let Some(project) = self.selected.clone() else {
                 ui.label("Open or select a Compose project to review it.");
                 return;

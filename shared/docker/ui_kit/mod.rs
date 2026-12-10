@@ -169,6 +169,17 @@ pub(in crate::docker) fn search(ui: &mut Ui, query: &mut String, hint: &str) {
     );
 }
 
+pub(in crate::docker) fn panel(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    Frame::none()
+        .fill(theme(ui).bg_card)
+        .rounding(12.0)
+        .inner_margin(12.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            contents(ui);
+        });
+}
+
 pub(in crate::docker) fn tile(ui: &mut Ui, label: &str, value: &str) {
     let p = theme(ui);
     Frame::none()

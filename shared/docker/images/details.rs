@@ -2,7 +2,7 @@
 
 use crate::docker::{containers::spawn, image_actions, page, Engine};
 use egui::{RichText, Ui};
-use super::{backend, tab_history, tab_layers, tab_overview, view::panel, Images, Tab};
+use super::{backend, tab_history, tab_layers, tab_overview, Images, Tab};
 
 impl Images {
     pub(super) fn details(
@@ -12,7 +12,7 @@ impl Images {
         actions: &mut image_actions::ImageActions,
         stale: bool,
     ) {
-        panel(ui, |ui| {
+        page::panel(ui, |ui| {
             let Some((id, repo, tag)) = &self.selected else {
                 ui.label("Select an image to inspect it.");
                 return;

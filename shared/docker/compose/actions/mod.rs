@@ -171,7 +171,7 @@ impl Actions {
         });
     }
 
-    pub fn tick(&mut self, ctx: &egui::Context, engine: &Engine) -> bool {
+    pub fn tick(&mut self, engine: &Engine) -> bool {
         let target = engine.job_target();
         let mut changed = false;
         for record in &mut self.records {
@@ -179,9 +179,9 @@ impl Actions {
             if job.target != target {
                 continue;
             }
-            if matches!(job.state, JobState::Queued | JobState::Running) {
-                ctx.request_repaint_after(Duration::from_millis(250));
-            } else if job.state != record.prior {
+            if !matches!(job.state, JobState::Queued | JobState::Running)
+                && job.state != record.prior
+            {
                 changed = true;
             }
             record.prior = job.state;

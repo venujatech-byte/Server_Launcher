@@ -6,7 +6,6 @@ use crate::docker::{
     page, Engine,
 };
 use egui::{RichText, Ui};
-use std::time::Duration;
 use super::{catalog::Catalog, dialog_archive, dialog_confirm_remove, dialog_login, dialog_pull_image, dialog_push, dialog_tag, mutation::{image_tags, submit}};
 pub(in crate::docker) use super::mutation::valid_reference;
 
@@ -272,9 +271,9 @@ impl ImageActions {
             if snapshot.target != target {
                 continue;
             }
-            if matches!(snapshot.state, JobState::Queued | JobState::Running) {
-                ui.ctx().request_repaint_after(Duration::from_millis(250));
-            } else if snapshot.state != *prior {
+            if !matches!(snapshot.state, JobState::Queued | JobState::Running)
+                && snapshot.state != *prior
+            {
                 refreshed = true;
             }
             *prior = snapshot.state;
@@ -362,7 +361,6 @@ impl ImageActions {
         }
         if let Some(job) = job {
             self.jobs.push((job, JobState::Queued));
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
         refreshed
     }

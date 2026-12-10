@@ -115,7 +115,6 @@ impl Volumes {
             }
             if matches!(job.state, JobState::Queued | JobState::Running) {
                 busy = true;
-                ui.ctx().request_repaint_after(Duration::from_millis(250));
             } else if job.state != record.prior {
                 changed = true;
             }

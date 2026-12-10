@@ -148,7 +148,6 @@ impl Networks {
             }
             if matches!(job.state, JobState::Queued | JobState::Running) {
                 busy = true;
-                ui.ctx().request_repaint_after(Duration::from_millis(250));
             } else if record.prior != job.state {
                 changed = true;
             }

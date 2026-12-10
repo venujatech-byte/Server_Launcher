@@ -10,7 +10,6 @@ use crate::docker::{
 };
 use egui::{RichText, Ui};
 use serde_json::Value;
-use std::time::Duration;
 
 impl Action {
     fn label(self) -> &'static str {
@@ -82,9 +81,6 @@ impl Lifecycle {
             if job.state == JobState::Failed && !job.output.trim().is_empty() {
                 ui.colored_label(crate::docker::page::theme(ui).danger, job.output.trim());
             }
-        }
-        if busy {
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
         if let Some(error) = &self.error {
             ui.colored_label(crate::docker::page::theme(ui).danger, error);
@@ -179,7 +175,6 @@ impl Lifecycle {
                     Ok(job) => {
                         self.jobs.push(job);
                         self.busy = true;
-                        ui.ctx().request_repaint_after(Duration::from_millis(250));
                     }
                     Err(error) => self.error = Some(error),
                 }

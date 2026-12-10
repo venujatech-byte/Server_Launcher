@@ -168,7 +168,7 @@ impl Compose {
         if let Some(result) = poll(&mut self.pending_review) {
             self.review = Some(result);
         }
-        if self.actions.tick(ui.ctx(), engine) {
+        if self.actions.tick(engine) {
             self.invalidate();
             if let Some(project) = self.selected.clone() {
                 self.pending_review =

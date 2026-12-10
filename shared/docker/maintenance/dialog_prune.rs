@@ -2,7 +2,6 @@
 
 use crate::docker::{containers::{cell, poll}, jobs::{Job, JobQueue, JobState}, page, Engine};
 use egui::{RichText, Ui};
-use std::time::Duration;
 use super::{backend::{count, readable_size, submit, Usage}, Maintenance};
 
 impl Maintenance {
@@ -30,9 +29,6 @@ impl Maintenance {
         let busy = latest
             .as_ref()
             .is_some_and(|job| matches!(job.state, JobState::Running | JobState::Queued));
-        if busy {
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
-        }
         let mut close = false;
         let mut refresh = false;
         let mut submitted = None;
@@ -99,7 +95,6 @@ impl Maintenance {
             });
         if let Some(job) = submitted {
             self.jobs.push(job);
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
         if refresh {
             self.request(ui, engine);

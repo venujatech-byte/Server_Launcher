@@ -41,6 +41,11 @@ fn cancel_queued_job_records_a_terminal_state() {
 fn canceling_pending_jobs_releases_capacity_while_the_worker_is_busy() {
     let engine = EngineTarget::new("fixture").unwrap();
     let mut queue = JobQueue::default();
+    let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let notified = Arc::clone(&wakes);
+    queue.wake_on_change(move || {
+        notified.fetch_add(1, Ordering::Relaxed);
+    });
     let (entered, busy) = mpsc::channel();
     let (release, wait) = mpsc::channel::<()>();
     queue.submit_checked(JobEngine::Local(&engine), "version", &[], Duration::from_secs(1),
@@ -53,7 +58,9 @@ fn canceling_pending_jobs_releases_capacity_while_the_worker_is_busy() {
     let mut submit = || queue.submit_checked(JobEngine::Local(&engine), "version", &[],
         Duration::from_secs(1), JobOutput::Hidden,
         Some(Box::new(|| Err("Fixture stopped before dispatch".into()))));
+    let wakes_before_enqueue = wakes.load(Ordering::Relaxed);
     let jobs = (0..16).map(|_| submit().unwrap()).collect::<Vec<_>>();
+    assert_eq!(wakes.load(Ordering::Relaxed), wakes_before_enqueue + 16);
     assert!(submit().is_err());
     jobs[0].cancel();
     assert!(submit().is_ok());

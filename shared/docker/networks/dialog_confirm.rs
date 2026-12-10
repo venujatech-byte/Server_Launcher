@@ -73,7 +73,6 @@ impl Networks {
                 job,
                 prior: JobState::Queued,
             });
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
         if close {
             self.close_form();

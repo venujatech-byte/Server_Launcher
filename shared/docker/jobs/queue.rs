@@ -265,6 +265,7 @@ impl JobQueue {
             self.records.remove(index);
         }
         self.records.push_back(job.clone());
+        job.wake();
         Ok(job)
     }
 }

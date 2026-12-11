@@ -290,14 +290,6 @@ impl Containers {
                                                     RowAction::Show(DetailTab::Logs),
                                                     !stale,
                                                 );
-                                                if remote {
-                                                    item(
-                                                        ui,
-                                                        "Open SSH terminal",
-                                                        RowAction::SshTerminal,
-                                                        true,
-                                                    );
-                                                }
                                                 let available = actions(&row.state)
                                                     .iter()
                                                     .copied()
@@ -319,6 +311,19 @@ impl Containers {
                                                             && !busy
                                                             && self.inventory_error.is_none(),
                                                     );
+                                                }
+                                                if remote
+                                                    && ui
+                                                        .add_enabled(
+                                                            !stale && row.state == "running",
+                                                            egui::Button::new("Open container terminal"),
+                                                        )
+                                                        .on_hover_text("Open a shell inside this container over SSH")
+                                                        .on_disabled_hover_text("A running container and active engine connection are required.")
+                                                        .clicked()
+                                                {
+                                                    chosen = Some((row.id.clone(), RowAction::SshTerminal));
+                                                    ui.close_menu();
                                                 }
                                             });
                                         },

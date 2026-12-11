@@ -217,10 +217,10 @@ impl Containers {
                     self.row_review = Some(action);
                 }
                 RowAction::SshTerminal => {
-                    if let Engine::Remote(engine) = engine {
-                        self.row_action_error =
-                            crate::remote::launch_external_ssh_terminal(&engine.host).err();
-                    }
+                    self.row_action_error =
+                        exec_backend::exec_command(engine.target(), &id, "", "", "/bin/sh", None)
+                            .and_then(|command| exec_backend::open(engine, command))
+                            .err();
                 }
             }
             ui.ctx().request_repaint();

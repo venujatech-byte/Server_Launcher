@@ -1,6 +1,8 @@
 //! Validate project identity and read the Compose project inventory.
 
 use super::*;
+use super::transport::capture_with_cancel;
+use std::sync::atomic::AtomicBool;
 
 impl Project {
     pub(in crate::docker) fn validate(&self, engine: &Engine) -> Result<(), String> {
@@ -56,17 +58,18 @@ pub(super) enum Inventory {
     PluginUnavailable,
 }
 
-pub(super) fn list(engine: Engine) -> Result<Inventory, String> {
-    let output = capture(
+pub(super) fn list(engine: Engine, cancel: &AtomicBool) -> Result<Inventory, String> {
+    let output = capture_with_cancel(
         compose_query(
             &engine,
             DockerCommand::new(engine.target(), "compose")
                 .args(["ls", "--all", "--format", "json"]),
         ),
         "Could not list Compose projects on the selected engine. Verify engine access and refresh.",
+        Some(cancel),
     );
     if output.is_err()
-        && engine.read("compose", &["version"]).is_err_and(|error| missing_compose(&error))
+        && engine.read_with_cancel("compose", &["version"], Some(cancel)).is_err_and(|error| missing_compose(&error))
     {
         return Ok(Inventory::PluginUnavailable);
     }

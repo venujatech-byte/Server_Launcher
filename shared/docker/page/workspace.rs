@@ -87,6 +87,9 @@ impl DockerPage {
             if self.view != View::Networks {
                 self.networks.pause_reads();
             }
+            if self.view != View::Compose {
+                self.compose.pause_inventory();
+            }
             ui.add_space(3.0);
             use super::super::events::Inventory;
             let name = host.map(target_label).unwrap_or_else(|| "This PC".into());

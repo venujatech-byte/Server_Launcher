@@ -133,3 +133,25 @@ fn compose_command_pins_explicit_file_directory_and_project() {
         ]
     );
 }
+
+#[test]
+fn hiding_compose_discards_pending_inventory_and_keeps_the_last_snapshot() {
+    let (send, receiver) = std::sync::mpsc::channel();
+    let mut compose = Compose {
+        list_request: Some(PendingRead::from_receiver(receiver)),
+        list_at: Some(Instant::now()),
+        list_loaded: true,
+        ..Default::default()
+    };
+    compose.pause_inventory();
+    assert!(send.send(Err("fixture".into())).is_err());
+    assert!(compose.list_at.is_none());
+    assert!(compose.list_loaded);
+}
+
+#[test]
+fn canceled_compose_listing_stops_before_querying_the_engine() {
+    let engine = Engine::Local(crate::docker::EngineTarget::new("fixture").unwrap());
+    let canceled = std::sync::atomic::AtomicBool::new(true);
+    assert!(matches!(list(engine, &canceled), Err(error) if error == "Compose read canceled."));
+}

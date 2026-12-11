@@ -1,6 +1,7 @@
 //! Run pinned Compose commands with bounded output and no raw diagnostics.
 
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const COMPOSE_ENV: &[&str] = &[
     "COMPOSE_FILE",
@@ -46,7 +47,17 @@ fn compose_transport(
 }
 
 // Compose errors can contain interpolated values, so discard stderr and hold bounded stdout in memory.
-pub(in crate::docker) fn capture(mut command: Command, failure: &str) -> Result<String, String> {
+pub(in crate::docker) fn capture(command: Command, failure: &str) -> Result<String, String> {
+    capture_with_cancel(command, failure, None)
+}
+
+pub(super) fn capture_with_cancel(
+    mut command: Command, failure: &str, cancel: Option<&AtomicBool>,
+) -> Result<String, String> {
+    let canceled = || cancel.is_some_and(|flag| flag.load(Ordering::Acquire));
+    if canceled() {
+        return Err("Compose read canceled.".into());
+    }
     command
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -74,6 +85,10 @@ pub(in crate::docker) fn capture(mut command: Command, failure: &str) -> Result<
     let start = Instant::now();
     let mut output = None;
     let status = loop {
+        if canceled() {
+            super::super::stop_stream(&mut child);
+            return Err("Compose read canceled.".into());
+        }
         if output.is_none() {
             match rx.try_recv() {
                 Ok(Ok(bytes)) if bytes.len() as u64 <= CONFIG_LIMIT => output = Some(bytes),

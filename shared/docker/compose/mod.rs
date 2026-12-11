@@ -25,6 +25,7 @@ use super::{
     image_actions::valid_reference,
     jobs::JobTarget,
     page, parse_json_lines, DockerCommand, Engine,
+    ui_kit::requests::Read as PendingRead,
 };
 use egui::{RichText, Ui};
 use serde::Deserialize;
@@ -76,7 +77,7 @@ pub struct Compose {
     target: Option<JobTarget>,
     opened: Vec<(JobTarget, Project)>,
     rows: Vec<ProjectRow>,
-    list_request: Option<Receiver<Result<Inventory, String>>>,
+    list_request: Option<PendingRead<Inventory>>,
     list_error: Option<String>,
     list_loaded: bool,
     unavailable: bool,
@@ -104,6 +105,12 @@ impl Compose {
 
     pub fn invalidate(&mut self) {
         self.list_at = None;
+    }
+
+    pub(super) fn pause_inventory(&mut self) {
+        if self.list_request.take().is_some() {
+            self.invalidate();
+        }
     }
 
     pub fn close_editor(&mut self) {
@@ -149,7 +156,7 @@ impl Compose {
                 ..Self::default()
             };
         }
-        if let Some(result) = poll(&mut self.list_request) {
+        if let Some(result) = PendingRead::poll(&mut self.list_request) {
             match result {
                 Ok(Inventory::Available(projects)) => {
                     self.rows = projects;
@@ -200,7 +207,7 @@ impl Compose {
             if wait.is_zero() {
                 self.list_revision = revision;
                 self.list_at = Some(Instant::now());
-                self.list_request = Some(spawn(ui, engine, list));
+                self.list_request = Some(PendingRead::start(ui, engine, list));
             } else {
                 ui.ctx().request_repaint_after(wait);
             }

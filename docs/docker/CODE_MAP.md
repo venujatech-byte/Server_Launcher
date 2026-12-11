@@ -39,7 +39,8 @@ The paths below are relative to `shared/docker/`.
 | Compose action confirmation | `compose/actions/dialog_confirm.rs` | `compose/actions/preflight.rs`, `jobs/queue.rs` |
 | Compose Up resource reuse | `compose/actions/dialog_up.rs` | `compose/actions/preflight.rs` |
 | Compose Down removal options | `compose/actions/dialog_down.rs` | `compose/actions/preflight.rs` |
-| Volumes list and overview | `volumes/view.rs` | `volumes/backend.rs`, `inventory.rs` |
+| Volumes list | `volumes/view.rs` | `volumes/backend.rs`, `inventory.rs` |
+| Volume overview | `volumes/tab_overview.rs` | `volumes/backend.rs`, `inventory.rs` |
 | Create volume | `volumes/dialog_create.rs` | `volumes/actions.rs` |
 | Remove volume | `volumes/dialog_remove.rs` | `volumes/actions.rs` |
 | Networks list and overview | `networks/view.rs` | `networks/backend.rs`, `inventory.rs` |

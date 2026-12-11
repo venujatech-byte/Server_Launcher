@@ -13,7 +13,6 @@ mod spec;
 mod tests;
 
 use super::{
-    containers::{poll, spawn},
     image_actions::valid_reference,
     jobs::{Job, JobEngine, JobQueue, JobState},
     page, DockerCommand, Engine,
@@ -111,12 +110,12 @@ enum Tab {
     Log,
 }
 
-struct UploadReview {
-    receive: std::sync::mpsc::Receiver<Result<super::context_upload::Manifest, String>>,
+struct EditorTask<T> {
+    receive: std::sync::mpsc::Receiver<Result<T, String>>,
     cancel: Arc<AtomicBool>,
 }
 
-impl Drop for UploadReview {
+impl<T> Drop for EditorTask<T> {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Release);
     }
@@ -141,9 +140,9 @@ pub struct Builds {
     tab: Tab,
     error: Option<String>,
     manifest: Option<Arc<super::context_upload::Manifest>>,
-    preparing: Option<UploadReview>,
+    preparing: Option<EditorTask<super::context_upload::Manifest>>,
     buildx: Option<Result<BuildxFeatures, String>>,
-    pending_buildx: Option<std::sync::mpsc::Receiver<Result<BuildxFeatures, String>>>,
+    pending_buildx: Option<EditorTask<BuildxFeatures>>,
 }
 
 impl Builds {

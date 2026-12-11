@@ -27,7 +27,7 @@ impl Request {
 
     pub fn run(self, job: &Job, timeout: Duration) -> io::Result<Output> {
         self.spec.validate(&self.engine).map_err(invalid)?;
-        let features = BuildxFeatures::probe(&self.engine).map_err(invalid)?;
+        let features = BuildxFeatures::probe(&self.engine, job.cancel_flag()).map_err(invalid)?;
         if self.check && !features.check {
             return Err(invalid(
                 "This Buildx version does not support Dockerfile checks.",

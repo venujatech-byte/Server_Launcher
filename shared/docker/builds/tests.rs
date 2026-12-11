@@ -63,6 +63,13 @@ fn progress_accepts_structured_vertices_and_plain_output() {
 }
 
 #[test]
+fn a_canceled_buildx_probe_stops_before_launch() {
+    let engine = Engine::Local(crate::docker::EngineTarget::new("fixture").unwrap());
+    let cancel = AtomicBool::new(true);
+    assert_eq!(BuildxFeatures::probe(&engine, &cancel).err().as_deref(), Some("Docker read canceled."));
+}
+
+#[test]
 fn buildx_help_gates_check_and_falls_back_to_plain_progress() {
     let modern = BuildxFeatures::from_help(
         "Usage: docker buildx build [OPTIONS] PATH\n  --check  Run checks\n  --progress string (plain, rawjson)",

@@ -3,14 +3,11 @@
 use super::*;
 
 impl BuildxFeatures {
-    pub(in crate::docker) fn probe(engine: &Engine) -> Result<Self, String> {
-        engine
-            .read("buildx", &["build", "--help"])
-            .ok()
-            .and_then(|help| Self::from_help(&help))
-            .ok_or_else(|| {
-                "Buildx is unavailable on this machine. Install the Docker Buildx plugin.".into()
-            })
+    pub(in crate::docker) fn probe(engine: &Engine, cancel: &AtomicBool) -> Result<Self, String> {
+        let help = engine.read_with_cancel("buildx", &["build", "--help"], Some(cancel))?;
+        Self::from_help(&help).ok_or_else(|| {
+            "Buildx is unavailable on this machine. Install the Docker Buildx plugin.".into()
+        })
     }
 
     pub(super) fn from_help(help: &str) -> Option<Self> {

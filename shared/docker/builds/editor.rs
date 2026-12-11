@@ -11,26 +11,22 @@ impl Builds {
         queue: &mut JobQueue,
         stale: bool,
     ) {
-        if let Some(result) = poll(&mut self.pending_buildx) {
+        if let Some(result) = self.pending_buildx.as_ref().and_then(EditorTask::poll) {
+            self.pending_buildx = None;
             self.buildx = Some(result);
         }
         if !stale && self.buildx.is_none() && self.pending_buildx.is_none() {
-            self.pending_buildx = Some(spawn(ui, engine, |engine| BuildxFeatures::probe(&engine)));
+            let engine = engine.clone();
+            match EditorTask::start(ui, "docker-buildx-probe", move |cancel| BuildxFeatures::probe(&engine, cancel)) {
+                Ok(task) => self.pending_buildx = Some(task),
+                Err(error) => self.buildx = Some(Err(error)),
+            }
         }
-        if let Some(pending) = &self.preparing {
-            let result = match pending.receive.try_recv() {
-                Ok(result) => Some(result),
-                Err(std::sync::mpsc::TryRecvError::Empty) => None,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    Some(Err("The upload review stopped unexpectedly.".into()))
-                }
-            };
-            if let Some(result) = result {
-                self.preparing = None;
-                match result {
-                    Ok(manifest) => self.manifest = Some(Arc::new(manifest)),
-                    Err(error) => self.error = Some(error),
-                }
+        if let Some(result) = self.preparing.as_ref().and_then(EditorTask::poll) {
+            self.preparing = None;
+            match result {
+                Ok(manifest) => self.manifest = Some(Arc::new(manifest)),
+                Err(error) => self.error = Some(error),
             }
         }
         let mut close = false;
@@ -185,20 +181,9 @@ impl Builds {
             .resolved_dockerfile(engine)
             .ok_or("Enter a Dockerfile path relative to the local project folder.")?;
         self.manifest = None;
-        let (send, receive) = std::sync::mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = Arc::clone(&cancel);
-        let ctx = ui.ctx().clone();
-        std::thread::Builder::new()
-            .name("docker-context-review".into())
-            .spawn(move || {
-                let result =
-                    super::super::context_upload::Manifest::review(&root, &dockerfile, &worker_cancel);
-                let _ = send.send(result);
-                ctx.request_repaint();
-            })
-            .map_err(|error| error.to_string())?;
-        self.preparing = Some(UploadReview { receive, cancel });
+        self.preparing = Some(EditorTask::start(ui, "docker-context-review", move |cancel| {
+            super::super::context_upload::Manifest::review(&root, &dockerfile, cancel)
+        })?);
         Ok(())
     }
 
@@ -243,4 +228,36 @@ impl Builds {
         .map(|_| ())
     }
 
+}
+
+impl<T: Send + 'static> EditorTask<T> {
+    fn start(
+        ui: &Ui,
+        name: &str,
+        run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        let (send, receive) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let ctx = ui.ctx().clone();
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                if send.send(run(&worker_cancel)).is_ok() {
+                    ctx.request_repaint();
+                }
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(Self { receive, cancel })
+    }
+
+    fn poll(&self) -> Option<Result<T, String>> {
+        match self.receive.try_recv() {
+            Ok(result) => Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Some(Err("The build review stopped unexpectedly.".into()))
+            }
+        }
+    }
 }

@@ -1,6 +1,10 @@
 //! Read the Compose model and project status, then project only safe fields for the UI.
 
-use super::*;
+use super::{capture, compose_query, rows, valid_name, Project};
+use crate::docker::{image_actions::valid_reference, Engine};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, net::IpAddr};
 
 pub(in crate::docker) fn effective_config_digest(engine: &Engine, project: &Project) -> Result<[u8; 32], String> {
     use sha2::{Digest, Sha256};
@@ -291,75 +295,4 @@ pub(super) fn port(value: &Value) -> Option<Port> {
         label,
         public: Some(ip.is_none_or(|ip| !ip.is_loopback())),
     })
-}
-
-pub(super) fn service_rows(ui: &mut Ui, services: &[Service]) {
-    let width = (ui.available_width() - 30.0).max(0.0);
-    let inline_ports = width >= 360.0;
-    let widths = if inline_ports {
-        [width * 0.19, width * 0.24, width * 0.24, width * 0.33]
-    } else {
-        [width * 0.28, width * 0.34, width * 0.38, 0.0]
-    };
-    let columns = [("SERVICE", widths[0]), ("IMAGE", widths[1]), ("STATUS", widths[2]), ("PORTS", widths[3])];
-    page::table_header(ui, &columns[..if inline_ports { 4 } else { 3 }]);
-    let mut warn_exposure = false;
-    for (index, service) in services.iter().enumerate() {
-        let fill = if index % 2 == 0 {
-            page::theme(ui).bg_subtle
-        } else {
-            page::theme(ui).bg_card
-        };
-        egui::Frame::none()
-            .fill(fill)
-            .rounding(7.0)
-            .inner_margin(6.0)
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    super::super::containers::cell(ui, &service.name, widths[0], page::theme(ui).text_primary);
-                    super::super::containers::cell(ui, &service.source, widths[1], page::theme(ui).text_primary);
-                    let status = service.status.as_deref().unwrap_or("Unavailable");
-                    page::column(ui, widths[2], 20.0,
-                        |ui| {
-                            let color = if status.starts_with("Running") {
-                                page::theme(ui).success
-                            } else {
-                                page::theme(ui).text_muted
-                            };
-                            chip(ui, status, color);
-                        },
-                    );
-                    if inline_ports {
-                        let ports = service.ports.iter().map(|port| port.label.as_str()).collect::<Vec<_>>().join(", ");
-                        super::super::containers::cell(
-                            ui, if ports.is_empty() { "—" } else { &ports }, widths[3], page::theme(ui).text_secondary,
-                        );
-                    }
-                });
-                for port in &service.ports {
-                    if inline_ports && port.public == Some(false) {
-                        continue;
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(&port.label);
-                        let warning = match port.public {
-                            Some(true) => Some("Public"),
-                            Some(false) => None,
-                            None => Some("Exposure unknown"),
-                        };
-                        if let Some(label) = warning {
-                            warn_exposure = true;
-                            chip(ui, label, page::theme(ui).warning);
-                        }
-                    });
-                }
-            });
-    }
-    if warn_exposure {
-        ui.colored_label(
-            page::theme(ui).warning,
-            "Published ports can bypass host firewall rules.",
-        );
-    }
 }

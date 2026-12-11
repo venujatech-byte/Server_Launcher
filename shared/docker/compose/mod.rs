@@ -28,11 +28,9 @@ use super::{
 };
 use egui::{RichText, Ui};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{
-    collections::BTreeMap,
     io::{Read, Write},
-    net::IpAddr,
     path::Path,
     process::{Command, Stdio},
     sync::mpsc::{self, Receiver, TryRecvError},

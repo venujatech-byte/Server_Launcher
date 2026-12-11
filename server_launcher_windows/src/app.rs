@@ -3856,9 +3856,13 @@ impl eframe::App for LauncherApp {
                 .frame(Frame::none().fill(p.bg_main).inner_margin(12.0))
                 .show(ctx, |ui| {
                     if listener_dialog_open { ui.disable(); }
-                    if let Some(target) = self.docker_page.render(ui, &self.selected_machine, &self.ssh_hosts) {
-                        self.machine_sidebar_tabs.insert(target.clone(), SidebarTab::Docker);
-                        self.selected_machine = target;
+                    if self.docker_page.render(ui, &self.selected_machine, &self.ssh_hosts) {
+                        let host = self.ssh_hosts.iter().find(|host| host.id == self.selected_machine);
+                        self.queue_systemd_action(PendingSudoAction::ServiceAction {
+                            unit: "docker.service".into(),
+                            action: "restart",
+                            user_mode: false,
+                        }, host, None);
                         ctx.request_repaint();
                     }
                 });

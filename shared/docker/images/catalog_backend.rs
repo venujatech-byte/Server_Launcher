@@ -1,6 +1,6 @@
 //! Read public Docker Hub repositories and tags for the selected engine.
 
-use crate::docker::Engine;
+use crate::docker::{parsers::json_rows, Engine};
 use serde::Deserialize;
 use std::{
     process::{Command, Stdio},
@@ -50,10 +50,7 @@ pub(super) fn search_hub(engine: &Engine, query: &str) -> Result<Vec<Repository>
             "Could not search Docker Hub from this engine. You can still enter an image reference."
                 .to_owned()
         })?;
-    let mut rows = output
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(serde_json::from_str::<Repository>)
+    let mut rows = json_rows::<Repository>(&output)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| "Docker returned unreadable search results.".to_owned())?;
     rows.retain(|row| canonical_repository(&row.name).is_some());

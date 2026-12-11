@@ -1,7 +1,7 @@
 //! Read Docker resource details and reconcile container attachments.
 
 use super::*;
-use crate::docker::parsers::{json_rows, verified_rows};
+use crate::docker::parsers::{json_rows, resource_ids, verified_rows};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -72,8 +72,7 @@ pub(super) fn read_inventory(engine: Engine) -> Result<Inventory, String> {
         let rows = volume_rows(&snapshot.rows)?;
         let attachments = match snapshot.attachments {
             Some((ids, inspected)) if !rows.is_empty() => (|| {
-                let ids = parse_json_lines(&ids)?;
-                let ids = container_ids(&ids)?;
+                let ids = resource_ids(&ids)?;
                 let mut index = HashMap::new();
                 verified_attachments(&inspected, &ids, &mut index)?;
                 Ok(index)
@@ -97,27 +96,20 @@ fn volume_rows(output: &str) -> Result<Vec<Volume>, String> {
         .collect()
 }
 
-fn container_ids(rows: &[serde_json::Value]) -> Result<Vec<&str>, String> {
-    rows.iter().map(|id| id.as_str()
-        .filter(|id| crate::docker::valid_container_id(id))
-        .ok_or_else(|| "Docker returned an invalid container ID while checking volume attachments.".to_owned()))
-        .collect()
-}
-
 pub(super) fn read_attachments(engine: &Engine, volume: Option<&str>) -> Result<AttachmentIndex, String> {
     let filter = volume.map(|name| format!("volume={name}"));
     let mut args = vec!["--all", "--no-trunc", "--format", "{{json .ID}}"];
     if let Some(filter) = &filter {
         args.extend(["--filter", filter]);
     }
-    let ids = parse_json_lines(
-        &engine.read("ps", &args).map_err(|error| format!("Could not verify volume attachments: {error}"))?,
-    )?;
-    let ids = container_ids(&ids)?;
+    let output = engine.read("ps", &args)
+        .map_err(|error| format!("Could not verify volume attachments: {error}"))?;
+    let ids = resource_ids(&output)
+        .map_err(|error| format!("Could not verify volume attachments: {error}"))?;
     let mut index = HashMap::new();
     for batch in ids.chunks(64) {
         let mut args = vec!["inspect", "--format", MOUNT_FORMAT, "--"];
-        args.extend_from_slice(batch);
+        args.extend(batch.iter().map(String::as_str));
         let output = engine.read("container", &args)
             .map_err(|error| format!("Could not inspect volume attachments: {error}"))?;
         verified_attachments(&output, batch, &mut index)?;
@@ -126,7 +118,7 @@ pub(super) fn read_attachments(engine: &Engine, volume: Option<&str>) -> Result<
 }
 
 pub(super) fn verified_attachments(
-    output: &str, ids: &[&str], index: &mut AttachmentIndex,
+    output: &str, ids: &[impl AsRef<str>], index: &mut AttachmentIndex,
 ) -> Result<(), String> {
     let rows = json_rows::<Container>(output)
         .map(|row| row.map_err(|_| "Docker returned an unreadable mount list.".into()));

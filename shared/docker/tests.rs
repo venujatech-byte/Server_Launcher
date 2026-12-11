@@ -89,6 +89,15 @@ fn attachment_verifier_rejects_duplicate_missing_and_unrequested_rows() {
 }
 
 #[test]
+fn resource_lists_require_full_hexadecimal_ids() {
+    let id = "a".repeat(64);
+    assert_eq!(parsers::resource_ids(&format!("\"{id}\"\n")).unwrap(), [id]);
+    for invalid in ["12", "\"--force\"", "\"abc\"", "\"\u{ff41}bc\""] {
+        assert!(parsers::resource_ids(invalid).is_err());
+    }
+}
+
+#[test]
 fn parses_json_lines_and_inspect_shapes() {
     assert_eq!(
         parse_json_lines("{\"a\":1}\n\n{\"b\":2}\n").unwrap().len(),

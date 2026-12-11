@@ -1,7 +1,7 @@
 //! Read Docker resource details and reconcile container attachments.
 
 use super::*;
-use crate::docker::{inventory::{remote_snapshot, LIST_SEPARATOR}, parsers::{json_rows, verified_rows}, DockerCommand};
+use crate::docker::{inventory::{remote_snapshot, LIST_SEPARATOR}, parsers::{json_rows, resource_ids, verified_rows}, DockerCommand};
 
 #[derive(Clone, Deserialize)]
 pub(super) struct Network {
@@ -219,18 +219,6 @@ pub(super) fn inspect_containers(engine: &Engine) -> Result<Vec<Container>, Stri
         containers.extend(checked_containers(&output, batch)?);
     }
     Ok(containers)
-}
-
-fn resource_ids(output: &str) -> Result<Vec<String>, String> {
-    parse_json_lines(output)?
-        .into_iter()
-        .map(|id| {
-            id.as_str()
-                .filter(|id| super::super::valid_container_id(id))
-                .map(str::to_owned)
-                .ok_or_else(|| "Docker returned an invalid resource ID.".to_owned())
-        })
-        .collect()
 }
 
 pub(super) fn checked_containers(output: &str, requested: &[String]) -> Result<Vec<Container>, String> {

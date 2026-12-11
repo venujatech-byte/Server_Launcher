@@ -17,6 +17,14 @@ pub(in crate::docker) fn json_rows<T: serde::de::DeserializeOwned>(
         .map(|line| serde_json::from_str(line).map_err(|error| error.to_string()))
 }
 
+pub(in crate::docker) fn resource_ids(output: &str) -> Result<Vec<String>, String> {
+    json_rows::<String>(output).map(|id| {
+        let id = id?;
+        valid_container_id(&id).then_some(id)
+            .ok_or_else(|| "Docker returned an invalid resource ID.".into())
+    }).collect()
+}
+
 pub(in crate::docker) fn verified_rows<T>(
     rows: impl IntoIterator<Item = Result<T, String>>,
     requested: &[impl AsRef<str>],

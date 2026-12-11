@@ -1,6 +1,6 @@
 //! Reads image inventory, dependencies, inspection and history.
 
-use crate::docker::{parse_inspect, parse_json_lines, parsers::{json_rows, verified_rows}, DockerCommand, Engine};
+use crate::docker::{parse_inspect, parse_json_lines, parsers::{json_rows, resource_ids, verified_rows}, DockerCommand, Engine};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -45,8 +45,7 @@ pub(super) fn inventory(engine: Engine) -> Result<Inventory, String> {
             Some(HashMap::new())
         } else {
             snapshot.attachments.and_then(|(ids, inspected)| {
-                let requested = parse_json_lines(&ids).ok()?;
-                let requested = container_ids(&requested).ok()?;
+                let requested = resource_ids(&ids).ok()?;
                 let mut result = HashMap::new();
                 add_uses(&mut result, verified_uses(&inspected, &requested).ok()?);
                 Some(result)
@@ -67,13 +66,6 @@ fn image_rows(output: &str) -> Result<Vec<Image>, String> {
     json_rows(output).collect()
 }
 
-fn container_ids(rows: &[Value]) -> Result<Vec<&str>, String> {
-    rows.iter().map(|id| id.as_str()
-        .filter(|id| crate::docker::valid_container_id(id))
-        .ok_or_else(|| "Docker returned an invalid container ID.".to_owned()))
-        .collect()
-}
-
 fn add_uses(result: &mut HashMap<String, Vec<String>>, uses: Vec<Use>) {
     for row in uses {
         result.entry(row.image).or_default().push(row.name.trim_start_matches('/').into());
@@ -82,8 +74,7 @@ fn add_uses(result: &mut HashMap<String, Vec<String>>, uses: Vec<Use>) {
 
 pub(in crate::docker) fn dependents(engine: &Engine) -> Result<HashMap<String, Vec<String>>, String> {
     let rows = engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"])?;
-    let ids = parse_json_lines(&rows)?;
-    let ids = container_ids(&ids)?;
+    let ids = resource_ids(&rows)?;
     let mut result: HashMap<String, Vec<String>> = HashMap::new();
     for batch in ids.chunks(64) {
         let mut args = vec![
@@ -92,14 +83,14 @@ pub(in crate::docker) fn dependents(engine: &Engine) -> Result<HashMap<String, V
             USE_FORMAT,
             "--",
         ];
-        args.extend_from_slice(batch);
+        args.extend(batch.iter().map(String::as_str));
         let lines = engine.read("container", &args)?;
         add_uses(&mut result, verified_uses(&lines, batch)?);
     }
     Ok(result)
 }
 
-pub(super) fn verified_uses(lines: &str, requested: &[&str]) -> Result<Vec<Use>, String> {
+pub(super) fn verified_uses(lines: &str, requested: &[impl AsRef<str>]) -> Result<Vec<Use>, String> {
     let rows = json_rows::<Use>(lines)
         .map(|row| row.map_err(|_| "Docker returned unreadable image dependencies.".into()));
     verified_rows(rows, requested, |row| &row.id,

@@ -54,3 +54,21 @@ fn a_container_list_completed_while_stale_does_not_launch_inspection() {
     assert_eq!(containers.rows.len(), 1);
     assert!(containers.detail.is_none());
 }
+
+#[test]
+fn hiding_containers_discards_pending_details_and_keeps_the_cached_overview() {
+    use super::{Containers, Read};
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let details = serde_json::json!({"Name":"/fixture"});
+    let mut containers = Containers {
+        detail: Some(Read::from_receiver(receiver)),
+        overview: Some(Ok(details.clone())),
+        row_review: Some(super::Action::Start),
+        ..Default::default()
+    };
+    containers.pause_reads();
+    assert!(sender.send(Ok(details.clone())).is_err());
+    assert!(containers.resume_detail);
+    assert!(containers.row_review.is_none());
+    assert_eq!(containers.overview, Some(Ok(details)));
+}

@@ -30,7 +30,6 @@ use super::Engine;
 use backend::Container;
 use egui::Ui;
 use lifecycle_backend::Action;
-use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -69,7 +68,8 @@ pub struct Containers {
     inventory_error: Option<String>,
     selected: Option<String>,
     overview: Option<Result<serde_json::Value, String>>,
-    detail: Option<Receiver<Result<serde_json::Value, String>>>,
+    detail: Option<Read<serde_json::Value>>,
+    resume_detail: bool,
     row_review: Option<Action>,
     row_action_error: Option<String>,
     last_refresh: Option<Instant>,
@@ -105,9 +105,13 @@ impl Containers {
         self.last_refresh = None;
     }
 
-    pub(super) fn pause_inventory(&mut self) {
+    pub(super) fn pause_reads(&mut self) {
         if self.inventory.take().is_some() {
             self.invalidate();
+        }
+        if self.detail.take().is_some() {
+            self.resume_detail = true;
+            self.row_review = None;
         }
     }
 
@@ -145,6 +149,7 @@ impl Containers {
                             self.close_streams();
                             self.selected = None;
                             self.detail = None;
+                            self.resume_detail = false;
                             self.overview = None;
                         }
                     }
@@ -152,7 +157,12 @@ impl Containers {
                 Err(error) => self.inventory_error = Some(error),
             }
         }
-        if let Some(result) = poll(&mut self.detail) {
+        if !stale && std::mem::take(&mut self.resume_detail) {
+            if let Some(id) = self.selected.clone() {
+                self.select(ui, engine, id);
+            }
+        }
+        if let Some(result) = Read::poll(&mut self.detail) {
             self.preview.reconcile(result.as_ref().ok());
             if let Some(action) = self.row_review.take() {
                 if stale || self.inventory_error.is_some() || lifecycle.busy(engine) {
@@ -239,8 +249,9 @@ impl Containers {
             self.overview = None;
         }
         self.selected = Some(id.clone());
-        self.detail = Some(spawn(ui, engine, move |engine| {
-            backend::inspect(&engine, &id)
+        self.resume_detail = false;
+        self.detail = Some(Read::start(ui, engine, move |engine, cancel| {
+            backend::inspect(&engine, &id, cancel)
         }));
     }
 }

@@ -412,7 +412,7 @@ impl DockerPage {
         self.lifecycle.clear_review();
         self.image_actions.close_review();
         self.containers.close_streams();
-        self.containers.pause_inventory();
+        self.containers.pause_reads();
         self.create = Default::default();
     }
 }

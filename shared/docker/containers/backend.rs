@@ -40,11 +40,11 @@ pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Vec<Conta
     json_rows(&output).collect()
 }
 
-pub(super) fn inspect(engine: &Engine, id: &str) -> Result<Value, String> {
+pub(super) fn inspect(engine: &Engine, id: &str, cancel: &AtomicBool) -> Result<Value, String> {
     if !valid_container_id(id) {
         return Err("Docker returned an invalid container ID.".into());
     }
-    engine.inspect("container", id)
+    engine.inspect_with_cancel("container", id, Some(cancel))
 }
 
 pub(super) fn public_summary(ports: &str) -> bool {

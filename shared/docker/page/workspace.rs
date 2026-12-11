@@ -76,7 +76,7 @@ impl DockerPage {
                     .rect
             });
             if self.view != View::Containers {
-                self.containers.pause_inventory();
+                self.containers.pause_reads();
             }
             ui.add_space(3.0);
             use super::super::events::Inventory;

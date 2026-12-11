@@ -1,6 +1,7 @@
 //! Recheck project identity, resource ownership, and logs against the selected engine.
 
 use super::*;
+use crate::docker::parsers::{json_rows, resource_ids, verified_rows};
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct Container {
@@ -75,36 +76,18 @@ fn containers(engine: &Engine, project: &Project) -> Result<Vec<Container>, Stri
             ],
         )
         .map_err(|_| "Could not verify the project’s existing containers.".to_owned())?;
-    let ids = parse_json_lines(&output)
-        .map_err(|_| "Docker returned an unreadable project container list.".to_owned())?;
+    let ids = resource_ids(&output)
+        .map_err(|error| format!("Could not verify the project’s container IDs. {error}"))?;
     let mut containers = Vec::new();
     for batch in ids.chunks(64) {
         let format = r#"{"id":{{json .Id}},"name":{{json .Name}},"directory":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}}}"#;
         let mut args = vec!["inspect", "--format", format, "--"];
-        for id in batch {
-            args.push(
-                id.as_str()
-                    .filter(|id| crate::docker::valid_container_id(id))
-                    .ok_or("Docker returned an invalid container ID.")?,
-            );
-        }
+        args.extend(batch.iter().map(String::as_str));
         let inspected = engine
             .read("container", &args)
             .map_err(|_| "Could not verify the project’s existing container labels.".to_owned())?;
-        let rows = parse_json_lines(&inspected)
-            .map_err(|_| "Docker returned unreadable project container labels.".to_owned())?;
-        if rows.len() != batch.len() {
-            return Err(
-                "The project’s containers changed. Refresh and review the action again.".into(),
-            );
-        }
-        for row in rows {
-            let item: Container = serde_json::from_value(row).map_err(|_| {
-                "An existing container lacks usable Compose identity labels.".to_owned()
-            })?;
-            if !crate::docker::valid_container_id(&item.id)
-                || !same_project(engine, project, &item.directory, &item.files)
-            {
+        for item in checked_project_containers(&inspected, batch)? {
+            if !same_project(engine, project, &item.directory, &item.files) {
                 return Err("Project name collision: existing containers use a different Compose directory or file list. Open that project or choose a different project name.".into());
             }
             containers.push(item);
@@ -112,6 +95,13 @@ fn containers(engine: &Engine, project: &Project) -> Result<Vec<Container>, Stri
     }
     containers.sort_unstable();
     Ok(containers)
+}
+
+fn checked_project_containers(output: &str, requested: &[String]) -> Result<Vec<Container>, String> {
+    let rows = json_rows::<Container>(output)
+        .map(|row| row.map_err(|_| "An existing container lacks usable Compose identity labels.".into()));
+    verified_rows(rows, requested, |row| &row.id,
+        "The project’s containers changed. Refresh and review the action again.")
 }
 
 pub(in crate::docker) fn verified_container_ids(
@@ -239,4 +229,20 @@ pub(in crate::docker) fn logs_command(
         docker = docker.arg("--follow");
     }
     Ok(compose_command(engine, docker))
+}
+
+#[cfg(test)]
+#[test]
+fn compose_preflight_rejects_duplicate_and_unrequested_container_ids() {
+    let first = "a".repeat(64);
+    let second = "b".repeat(64);
+    let other = "c".repeat(64);
+    let row = |id: &str| serde_json::json!({
+        "id":id, "name":"/fixture", "directory":"/srv", "files":"/srv/compose.yaml"
+    }).to_string();
+    let requested = [first.clone(), second.clone()];
+    let first_row = row(&first);
+    assert!(checked_project_containers(&format!("{}\n{first_row}", row(&second)), &requested).is_ok());
+    assert!(checked_project_containers(&format!("{first_row}\n{first_row}"), &requested).is_err());
+    assert!(checked_project_containers(&format!("{first_row}\n{}", row(&other)), &requested).is_err());
 }

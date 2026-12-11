@@ -1,6 +1,7 @@
 //! Coordinates engine discovery, the Docker navigation, and the active resource view.
 
 mod connection;
+mod dialog_restart;
 mod dialog_sudo;
 mod header;
 mod install;

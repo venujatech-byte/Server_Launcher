@@ -24,6 +24,7 @@ pub(super) struct LogView {
     search: String,
     level: Level,
     raw: bool,
+    raw_text: Option<String>,
     wrap: bool,
     export_error: Option<String>,
 }
@@ -96,6 +97,7 @@ impl LogView {
         self.lines.clear();
         self.counts = [0; 3];
         self.visible = Default::default();
+        self.raw_text = None;
         self.export_error = None;
     }
 
@@ -179,10 +181,26 @@ impl LogView {
     }
 
     fn update_filter(&mut self) {
-        self.visible.update(&self.search, self.level, &self.lines, |line, level, search| {
+        let changed = self.visible.update(&self.search, self.level, &self.lines, |line, level, search| {
             (level == Level::All || line.level == Some(level))
                 && (search.is_empty() || line.raw.to_lowercase().contains(search))
         });
+        if changed {
+            self.raw_text = None;
+        }
+    }
+
+    fn raw_text(&mut self) -> &str {
+        self.raw_text.get_or_insert_with(|| {
+            let mut text = String::new();
+            for (position, &index) in self.visible.rows.iter().enumerate() {
+                if position != 0 {
+                    text.push('\n');
+                }
+                text.push_str(&self.lines[index].raw);
+            }
+            text
+        })
     }
 
     pub(super) fn options(&mut self, ui: &mut Ui) {
@@ -312,12 +330,15 @@ impl LogView {
         }
     }
 
-    pub(super) fn body(&self, ui: &mut Ui, following: bool, auto_scroll: bool) {
+    pub(super) fn body(&mut self, ui: &mut Ui, following: bool, auto_scroll: bool) {
         let p = page::theme(ui);
         if let Some(error) = &self.export_error {
             ui.colored_label(p.danger, error);
         }
 
+        if self.raw {
+            self.raw_text();
+        }
         let visible = &self.visible.rows;
         let displayed = if self.raw {
             visible.len()
@@ -357,14 +378,11 @@ impl LogView {
                                 },
                             );
                         } else if self.raw {
-                            let filtered = visible
-                                .iter()
-                                .map(|&index| self.lines[index].raw.as_str())
-                                .collect::<Vec<_>>()
-                                .join("\n");
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(filtered).monospace().color(p.log_stdout),
+                                    RichText::new(self.raw_text.as_deref().unwrap_or_default())
+                                        .monospace()
+                                        .color(p.log_stdout),
                                 )
                                 .wrap_mode(if self.wrap {
                                     egui::TextWrapMode::Wrap
@@ -567,10 +585,13 @@ fn log_filter_tracks_level_query_and_capture_changes() {
     logs.search = " RETRY ".into();
     logs.update_filter();
     assert_eq!(logs.visible.rows, [0, 1]);
+    assert_eq!(logs.raw_text().lines().count(), 2);
     logs.level = Level::Warn;
     logs.update_filter();
     assert_eq!(logs.visible.rows, [0]);
+    assert_eq!(logs.raw_text(), r#"{"level":"warn","msg":"Retrying"}"#);
     logs.clear_capture();
     logs.update_filter();
     assert!(logs.visible.rows.is_empty());
+    assert_eq!(logs.raw_text(), "");
 }

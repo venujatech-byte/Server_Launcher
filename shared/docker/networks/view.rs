@@ -243,7 +243,8 @@ impl Networks {
                                     });
                                 }
                                 if super::super::valid_container_id(row.id)
-                                    && ui.button("View container").clicked()
+                                    && ui.add_enabled(!blocked, egui::Button::new("View container"))
+                                        .on_disabled_hover_text("Wait for a verified network inventory.").clicked()
                                 {
                                     focus = Some(row.id.into());
                                 }

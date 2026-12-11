@@ -26,3 +26,31 @@ fn mount_details_show_engine_paths_and_access() {
         "site_data → /data · volume, read/write"
     );
 }
+
+#[test]
+fn a_container_list_completed_while_stale_does_not_launch_inspection() {
+    use super::{Containers, Engine};
+    use crate::docker::{jobs::JobQueue, lifecycle::Lifecycle, EngineTarget};
+    let engine = Engine::Local(EngineTarget::new("fixture").unwrap());
+    let id = "a".repeat(64);
+    let row = serde_json::from_value(serde_json::json!({
+        "ID": id, "Names": "fixture", "Image": "fixture:latest", "State": "exited"
+    })).unwrap();
+    let (send, inventory) = std::sync::mpsc::channel();
+    send.send(Ok(vec![row])).unwrap();
+    let mut containers = Containers {
+        selected: Some(id),
+        inventory: Some(inventory),
+        ..Default::default()
+    };
+    let mut lifecycle = Lifecycle::default();
+    let mut queue = JobQueue::default();
+    let context = egui::Context::default();
+    let _ = context.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            containers.render(ui, &engine, 0, &mut lifecycle, &mut queue, "Fixture", true);
+        });
+    });
+    assert_eq!(containers.rows.len(), 1);
+    assert!(containers.detail.is_none());
+}

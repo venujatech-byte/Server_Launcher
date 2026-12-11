@@ -3,7 +3,7 @@
 use super::*;
 
 impl Volumes {
-    pub(super) fn list(&mut self, ui: &mut Ui) -> Option<String> {
+    pub(super) fn list(&mut self, ui: &mut Ui, stale: bool) -> Option<String> {
         let mut chosen = None;
         page::panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -79,9 +79,13 @@ impl Volumes {
                                         )
                                         .truncate()
                                         .halign(egui::Align::Min)
-                                        .sense(egui::Sense::click());
+                                        .sense(if stale { egui::Sense::hover() } else { egui::Sense::click() });
                                         if page::table_label(ui, name_width, label)
-                                            .on_hover_text(&row.name)
+                                            .on_hover_text(if stale {
+                                                "Wait for the engine connection to inspect this volume."
+                                            } else {
+                                                &row.name
+                                            })
                                             .clicked()
                                         {
                                             chosen = Some(row.name.clone());
@@ -133,8 +137,12 @@ impl Volumes {
             });
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(self.inspecting.is_none(), egui::Button::new("Inspect"))
-                    .on_disabled_hover_text("Volume inspection is running.")
+                    .add_enabled(!blocked && self.inspecting.is_none(), egui::Button::new("Inspect"))
+                    .on_disabled_hover_text(if blocked {
+                        "Wait for the engine connection and any volume job to finish."
+                    } else {
+                        "Volume inspection is running."
+                    })
                     .clicked()
                 {
                     self.select(ui, engine, name.clone());
@@ -243,7 +251,8 @@ impl Volumes {
                                                 page::theme(ui).text_muted
                                             },
                                         );
-                                        if ui.button("View container").clicked() {
+                                        if ui.add_enabled(!blocked, egui::Button::new("View container"))
+                                            .on_disabled_hover_text("Wait for the engine connection and any volume job to finish.").clicked() {
                                             focus = Some(entry.id.clone());
                                         }
                                     });

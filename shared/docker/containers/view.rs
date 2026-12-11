@@ -5,7 +5,7 @@ use egui::{Color32, RichText, Ui};
 use super::{backend::public_summary, Containers, Filter};
 
 impl Containers {
-    pub(super) fn list(&mut self, ui: &mut Ui) -> Option<String> {
+    pub(super) fn list(&mut self, ui: &mut Ui, stale: bool) -> Option<String> {
         let mut chosen = None;
         egui::Frame::none()
             .fill(page::theme(ui).bg_card)
@@ -112,7 +112,9 @@ impl Containers {
                                                     )
                                                     .truncate()
                                                     .sense(egui::Sense::click());
-                                                    if ui.add(label).on_hover_text(&row.name).clicked() {
+                                                    if ui.add_enabled(!stale, label)
+                                                        .on_disabled_hover_text("Wait for the engine connection.")
+                                                        .on_hover_text(&row.name).clicked() {
                                                         chosen = Some(row.id.clone());
                                                     }
                                                     if !row.status.is_empty() {
@@ -162,7 +164,8 @@ impl Containers {
                                                     }
                                                     ui.label(&row.ports);
                                                 }
-                                                if ui.button("View overview").clicked() {
+                                                if ui.add_enabled(!stale, egui::Button::new("View overview"))
+                                                    .on_disabled_hover_text("Wait for the engine connection.").clicked() {
                                                     chosen = Some(row.id.clone());
                                                     ui.close_menu();
                                                 }

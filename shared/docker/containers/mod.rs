@@ -107,7 +107,7 @@ impl Containers {
                     self.inventory_error = None;
                     if let Some(id) = self.selected.clone() {
                         if self.rows.iter().any(|row| row.id == id) {
-                            if self.detail.is_none() {
+                            if !stale && self.detail.is_none() {
                                 self.select(ui, engine, id);
                             }
                         } else {
@@ -143,7 +143,7 @@ impl Containers {
         let mut finished = false;
         let mut chosen = None;
         super::page::resource_panes(ui, |ui, pane| match pane {
-            super::page::Pane::List => chosen = self.list(ui),
+            super::page::Pane::List => chosen = self.list(ui, stale),
             super::page::Pane::Detail => {
                 finished = self.details(ui, engine, lifecycle, queue, engine_name, stale);
             }

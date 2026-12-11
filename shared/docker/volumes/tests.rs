@@ -48,3 +48,28 @@ fn a_recreated_volume_is_not_the_prior_volume() {
     other.created = Some("later".into());
     assert!(!same_identity(&first, &other));
 }
+
+#[test]
+fn a_volume_list_completed_while_stale_does_not_launch_inspection() {
+    let engine = Engine::Local(crate::docker::EngineTarget::new("fixture").unwrap());
+    let (send, pending) = std::sync::mpsc::channel();
+    send.send(Ok(Inventory {
+        rows: vec![Volume { name: "fixture-data".into(), driver: "local".into() }],
+        attachments: Ok(HashMap::new()),
+    })).unwrap();
+    let mut volumes = Volumes {
+        target: Some(engine.job_target()),
+        pending: Some(pending),
+        selected: Some("fixture-data".into()),
+        ..Default::default()
+    };
+    let mut queue = JobQueue::default();
+    let context = egui::Context::default();
+    let _ = context.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            volumes.render(ui, &engine, "Fixture", 0, &mut queue, true);
+        });
+    });
+    assert_eq!(volumes.current.as_ref().unwrap().rows.len(), 1);
+    assert!(volumes.inspecting.is_none());
+}

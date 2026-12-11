@@ -145,7 +145,7 @@ impl Volumes {
                 Ok(inventory) => {
                     if let Some(name) = self.selected.clone() {
                         if inventory.rows.iter().any(|row| row.name == name) {
-                            if self.inspecting.is_none() {
+                            if !stale && self.inspecting.is_none() {
                                 self.select(ui, engine, name);
                             }
                         } else {
@@ -181,7 +181,7 @@ impl Volumes {
 
         let (mut selection, mut focus) = (None, None);
         page::resource_panes(ui, |ui, pane| match pane {
-            page::Pane::List => selection = self.list(ui),
+            page::Pane::List => selection = self.list(ui, stale),
             page::Pane::Detail => focus = self.details(ui, engine, engine_name, stale || busy),
         });
         if let Some(name) = selection {

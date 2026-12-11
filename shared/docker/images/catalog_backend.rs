@@ -4,6 +4,7 @@ use crate::docker::{parsers::json_rows, Engine};
 use serde::Deserialize;
 use std::{
     process::{Command, Stdio},
+    sync::atomic::AtomicBool,
     time::Duration,
 };
 
@@ -42,11 +43,12 @@ pub(super) struct Tags {
     pub(super) tags: Vec<Tag>,
 }
 
-pub(super) fn search_hub(engine: &Engine, query: &str) -> Result<Vec<Repository>, String> {
+pub(super) fn search_hub(engine: &Engine, query: &str, cancel: &AtomicBool) -> Result<Vec<Repository>, String> {
     let output = engine
-        .read(
+        .read_with_cancel(
             "search",
             &["--limit", "20", "--format", "{{json .}}", "--", query],
+            Some(cancel),
         )
         .map_err(|_| {
             "Could not search Docker Hub from this engine. You can still enter an image reference."
@@ -82,7 +84,7 @@ pub(super) fn tag_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
-pub(super) fn load_tags(engine: &Engine, repository: &str, exact: Option<&str>) -> Result<Tags, String> {
+pub(super) fn load_tags(engine: &Engine, repository: &str, exact: Option<&str>, cancel: &AtomicBool) -> Result<Tags, String> {
     let repository = canonical_repository(repository).ok_or("Invalid Docker Hub repository.")?;
     let (namespace, name) = repository
         .split_once('/')
@@ -111,7 +113,7 @@ pub(super) fn load_tags(engine: &Engine, repository: &str, exact: Option<&str>) 
         &url,
     ])
     .stdin(Stdio::null());
-    let output = crate::docker::transport::capture::output(curl, Duration::from_secs(14), None, None)
+    let output = crate::docker::transport::capture::output(curl, Duration::from_secs(14), Some(cancel), None)
         .map_err(|_| {
             "Could not look up Docker Hub tags. Check the connection and that curl is installed."
                 .to_owned()
@@ -136,9 +138,10 @@ pub(super) fn load_tags(engine: &Engine, repository: &str, exact: Option<&str>) 
     .filter(|tag| tag_name(&tag.name) && exact.is_none_or(|expected| tag.name == expected))
     .collect();
     let platform = engine
-        .read(
+        .read_with_cancel(
             "version",
             &["--format", r#"{"os":{{json .Server.Os}},"architecture":{{json .Server.Arch}}}"#],
+            Some(cancel),
         )
         .ok()
         .and_then(|server| engine_platform(&server));

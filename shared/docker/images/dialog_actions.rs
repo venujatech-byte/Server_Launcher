@@ -336,6 +336,9 @@ impl ImageActions {
         let mut close = false;
         let mut job = None;
         let pull = matches!(review.action, Action::Pull);
+        if !pull {
+            self.catalog = Default::default();
+        }
         let compact_form = match review.action {
             Action::Tag { .. } => Some(("docker-image-tag", "Tag image")),
             Action::Push { .. } => Some(("docker-image-push", "Push image")),

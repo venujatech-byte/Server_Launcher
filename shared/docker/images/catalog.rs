@@ -3,25 +3,21 @@
 use super::catalog_backend::{
     canonical_repository, load_tags, search_hub, tag_name, Repository, Tags,
 };
-use crate::docker::ui_kit::{chip, form_label};
+use crate::docker::ui_kit::{chip, form_label, requests::Read};
 use crate::docker::{
-    containers::{poll, spawn},
     images::validate_id,
     page, Engine,
 };
 use egui::{RichText, Ui};
-use std::sync::mpsc::Receiver;
-
-type Request<T> = Option<Receiver<Result<T, String>>>;
 
 #[derive(Default)]
 pub(in crate::docker) struct Catalog {
     query: String,
-    search: Request<Vec<Repository>>,
+    search: Option<Read<Vec<Repository>>>,
     repositories: Option<Result<Vec<Repository>, String>>,
     repository: Option<String>,
     exact_tag: String,
-    pending_tags: Request<Tags>,
+    pending_tags: Option<Read<Tags>>,
     tags: Option<Result<Tags, String>>,
 }
 
@@ -32,10 +28,10 @@ impl Catalog {
         engine: &Engine,
         reference: &mut String,
     ) {
-        if let Some(result) = poll(&mut self.search) {
+        if let Some(result) = Read::poll(&mut self.search) {
             self.repositories = Some(result);
         }
-        if let Some(result) = poll(&mut self.pending_tags) {
+        if let Some(result) = Read::poll(&mut self.pending_tags) {
             self.tags = Some(result);
         }
 
@@ -80,7 +76,9 @@ impl Catalog {
                 self.exact_tag = tag.to_owned();
                 self.start_tags(ui, engine, repository, Some(tag.to_owned()));
             } else {
-                self.search = Some(spawn(ui, engine, move |engine| search_hub(&engine, &query)));
+                self.search = Some(Read::start(ui, engine, move |engine, cancel| {
+                    search_hub(&engine, &query, cancel)
+                }));
             }
         }
         if self.search.is_some() {
@@ -227,8 +225,8 @@ impl Catalog {
 
     fn start_tags(&mut self, ui: &Ui, engine: &Engine, repository: String, tag: Option<String>) {
         self.tags = None;
-        self.pending_tags = Some(spawn(ui, engine, move |engine| {
-            load_tags(&engine, &repository, tag.as_deref())
+        self.pending_tags = Some(Read::start(ui, engine, move |engine, cancel| {
+            load_tags(&engine, &repository, tag.as_deref(), cancel)
         }));
     }
 }
@@ -296,4 +294,19 @@ fn show_tags(ui: &mut Ui, repository: &str, data: &Tags, reference: &mut String)
             *reference = digest;
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn dropping_the_catalog_discards_search_and_tag_results() {
+    let (search_send, search) = std::sync::mpsc::channel();
+    let (tags_send, tags) = std::sync::mpsc::channel();
+    let catalog = Catalog {
+        search: Some(Read::from_receiver(search)),
+        pending_tags: Some(Read::from_receiver(tags)),
+        ..Default::default()
+    };
+    drop(catalog);
+    assert!(search_send.send(Ok(Vec::new())).is_err());
+    assert!(tags_send.send(Err("fixture".into())).is_err());
 }

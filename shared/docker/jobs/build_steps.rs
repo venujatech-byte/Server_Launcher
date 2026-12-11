@@ -9,30 +9,30 @@ pub(super) enum Group {
     Other,
 }
 
-pub(super) struct Step<'a> {
-    pub(super) name: &'a str,
+pub(super) struct Step {
+    pub(super) name: String,
     pub(super) state: &'static str,
-    pub(super) error: Option<&'a str>,
-    pub(super) time: Option<&'a str>,
-    pub(super) started: Option<&'a str>,
+    pub(super) error: Option<String>,
+    pub(super) time: Option<String>,
+    pub(super) started: Option<String>,
 }
 
-impl<'a> Step<'a> {
-    fn prefix(&self) -> Option<(&'a str, &'a str)> {
+impl Step {
+    fn prefix(&self) -> Option<(&str, &str)> {
         self.name.strip_prefix('[')?.split_once("] ")
     }
 
-    pub(super) fn caption(&self) -> &'a str {
-        self.prefix().map_or(self.name, |(prefix, body)| {
+    pub(super) fn caption(&self) -> &str {
+        self.prefix().map_or(self.name.as_str(), |(prefix, body)| {
             if matches!(prefix, "internal" | "auth") || self.number().is_some() {
                 body
             } else {
-                self.name
+                &self.name
             }
         })
     }
 
-    pub(super) fn number(&self) -> Option<&'a str> {
+    pub(super) fn number(&self) -> Option<&str> {
         let (prefix, _) = self.prefix()?;
         let number = prefix.split_whitespace().last()?;
         let (step, count) = number.split_once('/')?;
@@ -45,7 +45,7 @@ impl<'a> Step<'a> {
             .is_some_and(|(prefix, _)| matches!(prefix, "internal" | "auth"))
         {
             Group::Setup
-        } else if self.number().is_some() || instruction(self.name).is_some() {
+        } else if self.number().is_some() || instruction(&self.name).is_some() {
             Group::Dockerfile
         } else {
             Group::Other
@@ -79,9 +79,9 @@ pub(super) fn instruction(text: &str) -> Option<(&str, &str)> {
     .then_some((keyword, remainder))
 }
 
-pub(super) fn build_steps(text: &str) -> Vec<Step<'_>> {
+pub(super) fn build_steps(text: &str) -> Vec<Step> {
     const STATES: [&str; 5] = ["Pending", "Running", "Done", "Cached", "Failed"];
-    let mut steps: Vec<Step<'_>> = Vec::new();
+    let mut steps: Vec<Step> = Vec::new();
     let mut ids = HashMap::new();
     let mut names: HashMap<&str, usize> = HashMap::new();
     let mut last_failed = None;
@@ -97,18 +97,18 @@ pub(super) fn build_steps(text: &str) -> Vec<Step<'_>> {
             let started = timing.strip_prefix("Started ");
             let index = if let Some(&index) = names.get(name) {
                 steps[index].state = state;
-                steps[index].time = time.or(steps[index].time);
-                steps[index].started = started.or(steps[index].started);
+                steps[index].time = time.map(str::to_owned).or_else(|| steps[index].time.take());
+                steps[index].started = started.map(str::to_owned).or_else(|| steps[index].started.take());
                 index
             } else {
                 let index = steps.len();
                 names.insert(name, index);
                 steps.push(Step {
-                    name,
+                    name: name.into(),
                     state,
                     error: None,
-                    time,
-                    started,
+                    time: time.map(str::to_owned),
+                    started: started.map(str::to_owned),
                 });
                 index
             };
@@ -120,21 +120,21 @@ pub(super) fn build_steps(text: &str) -> Vec<Step<'_>> {
                 continue;
             }
             if let Some(&index) = ids.get(id) {
-                let step: &mut Step<'_> = &mut steps[index];
+                let step: &mut Step = &mut steps[index];
                 if rest == "CACHED" {
                     step.state = "Cached";
                 } else if rest == "DONE" || rest.starts_with("DONE ") {
                     step.state = "Done";
-                    step.time = rest.strip_prefix("DONE ").filter(|time| !time.is_empty());
+                    step.time = rest.strip_prefix("DONE ").filter(|time| !time.is_empty()).map(str::to_owned);
                 } else if rest.starts_with("ERROR:") {
                     step.state = "Failed";
-                    step.error = Some(rest);
+                    step.error = Some(rest.into());
                 }
             } else if rest.starts_with('[') {
                 ids.insert(id, steps.len());
                 names.entry(rest).or_insert(steps.len());
                 steps.push(Step {
-                    name: rest,
+                    name: rest.into(),
                     state: "Running",
                     error: None,
                     time: None,
@@ -142,7 +142,7 @@ pub(super) fn build_steps(text: &str) -> Vec<Step<'_>> {
                 });
             }
         } else if let Some(index) = last_failed.take() {
-            steps[index].error = Some(line);
+            steps[index].error = Some(line.into());
         }
     }
     steps
@@ -154,13 +154,13 @@ fn build_steps_group_plain_and_structured_output_with_elapsed_times() {
     let steps = build_steps("#1 [internal] load Dockerfile\n#1 DONE 0.1s\nRunning · [builder 1/2] RUN npm ci\tElapsed 2.0s\nFailed · [builder 1/2] RUN npm ci\nerror from compiler");
     assert_eq!(steps.len(), 2);
     assert!(steps[0].group() == Group::Setup);
-    assert_eq!(steps[0].time, Some("0.1s"));
+    assert_eq!(steps[0].time.as_deref(), Some("0.1s"));
     assert!(steps[1].group() == Group::Dockerfile);
     assert_eq!(steps[1].number(), Some("1/2"));
     assert_eq!(steps[1].caption(), "RUN npm ci");
     assert_eq!(steps[1].state, "Failed");
-    assert_eq!(steps[1].time, Some("2.0s"));
-    assert_eq!(steps[1].error, Some("error from compiler"));
+    assert_eq!(steps[1].time.as_deref(), Some("2.0s"));
+    assert_eq!(steps[1].error.as_deref(), Some("error from compiler"));
 }
 
 #[cfg(test)]

@@ -10,6 +10,26 @@ pub(super) struct OutputReport {
     build: Option<Arc<str>>,
     stored: Arc<str>,
     text: Arc<str>,
+    steps: Option<(bool, Vec<Step>)>,
+}
+
+impl OutputReport {
+    fn steps(&mut self, running: bool) -> &[Step] {
+        if self.steps.as_ref().is_some_and(|(was_running, _)| *was_running != running) {
+            self.steps = None;
+        }
+        &self.steps.get_or_insert_with(|| {
+            let mut steps = build_steps(&self.text);
+            if !running {
+                for step in &mut steps {
+                    if matches!(step.state, "Pending" | "Running") {
+                        step.state = "Incomplete";
+                    }
+                }
+            }
+            (running, steps)
+        }).1
+    }
 }
 
 impl JobsView {
@@ -31,7 +51,7 @@ impl JobsView {
             Some(text) => Arc::clone(text),
             None => Arc::clone(&stored),
         };
-        self.output_report = Some(OutputReport { build, stored, text: Arc::clone(&text) });
+        self.output_report = Some(OutputReport { build, stored, text: Arc::clone(&text), steps: None });
         text
     }
 
@@ -72,18 +92,13 @@ impl JobsView {
         ui.add_space(3.0);
 
         if build && !self.raw_output {
-            let mut steps = build_steps(text);
-            if !steps.is_empty() {
-                if job.state != JobState::Running {
-                    for step in &mut steps {
-                        if matches!(step.state, "Pending" | "Running") {
-                            step.state = "Incomplete";
-                        }
-                    }
+            if let Some(report) = &mut self.output_report {
+                let steps = report.steps(job.state == JobState::Running);
+                if !steps.is_empty() {
+                    summary(ui, steps, job.state);
+                    details(ui, steps, self.errors_only);
+                    return;
                 }
-                summary(ui, &steps, job.state);
-                details(ui, &steps, self.errors_only);
-                return;
             }
         }
         raw(ui, text, self.errors_only);
@@ -124,7 +139,7 @@ fn segments(ui: &mut Ui, selected: &mut bool, first: &str, second: &str, second_
         });
 }
 
-fn summary(ui: &mut Ui, steps: &[Step<'_>], state: JobState) {
+fn summary(ui: &mut Ui, steps: &[Step], state: JobState) {
     let p = page::theme(ui);
     detail_card(ui, |ui| {
         let (label, color) = if state == JobState::Running {
@@ -183,7 +198,7 @@ fn summary(ui: &mut Ui, steps: &[Step<'_>], state: JobState) {
     });
 }
 
-fn details(ui: &mut Ui, steps: &[Step<'_>], errors_only: bool) {
+fn details(ui: &mut Ui, steps: &[Step], errors_only: bool) {
     let p = page::theme(ui);
     egui::Frame::none()
         .fill(p.terminal_bg)
@@ -239,7 +254,7 @@ fn details(ui: &mut Ui, steps: &[Step<'_>], errors_only: bool) {
         });
 }
 
-fn row(ui: &mut Ui, step: &Step<'_>) {
+fn row(ui: &mut Ui, step: &Step) {
     let p = page::theme(ui);
     let (icon, color, fill) = match step.state {
         "Done" => (lucide::CHECK, p.success, p.terminal_bg),
@@ -270,12 +285,12 @@ fn row(ui: &mut Ui, step: &Step<'_>) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         chip(ui, step.state, color);
                         if ui.available_width() >= 134.0 {
-                            let time = step.time.map(str::to_owned).or_else(|| {
+                            let time = step.time.clone().or_else(|| {
                                 if step.state != "Running" {
                                     return None;
                                 }
                                 let started =
-                                    chrono::DateTime::parse_from_rfc3339(step.started?).ok()?;
+                                    chrono::DateTime::parse_from_rfc3339(step.started.as_deref()?).ok()?;
                                 let elapsed = chrono::Utc::now()
                                     .signed_duration_since(started)
                                     .num_seconds()
@@ -320,12 +335,12 @@ fn row(ui: &mut Ui, step: &Step<'_>) {
                                 text.append(name, 0.0, format(p.text_secondary));
                             }
                             ui.add(egui::Label::new(text).truncate())
-                                .on_hover_text(step.name);
+                                .on_hover_text(&step.name);
                         });
                     });
                 },
             );
-            if let Some(error) = step.error {
+            if let Some(error) = &step.error {
                 ui.colored_label(p.danger, RichText::new(error).monospace());
             }
         })
@@ -381,4 +396,19 @@ fn output_report_reuses_unchanged_snapshots_and_invalidates_on_change() {
     assert!(Arc::ptr_eq(&first, &unchanged));
     let duplicate = view.output_report(Some(Arc::clone(&build)), Arc::clone(&build));
     assert!(Arc::ptr_eq(&build, &duplicate));
+}
+
+#[cfg(test)]
+#[test]
+fn build_step_cache_keeps_live_steps_and_reclassifies_finished_jobs() {
+    let mut view = JobsView::default();
+    let stored: Arc<str> = "Running · [internal] load config".into();
+    let _ = view.output_report(None, Arc::clone(&stored));
+    let steps = view.output_report.as_mut().unwrap().steps(true);
+    assert_eq!(steps[0].state, "Running");
+    let first = steps.as_ptr();
+    assert_eq!(view.output_report.as_mut().unwrap().steps(true).as_ptr(), first);
+    assert_eq!(view.output_report.as_mut().unwrap().steps(false)[0].state, "Incomplete");
+    let _ = view.output_report(None, "Done · [internal] load config".into());
+    assert_eq!(view.output_report.as_mut().unwrap().steps(false)[0].state, "Done");
 }

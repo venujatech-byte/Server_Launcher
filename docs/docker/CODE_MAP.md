@@ -11,8 +11,8 @@ The paths below are relative to `shared/docker/`.
 | Workspace navigation | `page/workspace.rs` | `page/connection.rs`, `transport/events.rs` |
 | Containers list | `containers/view.rs` | `containers/backend.rs` |
 | Container Overview | `containers/tab_overview.rs` | `containers/backend.rs`, `containers/preview.rs` |
-| Container Logs | `containers/tab_logs.rs` | `containers/logs_backend.rs`, `transport/engine.rs` |
-| Container Stats | `containers/tab_stats.rs` | `containers/stats_backend.rs`, `transport/engine.rs` |
+| Container Logs | `containers/tab_logs.rs`, `containers/log_view.rs` | `containers/logs_backend.rs`, `containers/log_model.rs`, `transport/engine.rs` |
+| Container Stats | `containers/tab_stats.rs`, `containers/stats_charts.rs` | `containers/stats_backend.rs`, `transport/engine.rs` |
 | Container Exec | `containers/tab_exec.rs` | `containers/exec_backend.rs`, `transport/command.rs` |
 | New Container | `containers/dialog_create_container.rs` | `containers/create_backend.rs`, `jobs/queue.rs` |
 | Container lifecycle review | `containers/dialog_lifecycle.rs` | `containers/lifecycle_backend.rs`, `jobs/queue.rs` |
@@ -36,7 +36,7 @@ The paths below are relative to `shared/docker/`.
 | Compose projects | `compose/view.rs` | `compose/projects.rs`, `compose/transport.rs` |
 | Compose Services | `compose/tab_services.rs` | `compose/review.rs`, `compose/projects.rs` |
 | Compose Config | `compose/tab_config.rs` | `compose/review.rs` |
-| Compose Logs | `compose/tab_logs.rs` | `compose/actions/mod.rs`, `containers/logs_backend.rs` |
+| Compose Logs | `compose/tab_logs.rs`, `containers/tab_logs.rs` | `compose/actions/preflight.rs`, `containers/logs_backend.rs` |
 | Open or create Compose project | `compose/editor.rs` | `compose/projects.rs`, `compose/transport.rs` |
 | Compose action confirmation | `compose/actions/dialog_confirm.rs` | `compose/actions/preflight.rs`, `jobs/queue.rs` |
 | Compose Up resource reuse | `compose/actions/dialog_up.rs` | `compose/actions/preflight.rs` |
@@ -51,9 +51,9 @@ The paths below are relative to `shared/docker/`.
 | Remove network | `networks/dialog_remove.rs` | `networks/actions.rs` |
 | Connect network | `networks/dialog_connect.rs` | `networks/actions.rs` |
 | Disconnect network | `networks/dialog_disconnect.rs` | `networks/actions.rs` |
-| Jobs list | `jobs/view/list.rs` | `jobs/queue.rs` |
-| Job details and outcome recheck | `jobs/view/details.rs` | `jobs/view/reconcile.rs`, `jobs/output.rs` |
-| Disk Usage and Maintenance | `maintenance/dialog_prune.rs` | `maintenance/backend.rs` |
+| Jobs list | `jobs/view/list.rs` | `jobs/queue.rs`, `jobs/history.rs` |
+| Job details and outcome recheck | `jobs/view/details.rs`, `jobs/view/output.rs` | `jobs/view/reconcile.rs`, `jobs/output.rs` |
+| Disk Usage and Maintenance | `maintenance/dialog_prune.rs`, `maintenance/usage.rs` | `maintenance/backend.rs` |
 | Dockerize project and template review | `dockerize/review/mod.rs`, `dockerize/review/form.rs`, `dockerize/review/preview.rs` | `dockerize/backend.rs`, `dockerize/templates.rs` |
 | Dockerize file review and save | `dockerize/review/files.rs` | `dockerize/files.rs`, `dockerize/remote_files.rs` |
 | Dockerize build review | `dockerize/review/build.rs` | `builds/runner.rs`, `jobs/queue.rs` |

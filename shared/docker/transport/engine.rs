@@ -23,6 +23,11 @@ impl Engine {
         self.read_with_cancel(operation, args, None)
     }
 
+    pub(in crate::docker) fn inspect(&self, resource: &str, selector: &str) -> Result<serde_json::Value, String> {
+        let output = self.read(resource, &["inspect", "--format", "{{json .}}", "--", selector])?;
+        parsers::single_inspect(&output)
+    }
+
     pub(in crate::docker) fn read_with_cancel(
         &self, operation: &str, args: &[&str], cancel: Option<&AtomicBool>,
     ) -> Result<String, String> {

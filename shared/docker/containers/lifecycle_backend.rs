@@ -2,7 +2,7 @@
 
 use crate::docker::{
     jobs::{Job, JobEngine, JobOutput, JobQueue},
-    parse_inspect, Engine,
+    Engine,
 };
 use serde_json::Value;
 use std::time::Duration;
@@ -77,16 +77,12 @@ pub(super) fn submit(
     let target = engine.clone();
     let expected = review.clone();
     let check = Box::new(move || {
-        let inspect = target
-            .read("container", &["inspect", "--", &expected.id])
-            .and_then(|output| parse_inspect(&output))
+        let details = target
+            .inspect("container", &expected.id)
             .map_err(|_| {
                 "Could not verify the reviewed container. Refresh and try again.".to_owned()
             })?;
-        let details = inspect
-            .first()
-            .ok_or("The reviewed container is no longer available.")?;
-        verify_review(&expected, details)
+        verify_review(&expected, &details)
     });
     queue
         .submit_checked(

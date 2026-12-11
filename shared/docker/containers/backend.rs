@@ -1,6 +1,6 @@
 //! Reads container records and interprets inspected ports and mounts.
 
-use crate::docker::{parse_inspect, parsers::json_rows, valid_container_id, Engine};
+use crate::docker::{parsers::json_rows, valid_container_id, Engine};
 use serde::Deserialize;
 use serde_json::Value;
 use std::net::IpAddr;
@@ -36,10 +36,7 @@ pub(super) fn inspect(engine: &Engine, id: &str) -> Result<Value, String> {
     if !valid_container_id(id) {
         return Err("Docker returned an invalid container ID.".into());
     }
-    parse_inspect(&engine.read("container", &["inspect", "--", id])?)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| "Container is no longer available.".into())
+    engine.inspect("container", id)
 }
 
 pub(super) fn public_summary(ports: &str) -> bool {

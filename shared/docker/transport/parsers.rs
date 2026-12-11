@@ -59,6 +59,14 @@ pub fn parse_inspect(input: &str) -> Result<Vec<serde_json::Value>, String> {
     }
 }
 
+pub(in crate::docker) fn single_inspect(input: &str) -> Result<serde_json::Value, String> {
+    let mut records = parse_inspect(input)?;
+    if records.len() != 1 || !records[0].is_object() {
+        return Err("Docker inspect did not return exactly one resource.".into());
+    }
+    Ok(records.remove(0))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FormattedValue<T> {
     pub raw: String,

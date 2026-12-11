@@ -110,6 +110,15 @@ fn parses_json_lines_and_inspect_shapes() {
 }
 
 #[test]
+fn single_inspect_requires_exactly_one_object() {
+    use super::parsers::single_inspect;
+    assert_eq!(single_inspect(r#"{"Id":"abc"}"#).unwrap()["Id"], "abc");
+    for output in ["[]", "[{},{}]", "[null]", "{}\n{}"] {
+        assert!(single_inspect(output).is_err(), "{output}");
+    }
+}
+
+#[test]
 fn parses_formatted_bytes_without_losing_raw_value() {
     assert_eq!(
         parse_formatted_bytes("1.5kB"),

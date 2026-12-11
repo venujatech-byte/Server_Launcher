@@ -1,6 +1,6 @@
 //! Reads image inventory, dependencies, inspection and history.
 
-use crate::docker::{parse_inspect, parse_json_lines, parsers::{json_rows, resource_ids, verified_rows}, DockerCommand, Engine};
+use crate::docker::{parse_json_lines, parsers::{json_rows, resource_ids, verified_rows}, DockerCommand, Engine};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -98,10 +98,7 @@ pub(super) fn verified_uses(lines: &str, requested: &[impl AsRef<str>]) -> Resul
 }
 
 pub(in crate::docker) fn inspect_image(engine: &Engine, selector: &str) -> Result<Value, String> {
-    parse_inspect(&engine.read("image", &["inspect", "--", selector])?)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| "Docker returned no image details.".into())
+    engine.inspect("image", selector)
 }
 
 pub(super) fn matches_key(image: &Image, key: &(String, String, String)) -> bool {

@@ -37,26 +37,28 @@ impl Volumes {
                 ("DRIVER", driver_width),
                 ("USED BY", used_width),
             ]);
-            let search = self.search.trim().to_lowercase();
+            let attachments = inventory.attachments.as_ref().ok();
+            self.visible.update(&self.search, self.filter, &inventory.rows, |row, filter, query| {
+                let attached = attachments.map(|index| index.get(&row.name).map_or(&[][..], Vec::as_slice));
+                let matches_filter = match filter {
+                    Filter::All => true,
+                    Filter::InUse => attached.is_some_and(|items| !items.is_empty()),
+                    Filter::Unused => attached.is_some_and(<[_]>::is_empty),
+                };
+                matches_filter && row.name.to_lowercase().contains(query)
+            });
+            if self.visible.rows.is_empty() {
+                ui.label("No volumes match these filters.");
+                return;
+            }
+            let row_content = ui.spacing().interact_size.y.max(20.0);
             egui::ScrollArea::vertical()
                 .id_salt("docker-volume-list")
                 .max_height(ui.available_height())
-                .show(ui, |ui| {
-                    let mut visible = 0;
-                    for row in &inventory.rows {
-                        let attached = inventory
-                            .attachments
-                            .as_ref()
-                            .ok()
-                            .map(|index| index.get(&row.name).map_or(&[][..], Vec::as_slice));
-                        if (self.filter == Filter::InUse
-                            && !attached.is_some_and(|items| !items.is_empty()))
-                            || (self.filter == Filter::Unused
-                                && !attached.is_some_and(<[_]>::is_empty))
-                            || !row.name.to_lowercase().contains(&search)
-                        {
-                            continue;
-                        }
+                .show_rows(ui, row_content + 8.0, self.visible.rows.len(), |ui, range| {
+                    for visible in range {
+                        let row = &inventory.rows[self.visible.rows[visible]];
+                        let attached = attachments.map(|index| index.get(&row.name).map_or(&[][..], Vec::as_slice));
                         let selected = self.selected.as_deref() == Some(&row.name);
                         let color = if selected {
                             page::theme(ui).bg_card_active
@@ -65,7 +67,6 @@ impl Volumes {
                         } else {
                             page::theme(ui).bg_card
                         };
-                        visible += 1;
                         ui.push_id(&row.name, |ui| {
                             egui::Frame::none()
                                 .fill(color)
@@ -73,7 +74,8 @@ impl Volumes {
                                 .inner_margin(egui::Margin::symmetric(6.0, 4.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
-                                    ui.horizontal_wrapped(|ui| {
+                                    ui.set_min_height(row_content);
+                                    ui.horizontal(|ui| {
                                         let label = egui::Label::new(
                                             RichText::new(&row.name).strong().color(page::theme(ui).text_primary),
                                         )
@@ -102,9 +104,6 @@ impl Volumes {
                                     });
                                 });
                         });
-                    }
-                    if visible == 0 {
-                        ui.label("No volumes match these filters.");
                     }
                 });
         });

@@ -24,7 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 enum Filter {
     #[default]
     All,
@@ -52,6 +52,7 @@ pub struct Volumes {
     refreshed: Option<Instant>,
     search: String,
     filter: Filter,
+    visible: page::FilteredIndex<Filter>,
     selected: Option<String>,
     inspected: Option<Result<Inspection, String>>,
     inspecting: Option<Receiver<Result<Inspection, String>>>,
@@ -158,6 +159,7 @@ impl Volumes {
                         }
                     }
                     self.current = Some(inventory);
+                    self.visible.invalidate();
                     self.list_error = None;
                 }
                 Err(error) => self.list_error = Some(error),

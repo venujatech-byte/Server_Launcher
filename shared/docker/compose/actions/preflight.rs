@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::docker::parsers::{json_rows, resource_ids, verified_rows};
+use std::sync::atomic::AtomicBool;
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct Container {
@@ -54,7 +55,7 @@ pub(super) fn same_project(engine: &Engine, project: &Project, directory: &str, 
     normalized(engine, &project.directory) == normalized(engine, directory) && expected == actual
 }
 
-fn containers(engine: &Engine, project: &Project) -> Result<Vec<Container>, String> {
+fn containers(engine: &Engine, project: &Project, cancel: Option<&AtomicBool>) -> Result<Vec<Container>, String> {
     project.validate(engine)?;
     if project.files.iter().any(|file| file.contains(',')) {
         return Err(
@@ -64,7 +65,7 @@ fn containers(engine: &Engine, project: &Project) -> Result<Vec<Container>, Stri
     }
     let filter = format!("label=com.docker.compose.project={}", project.name);
     let output = engine
-        .read(
+        .read_with_cancel(
             "ps",
             &[
                 "--all",
@@ -74,6 +75,7 @@ fn containers(engine: &Engine, project: &Project) -> Result<Vec<Container>, Stri
                 "--format",
                 "{{json .ID}}",
             ],
+            cancel,
         )
         .map_err(|_| "Could not verify the project’s existing containers.".to_owned())?;
     let ids = resource_ids(&output)
@@ -84,7 +86,7 @@ fn containers(engine: &Engine, project: &Project) -> Result<Vec<Container>, Stri
         let mut args = vec!["inspect", "--format", format, "--"];
         args.extend(batch.iter().map(String::as_str));
         let inspected = engine
-            .read("container", &args)
+            .read_with_cancel("container", &args, cancel)
             .map_err(|_| "Could not verify the project’s existing container labels.".to_owned())?;
         for item in checked_project_containers(&inspected, batch)? {
             if !same_project(engine, project, &item.directory, &item.files) {
@@ -107,8 +109,9 @@ fn checked_project_containers(output: &str, requested: &[String]) -> Result<Vec<
 pub(in crate::docker) fn verified_container_ids(
     engine: &Engine,
     project: &Project,
+    cancel: Option<&AtomicBool>,
 ) -> Result<std::collections::HashSet<String>, String> {
-    Ok(containers(engine, project)?
+    Ok(containers(engine, project, cancel)?
         .into_iter()
         .map(|row| row.id)
         .collect())
@@ -148,7 +151,7 @@ fn resource_names(
 
 pub(super) fn footprint(engine: &Engine, project: &Project) -> Result<Footprint, String> {
     Ok(Footprint {
-        containers: containers(engine, project)?,
+        containers: containers(engine, project, None)?,
         volumes: resources(engine, &project.name, "volume")?,
         networks: resources(engine, &project.name, "network")?,
     })
@@ -218,7 +221,7 @@ pub(in crate::docker) fn logs_command(
     project: &Project,
     follow: bool,
 ) -> Result<Command, String> {
-    if containers(engine, project)?.is_empty() {
+    if containers(engine, project, None)?.is_empty() {
         return Err("This Compose project has no containers with logs yet.".into());
     }
     let mut docker =

@@ -407,7 +407,7 @@ impl DockerPage {
         self.installer.close_review();
         self.builds.reset_editor();
         self.compose.close_editor();
-        self.compose.pause_inventory();
+        self.compose.pause_reads();
         self.volumes.close_form();
         self.volumes.pause_reads();
         self.networks.close_form();

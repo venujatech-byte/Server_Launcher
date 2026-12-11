@@ -135,16 +135,23 @@ fn compose_command_pins_explicit_file_directory_and_project() {
 }
 
 #[test]
-fn hiding_compose_discards_pending_inventory_and_keeps_the_last_snapshot() {
+fn hiding_compose_discards_pending_reads_and_keeps_the_last_snapshot() {
     let (send, receiver) = std::sync::mpsc::channel();
+    let (review, pending_review) = std::sync::mpsc::channel();
+    let (validation, pending_validation) = std::sync::mpsc::channel();
     let mut compose = Compose {
         list_request: Some(PendingRead::from_receiver(receiver)),
+        pending_review: Some(PendingRead::from_receiver(pending_review)),
+        pending_validation: Some(PendingRead::from_receiver(pending_validation)),
         list_at: Some(Instant::now()),
         list_loaded: true,
         ..Default::default()
     };
-    compose.pause_inventory();
+    compose.pause_reads();
     assert!(send.send(Err("fixture".into())).is_err());
+    assert!(review.send(Err("fixture".into())).is_err());
+    assert!(validation.send(Ok(())).is_err());
+    assert!(compose.resume_review);
     assert!(compose.list_at.is_none());
     assert!(compose.list_loaded);
 }

@@ -89,9 +89,10 @@ pub struct Compose {
     editor: Option<Editor>,
     pending_create: Option<Receiver<Result<Project, String>>>,
     review: Option<Result<Review, String>>,
-    pending_review: Option<Receiver<Result<Review, String>>>,
+    pending_review: Option<PendingRead<Review>>,
+    resume_review: bool,
     validation: Option<Result<(), String>>,
-    pending_validation: Option<Receiver<Result<(), String>>>,
+    pending_validation: Option<PendingRead<()>>,
     detail: Detail,
     actions: super::compose_actions::Actions,
     logs: super::logs::Logs,
@@ -107,10 +108,12 @@ impl Compose {
         self.list_at = None;
     }
 
-    pub(super) fn pause_inventory(&mut self) {
+    pub(super) fn pause_reads(&mut self) {
         if self.list_request.take().is_some() {
             self.invalidate();
         }
+        self.resume_review |= self.pending_review.take().is_some();
+        self.pending_validation = None;
     }
 
     pub fn close_editor(&mut self) {
@@ -171,17 +174,21 @@ impl Compose {
                 Err(error) => self.list_error = Some(error),
             }
         }
-        if let Some(result) = poll(&mut self.pending_review) {
+        if let Some(result) = PendingRead::poll(&mut self.pending_review) {
             self.review = Some(result);
         }
-        if !stale && self.actions.tick(engine) {
-            self.invalidate();
-            if let Some(project) = self.selected.clone() {
-                self.pending_review =
-                    Some(spawn(ui, engine, move |engine| review(engine, &project)));
+        if !stale {
+            let completed = self.actions.tick(engine);
+            if completed {
+                self.invalidate();
+            }
+            if std::mem::take(&mut self.resume_review) || completed {
+                if let Some(project) = self.selected.clone() {
+                    self.request_review(ui, engine, project);
+                }
             }
         }
-        if let Some(result) = poll(&mut self.pending_validation) {
+        if let Some(result) = PendingRead::poll(&mut self.pending_validation) {
             self.validation = Some(result);
         }
         let create_result = if stale { None } else { poll(&mut self.pending_create) };
@@ -253,6 +260,13 @@ impl Compose {
         self.validation = None;
         self.pending_validation = None;
         self.review = None;
-        self.pending_review = Some(spawn(ui, engine, move |engine| review(engine, &project)));
+        self.request_review(ui, engine, project);
+    }
+
+    fn request_review(&mut self, ui: &Ui, engine: &Engine, project: Project) {
+        self.resume_review = false;
+        self.pending_review = Some(PendingRead::start(ui, engine, move |engine, cancel| {
+            review(engine, &project, cancel)
+        }));
     }
 }

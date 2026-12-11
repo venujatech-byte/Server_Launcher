@@ -1,6 +1,6 @@
 //! Draws the selected Compose project header and dispatches detail tabs.
 
-use super::{editor::blocked_request, *};
+use super::{editor::blocked_request, transport::capture_with_cancel, *};
 
 impl Compose {
     pub(super) fn details(&mut self, ui: &mut Ui, engine: &Engine, engine_name: &str, stale: bool) {
@@ -70,6 +70,7 @@ impl Compose {
                 page::detail_tab(ui, &mut self.detail, Detail::Config, "Config");
                 page::detail_tab(ui, &mut self.detail, Detail::Logs, "Logs");
             };
+            let mut review_clicked = false;
             let mut controls = |ui: &mut Ui, reverse: bool| {
                 for validate in if reverse {
                     [true, false]
@@ -95,9 +96,9 @@ impl Compose {
                         {
                             self.validation = None;
                             let project = project.clone();
-                            self.pending_validation = Some(spawn(ui, engine, move |engine| {
-                                capture(compose_query(&engine, project.docker(&engine, "config").arg("--quiet")),
-                                    "Compose could not validate the config. Check the YAML, required variables and related files.").map(|_| ())
+                            self.pending_validation = Some(PendingRead::start(ui, engine, move |engine, cancel| {
+                                capture_with_cancel(compose_query(&engine, project.docker(&engine, "config").arg("--quiet")),
+                                    "Compose could not validate the config. Check the YAML, required variables and related files.", Some(cancel)).map(|_| ())
                             }));
                         }
                     } else {
@@ -117,9 +118,7 @@ impl Compose {
                             .on_disabled_hover_text(blocked.unwrap_or_default())
                             .clicked()
                         {
-                            let project = project.clone();
-                            self.pending_review =
-                                Some(spawn(ui, engine, move |engine| review(engine, &project)));
+                            review_clicked = true;
                         }
                     }
                 }
@@ -134,6 +133,9 @@ impl Compose {
             } else {
                 ui.horizontal_wrapped(tabs);
                 ui.horizontal_wrapped(|ui| controls(ui, false));
+            }
+            if review_clicked {
+                self.request_review(ui, engine, project.clone());
             }
             match &self.validation {
                 Some(Ok(())) => {

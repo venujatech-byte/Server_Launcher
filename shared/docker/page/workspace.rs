@@ -88,7 +88,7 @@ impl DockerPage {
                 self.networks.pause_reads();
             }
             if self.view != View::Compose {
-                self.compose.pause_inventory();
+                self.compose.pause_reads();
             }
             ui.add_space(3.0);
             use super::super::events::Inventory;

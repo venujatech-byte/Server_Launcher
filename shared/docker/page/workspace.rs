@@ -106,7 +106,7 @@ impl DockerPage {
                 self.creation_jobs
                     .push((job, super::super::jobs::JobState::Queued));
             }
-            match self.view {
+            ui.add_enabled_ui(self.probe_failure.is_none(), |ui| match self.view {
                 View::Containers => {
                     self.containers.render(
                         ui,
@@ -179,7 +179,7 @@ impl DockerPage {
                     self.maintenance
                         .render(ui, engine, &engine_name, stale, &mut self.jobs);
                 }
-            }
+            });
         } else {
             ui.add_space(8.0);
             if ui

@@ -30,7 +30,10 @@ impl DockerPage {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let (label, color) = match &self.connection {
-                    Some(Connection::Online(..)) if stale => ("Reconnecting", p.warning),
+                    Some(Connection::Online(..)) if stale => (
+                        self.probe_failure.as_ref().map_or("Reconnecting", |(label, _)| *label),
+                        p.warning,
+                    ),
                     Some(Connection::Online(..)) if !event_state.live => ("Waiting for live updates", p.text_muted),
                     Some(Connection::Online(..)) => ("Engine online", p.success),
                     Some(Connection::Blocked(_)) => ("Blocked", p.warning),
@@ -96,7 +99,11 @@ impl DockerPage {
                     );
                 }
                 match &self.connection {
-                    Some(Connection::Online(..)) => {}
+                    Some(Connection::Online(..)) => {
+                        if let Some((_, message)) = &self.probe_failure {
+                            ui.colored_label(p.warning, message);
+                        }
+                    }
                     Some(Connection::Unavailable(_, message) | Connection::Blocked(message)) => {
                         ui.label(RichText::new(message).color(p.text_primary));
                     }
@@ -129,25 +136,29 @@ impl DockerPage {
         let p = theme(ui);
         if self.view == View::Containers
             && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add(primary(ui, &format!("{}  New Container", crate::lucide::PLUS))).clicked()
+            && ui.add_enabled(!stale, primary(ui, &format!("{}  New Container", crate::lucide::PLUS)))
+                .on_disabled_hover_text("Wait for the engine connection.").clicked()
         {
             self.create.open = true;
         }
         if self.view == View::Images
             && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add(primary(ui, &format!("{}  Pull Image", crate::lucide::PLUS))).clicked()
+            && ui.add_enabled(!stale, primary(ui, &format!("{}  Pull Image", crate::lucide::PLUS)))
+                .on_disabled_hover_text("Wait for the engine connection.").clicked()
         {
             self.image_actions.open_pull();
         }
         if self.view == View::Images
             && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.button("Import Image").clicked()
+            && ui.add_enabled(!stale, egui::Button::new("Import Image"))
+                .on_disabled_hover_text("Wait for the engine connection.").clicked()
         {
             self.image_actions.open_import();
         }
         if self.view == View::Builds
             && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add(primary(ui, &format!("{}  New Build", crate::lucide::PLUS))).clicked()
+            && ui.add_enabled(!stale, primary(ui, &format!("{}  New Build", crate::lucide::PLUS)))
+                .on_disabled_hover_text("Wait for the engine connection.").clicked()
         {
             self.builds.open = true;
         }
@@ -157,7 +168,7 @@ impl DockerPage {
                 for (label, create) in [("Open Project", false), ("New", true)] {
                     if ui
                         .add_enabled(
-                            ready,
+                            ready && !stale,
                             if create {
                                 egui::Button::new(label)
                             } else {
@@ -165,7 +176,9 @@ impl DockerPage {
                             },
                         )
                         .on_disabled_hover_text(
-                            "Docker Compose must be available on the selected machine.",
+                            if stale { "Wait for the engine connection." } else {
+                                "Docker Compose must be available on the selected machine."
+                            },
                         )
                         .clicked()
                     {

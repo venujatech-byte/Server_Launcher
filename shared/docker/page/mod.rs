@@ -69,6 +69,7 @@ pub struct DockerPage {
     target: String,
     pending: Option<Receiver<(Connection, bool)>>,
     connection: Option<Connection>,
+    probe_failure: Option<(&'static str, String)>,
     inventory_cache: HashMap<String, CachedInventory>,
     verified_at: Option<Instant>,
     sudo_hosts: BTreeSet<String>,
@@ -142,6 +143,7 @@ impl DockerPage {
             self.target.clear();
             self.pending = None;
             self.connection = None;
+            self.probe_failure = None;
             self.sudo_prompt = false;
             self.sudo_input.zeroize();
             self.stop_events();
@@ -163,6 +165,7 @@ impl DockerPage {
     fn switch_inventory(&mut self, identity: String) {
         // Tear down streams and confirmations before caching a target's display state.
         self.stop_events();
+        self.probe_failure = None;
         let previous = std::mem::replace(&mut self.target, identity);
         let old = self.take_inventory();
         if !previous.is_empty() && matches!(old.connection, Some(Connection::Online(..))) {
@@ -180,10 +183,20 @@ impl DockerPage {
     }
 
     fn apply_connection(&mut self, connection: Connection) {
-        if let Connection::Online(_, verified) = &connection {
-            if matches!(&self.connection, Some(Connection::Online(_, previous)) if previous.job_target() != verified.job_target()) {
-                self.take_inventory();
+        match (&self.connection, &connection) {
+            (Some(Connection::Online(..)), Connection::Unavailable(
+                label @ ("SSH unavailable" | "Engine unavailable" | "Probe failed"), message
+            )) => {
+                self.probe_failure = Some((*label, message.clone()));
+                return;
             }
+            (Some(Connection::Online(_, previous)), Connection::Online(_, verified))
+                if previous.job_target() == verified.job_target() => {}
+            (Some(Connection::Online(..)), _) => { self.take_inventory(); }
+            _ => {}
+        }
+        self.probe_failure = None;
+        if matches!(connection, Connection::Online(..)) {
             self.verified_at = Some(Instant::now());
         }
         self.connection = Some(connection);
@@ -256,7 +269,7 @@ impl DockerPage {
                     self.pending = None;
                 }
                 Err(TryRecvError::Disconnected) => {
-                    self.connection = Some(Connection::Unavailable(
+                    self.apply_connection(Connection::Unavailable(
                         "Probe failed",
                         "Refresh to try again.".into(),
                     ));
@@ -267,7 +280,7 @@ impl DockerPage {
         }
 
         if let Some(Connection::Online(_, engine)) = &self.connection {
-            if self.events.is_none() && self.pending.is_none() {
+            if self.events.is_none() && self.pending.is_none() && self.probe_failure.is_none() {
                 self.events = Some(Events::start(engine.clone(), ui.ctx().clone()));
                 self.containers.invalidate();
                 self.images.invalidate();
@@ -283,7 +296,7 @@ impl DockerPage {
             _ => None,
         };
         self.jobs_view.reconcile(ui, &self.jobs, connection);
-        if let Some(Connection::Online(_, engine)) = self.connection.as_ref().filter(|_| self.pending.is_none()) {
+        if let Some(Connection::Online(_, engine)) = self.connection.as_ref().filter(|_| self.pending.is_none() && self.probe_failure.is_none()) {
             if let Some(handoff) = self.dockerize_existing.take() {
                 if handoff.machine == selected
                     && handoff.binding == host.map(crate::docker::ssh_engine::profile_binding)

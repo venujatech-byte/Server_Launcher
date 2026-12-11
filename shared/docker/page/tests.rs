@@ -30,6 +30,25 @@ fn only_the_selected_target_restores_its_cached_inventory() {
 }
 
 #[test]
+fn a_failed_refresh_keeps_only_the_current_verified_snapshot_read_only() {
+    let mut page = DockerPage { target: "first".into(), ..Default::default() };
+    let engine = Engine::Local(crate::docker::EngineTarget::endpoint("unix:///fixture").unwrap());
+    page.apply_connection(Connection::Online("verified".into(), engine));
+    page.apply_connection(Connection::Unavailable("SSH unavailable", "Connection lost".into()));
+    assert!(matches!(&page.connection, Some(Connection::Online(label, _)) if label == "verified"));
+    assert_eq!(page.probe_failure.as_ref().map(|(label, _)| *label), Some("SSH unavailable"));
+    assert!(page.events.is_none());
+    page.switch_inventory("second".into());
+    assert!(page.connection.is_none());
+    assert!(page.probe_failure.is_none());
+    page.switch_inventory("first".into());
+    assert!(matches!(&page.connection, Some(Connection::Online(..))));
+    page.apply_connection(Connection::SocketDenied);
+    assert!(matches!(&page.connection, Some(Connection::SocketDenied)));
+    assert!(page.verified_at.is_none());
+}
+
+#[test]
 fn removing_an_ssh_profile_drops_its_cached_docker_secret() {
     let host = crate::remote::parse_ssh_config_str("Host fixture\n HostName example.invalid\n User deploy\n",
         std::path::Path::new("/home/testuser")).remove(0);

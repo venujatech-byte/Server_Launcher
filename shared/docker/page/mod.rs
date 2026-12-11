@@ -244,6 +244,10 @@ impl DockerPage {
         self.target.clear();
     }
 
+    pub(crate) fn retry_job_history(&mut self, ctx: &egui::Context) {
+        self.jobs.retry_history(ctx);
+    }
+
     pub fn render(
         &mut self,
         ui: &mut Ui,
@@ -379,6 +383,15 @@ impl DockerPage {
 
     pub(crate) fn recheck_engine(&mut self) {
         self.recheck = true;
+    }
+
+    pub(crate) fn record_engine_restart(
+        &mut self,
+        host: Option<&SshRemoteHost>,
+        started: std::time::SystemTime,
+        result: Result<&str, &str>,
+    ) {
+        self.jobs.record_engine_restart(super::jobs::JobTarget::machine_name(host), started, result);
     }
 
     pub fn take_lifecycle_notification(&mut self) -> Option<(String, bool)> {

@@ -197,6 +197,7 @@ enum SystemdActionValue {
 }
 
 struct SystemdActionResult {
+    docker_restart_started: Option<std::time::SystemTime>,
     key: String,
     action: Option<PendingSudoAction>,
     host_id: Option<String>,
@@ -2491,7 +2492,7 @@ impl LauncherApp {
         std::thread::spawn(move || {
             match list_local_services(user_mode) {
                 Ok(services) => { cache_arc.lock().unwrap().insert(user_mode, services); }
-                Err(error) => { results.lock().unwrap().push_back(SystemdActionResult { key: String::new(), action: None, host_id: None, host_lifetime: None, from_popup: false, result: Err(error) }); }
+                Err(error) => { results.lock().unwrap().push_back(SystemdActionResult { docker_restart_started: None, key: String::new(), action: None, host_id: None, host_lifetime: None, from_popup: false, result: Err(error) }); }
             }
             if let Ok(mut in_flight) = in_flight_arc.lock() {
                 in_flight.remove(&user_mode);
@@ -2532,7 +2533,7 @@ impl LauncherApp {
             let info = match info {
                 Ok(value) => value,
                 Err(error) => {
-                    results.lock().unwrap().push_back(SystemdActionResult { key: String::new(), action: None, host_id: host_clone.as_ref().map(|host| host.id.clone()), host_lifetime: host_lifetime.clone(), from_popup: false, result: Err(error) });
+                    results.lock().unwrap().push_back(SystemdActionResult { docker_restart_started: None, key: String::new(), action: None, host_id: host_clone.as_ref().map(|host| host.id.clone()), host_lifetime: host_lifetime.clone(), from_popup: false, result: Err(error) });
                     Default::default()
                 }
             };
@@ -2580,7 +2581,7 @@ impl LauncherApp {
             let deps = match deps {
                 Ok(value) => value,
                 Err(error) => {
-                    results.lock().unwrap().push_back(SystemdActionResult { key: String::new(), action: None, host_id: host_clone.as_ref().map(|host| host.id.clone()), host_lifetime: host_lifetime.clone(), from_popup: false, result: Err(error) });
+                    results.lock().unwrap().push_back(SystemdActionResult { docker_restart_started: None, key: String::new(), action: None, host_id: host_clone.as_ref().map(|host| host.id.clone()), host_lifetime: host_lifetime.clone(), from_popup: false, result: Err(error) });
                     Default::default()
                 }
             };
@@ -2916,6 +2917,7 @@ impl eframe::App for LauncherApp {
             }
         }
         self.apply_systemd_results();
+        self.docker_page.retry_job_history(ctx);
         // Sync background sensors snapshot if newly available
         if let Ok(shared) = self.sensors_shared_snapshot.try_lock() {
             if shared.timestamp != self.sensors_snapshot.timestamp && shared.timestamp.is_some() {
@@ -6385,6 +6387,7 @@ impl LauncherApp {
         let sensor_collector = self.sensors_collector.clone();
         let results = self.systemd_action_results.clone();
         std::thread::spawn(move || {
+            let docker_restart_started = action.restarts_docker().then(std::time::SystemTime::now);
             let pass = password.as_deref().filter(|password| !password.is_empty());
             let result = match &action {
                 PendingSudoAction::UnlockSensorAccess => {
@@ -6434,7 +6437,7 @@ impl LauncherApp {
                 }
             };
             if let Ok(mut results) = results.lock() {
-                results.push_back(SystemdActionResult { key, action: Some(action), host_id: host.map(|host| host.id), host_lifetime, from_popup, result });
+                results.push_back(SystemdActionResult { docker_restart_started, key, action: Some(action), host_id: host.map(|host| host.id), host_lifetime, from_popup, result });
             }
         });
     }
@@ -6516,8 +6519,11 @@ impl LauncherApp {
                             self.sudo_popup.just_opened = true;
                         }
                     } else {
-                        if action.restarts_docker() && current_host {
-                            self.import_status_msg = Some((format!("Docker restart failed: {error}"), true, Instant::now()));
+                        if let Some(started) = result.docker_restart_started {
+                            self.docker_page.record_engine_restart(host.as_ref(), started, Err(&error));
+                            if current_host {
+                                self.import_status_msg = Some((format!("Docker restart failed: {error}"), true, Instant::now()));
+                            }
                         }
                         if matching_popup {
                             self.sudo_popup.open = false;
@@ -6560,9 +6566,12 @@ impl LauncherApp {
                             self.service_details_cache.insert(format!("{}:{}:{}", host_key, service.name, service.is_user), (service, Instant::now()));
                         }
                         SystemdActionValue::Message(message) => {
-                            if current_host && action.restarts_docker() {
-                                self.docker_page.recheck_engine();
-                                self.import_status_msg = Some(("Docker restarted.".into(), false, Instant::now()));
+                            if let Some(started) = result.docker_restart_started {
+                                self.docker_page.record_engine_restart(host.as_ref(), started, Ok(&message));
+                                if current_host {
+                                    self.docker_page.recheck_engine();
+                                    self.import_status_msg = Some(("Docker restarted.".into(), false, Instant::now()));
+                                }
                             }
                             if current_service {
                                 if result.host_id.is_some() { *self.remote_service_action_msg.lock().unwrap() = Some(message.clone()); }

@@ -11,6 +11,7 @@ pub struct JobQueue {
     wake: Option<Wake>,
     history: Option<Arc<history::History>>,
     history_error: Option<String>,
+    history_retry_at: Option<Instant>,
 }
 
 struct Worker {
@@ -64,9 +65,20 @@ impl JobQueue {
             .or_else(|| self.history.as_ref()?.error())
     }
 
-    fn update_history(&self) {
-        if let Some(history) = &self.history {
-            history.update(&self.records);
+    pub(in crate::docker) fn retry_history(&mut self, ctx: &egui::Context) {
+        let Some(history) = &self.history else { return };
+        if history.error().is_none() {
+            self.history_retry_at = None;
+            return;
+        }
+        let now = Instant::now();
+        let retry_at = *self.history_retry_at.get_or_insert(now + Duration::from_secs(1));
+        if now >= retry_at {
+            history.flush();
+            self.history_retry_at = None;
+        }
+        if history.error().is_some() {
+            ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
 
@@ -81,21 +93,61 @@ impl JobQueue {
         &self.records
     }
 
+    pub(in crate::docker) fn record_engine_restart(
+        &mut self,
+        machine: String,
+        started: SystemTime,
+        result: Result<&str, &str>,
+    ) {
+        let id = self.next_id;
+        let Some(next_id) = id.checked_add(1) else { return };
+        self.next_id = next_id;
+        let (state, output) = match result {
+            Ok(message) => (JobState::Succeeded, message),
+            Err(message) => (JobState::Failed, message),
+        };
+        self.track(Job {
+            wake: self.wake.clone(),
+            history_key: getrandom::u64().ok(),
+            revision: Arc::clone(&self.revision),
+            data: Arc::new(Mutex::new(JobSnapshot {
+                target: JobTarget { machine, endpoint: "docker.service".into() },
+                operation: "restart engine".into(),
+                id,
+                details: JobDetails::new("Restart Docker".into(), Probe::Engine),
+                state,
+                queued_at: started,
+                started_at: Some(started),
+                finished_at: Some(SystemTime::now()),
+                output: redact(output.as_bytes(), &[]).into(),
+            })),
+            cancel: Arc::default(),
+            live: Arc::default(),
+            build: None,
+            queue: Weak::new(),
+            history: Weak::new(),
+        });
+    }
+
     pub(super) fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
 
     pub(super) fn clear_finished(&mut self, machine: &str) {
+        let mut removed = Vec::new();
         self.records.retain(|job| {
             let snapshot = job.snapshot();
-            snapshot.target.machine != machine
-                || matches!(
-                    snapshot.state,
-                    JobState::Queued | JobState::Running | JobState::Unknown
-                )
+            let clear = snapshot.target.machine == machine
+                && matches!(snapshot.state, JobState::Succeeded | JobState::Failed | JobState::Canceled);
+            if clear {
+                removed.push(job.clone());
+            }
+            !clear
         });
         self.revision.fetch_add(1, Ordering::Release);
-        self.update_history();
+        if let Some(history) = &self.history {
+            history.remove(&removed);
+        }
     }
 
     pub(in crate::docker) fn submit_create(
@@ -278,7 +330,8 @@ impl JobQueue {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Worker::start()?),
         };
-        let mut pending = worker.pending.lock().unwrap();
+        let pending = Arc::clone(&worker.pending);
+        let mut pending = pending.lock().unwrap();
         if pending.len() >= 16 {
             return Err(io::Error::other("Docker job queue is full"));
         }
@@ -292,6 +345,7 @@ impl JobQueue {
         };
         let job = Job {
             wake: self.wake.clone(),
+            history_key: getrandom::u64().ok(),
             revision: Arc::clone(&self.revision),
             data: Arc::new(Mutex::new(JobSnapshot {
                 target: target.clone(),
@@ -326,6 +380,13 @@ impl JobQueue {
             preflight,
             input,
         });
+        self.track(job.clone());
+        drop(pending);
+        job.wake();
+        Ok(job)
+    }
+
+    fn track(&mut self, job: Job) {
         while self.records.len() >= history::LIMIT {
             let Some(index) = self.records.iter().position(|job| {
                 !matches!(job.snapshot().state, JobState::Queued | JobState::Running)
@@ -334,13 +395,10 @@ impl JobQueue {
             };
             self.records.remove(index);
         }
-        self.records.push_back(job.clone());
-        self.revision.fetch_add(1, Ordering::Release);
         if let Some(history) = &self.history {
-            history.update(&self.records);
+            history.record(&job);
         }
-        drop(pending);
-        job.wake();
-        Ok(job)
+        self.records.push_back(job);
+        self.revision.fetch_add(1, Ordering::Release);
     }
 }

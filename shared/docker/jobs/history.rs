@@ -10,9 +10,11 @@ use std::{
 
 pub(super) const LIMIT: usize = 128;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Entry {
     id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history_key: Option<u64>,
     target: JobTarget,
     operation: String,
     label: String,
@@ -40,6 +42,7 @@ impl Entry {
         output.truncate(output.floor_char_boundary(OUTPUT_LIMIT));
         Self {
             id: snapshot.id,
+            history_key: job.history_key,
             target: snapshot.target,
             operation: snapshot.operation,
             label: snapshot.details.label,
@@ -53,13 +56,9 @@ impl Entry {
 
     fn restore(self, revision: &Arc<AtomicU64>) -> Job {
         let (state, output) = match self.state {
-            JobState::Queued => (
-                JobState::Canceled,
-                "Launcher closed before the job started.".into(),
-            ),
-            JobState::Running => {
+            JobState::Queued | JobState::Running => {
                 let message =
-                    "Launcher closed while this job was running. The engine outcome is unknown.";
+                    "This job was active in another launcher session. Check the engine for its outcome.";
                 let output = if self.output.trim().is_empty() {
                     message.to_owned()
                 } else {
@@ -71,6 +70,7 @@ impl Entry {
         };
         Job {
             wake: None,
+            history_key: self.history_key,
             revision: Arc::clone(revision),
             data: Arc::new(Mutex::new(JobSnapshot {
                 target: self.target,
@@ -92,12 +92,38 @@ impl Entry {
     }
 }
 
+// Runtime IDs can overlap across launcher instances. These fields stay fixed
+// through state changes and when a conflicting ID is reassigned on disk.
+#[derive(Eq, Hash, PartialEq)]
+struct JobKey {
+    history_key: Option<u64>,
+    queued_at: SystemTime,
+    target: JobTarget,
+    operation: String,
+    label: String,
+}
+
+impl Entry {
+    fn key(&self) -> JobKey {
+        JobKey {
+            history_key: self.history_key,
+            queued_at: self.queued_at,
+            target: self.target.clone(),
+            operation: self.operation.clone(),
+            label: self.label.clone(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct PendingUpdates {
+    changes: HashMap<JobKey, Option<Entry>>,
+    error: Option<String>,
+}
+
 pub(super) struct History {
     path: PathBuf,
-    // Keep the separate lock file open while this instance can replace the JSON file.
-    _lock: File,
-    records: Mutex<Vec<Job>>,
-    error: Mutex<Option<String>>,
+    pending: Mutex<PendingUpdates>,
 }
 
 impl History {
@@ -105,82 +131,132 @@ impl History {
         path: &Path,
         revision: &Arc<AtomicU64>,
     ) -> io::Result<(Self, VecDeque<Job>)> {
-        let parent = path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        fs::create_dir_all(parent)?;
+        fs::create_dir_all(parent(path))?;
+        // Writers replace the JSON atomically. Opening it never needs the lock.
+        let entries = read(path)?;
+        let keep_from = entries.len().saturating_sub(LIMIT);
+        let records = entries
+            .into_iter()
+            .skip(keep_from)
+            .map(|entry| entry.restore(revision))
+            .collect();
+        Ok((
+            Self {
+                path: path.to_owned(),
+                pending: Mutex::default(),
+            },
+            records,
+        ))
+    }
+
+    pub(super) fn record(&self, job: &Job) {
+        let mut pending = self.pending.lock().unwrap();
+        let entry = Entry::capture(job);
+        pending.changes.insert(entry.key(), Some(entry));
+        self.save(&mut pending);
+    }
+
+    pub(super) fn remove(&self, jobs: &[Job]) {
+        let mut pending = self.pending.lock().unwrap();
+        for job in jobs {
+            pending.changes.insert(Entry::capture(job).key(), None);
+        }
+        self.save(&mut pending);
+    }
+
+    pub(super) fn flush(&self) {
+        self.save(&mut self.pending.lock().unwrap());
+    }
+
+    pub(super) fn error(&self) -> Option<String> {
+        self.pending.lock().unwrap().error.clone()
+    }
+
+    fn save(&self, pending: &mut PendingUpdates) {
+        if pending.changes.is_empty() {
+            return;
+        }
+        match self.merge_and_save(&pending.changes) {
+            Ok(()) => {
+                pending.changes.clear();
+                pending.error = None;
+            }
+            Err(error) => {
+                pending.error = Some(if error.kind() == io::ErrorKind::WouldBlock {
+                    "Waiting to save Docker job history. Another launcher is holding the history lock.".into()
+                } else {
+                    format!("Could not save Docker job history: {error}")
+                });
+            }
+        }
+    }
+
+    fn merge_and_save(&self, changes: &HashMap<JobKey, Option<Entry>>) -> io::Result<()> {
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(path.with_extension("lock"))?;
+            .open(self.path.with_extension("lock"))?;
         lock.try_lock().map_err(io::Error::from)?;
 
-        let mut records = VecDeque::new();
-        match File::open(path) {
-            Ok(file) => {
-                let entries: Vec<Entry> = serde_json::from_reader(io::BufReader::new(file))?;
-                let keep_from = entries.len().saturating_sub(LIMIT);
-                records.extend(
-                    entries
-                        .into_iter()
-                        .skip(keep_from)
-                        .map(|entry| entry.restore(revision)),
-                );
+        let mut entries = read(&self.path)?;
+        for (key, change) in changes {
+            let existing = entries.iter().position(|entry| entry.key() == *key);
+            match (existing, change) {
+                (Some(index), Some(update)) => {
+                    let id = entries[index].id;
+                    entries[index] = Entry {
+                        id,
+                        ..update.clone()
+                    };
+                }
+                (Some(index), None) => {
+                    entries.remove(index);
+                }
+                (None, Some(update)) => {
+                    let id = if entries.iter().any(|entry| entry.id == update.id) {
+                        entries
+                            .iter()
+                            .map(|entry| entry.id)
+                            .max()
+                            .unwrap_or_default()
+                            .checked_add(1)
+                            .ok_or_else(|| io::Error::other("Docker job ID limit reached"))?
+                    } else {
+                        update.id
+                    };
+                    entries.push(Entry {
+                        id,
+                        ..update.clone()
+                    });
+                }
+                (None, None) => {}
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
         }
-        let history = Self {
-            path: path.to_owned(),
-            _lock: lock,
-            records: Mutex::new(records.iter().cloned().collect()),
-            error: Mutex::default(),
-        };
-        Ok((history, records))
+        entries.sort_by_key(|entry| (entry.queued_at, entry.id));
+        let keep_from = entries.len().saturating_sub(LIMIT);
+        let mut temp = tempfile::NamedTempFile::new_in(parent(&self.path))?;
+        let mut output = BufWriter::new(temp.as_file_mut());
+        serde_json::to_writer_pretty(&mut output, &entries[keep_from..])?;
+        output.write_all(b"\n")?;
+        output.flush()?;
+        drop(output);
+        temp.as_file().sync_all()?;
+        temp.persist(&self.path)?;
+        Ok(())
     }
+}
 
-    pub(super) fn update(&self, records: &VecDeque<Job>) {
-        let mut tracked = self.records.lock().unwrap();
-        tracked.clear();
-        tracked.extend(
-            records
-                .iter()
-                .skip(records.len().saturating_sub(LIMIT))
-                .cloned(),
-        );
-        self.save(&tracked);
-    }
+fn parent(path: &Path) -> &Path {
+    path.parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
 
-    pub(super) fn flush(&self) {
-        self.save(&self.records.lock().unwrap());
-    }
-
-    pub(super) fn error(&self) -> Option<String> {
-        self.error.lock().unwrap().clone()
-    }
-
-    fn save(&self, records: &[Job]) {
-        let result = (|| -> io::Result<()> {
-            let parent = self
-                .path
-                .parent()
-                .filter(|path| !path.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-            let entries = records.iter().map(Entry::capture).collect::<Vec<_>>();
-            let mut output = BufWriter::new(temp.as_file_mut());
-            serde_json::to_writer_pretty(&mut output, &entries)?;
-            output.write_all(b"\n")?;
-            output.flush()?;
-            drop(output);
-            temp.as_file().sync_all()?;
-            temp.persist(&self.path)?;
-            Ok(())
-        })();
-        *self.error.lock().unwrap() = result
-            .err()
-            .map(|error| format!("Could not save Docker job history: {error}"));
+fn read(path: &Path) -> io::Result<Vec<Entry>> {
+    match File::open(path) {
+        Ok(file) => Ok(serde_json::from_reader(io::BufReader::new(file))?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
     }
 }

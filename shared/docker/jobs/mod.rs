@@ -232,6 +232,7 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone)]
 pub struct Job {
     wake: Option<Wake>,
+    history_key: Option<u64>,
     revision: Arc<AtomicU64>,
     data: Arc<Mutex<JobSnapshot>>,
     cancel: Arc<AtomicBool>,
@@ -257,7 +258,7 @@ impl Job {
 
     fn persist_history(&self) {
         if let Some(history) = self.history.upgrade() {
-            history.flush();
+            history.record(self);
         }
     }
 

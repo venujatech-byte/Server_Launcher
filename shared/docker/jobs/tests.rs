@@ -6,6 +6,7 @@ use super::output::Tail;
 fn fixture_job(state: JobState) -> Job {
     Job {
         wake: None,
+        history_key: None,
         revision: Arc::default(),
         data: Arc::new(Mutex::new(JobSnapshot {
             target: JobTarget {
@@ -145,11 +146,11 @@ fn json_history_restores_jobs_without_resuming_them() {
         data.id = 8;
         data.target.machine = "fixture@host:22".into();
     }
-    store.update(&VecDeque::from([failed, running, queued, other_pc]));
+    for job in [failed, running, queued, other_pc] {
+        store.record(&job);
+    }
     assert!(store.error().is_none());
-    assert!(history::History::open(&path, &Arc::default()).is_err());
     assert!(!std::fs::read_to_string(&path).unwrap().contains("fixture-secret"));
-    drop(store);
 
     let mut queue = JobQueue::with_history(&path);
     let records = queue.records();
@@ -157,12 +158,63 @@ fn json_history_restores_jobs_without_resuming_them() {
     assert!(records[0].snapshot().output.contains("Operation failed"));
     assert_eq!(records[0].snapshot().state, JobState::Failed);
     assert_eq!(records[1].snapshot().state, JobState::Unknown);
-    assert_eq!(records[2].snapshot().state, JobState::Canceled);
+    assert_eq!(records[2].snapshot().state, JobState::Unknown);
     queue.clear_finished("This PC");
     drop(queue);
 
     let queue = JobQueue::with_history(&path);
-    assert_eq!(queue.records().len(), 2);
+    assert_eq!(queue.records().len(), 3);
     assert_eq!(queue.records()[0].snapshot().id, 6);
-    assert_eq!(queue.records()[1].snapshot().id, 8);
+    assert_eq!(queue.records()[2].snapshot().id, 8);
+}
+
+#[test]
+fn overlapping_launchers_merge_jobs_after_a_busy_history_lock() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("docker-jobs.json");
+    let (first, _) = history::History::open(&path, &Arc::default()).unwrap();
+    let prior = fixture_job(JobState::Succeeded);
+    first.record(&prior);
+
+    let lock = std::fs::File::create(path.with_extension("lock")).unwrap();
+    lock.try_lock().unwrap();
+    let (second, restored) = history::History::open(&path, &Arc::default()).unwrap();
+    assert_eq!(restored.len(), 1);
+    let next = fixture_job(JobState::Failed);
+    next.data.lock().unwrap().queued_at = prior.snapshot().queued_at + Duration::from_secs(1);
+    second.record(&next);
+    assert!(second.error().unwrap().contains("history lock"));
+
+    drop(lock);
+    second.flush();
+    assert!(second.error().is_none());
+    let (_, restored) = history::History::open(&path, &Arc::default()).unwrap();
+    assert_eq!(restored.len(), 2);
+    assert_ne!(restored[0].snapshot().id, restored[1].snapshot().id);
+
+    first.remove(&[prior]);
+    second.record(&next);
+    let (_, restored) = history::History::open(&path, &Arc::default()).unwrap();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].snapshot().state, JobState::Failed);
+}
+
+#[test]
+fn completed_engine_restarts_are_saved_with_their_machine() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("docker-jobs.json");
+    let mut queue = JobQueue::with_history(&path);
+    let machine = "fixture@host:22";
+    queue.record_engine_restart(machine.into(), SystemTime::now(), Ok("Service restarted."));
+    queue.record_engine_restart(machine.into(), SystemTime::now(), Err("Service unavailable."));
+    assert!(queue.history_error().is_none());
+    drop(queue);
+
+    let queue = JobQueue::with_history(&path);
+    let records = queue.records();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].snapshot().target.machine, machine);
+    assert_eq!(records[0].snapshot().state, JobState::Succeeded);
+    assert_eq!(records[1].snapshot().state, JobState::Failed);
+    assert!(records[1].snapshot().output.contains("Service unavailable."));
 }

@@ -11,7 +11,7 @@ The paths below are relative to `shared/docker/`.
 | Workspace navigation | `page/workspace.rs` | `page/connection.rs`, `transport/events.rs` |
 | Containers list | `containers/view.rs` | `containers/backend.rs` |
 | Container Overview | `containers/tab_overview.rs` | `containers/backend.rs`, `containers/preview.rs` |
-| Container Logs | `containers/tab_logs.rs`, `containers/log_view.rs` | `containers/logs_backend.rs`, `containers/log_model.rs`, `transport/engine.rs` |
+| Container Logs | `containers/tab_logs.rs`, `containers/log_view.rs`, `containers/log_entry.rs` | `containers/logs_backend.rs`, `containers/log_model.rs`, `transport/engine.rs` |
 | Container Stats | `containers/tab_stats.rs`, `containers/stats_charts.rs` | `containers/stats_backend.rs`, `transport/engine.rs` |
 | Container Exec | `containers/tab_exec.rs` | `containers/exec_backend.rs`, `transport/command.rs` |
 | New Container | `containers/dialog_create_container.rs` | `containers/create_backend.rs`, `jobs/queue.rs` |

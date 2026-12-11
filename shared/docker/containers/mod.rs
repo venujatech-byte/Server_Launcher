@@ -14,6 +14,7 @@ mod dialog_remove;
 mod dialog_rename;
 mod exec_backend;
 mod lifecycle_backend;
+mod log_entry;
 mod log_model;
 mod log_view;
 mod logs_backend;

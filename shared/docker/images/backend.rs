@@ -29,7 +29,11 @@ pub(super) struct Use {
     pub(super) name: String,
 }
 
-const LIST_FLAGS: &[&str] = &["--no-trunc", "--format", "{{json .}}"];
+const LIST_FORMAT: &str = concat!(
+    r#"{"ID":{{json .ID}},"Repository":{{json .Repository}},"#,
+    r#""Tag":{{json .Tag}},"Size":{{json .Size}}}"#,
+);
+const LIST_FLAGS: &[&str] = &["--no-trunc", "--format", LIST_FORMAT];
 const USE_FORMAT: &str = r#"{"id":{{json .Id}},"image":{{json .Image}},"name":{{json .Name}}}"#;
 
 pub(super) fn inventory(engine: Engine) -> Result<Inventory, String> {

@@ -61,7 +61,8 @@ pub(super) struct Inspection {
 }
 
 const MOUNT_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"state":{{json .State.Status}},"mounts":{{json .Mounts}}}"#;
-const LIST_FLAGS: &[&str] = &["ls", "--format", "{{json .}}"];
+const LIST_FORMAT: &str = r#"{"Name":{{json .Name}},"Driver":{{json .Driver}}}"#;
+const LIST_FLAGS: &[&str] = &["ls", "--format", LIST_FORMAT];
 
 pub(super) fn read_inventory(engine: Engine) -> Result<Inventory, String> {
     let list = crate::docker::DockerCommand::new(engine.target(), "volume").args(LIST_FLAGS.iter().copied());

@@ -21,9 +21,14 @@ pub(super) struct Container {
     pub(super) ports: String,
 }
 
+const LIST_FORMAT: &str = concat!(
+    r#"{"ID":{{json .ID}},"Names":{{json .Names}},"Image":{{json .Image}},"#,
+    r#""State":{{json .State}},"Status":{{json .Status}},"Ports":{{json .Ports}}}"#,
+);
+
 pub(super) fn inventory(engine: Engine) -> Result<Vec<Container>, String> {
     let output =
-        engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .}}"])?;
+        engine.read("ps", &["--all", "--no-trunc", "--format", LIST_FORMAT])?;
     parse_json_lines(&output)?
         .into_iter()
         .map(|value| {

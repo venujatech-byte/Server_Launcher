@@ -78,6 +78,9 @@ impl DockerPage {
             if self.view != View::Containers {
                 self.containers.pause_reads();
             }
+            if self.view != View::Images {
+                self.images.pause_details();
+            }
             ui.add_space(3.0);
             use super::super::events::Inventory;
             let name = host.map(target_label).unwrap_or_else(|| "This PC".into());
@@ -145,6 +148,7 @@ impl DockerPage {
                     );
                     if let Some((id, label)) = self.image_actions.take_create_request() {
                         self.image_actions.close_review();
+                        self.images.pause_details();
                         self.view = View::Containers;
                         self.create = super::super::create::Create::from_image(id, label);
                         ui.ctx().request_repaint();

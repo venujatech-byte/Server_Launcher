@@ -4,6 +4,7 @@ use crate::docker::{parse_json_lines, parsers::{json_rows, resource_ids, verifie
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Deserialize)]
 pub(super) struct Image {
@@ -116,10 +117,11 @@ pub(in crate::docker) fn validate_id(id: &str) -> Result<(), String> {
     }
 }
 
-pub(super) fn history(engine: &Engine, id: &str) -> Result<Vec<Value>, String> {
+pub(super) fn history(engine: &Engine, id: &str, cancel: &AtomicBool) -> Result<Vec<Value>, String> {
     validate_id(id)?;
-    parse_json_lines(&engine.read(
+    parse_json_lines(&engine.read_with_cancel(
         "image",
         &["history", "--no-trunc", "--format", "{{json .}}", "--", id],
+        Some(cancel),
     )?)
 }

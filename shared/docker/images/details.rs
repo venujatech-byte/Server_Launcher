@@ -1,7 +1,7 @@
 //! Draws the selected image header and dispatches its detail tabs.
 
 use super::{backend, tab_history, tab_layers, tab_overview, Images, Tab};
-use crate::docker::{containers::spawn, image_actions, page, Engine};
+use crate::docker::{image_actions, page, ui_kit::requests::Read, Engine};
 use egui::{RichText, Ui};
 
 impl Images {
@@ -17,6 +17,13 @@ impl Images {
                 ui.label("Select an image to inspect it.");
                 return;
             };
+            if !stale && self.inspect.is_none() && self.inspect_pending.is_none() {
+                let id = id.clone();
+                self.inspect_pending = Some(Read::start(ui, engine, move |engine, cancel| {
+                    backend::validate_id(&id)?;
+                    engine.inspect_with_cancel("image", &id, Some(cancel))
+                }));
+            }
             let dependents = self
                 .current
                 .as_ref()
@@ -52,14 +59,12 @@ impl Images {
                 page::detail_tab(ui, &mut self.tab, Tab::Layers, "Layers");
                 page::detail_tab(ui, &mut self.tab, Tab::History, "History");
             });
-            if !stale
-                && self.tab == Tab::History
-                && self.history.is_none()
-                && self.history_pending.is_none()
-            {
+            if self.tab != Tab::History {
+                self.history_pending = None;
+            } else if !stale && self.history.is_none() && self.history_pending.is_none() {
                 let id = id.clone();
-                self.history_pending = Some(spawn(ui, engine, move |engine| {
-                    backend::history(&engine, &id)
+                self.history_pending = Some(Read::start(ui, engine, move |engine, cancel| {
+                    backend::history(&engine, &id, cancel)
                 }));
             }
 
@@ -76,6 +81,9 @@ impl Images {
                         Some(Ok(info)) => tab_overview::render(ui, id, info, dependents, repo, tag),
                         Some(Err(error)) => {
                             ui.colored_label(page::theme(ui).danger, error);
+                        }
+                        None if stale => {
+                            ui.label("Wait for the engine connection to inspect this image.");
                         }
                         None => {
                             ui.spinner();

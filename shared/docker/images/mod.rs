@@ -25,6 +25,7 @@ mod tests;
 
 pub(super) use backend::{dependents, inspect_image, validate_id};
 use super::{containers::{poll, spawn}, page, Engine};
+use super::ui_kit::requests::Read;
 use backend::{inventory, matches_key, Inventory};
 use egui::Ui;
 use serde_json::Value;
@@ -57,9 +58,9 @@ pub struct Images {
     error: Option<String>,
     selected: Option<(String, String, String)>,
     inspect: Option<Result<Value, String>>,
-    inspect_pending: Option<Receiver<Result<Value, String>>>,
+    inspect_pending: Option<Read<Value>>,
     history: Option<Result<Vec<Value>, String>>,
-    history_pending: Option<Receiver<Result<Vec<Value>, String>>>,
+    history_pending: Option<Read<Vec<Value>>>,
     updated: Option<Instant>,
     revision: u64,
     focus: Option<(String, String)>,
@@ -83,6 +84,11 @@ impl Images {
         self.updated = None;
     }
 
+    pub(super) fn pause_details(&mut self) {
+        self.inspect_pending = None;
+        self.history_pending = None;
+    }
+
     pub fn render(
         &mut self,
         ui: &mut Ui,
@@ -98,7 +104,7 @@ impl Images {
                     if self.selected.as_ref().is_some_and(|key| {
                         !inventory.images.iter().any(|image| matches_key(image, key))
                     }) {
-                        self.select(ui, engine, None);
+                        self.select(None);
                     }
                     self.error = None;
                     let focus = if stale { None } else { self.focus.take() };
@@ -109,8 +115,6 @@ impl Images {
                             .find(|image| format!("{}:{}", image.repository, image.tag) == tag)
                             .or_else(|| matching.next());
                         self.select(
-                            ui,
-                            engine,
                             preferred.map(|image| {
                                 (
                                     image.id.clone(),
@@ -130,10 +134,10 @@ impl Images {
                 Err(error) => self.error = Some(error),
             }
         }
-        if let Some(result) = poll(&mut self.inspect_pending) {
+        if let Some(result) = Read::poll(&mut self.inspect_pending) {
             self.inspect = Some(result);
         }
-        if let Some(result) = poll(&mut self.history_pending) {
+        if let Some(result) = Read::poll(&mut self.history_pending) {
             self.history = Some(result);
         }
         if !stale && self.pending.is_none() && (self.updated.is_none() || self.revision != revision) {
@@ -155,21 +159,15 @@ impl Images {
             page::Pane::Detail => self.details(ui, engine, actions, stale),
         });
         if chosen.is_some() {
-            self.select(ui, engine, chosen);
+            self.select(chosen);
+            ui.ctx().request_repaint();
         }
     }
 
-    fn select(&mut self, ui: &Ui, engine: &Engine, key: Option<(String, String, String)>) {
+    fn select(&mut self, key: Option<(String, String, String)>) {
         self.inspect = None;
         self.history = None;
-        self.history_pending = None;
-        self.inspect_pending = key.as_ref().map(|(id, _, _)| {
-            let id = id.clone();
-            spawn(ui, engine, move |engine| {
-                validate_id(&id)?;
-                inspect_image(&engine, &id)
-            })
-        });
+        self.pause_details();
         self.selected = key;
     }
 

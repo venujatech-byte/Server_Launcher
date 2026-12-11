@@ -3,6 +3,7 @@
 use crate::docker::{jobs::{Job, JobEngine, JobOutput, JobQueue}, parsers::{json_rows, parse_bytes_value}, Engine, FormattedValue};
 use serde::Deserialize;
 use serde_json::Value;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 #[derive(Deserialize)]
@@ -30,21 +31,21 @@ pub(super) struct Report {
     pub(super) prune_support: Result<(), String>,
 }
 
-pub(super) fn report(engine: Engine) -> Result<Report, String> {
-    let output = engine.read("system", &["df", "--format", "{{json .}}"])?;
+pub(super) fn report(engine: Engine, cancel: &AtomicBool) -> Result<Report, String> {
+    let output = engine.read_with_cancel("system", &["df", "--format", "{{json .}}"], Some(cancel))?;
     let rows = json_rows::<Usage>(&output)
         .map(|row| row.map_err(|_| "Docker returned unreadable disk usage.".to_owned()))
         .collect::<Result<Vec<_>, _>>()?;
     if rows.is_empty() {
         return Err("Docker returned no disk usage rows.".into());
     }
-    let prune_support = require_filtered_prune(&engine);
+    let prune_support = require_filtered_prune(&engine, Some(cancel));
     Ok(Report { rows, prune_support })
 }
 
-fn require_filtered_prune(engine: &Engine) -> Result<(), String> {
+fn require_filtered_prune(engine: &Engine, cancel: Option<&AtomicBool>) -> Result<(), String> {
     let help = engine
-        .read("buildx", &["prune", "--help"])
+        .read_with_cancel("buildx", &["prune", "--help"], cancel)
         .map_err(|_| "Build cache cleanup requires Docker Buildx on this machine.".to_owned())?;
     if !help.contains("--filter") {
         return Err("Update Docker Buildx to use filtered cache cleanup on this machine.".into());
@@ -79,7 +80,7 @@ pub(super) fn prune_args(filter: &str) -> [&str; 6] {
 pub(super) fn submit(queue: &mut JobQueue, engine: &Engine, days: u16) -> Result<Job, String> {
     let filter = cache_filter(days).ok_or("Choose a cache age from 1 to 365 days.")?;
     let target = engine.clone();
-    let check = Box::new(move || require_filtered_prune(&target));
+    let check = Box::new(move || require_filtered_prune(&target, None));
     queue
         .submit_checked(
             match engine {

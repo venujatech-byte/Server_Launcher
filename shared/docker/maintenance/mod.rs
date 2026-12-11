@@ -7,19 +7,18 @@ mod tests;
 mod usage;
 
 use super::{
-    containers::spawn,
     jobs::{Job, JobTarget},
+    ui_kit::requests::Read,
     Engine,
 };
 use backend::{report, Report};
 use egui::Ui;
-use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 pub struct Maintenance {
     open: bool,
     target: Option<JobTarget>,
-    pending: Option<Receiver<Result<Report, String>>>,
+    pending: Option<Read<Report>>,
     report: Option<Result<Report, String>>,
     updated_at: Option<Instant>,
     days: u16,
@@ -47,6 +46,7 @@ impl Default for Maintenance {
 impl Maintenance {
     pub fn close(&mut self) {
         self.open = false;
+        self.pending = None;
         self.confirm = None;
         self.error = None;
     }
@@ -61,6 +61,6 @@ impl Maintenance {
     }
 
     fn request(&mut self, ui: &Ui, engine: &Engine) {
-        self.pending = Some(spawn(ui, engine, report));
+        self.pending = Some(Read::start(ui, engine, report));
     }
 }

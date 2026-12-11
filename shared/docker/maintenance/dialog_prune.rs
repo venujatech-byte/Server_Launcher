@@ -3,9 +3,9 @@
 use super::{backend::submit, usage, Maintenance};
 use crate::{
     docker::{
-        containers::poll,
         jobs::{Job, JobQueue, JobState},
         page, ui_kit, Engine,
+        ui_kit::requests::Read,
     },
     lucide,
 };
@@ -25,7 +25,7 @@ impl Maintenance {
         if !self.open || self.target.as_ref() != Some(&target) {
             return;
         }
-        if let Some(result) = poll(&mut self.pending) {
+        if let Some(result) = Read::poll(&mut self.pending) {
             self.updated_at = result.is_ok().then(Instant::now);
             self.report = Some(result);
         }

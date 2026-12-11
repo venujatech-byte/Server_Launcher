@@ -42,3 +42,17 @@ fn disk_usage_accepts_docker_counts_and_sizes() {
     assert_eq!(share(1, 4), 0.25);
     assert_eq!(share(2, 1), 1.0);
 }
+
+#[test]
+fn closing_disk_usage_discards_the_pending_report() {
+    use super::{Maintenance, Read};
+    let (send, receiver) = std::sync::mpsc::channel();
+    let mut maintenance = Maintenance {
+        open: true,
+        pending: Some(Read::from_receiver(receiver)),
+        ..Default::default()
+    };
+    maintenance.close();
+    assert!(!maintenance.open);
+    assert!(send.send(Err("fixture".into())).is_err());
+}

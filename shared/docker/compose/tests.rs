@@ -162,3 +162,33 @@ fn canceled_compose_listing_stops_before_querying_the_engine() {
     let canceled = std::sync::atomic::AtomicBool::new(true);
     assert!(matches!(list(engine, &canceled), Err(error) if error == "Compose read canceled."));
 }
+
+#[test]
+fn compose_project_filter_deduplicates_opened_projects_on_the_current_target() {
+    let target = |context| Engine::Local(crate::docker::EngineTarget::new(context).unwrap()).job_target();
+    let project = |name: &str| Project {
+        name: name.into(),
+        directory: format!("/srv/{name}"),
+        files: vec![format!("/srv/{name}/compose.yaml")],
+    };
+    let local = target("fixture");
+    let listed = project("listed");
+    let mut compose = Compose {
+        rows: vec![ProjectRow { project: listed.clone(), status: "running".into(), running: true }],
+        opened: vec![
+            (local.clone(), listed),
+            (local.clone(), project("opened")),
+            (target("other"), project("elsewhere")),
+        ],
+        ..Default::default()
+    };
+    compose.filter_projects(&local);
+    assert_eq!(compose.visible.rows, [0, 2]);
+    compose.filter = Filter::Running;
+    compose.filter_projects(&local);
+    assert_eq!(compose.visible.rows, [0]);
+    compose.search = " OPENED ".into();
+    compose.filter = Filter::All;
+    compose.filter_projects(&local);
+    assert_eq!(compose.visible.rows, [2]);
+}

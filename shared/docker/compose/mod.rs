@@ -45,7 +45,7 @@ pub(super) struct Project {
     pub(super) files: Vec<String>,
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 enum Filter {
     #[default]
     All,
@@ -77,6 +77,7 @@ pub struct Compose {
     target: Option<JobTarget>,
     opened: Vec<(JobTarget, Project)>,
     rows: Vec<ProjectRow>,
+    visible: page::FilteredIndex<Filter>,
     list_request: Option<PendingRead<Inventory>>,
     list_error: Option<String>,
     list_loaded: bool,
@@ -164,6 +165,7 @@ impl Compose {
             match result {
                 Ok(Inventory::Available(projects)) => {
                     self.rows = projects;
+                    self.visible.invalidate();
                     self.list_loaded = true;
                     self.unavailable = false;
                     self.list_error = None;
@@ -250,6 +252,7 @@ impl Compose {
             .any(|(existing, item)| *existing == target && *item == project)
         {
             self.opened.push((target, project.clone()));
+            self.visible.invalidate();
         }
         self.select(ui, engine, project);
     }

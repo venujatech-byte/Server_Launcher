@@ -17,12 +17,12 @@ impl<F: Copy + PartialEq> FilteredIndex<F> {
         self.filter = None;
     }
 
-    pub(in crate::docker) fn update<'a, T: 'a>(
+    pub(in crate::docker) fn update<T>(
         &mut self,
         query: &str,
         filter: F,
-        rows: impl IntoIterator<Item = &'a T>,
-        matches: impl Fn(&T, F, &str) -> bool,
+        rows: impl IntoIterator<Item = T>,
+        matches: impl Fn(T, F, &str) -> bool,
     ) -> bool {
         if self.query == query && self.filter == Some(filter) {
             return false;

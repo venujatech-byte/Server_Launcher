@@ -1,7 +1,7 @@
 //! Present Docker's usage totals and category breakdown.
 
 use super::backend::{count, Usage};
-use crate::docker::{page, parse_formatted_bytes, ui_kit};
+use crate::docker::{page, ui_kit};
 use egui::{Color32, RichText, Ui};
 
 fn category_color(kind: &str, p: &crate::theme::ThemePalette) -> Color32 {
@@ -12,14 +12,6 @@ fn category_color(kind: &str, p: &crate::theme::ThemePalette) -> Color32 {
         "Build Cache" => Color32::from_rgb(167, 139, 250),
         _ => p.text_muted,
     }
-}
-
-fn size_text(raw: &str) -> &str {
-    raw.split_once(" (").map_or(raw, |(size, _)| size).trim()
-}
-
-pub(super) fn bytes(raw: &str) -> Option<u64> {
-    parse_formatted_bytes(size_text(raw)).value
 }
 
 fn display_bytes(bytes: u64) -> String {
@@ -55,14 +47,14 @@ fn sum(values: impl Iterator<Item = Option<u64>>) -> Option<u64> {
         .try_fold(0_u64, |total, item| total.checked_add(item?))
 }
 
-fn amount(raw: &str) -> String {
-    bytes(raw).map_or_else(|| "Unavailable".into(), display_bytes)
+fn amount(value: Option<u64>) -> String {
+    value.map_or_else(|| "Unavailable".into(), display_bytes)
 }
 
 pub(super) fn summary(ui: &mut Ui, rows: &[Usage]) {
     let p = page::theme(ui);
-    let used = sum(rows.iter().map(|row| bytes(&row.size)));
-    let reclaimable = sum(rows.iter().map(|row| bytes(&row.reclaimable)));
+    let used = sum(rows.iter().map(|row| row.size.value));
+    let reclaimable = sum(rows.iter().map(|row| row.reclaimable.value));
     ui_kit::form_section(ui, |ui| {
         ui.columns(2, |columns| {
             let value =
@@ -98,7 +90,7 @@ pub(super) fn summary(ui: &mut Ui, rows: &[Usage]) {
         if let Some(used) = used.filter(|&used| used > 0) {
             let mut left = track.left();
             for row in rows {
-                let width = track.width() * share(bytes(&row.size).unwrap_or_default(), used);
+                let width = track.width() * share(row.size.value.unwrap_or_default(), used);
                 let right = (left + width).min(track.right());
                 if right > left {
                     let segment = egui::Rect::from_min_max(
@@ -115,7 +107,7 @@ pub(super) fn summary(ui: &mut Ui, rows: &[Usage]) {
             for row in rows {
                 ui.horizontal(|ui| {
                     ui.colored_label(category_color(&row.kind, &p), "●");
-                    ui.label(RichText::new(format!("{} {}", row.kind, amount(&row.size))).small());
+                    ui.label(RichText::new(format!("{} {}", row.kind, amount(row.size.value))).small());
                 });
             }
         });
@@ -169,23 +161,23 @@ pub(super) fn table(ui: &mut Ui, rows: &[Usage]) {
                             page::table_label(
                                 ui,
                                 widths[3],
-                                egui::Label::new(RichText::new(amount(&row.size)).strong()),
+                                egui::Label::new(RichText::new(amount(row.size.value)).strong()),
                             )
-                            .on_hover_text(&row.size);
+                            .on_hover_text(&row.size.raw);
                             page::column(ui, widths[4], reclaim_height, |ui| {
-                                let fraction = bytes(&row.reclaimable)
-                                    .zip(bytes(&row.size))
+                                let fraction = row.reclaimable.value
+                                    .zip(row.size.value)
                                     .map(|(part, total)| share(part, total));
                                 let heading = match fraction {
                                     Some(fraction) => format!(
                                         "{}  ·  {:.0}%",
-                                        amount(&row.reclaimable),
+                                        amount(row.reclaimable.value),
                                         fraction * 100.0
                                     ),
-                                    None => amount(&row.reclaimable),
+                                    None => amount(row.reclaimable.value),
                                 };
                                 ui.add(egui::Label::new(heading).truncate())
-                                    .on_hover_text(&row.reclaimable);
+                                    .on_hover_text(&row.reclaimable.raw);
                                 let (track, _) = ui.allocate_exact_size(
                                     egui::vec2(ui.available_width(), 4.0),
                                     egui::Sense::hover(),

@@ -1,6 +1,6 @@
 //! Reads disk usage and submits a scoped build-cache cleanup to the queue.
 
-use crate::docker::{jobs::{Job, JobEngine, JobOutput, JobQueue}, parse_json_lines, Engine};
+use crate::docker::{jobs::{Job, JobEngine, JobOutput, JobQueue}, parsers::{json_rows, parse_bytes_value}, Engine, FormattedValue};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
@@ -12,8 +12,17 @@ pub(super) struct Usage {
     pub(super) kind: String,
     pub(super) total_count: Value,
     pub(super) active: Value,
-    pub(super) size: String,
-    pub(super) reclaimable: String,
+    #[serde(deserialize_with = "usage_bytes")]
+    pub(super) size: FormattedValue<u64>,
+    #[serde(deserialize_with = "usage_bytes")]
+    pub(super) reclaimable: FormattedValue<u64>,
+}
+
+fn usage_bytes<'de, D: serde::Deserializer<'de>>(input: D) -> Result<FormattedValue<u64>, D::Error> {
+    let raw = String::deserialize(input)?;
+    let amount = raw.split_once(" (").map_or(raw.as_str(), |(amount, _)| amount);
+    let value = parse_bytes_value(amount);
+    Ok(FormattedValue { raw, value })
 }
 
 pub(super) struct Report {
@@ -23,13 +32,9 @@ pub(super) struct Report {
 
 pub(super) fn report(engine: Engine) -> Result<Report, String> {
     let output = engine.read("system", &["df", "--format", "{{json .}}"])?;
-    let rows: Vec<Usage> = parse_json_lines(&output)?
-        .into_iter()
-        .map(|item| {
-            serde_json::from_value(item)
-                .map_err(|_| "Docker returned unreadable disk usage.".to_owned())
-        })
-        .collect::<Result<_, _>>()?;
+    let rows = json_rows::<Usage>(&output)
+        .map(|row| row.map_err(|_| "Docker returned unreadable disk usage.".to_owned()))
+        .collect::<Result<Vec<_>, _>>()?;
     if rows.is_empty() {
         return Err("Docker returned no disk usage rows.".into());
     }

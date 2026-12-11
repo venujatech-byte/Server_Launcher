@@ -81,7 +81,7 @@ pub fn parse_formatted_bytes(raw: impl Into<String>) -> FormattedValue<u64> {
     }
 }
 
-fn parse_bytes_value(raw: &str) -> Option<u64> {
+pub(in crate::docker) fn parse_bytes_value(raw: &str) -> Option<u64> {
     let raw = raw.trim();
     let split = raw.find(|ch: char| !ch.is_ascii_digit() && ch != '.')?;
     let (number, unit) = raw.split_at(split);

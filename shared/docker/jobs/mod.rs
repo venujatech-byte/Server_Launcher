@@ -1,6 +1,7 @@
 //! Track Docker job targets, state transitions, execution, and reconciliation details.
 
 pub(super) mod view;
+mod build_steps;
 mod history;
 mod output;
 mod queue;

@@ -1,0 +1,168 @@
+//! Parse and group plain and structured BuildKit job output.
+
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Group {
+    Setup,
+    Dockerfile,
+    Other,
+}
+
+pub(super) struct Step<'a> {
+    pub(super) name: &'a str,
+    pub(super) state: &'static str,
+    pub(super) error: Option<&'a str>,
+    pub(super) time: Option<&'a str>,
+    pub(super) started: Option<&'a str>,
+}
+
+impl<'a> Step<'a> {
+    fn prefix(&self) -> Option<(&'a str, &'a str)> {
+        self.name.strip_prefix('[')?.split_once("] ")
+    }
+
+    pub(super) fn caption(&self) -> &'a str {
+        self.prefix().map_or(self.name, |(prefix, body)| {
+            if matches!(prefix, "internal" | "auth") || self.number().is_some() {
+                body
+            } else {
+                self.name
+            }
+        })
+    }
+
+    pub(super) fn number(&self) -> Option<&'a str> {
+        let (prefix, _) = self.prefix()?;
+        let number = prefix.split_whitespace().last()?;
+        let (step, count) = number.split_once('/')?;
+        (step.parse::<u32>().is_ok() && count.parse::<u32>().is_ok()).then_some(number)
+    }
+
+    pub(super) fn group(&self) -> Group {
+        if self
+            .prefix()
+            .is_some_and(|(prefix, _)| matches!(prefix, "internal" | "auth"))
+        {
+            Group::Setup
+        } else if self.number().is_some() || instruction(self.name).is_some() {
+            Group::Dockerfile
+        } else {
+            Group::Other
+        }
+    }
+}
+
+pub(super) fn instruction(text: &str) -> Option<(&str, &str)> {
+    let index = text.find(' ')?;
+    let (keyword, remainder) = text.split_at(index);
+    matches!(
+        keyword,
+        "FROM"
+            | "RUN"
+            | "COPY"
+            | "ADD"
+            | "WORKDIR"
+            | "ENV"
+            | "ARG"
+            | "LABEL"
+            | "USER"
+            | "EXPOSE"
+            | "CMD"
+            | "ENTRYPOINT"
+            | "VOLUME"
+            | "HEALTHCHECK"
+            | "STOPSIGNAL"
+            | "SHELL"
+            | "ONBUILD"
+    )
+    .then_some((keyword, remainder))
+}
+
+pub(super) fn build_steps(text: &str) -> Vec<Step<'_>> {
+    let mut steps: Vec<Step<'_>> = Vec::new();
+    let mut ids = HashMap::new();
+    let mut last_failed = None;
+    for line in text.lines() {
+        if let Some((state, name)) = line.split_once(" · ").filter(|(state, _)| {
+            matches!(*state, "Pending" | "Running" | "Done" | "Cached" | "Failed")
+        }) {
+            let state = match state {
+                "Pending" => "Pending",
+                "Running" => "Running",
+                "Done" => "Done",
+                "Cached" => "Cached",
+                "Failed" => "Failed",
+                _ => unreachable!(),
+            };
+            let (name, timing) = name
+                .rsplit_once('\t')
+                .filter(|(_, value)| value.starts_with("Elapsed ") || value.starts_with("Started "))
+                .unwrap_or((name, ""));
+            let time = timing.strip_prefix("Elapsed ");
+            let started = timing.strip_prefix("Started ");
+            let index = if let Some(index) = steps.iter().position(|step| step.name == name) {
+                steps[index].state = state;
+                steps[index].time = time.or(steps[index].time);
+                steps[index].started = started.or(steps[index].started);
+                index
+            } else {
+                let index = steps.len();
+                steps.push(Step {
+                    name,
+                    state,
+                    error: None,
+                    time,
+                    started,
+                });
+                index
+            };
+            last_failed = (state == "Failed").then_some(index);
+            continue;
+        }
+        if let Some((id, rest)) = line.strip_prefix('#').and_then(|line| line.split_once(' ')) {
+            if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+                continue;
+            }
+            if let Some(&index) = ids.get(id) {
+                let step: &mut Step<'_> = &mut steps[index];
+                if rest == "CACHED" {
+                    step.state = "Cached";
+                } else if rest == "DONE" || rest.starts_with("DONE ") {
+                    step.state = "Done";
+                    step.time = rest.strip_prefix("DONE ").filter(|time| !time.is_empty());
+                } else if rest.starts_with("ERROR:") {
+                    step.state = "Failed";
+                    step.error = Some(rest);
+                }
+            } else if rest.starts_with('[') {
+                ids.insert(id, steps.len());
+                steps.push(Step {
+                    name: rest,
+                    state: "Running",
+                    error: None,
+                    time: None,
+                    started: None,
+                });
+            }
+        } else if let Some(index) = last_failed.take() {
+            steps[index].error = Some(line);
+        }
+    }
+    steps
+}
+
+#[cfg(test)]
+#[test]
+fn build_steps_group_plain_and_structured_output_with_elapsed_times() {
+    let steps = build_steps("#1 [internal] load Dockerfile\n#1 DONE 0.1s\nRunning · [builder 1/2] RUN npm ci\tElapsed 2.0s\nFailed · [builder 1/2] RUN npm ci\nerror from compiler");
+    assert_eq!(steps.len(), 2);
+    assert!(steps[0].group() == Group::Setup);
+    assert_eq!(steps[0].time, Some("0.1s"));
+    assert!(steps[1].group() == Group::Dockerfile);
+    assert_eq!(steps[1].number(), Some("1/2"));
+    assert_eq!(steps[1].caption(), "RUN npm ci");
+    assert_eq!(steps[1].state, "Failed");
+    assert_eq!(steps[1].time, Some("2.0s"));
+    assert_eq!(steps[1].error, Some("error from compiler"));
+}

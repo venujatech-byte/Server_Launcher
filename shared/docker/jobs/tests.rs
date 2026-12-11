@@ -6,6 +6,7 @@ use super::output::Tail;
 fn fixture_job(state: JobState) -> Job {
     Job {
         wake: None,
+        revision: Arc::default(),
         data: Arc::new(Mutex::new(JobSnapshot {
             target: JobTarget {
                 machine: "This PC".into(),
@@ -33,6 +34,7 @@ fn cancel_queued_job_records_a_terminal_state() {
     job.cancel();
     let snapshot = job.snapshot();
     assert_eq!(snapshot.state, JobState::Canceled);
+    assert_eq!(job.revision.load(Ordering::Acquire), 1);
     assert!(snapshot.started_at.is_none());
     assert!(snapshot.finished_at.is_some());
 }

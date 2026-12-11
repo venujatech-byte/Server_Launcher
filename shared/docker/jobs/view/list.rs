@@ -28,16 +28,22 @@ impl JobsView {
                 columns.push(("STARTED", time_width));
             }
             page::table_header(ui, &columns);
-            let query = self.search.trim().to_lowercase();
-            let rows: Vec<_> = queue.records().iter().rev().filter(|job| {
+            let records = queue.records();
+            let revision = queue.revision();
+            if self.list_revision != revision {
+                self.list_revision = revision;
+                self.visible.invalidate();
+            }
+            self.visible.update(&self.search, self.filter, records.iter().rev(), |job, filter, query| {
                 let data = job.data.lock().unwrap();
-                self.filter.matches(data.state)
+                filter.matches(data.state)
                     && (query.is_empty()
-                        || data.details.label.to_lowercase().contains(&query)
-                        || data.target.label().to_lowercase().contains(&query))
-            }).collect();
+                        || data.details.label.to_lowercase().contains(query)
+                        || data.target.label().to_lowercase().contains(query))
+            });
+            let rows = &self.visible.rows;
             if rows.is_empty() {
-                ui.label(if queue.records().is_empty() {
+                ui.label(if records.is_empty() {
                     "No jobs yet."
                 } else {
                     "No jobs match these filters."
@@ -55,7 +61,7 @@ impl JobsView {
                 .max_height(ui.available_height())
                 .show_rows(ui, row_content + 8.0, rows.len(), |ui, range| {
                     for index in range {
-                        let snapshot = rows[index].snapshot();
+                        let snapshot = records[records.len() - 1 - rows[index]].snapshot();
                         let selected = self.selected == Some(snapshot.id);
                         page::table_row(ui, snapshot.id, index, selected, row_content, |ui| {
                             ui.vertical(|ui| {

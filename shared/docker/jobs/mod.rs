@@ -17,7 +17,7 @@ use std::{
     io::{self, Read},
     process::{Command, Output, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender},
         Arc, Mutex, Weak,
     },
@@ -227,6 +227,7 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone)]
 pub struct Job {
     wake: Option<Wake>,
+    revision: Arc<AtomicU64>,
     data: Arc<Mutex<JobSnapshot>>,
     cancel: Arc<AtomicBool>,
     live: Arc<Mutex<Live>>,
@@ -250,6 +251,11 @@ impl Job {
 
     pub fn snapshot(&self) -> JobSnapshot {
         self.data.lock().unwrap().clone()
+    }
+
+    fn change_state(&self, data: &mut JobSnapshot, state: JobState) {
+        data.state = state;
+        self.revision.fetch_add(1, Ordering::Release);
     }
 
     pub(super) fn cancel_requested(&self) -> bool {
@@ -304,7 +310,7 @@ impl Job {
         let mut data = self.data.lock().unwrap();
         match data.state {
             JobState::Queued => {
-                data.state = JobState::Canceled;
+                self.change_state(&mut data, JobState::Canceled);
                 data.finished_at = Some(SystemTime::now());
                 // Release the state lock before removing the queued payload.
                 drop(data);
@@ -347,7 +353,7 @@ impl Pending {
             if data.state == JobState::Canceled {
                 return;
             }
-            data.state = JobState::Running;
+            self.job.change_state(&mut data, JobState::Running);
             data.started_at = Some(SystemTime::now());
         }
         self.job.mirror_build(&format!(
@@ -361,9 +367,9 @@ impl Pending {
             let mut data = self.job.data.lock().unwrap();
             data.finished_at = Some(SystemTime::now());
             if self.job.cancel_requested() {
-                data.state = JobState::Canceled;
+                self.job.change_state(&mut data, JobState::Canceled);
             } else if let Err(error) = check {
-                data.state = JobState::Failed;
+                self.job.change_state(&mut data, JobState::Failed);
                 data.output = redact(error.as_bytes(), &[]).into();
             }
             let state = data.state;
@@ -457,7 +463,7 @@ impl Pending {
                 (JobState::Unknown, text)
             }
         };
-        data.state = state;
+        self.job.change_state(&mut data, state);
         data.output = output.into();
         drop(data);
         self.job.mirror_build(super::builds::state(state));

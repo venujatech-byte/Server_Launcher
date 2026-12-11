@@ -21,7 +21,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-#[derive(Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
 enum Filter {
     #[default]
     All,
@@ -54,6 +54,8 @@ struct Check {
 pub struct JobsView {
     filter: Filter,
     search: String,
+    visible: page::FilteredIndex<Filter>,
+    list_revision: u64,
     selected: Option<u64>,
     connection: Option<(JobTarget, u64)>,
     epoch: u64,

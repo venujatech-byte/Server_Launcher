@@ -7,6 +7,7 @@ pub struct JobQueue {
     workers: HashMap<JobTarget, Worker>,
     records: VecDeque<Job>,
     next_id: u64,
+    revision: Arc<AtomicU64>,
     wake: Option<Wake>,
 }
 
@@ -40,6 +41,10 @@ impl JobQueue {
 
     pub(in crate::docker) fn records(&self) -> &VecDeque<Job> {
         &self.records
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
     }
 
     pub(in crate::docker) fn submit_create(
@@ -226,6 +231,7 @@ impl JobQueue {
         };
         let job = Job {
             wake: self.wake.clone(),
+            revision: Arc::clone(&self.revision),
             data: Arc::new(Mutex::new(JobSnapshot {
                 target: target.clone(),
                 operation: operation.into(),
@@ -265,6 +271,7 @@ impl JobQueue {
             self.records.remove(index);
         }
         self.records.push_back(job.clone());
+        self.revision.fetch_add(1, Ordering::Release);
         job.wake();
         Ok(job)
     }

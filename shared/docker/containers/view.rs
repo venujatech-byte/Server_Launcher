@@ -1,8 +1,8 @@
 //! Draws the searchable container list and its row controls.
 
 use crate::docker::page;
-use egui::{Color32, RichText, Ui};
-use super::{backend::public_summary, Containers, Filter};
+use egui::{RichText, Ui};
+use super::{cell, chip,backend::public_summary, Containers, Filter};
 
 impl Containers {
     pub(super) fn list(&mut self, ui: &mut Ui, stale: bool) -> Option<String> {
@@ -89,108 +89,76 @@ impl Containers {
                     .show_rows(ui, row_height, self.visible.rows.len(), |ui, range| {
                         for index in range {
                             let row = &self.rows[self.visible.rows[index]];
-                            let fill = if self.selected.as_deref() == Some(&row.id) {
-                                page::theme(ui).bg_card_active
-                            } else if index % 2 == 0 {
-                                page::theme(ui).bg_subtle
-                            } else {
-                                page::theme(ui).bg_card
-                            };
-                            ui.push_id(&row.id, |ui| {
-                                egui::Frame::none()
-                                    .fill(fill)
-                                    .rounding(6.0)
-                                    .inner_margin(egui::Margin::symmetric(6.0, 4.0))
-                                    .show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
-                                        ui.set_min_height(content_height);
-                                        ui.horizontal(|ui| {
-                                            page::column(ui, name_width, 0.0,
-                                                |ui| {
-                                                    let label = egui::Label::new(
-                                                        RichText::new(&row.name).strong().color(p.text_primary),
-                                                    )
-                                                    .truncate()
-                                                    .sense(egui::Sense::click());
-                                                    if ui.add_enabled(!stale, label)
-                                                        .on_disabled_hover_text("Wait for the engine connection.")
-                                                        .on_hover_text(&row.name).clicked() {
-                                                        chosen = Some(row.id.clone());
-                                                    }
-                                                    if !row.status.is_empty() {
-                                                        ui.add(
-                                                            egui::Label::new(RichText::new(&row.status).small().color(p.text_muted))
-                                                                .truncate(),
-                                                        );
-                                                    }
-                                                },
+                            page::table_row(ui, &row.id, index, self.selected.as_deref() == Some(&row.id), content_height, |ui| {
+                                page::column(ui, name_width, 0.0,
+                                    |ui| {
+                                        let label = egui::Label::new(
+                                            RichText::new(&row.name).strong().color(p.text_primary),
+                                        )
+                                        .truncate()
+                                        .sense(egui::Sense::click());
+                                        if ui.add_enabled(!stale, label)
+                                            .on_disabled_hover_text("Wait for the engine connection.")
+                                            .on_hover_text(&row.name).clicked() {
+                                            chosen = Some(row.id.clone());
+                                        }
+                                        if !row.status.is_empty() {
+                                            ui.add(
+                                                egui::Label::new(RichText::new(&row.status).small().color(p.text_muted))
+                                                    .truncate(),
                                             );
-                                            let color = match row.state.as_str() {
-                                                "running" => p.success,
-                                                "paused" | "restarting" => p.warning,
-                                                _ => p.text_muted,
-                                            };
-                                            page::column(ui, status_width, 20.0,
-                                                |ui| {
-                                                    chip(ui, &format!("● {}", row.state), color);
-                                                },
-                                            );
-                                            if show_image {
-                                                cell(ui, &row.image, image_width, p.text_primary);
-                                            }
-                                            let public = public_summary(&row.ports);
-                                            if show_ports {
-                                                let ports = if public {
-                                                    format!("Public · {}", row.ports)
-                                                } else if row.ports.is_empty() {
-                                                    "—".into()
-                                                } else {
-                                                    row.ports.clone()
-                                                };
-                                                cell(
-                                                    ui,
-                                                    &ports,
-                                                    ports_width,
-                                                    if public { p.warning } else { p.text_muted },
-                                                );
-                                            }
-                                            ui.menu_button("⋯", |ui| {
-                                                if !show_image {
-                                                    ui.label(&row.image);
-                                                }
-                                                if !show_ports && !row.ports.is_empty() {
-                                                    if public {
-                                                        chip(ui, "Public", p.warning);
-                                                    }
-                                                    ui.label(&row.ports);
-                                                }
-                                                if ui.add_enabled(!stale, egui::Button::new("View overview"))
-                                                    .on_disabled_hover_text("Wait for the engine connection.").clicked() {
-                                                    chosen = Some(row.id.clone());
-                                                    ui.close_menu();
-                                                }
-                                            });
-                                        });
-                                    });
+                                        }
+                                    },
+                                );
+                                let color = match row.state.as_str() {
+                                    "running" => p.success,
+                                    "paused" | "restarting" => p.warning,
+                                    _ => p.text_muted,
+                                };
+                                page::column(ui, status_width, 20.0,
+                                    |ui| {
+                                        chip(ui, &format!("● {}", row.state), color);
+                                    },
+                                );
+                                if show_image {
+                                    cell(ui, &row.image, image_width, p.text_primary);
+                                }
+                                let public = public_summary(&row.ports);
+                                if show_ports {
+                                    let ports = if public {
+                                        format!("Public · {}", row.ports)
+                                    } else if row.ports.is_empty() {
+                                        "—".into()
+                                    } else {
+                                        row.ports.clone()
+                                    };
+                                    cell(
+                                        ui,
+                                        &ports,
+                                        ports_width,
+                                        if public { p.warning } else { p.text_muted },
+                                    );
+                                }
+                                ui.menu_button("⋯", |ui| {
+                                    if !show_image {
+                                        ui.label(&row.image);
+                                    }
+                                    if !show_ports && !row.ports.is_empty() {
+                                        if public {
+                                            chip(ui, "Public", p.warning);
+                                        }
+                                        ui.label(&row.ports);
+                                    }
+                                    if ui.add_enabled(!stale, egui::Button::new("View overview"))
+                                        .on_disabled_hover_text("Wait for the engine connection.").clicked() {
+                                        chosen = Some(row.id.clone());
+                                        ui.close_menu();
+                                    }
+                                });
                             });
                         }
                     });
             });
         chosen
     }
-}
-
-pub(in crate::docker) fn cell(ui: &mut Ui, text: &str, width: f32, color: Color32) {
-    page::table_label(ui, width, egui::Label::new(RichText::new(text).color(color)))
-    .on_hover_text(text);
-}
-
-pub(in crate::docker) fn chip(ui: &mut Ui, text: &str, color: Color32) {
-    egui::Frame::none()
-        .fill(color.gamma_multiply(0.16))
-        .rounding(100.0)
-        .inner_margin(egui::Margin::symmetric(6.0, 2.0))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).small().color(color));
-        });
 }

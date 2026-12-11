@@ -71,75 +71,58 @@ impl Images {
                             .selected
                             .as_ref()
                             .is_some_and(|key| matches_key(image, key));
-                        let fill = if selected {
-                            page::theme(ui).bg_card_active
-                        } else if visible % 2 == 0 {
-                            page::theme(ui).bg_subtle
-                        } else {
-                            page::theme(ui).bg_card
-                        };
-                        ui.push_id((&image.id, &image.repository, &image.tag), |ui| {
-                            egui::Frame::none()
-                                .fill(fill)
-                                .rounding(6.0)
-                                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    ui.set_min_height(row_content);
-                                    ui.horizontal(|ui| {
-                                        let name = egui::Label::new(
-                                            RichText::new(&image.repository)
-                                                .strong()
-                                                .color(page::theme(ui).text_primary),
-                                        )
-                                        .truncate()
-                                        .halign(egui::Align::Min)
-                                        .sense(if stale { egui::Sense::hover() } else { egui::Sense::click() });
-                                        if page::table_label(ui, repo_width, name)
-                                            .on_hover_text(if stale {
-                                                "Wait for the engine connection to inspect this image."
-                                            } else {
-                                                &image.repository
-                                            })
-                                            .clicked()
-                                        {
-                                            chosen = Some((
-                                                image.id.clone(),
-                                                image.repository.clone(),
-                                                image.tag.clone(),
-                                            ));
-                                        }
-                                        cell(ui, &image.tag, tag_width, page::theme(ui).text_primary);
-                                        let size =
-                                            crate::docker::parse_formatted_bytes(image.size.as_str());
-                                        let size = if size.value.is_some() { &size.raw } else { "Unavailable" };
-                                        if show_size {
-                                            cell(ui, size, size_width, page::theme(ui).text_primary);
-                                        }
-                                        page::column(ui, in_use_width, 20.0,
-                                            |ui| match used {
-                                                Some(true) => chip(ui, "● Yes", page::theme(ui).success),
-                                                Some(false) => chip(ui, "No", page::theme(ui).text_muted),
-                                                None => chip(ui, "Unknown", page::theme(ui).warning),
-                                            },
-                                        );
-                                        ui.menu_button("⋯", |ui| {
-                                            if !show_size {
-                                                ui.label(format!("Size: {size}"));
-                                            }
-                                            if ui.add_enabled(!stale, egui::Button::new("View overview"))
-                                                .on_disabled_hover_text("Wait for the engine connection.").clicked() {
-                                                self.tab = Tab::Overview;
-                                                chosen = Some((
-                                                    image.id.clone(),
-                                                    image.repository.clone(),
-                                                    image.tag.clone(),
-                                                ));
-                                                ui.close_menu();
-                                            }
-                                        });
-                                    });
-                                });
+                        page::table_row(ui, (&image.id, &image.repository, &image.tag), visible, selected, row_content, |ui| {
+                            let name = egui::Label::new(
+                                RichText::new(&image.repository)
+                                    .strong()
+                                    .color(page::theme(ui).text_primary),
+                            )
+                            .truncate()
+                            .halign(egui::Align::Min)
+                            .sense(if stale { egui::Sense::hover() } else { egui::Sense::click() });
+                            if page::table_label(ui, repo_width, name)
+                                .on_hover_text(if stale {
+                                    "Wait for the engine connection to inspect this image."
+                                } else {
+                                    &image.repository
+                                })
+                                .clicked()
+                            {
+                                chosen = Some((
+                                    image.id.clone(),
+                                    image.repository.clone(),
+                                    image.tag.clone(),
+                                ));
+                            }
+                            cell(ui, &image.tag, tag_width, page::theme(ui).text_primary);
+                            let size =
+                                crate::docker::parse_formatted_bytes(image.size.as_str());
+                            let size = if size.value.is_some() { &size.raw } else { "Unavailable" };
+                            if show_size {
+                                cell(ui, size, size_width, page::theme(ui).text_primary);
+                            }
+                            page::column(ui, in_use_width, 20.0,
+                                |ui| match used {
+                                    Some(true) => chip(ui, "● Yes", page::theme(ui).success),
+                                    Some(false) => chip(ui, "No", page::theme(ui).text_muted),
+                                    None => chip(ui, "Unknown", page::theme(ui).warning),
+                                },
+                            );
+                            ui.menu_button("⋯", |ui| {
+                                if !show_size {
+                                    ui.label(format!("Size: {size}"));
+                                }
+                                if ui.add_enabled(!stale, egui::Button::new("View overview"))
+                                    .on_disabled_hover_text("Wait for the engine connection.").clicked() {
+                                    self.tab = Tab::Overview;
+                                    chosen = Some((
+                                        image.id.clone(),
+                                        image.repository.clone(),
+                                        image.tag.clone(),
+                                    ));
+                                    ui.close_menu();
+                                }
+                            });
                         });
                     }
                 });

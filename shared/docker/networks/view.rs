@@ -56,46 +56,29 @@ impl Networks {
                     for index in range {
                         let network = &inventory.networks[self.visible.rows[index]];
                         let selected = self.selected.as_deref() == Some(&network.id);
-                        let fill = if selected {
-                            page::theme(ui).bg_card_active
-                        } else if index % 2 == 0 {
-                            page::theme(ui).bg_subtle
-                        } else {
-                            page::theme(ui).bg_card
-                        };
-                        ui.push_id(&network.id, |ui| {
-                            egui::Frame::none()
-                                .fill(fill)
-                                .rounding(6.0)
-                                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    ui.set_min_height(row_content);
-                                    ui.horizontal(|ui| {
-                                        let name = egui::Label::new(
-                                            RichText::new(&network.name).strong().color(page::theme(ui).text_primary),
-                                        )
-                                        .truncate()
-                                        .halign(egui::Align::Min)
-                                        .sense(egui::Sense::click());
-                                        if page::table_label(ui, widths[0], name)
-                                            .on_hover_text(&network.name)
-                                            .clicked()
-                                        {
-                                            selection = Some(network.id.clone());
-                                        }
-                                        cell(ui, &network.driver, widths[1], page::theme(ui).text_primary);
-                                        cell(ui, &subnet_text(network), widths[2], page::theme(ui).text_primary);
-                                        let count = inventory.counts.get(&network.id)
-                                            .map_or_else(|| "Unknown".to_owned(), usize::to_string);
-                                        cell(ui, &count, count_width, page::theme(ui).text_primary);
-                                        if network.system() {
-                                            page::column(ui, badge_width, 20.0, |ui| {
-                                                chip(ui, "System", page::theme(ui).text_muted);
-                                            });
-                                        }
-                                    });
+                        page::table_row(ui, &network.id, index, selected, row_content, |ui| {
+                            let name = egui::Label::new(
+                                RichText::new(&network.name).strong().color(page::theme(ui).text_primary),
+                            )
+                            .truncate()
+                            .halign(egui::Align::Min)
+                            .sense(egui::Sense::click());
+                            if page::table_label(ui, widths[0], name)
+                                .on_hover_text(&network.name)
+                                .clicked()
+                            {
+                                selection = Some(network.id.clone());
+                            }
+                            cell(ui, &network.driver, widths[1], page::theme(ui).text_primary);
+                            cell(ui, &subnet_text(network), widths[2], page::theme(ui).text_primary);
+                            let count = inventory.counts.get(&network.id)
+                                .map_or_else(|| "Unknown".to_owned(), usize::to_string);
+                            cell(ui, &count, count_width, page::theme(ui).text_primary);
+                            if network.system() {
+                                page::column(ui, badge_width, 20.0, |ui| {
+                                    chip(ui, "System", page::theme(ui).text_muted);
                                 });
+                            }
                         });
                     }
                 });

@@ -20,7 +20,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-pub(super) use view::{cell, chip};
+pub(super) use super::ui_kit::{cell, chip};
 use backend::Container;
 use super::Engine;
 use egui::Ui;

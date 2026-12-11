@@ -236,6 +236,50 @@ pub(in crate::docker) fn loading_rows(ui: &mut Ui, label: &str) {
     }
 }
 
+pub(in crate::docker) fn table_row(
+    ui: &mut Ui,
+    id: impl std::hash::Hash,
+    index: usize,
+    selected: bool,
+    content_height: f32,
+    draw: impl FnOnce(&mut Ui),
+) {
+    let palette = theme(ui);
+    let fill = if selected {
+        palette.bg_card_active
+    } else if index % 2 == 0 {
+        palette.bg_subtle
+    } else {
+        palette.bg_card
+    };
+    ui.push_id(id, |ui| {
+        Frame::none()
+            .fill(fill)
+            .rounding(6.0)
+            .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(content_height);
+                ui.horizontal(draw);
+            });
+    });
+}
+
+pub(in crate::docker) fn cell(ui: &mut Ui, text: &str, width: f32, color: egui::Color32) {
+    table_label(ui, width, egui::Label::new(RichText::new(text).color(color)))
+        .on_hover_text(text);
+}
+
+pub(in crate::docker) fn chip(ui: &mut Ui, text: &str, color: egui::Color32) {
+    egui::Frame::none()
+        .fill(color.gamma_multiply(0.16))
+        .rounding(100.0)
+        .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).small().color(color));
+        });
+}
+
 pub(in crate::docker) fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
     ui.scope(|ui| {
         ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
@@ -243,7 +287,7 @@ pub(in crate::docker) fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
         ui.horizontal(|ui| {
             ui.add_space(6.0);
             for &(label, width) in columns {
-                crate::docker::containers::cell(ui, label, width, p.text_muted);
+                cell(ui, label, width, p.text_muted);
             }
         });
     });

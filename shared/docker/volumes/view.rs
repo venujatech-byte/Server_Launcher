@@ -60,49 +60,32 @@ impl Volumes {
                         let row = &inventory.rows[self.visible.rows[visible]];
                         let attached = attachments.map(|index| index.get(&row.name).map_or(&[][..], Vec::as_slice));
                         let selected = self.selected.as_deref() == Some(&row.name);
-                        let color = if selected {
-                            page::theme(ui).bg_card_active
-                        } else if visible % 2 == 0 {
-                            page::theme(ui).bg_subtle
-                        } else {
-                            page::theme(ui).bg_card
-                        };
-                        ui.push_id(&row.name, |ui| {
-                            egui::Frame::none()
-                                .fill(color)
-                                .rounding(6.0)
-                                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    ui.set_min_height(row_content);
-                                    ui.horizontal(|ui| {
-                                        let label = egui::Label::new(
-                                            RichText::new(&row.name).strong().color(page::theme(ui).text_primary),
-                                        )
-                                        .truncate()
-                                        .halign(egui::Align::Min)
-                                        .sense(if stale { egui::Sense::hover() } else { egui::Sense::click() });
-                                        if page::table_label(ui, name_width, label)
-                                            .on_hover_text(if stale {
-                                                "Wait for the engine connection to inspect this volume."
-                                            } else {
-                                                &row.name
-                                            })
-                                            .clicked()
-                                        {
-                                            chosen = Some(row.name.clone());
-                                        }
-                                        cell(ui, &row.driver, driver_width, page::theme(ui).text_primary);
-                                        match attached {
-                                            Some([]) => chip(ui, "Unused", page::theme(ui).text_muted),
-                                            Some(items) => {
-                                                let names = attachment_names(items);
-                                                cell(ui, &names, used_width, page::theme(ui).success);
-                                            }
-                                            None => chip(ui, "Unknown", page::theme(ui).warning),
-                                        }
-                                    });
-                                });
+                        page::table_row(ui, &row.name, visible, selected, row_content, |ui| {
+                            let label = egui::Label::new(
+                                RichText::new(&row.name).strong().color(page::theme(ui).text_primary),
+                            )
+                            .truncate()
+                            .halign(egui::Align::Min)
+                            .sense(if stale { egui::Sense::hover() } else { egui::Sense::click() });
+                            if page::table_label(ui, name_width, label)
+                                .on_hover_text(if stale {
+                                    "Wait for the engine connection to inspect this volume."
+                                } else {
+                                    &row.name
+                                })
+                                .clicked()
+                            {
+                                chosen = Some(row.name.clone());
+                            }
+                            cell(ui, &row.driver, driver_width, page::theme(ui).text_primary);
+                            match attached {
+                                Some([]) => chip(ui, "Unused", page::theme(ui).text_muted),
+                                Some(items) => {
+                                    let names = attachment_names(items);
+                                    cell(ui, &names, used_width, page::theme(ui).success);
+                                }
+                                None => chip(ui, "Unknown", page::theme(ui).warning),
+                            }
                         });
                     }
                 });

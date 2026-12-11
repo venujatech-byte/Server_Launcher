@@ -2,6 +2,7 @@
 
 pub(super) mod dialog_actions;
 mod catalog;
+mod catalog_backend;
 pub(super) mod archives;
 pub(super) mod registry;
 

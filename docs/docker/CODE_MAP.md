@@ -21,7 +21,7 @@ The paths below are relative to `shared/docker/`.
 | Image Overview | `images/tab_overview.rs` | `images/backend.rs` |
 | Image Layers | `images/tab_layers.rs` | `images/backend.rs` |
 | Image History | `images/tab_history.rs` | `images/backend.rs` |
-| Pull Image and catalog search | `images/dialog_pull_image.rs`, `images/catalog.rs` | `images/catalog.rs`, `images/mutation.rs` |
+| Pull Image and catalog search | `images/dialog_pull_image.rs`, `images/catalog.rs` | `images/catalog_backend.rs`, `images/mutation.rs` |
 | Tag Image | `images/dialog_tag.rs` | `images/mutation.rs` |
 | Remove Image or tag | `images/dialog_confirm_remove.rs` | `images/mutation.rs`, `images/backend.rs` |
 | Registry Login | `images/dialog_login.rs` | `images/registry.rs` |

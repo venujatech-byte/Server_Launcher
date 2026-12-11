@@ -32,6 +32,7 @@ impl Compose {
                 + ui.text_style_height(&egui::TextStyle::Small)
                 + ui.spacing().item_spacing.y)
                 .ceil();
+            let badge_height = ui.text_style_height(&egui::TextStyle::Small) + 4.0;
             egui::ScrollArea::vertical()
                 .id_salt("compose-projects")
                 .max_height(ui.available_height())
@@ -75,7 +76,7 @@ impl Compose {
                                         .on_hover_text(&project.directory);
                                     });
                                     ui.allocate_ui_with_layout(
-                                        egui::vec2(status_width, row_content),
+                                        egui::vec2(status_width, badge_height),
                                         egui::Layout::left_to_right(egui::Align::Center),
                                         |ui| {
                                             let p = page::theme(ui);

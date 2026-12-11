@@ -121,11 +121,12 @@ impl SshEngine {
     pub(in crate::docker) fn discover(
         mut host: SshRemoteHost,
         query: QuerySession,
+        cancel: &AtomicBool,
     ) -> Result<(Self, RemoteStatus), SshDockerFailure> {
         host.remote_cwd.clear();
         let socket = query.path();
         let request = probe_script(&remote_context_command());
-        let (mut output, uses_sshpass) = bounded_probe(&host, Duration::from_secs(12), None, || {
+        let (mut output, uses_sshpass) = bounded_probe(&host, Duration::from_secs(12), Some(cancel), || {
             ssh_query_command(&host, &request, socket.as_deref())
         })?;
         let Some((endpoint, status_start)) = split_remote_discovery(&output.stdout) else {
@@ -139,10 +140,6 @@ impl SshEngine {
         let status = checked_output(output, uses_sshpass)
             .and_then(|bytes| crate::docker::parse_json_output(&bytes).map_err(SshDockerFailure::Docker));
         Ok((Self { host, endpoint, query }, status))
-    }
-
-    pub fn probe(&self, operation: &str, args: &[&str]) -> Result<Vec<u8>, SshDockerFailure> {
-        self.probe_with_cancel(operation, args, None)
     }
 
     pub(in crate::docker) fn probe_with_cancel(

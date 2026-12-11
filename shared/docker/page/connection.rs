@@ -29,9 +29,13 @@ pub(super) fn check_access(
     host: Option<SshRemoteHost>,
     check: AccessCheck,
     query: QuerySession,
+    cancel: &AtomicBool,
 ) -> (Connection, bool) {
+    if cancel.load(Ordering::Acquire) {
+        return (Connection::Unavailable("Probe canceled", "Docker discovery canceled.".into()), check.previously_required);
+    }
     if local {
-        return probe_access(cfg!(unix), check, local_connection);
+        return probe_access(cfg!(unix), check, |access| local_connection(access, cancel));
     }
     let Some(host) = host else {
         return (
@@ -39,10 +43,10 @@ pub(super) fn check_access(
             check.previously_required,
         );
     };
-    match SshEngine::discover(host, query) {
+    match SshEngine::discover(host, query, cancel) {
         Ok((engine, direct)) => {
             let mut direct = Some(direct);
-            probe_access(true, check, |access| remote_connection(engine.clone(), access, direct.take()))
+            probe_access(true, check, |access| remote_connection(engine.clone(), access, direct.take(), cancel))
         }
         Err(error) => (remote_failure(error, &Access::Direct), check.previously_required),
     }
@@ -96,12 +100,14 @@ pub(in crate::docker) fn discover_build_engine(
     host: Option<SshRemoteHost>,
     password: Option<Secret>,
     query: QuerySession,
+    cancel: &AtomicBool,
 ) -> Result<Engine, String> {
     let (connection, _) = check_access(
         host.is_none(),
         host,
         AccessCheck { password, previously_required: false },
         query,
+        cancel,
     );
     match connection {
         Connection::Online(_, engine) => Ok(engine),
@@ -133,8 +139,8 @@ pub(super) fn show_failure(failure: ProbeFailure) -> Connection {
     }
 }
 
-fn local_connection(access: Access) -> Connection {
-    match discover_local_engine(access.clone()) {
+fn local_connection(access: Access, cancel: &AtomicBool) -> Connection {
+    match discover_local_engine(access.clone(), cancel) {
         LocalEngineDiscovery::Online(info) => {
             let root = match info.rootless {
                 Some(true) => "rootless",
@@ -153,9 +159,9 @@ fn local_connection(access: Access) -> Connection {
     }
 }
 
-fn remote_connection(mut engine: SshEngine, access: Access, direct: Option<RemoteStatus>) -> Connection {
+fn remote_connection(mut engine: SshEngine, access: Access, direct: Option<RemoteStatus>, cancel: &AtomicBool) -> Connection {
     engine.endpoint.access = access.clone();
-    let probe = direct.unwrap_or_else(|| engine.probe("info", &["--format", STATUS_FORMAT])
+    let probe = direct.unwrap_or_else(|| engine.probe_with_cancel("info", &["--format", STATUS_FORMAT], Some(cancel))
         .and_then(|output| crate::docker::parse_json_output(&output).map_err(SshDockerFailure::Docker)));
     match probe {
         Ok(info) => {
@@ -201,8 +207,22 @@ fn remote_failure(error: SshDockerFailure, access: &Access) -> Connection {
 
 use super::DockerPage;
 use egui::Ui;
-use std::sync::mpsc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Arc,
+};
 use zeroize::Zeroize;
+
+pub(super) struct PendingProbe {
+    pub(super) result: mpsc::Receiver<(Connection, bool)>,
+    pub(super) cancel: Arc<AtomicBool>,
+}
+
+impl Drop for PendingProbe {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
 
 impl DockerPage {
     // Discard outstanding results for the old target before starting a new probe.
@@ -210,6 +230,7 @@ impl DockerPage {
         self.sudo_prompt = false;
         self.sudo_input.zeroize();
         self.stop_events();
+        self.recheck = false;
         self.lifecycle.clear_review();
         let local = selected == "local";
         let query = self.ssh_query(host);
@@ -220,13 +241,15 @@ impl DockerPage {
         };
         let ctx = ui.ctx().clone();
         let (tx, rx) = mpsc::channel();
-        self.pending = Some(rx);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.pending = Some(PendingProbe { result: rx, cancel: Arc::clone(&cancel) });
         let worker = std::thread::Builder::new()
             .name("docker-discovery".into())
             .spawn(move || {
-                let result = check_access(local, host, check, query);
-                let _ = tx.send(result);
-                ctx.request_repaint();
+                let result = check_access(local, host, check, query, &cancel);
+                if tx.send(result).is_ok() {
+                    ctx.request_repaint();
+                }
             });
         if worker.is_err() {
             ui.ctx().request_repaint();

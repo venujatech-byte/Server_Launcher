@@ -53,8 +53,8 @@ pub(in crate::docker) fn output_text(output: &Output) -> String {
     }
 }
 
-pub(in crate::docker) fn run_probe(command: Command) -> Result<Vec<u8>, ProbeFailure> {
-    run_probe_with_budget(command, Duration::from_secs(12), None)
+pub(in crate::docker) fn run_probe(command: Command, cancel: &AtomicBool) -> Result<Vec<u8>, ProbeFailure> {
+    run_probe_with_budget(command, Duration::from_secs(12), Some(cancel))
 }
 
 pub(in crate::docker) fn probe_budget(operation: &str, args: &[&str]) -> Duration {
@@ -121,7 +121,7 @@ pub(in crate::docker) fn engine_block_reason(os_type: &str) -> Option<&'static s
 }
 
 #[cfg(windows)]
-fn is_windows_server() -> bool {
+fn is_windows_server(cancel: &AtomicBool) -> bool {
     let mut command = Command::new("reg.exe");
     command.args([
         "query",
@@ -130,7 +130,7 @@ fn is_windows_server() -> bool {
         "ProductType",
     ]);
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
-    run_probe(command).is_ok_and(|output| {
+    run_probe(command, cancel).is_ok_and(|output| {
         String::from_utf8_lossy(&output)
             .lines()
             .filter_map(|line| line.split_whitespace().last())
@@ -138,9 +138,9 @@ fn is_windows_server() -> bool {
     })
 }
 
-pub(in crate::docker) fn discover_local_engine(access: sudo::Access) -> LocalEngineDiscovery {
+pub(in crate::docker) fn discover_local_engine(access: sudo::Access, cancel: &AtomicBool) -> LocalEngineDiscovery {
     #[cfg(windows)]
-    if is_windows_server() {
+    if is_windows_server(cancel) {
         return LocalEngineDiscovery::Blocked(
             "Docker Desktop is unsupported on Windows Server. Select a saved Linux SSH host."
                 .into(),
@@ -152,7 +152,7 @@ pub(in crate::docker) fn discover_local_engine(access: sudo::Access) -> LocalEng
     for name in CLEARED_DOCKER_ENV {
         inspect.env_remove(name);
     }
-    let context = match run_probe(inspect).and_then(|bytes| parse_json_output(&bytes)) {
+    let context = match run_probe(inspect, cancel).and_then(|bytes| parse_json_output(&bytes)) {
         Ok(value) => value,
         Err(failure) => return LocalEngineDiscovery::Unavailable(failure),
     };
@@ -191,6 +191,7 @@ pub(in crate::docker) fn discover_local_engine(access: sudo::Access) -> LocalEng
             .arg("--format")
             .arg(ssh_engine::STATUS_FORMAT)
             .to_command(),
+        cancel,
     )
     .and_then(|bytes| parse_json_output(&bytes))
     {

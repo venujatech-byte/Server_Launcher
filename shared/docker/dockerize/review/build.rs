@@ -18,7 +18,7 @@ impl ProjectReview {
         let password = docker.sudo_password(host.as_ref());
         let query = docker.ssh_query(host.as_ref());
         self.preparing = Some(ReviewTask::start(ctx, move |cancel| {
-            let engine = page::discover_build_engine(host.clone(), password, query)?;
+            let engine = page::discover_build_engine(host.clone(), password, query, cancel)?;
             builds::BuildxFeatures::probe(&engine)?;
             if cancel.load(Ordering::Acquire) {
                 return Err("Build review canceled.".into());

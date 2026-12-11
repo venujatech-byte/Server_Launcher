@@ -15,6 +15,21 @@ fn table_matches_recompute_only_after_filter_or_snapshot_changes() {
 }
 
 #[test]
+fn leaving_docker_cancels_the_pending_probe_and_requests_a_new_check() {
+    use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc};
+    let (_sender, result) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut page = DockerPage {
+        pending: Some(PendingProbe { result, cancel: Arc::clone(&cancel) }),
+        ..Default::default()
+    };
+    page.stop_events();
+    assert!(cancel.load(Ordering::Acquire));
+    assert!(page.pending.is_none());
+    assert!(page.recheck);
+}
+
+#[test]
 fn only_the_selected_target_restores_its_cached_inventory() {
     let mut page = DockerPage { target: "first".into(), ..Default::default() };
     let engine = |socket| Engine::Local(crate::docker::EngineTarget::endpoint(socket).unwrap());

@@ -12,12 +12,12 @@ pub(super) use connection::discover_build_engine;
 pub(super) use widgets::{code, column, dialog, dialog_style, filter, loading_rows, match_widgets, panel, primary,
     resource_panes, search, table_header, table_label, theme, theme_for, tile, FilteredIndex, Pane};
 
-use connection::Connection;
+use connection::{Connection, PendingProbe};
 use super::{events::{EventState, Events}, ssh_engine::QuerySession, sudo::Secret, Engine};
 use crate::config::SshRemoteHost;
 use egui::{ComboBox, Frame, RichText, Ui};
 use std::collections::{BTreeSet, HashMap};
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -67,7 +67,8 @@ pub(super) struct BuiltImageHandoff {
 #[derive(Default)]
 pub struct DockerPage {
     target: String,
-    pending: Option<Receiver<(Connection, bool)>>,
+    pending: Option<PendingProbe>,
+    recheck: bool,
     connection: Option<Connection>,
     probe_failure: Option<(&'static str, String)>,
     inventory_cache: HashMap<String, CachedInventory>,
@@ -248,10 +249,13 @@ impl DockerPage {
             .unwrap_or_else(|| selected.into());
         if self.target != identity {
             self.switch_inventory(identity);
+            self.recheck = true;
+        }
+        if self.recheck {
             self.refresh(ui, selected, host);
         }
         if let Some(pending) = &self.pending {
-            match pending.try_recv() {
+            match pending.result.try_recv() {
                 Ok((connection, needs_sudo)) => {
                     let preference_key = host.map_or_else(|| selected.into(), crate::ssh_credentials::binding);
                     self.sudo_hosts_changed |= if needs_sudo {
@@ -355,6 +359,7 @@ impl DockerPage {
     }
 
     pub fn stop_events(&mut self) {
+        self.recheck |= self.pending.take().is_some();
         self.events = None;
         self.jobs_view.disconnected();
         self.maintenance.close();

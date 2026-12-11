@@ -15,7 +15,7 @@ impl Actions {
         let Some(confirm) = &mut self.confirm else {
             return;
         };
-        if let Some(result) = poll(&mut confirm.check) {
+        if let Some(result) = Read::poll(&mut confirm.check) {
             confirm.result = Some(result);
         }
 

@@ -406,7 +406,6 @@ impl DockerPage {
         self.restart_confirm = false;
         self.installer.close_review();
         self.builds.reset_editor();
-        self.compose.close_editor();
         self.compose.pause_reads();
         self.volumes.close_form();
         self.volumes.pause_reads();

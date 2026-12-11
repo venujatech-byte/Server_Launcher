@@ -9,13 +9,13 @@ pub(in crate::docker) use preflight::{logs_command, verified_container_ids};
 
 use crate::docker::{
     compose::{capture, compose_command, effective_config_digest, Project},
-    containers::{poll, spawn},
+    ui_kit::requests::Read,
     jobs::{Job, JobQueue, JobState},
     page, parse_json_lines, Engine,
 };
 use egui::{RichText, Ui};
 use serde::Deserialize;
-use std::{process::Command, sync::mpsc::Receiver, time::Duration};
+use std::{process::Command, time::Duration};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Action {
@@ -92,7 +92,7 @@ struct Confirm {
     action: Action,
     project: Project,
     effective_digest: [u8; 32],
-    check: Option<Receiver<Result<Footprint, String>>>,
+    check: Option<Read<Footprint>>,
     result: Option<Result<Footprint, String>>,
     options: Options,
     error: Option<String>,
@@ -168,7 +168,9 @@ impl Actions {
                         action,
                         project: project.clone(),
                         effective_digest,
-                        check: Some(spawn(ui, engine, move |engine| footprint(&engine, &probe))),
+                        check: Some(Read::start(ui, engine, move |engine, cancel| {
+                            footprint(&engine, &probe, Some(cancel))
+                        })),
                         result: None,
                         options: Options::default(),
                         error: None,
@@ -262,7 +264,7 @@ fn enqueue(engine: &Engine, queue: &mut JobQueue, confirm: &Confirm) -> Result<J
     let remove_volumes = confirm.options.volumes;
     let effective_digest = confirm.effective_digest;
     let check = Box::new(move || {
-        let current = footprint(&target, &project)?;
+        let current = footprint(&target, &project, None)?;
         if current != reviewed {
             return Err(
                 "The project’s resources changed. Refresh and review the action again.".into(),
@@ -338,6 +340,27 @@ mod tests {
             "--volumes=true".into(),
             "--remove-orphans=true".into()
         ]));
+    }
+
+    #[test]
+    fn closing_confirmation_discards_its_pending_resource_check() {
+        let (_, project) = project();
+        let (send, check) = std::sync::mpsc::channel();
+        let mut actions = Actions {
+            confirm: Some(Confirm {
+                action: Action::Down,
+                project,
+                effective_digest: [0; 32],
+                check: Some(Read::from_receiver(check)),
+                result: None,
+                options: Options::default(),
+                error: None,
+            }),
+            ..Default::default()
+        };
+        actions.close();
+        assert!(actions.confirm.is_none());
+        assert!(send.send(Err("fixture".into())).is_err());
     }
 
     #[test]

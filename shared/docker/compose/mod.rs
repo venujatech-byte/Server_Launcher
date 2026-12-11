@@ -109,6 +109,7 @@ impl Compose {
     }
 
     pub(super) fn pause_reads(&mut self) {
+        self.close_editor();
         if self.list_request.take().is_some() {
             self.invalidate();
         }

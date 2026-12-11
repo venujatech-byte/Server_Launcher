@@ -117,22 +117,23 @@ pub(in crate::docker) fn verified_container_ids(
         .collect())
 }
 
-fn resources(engine: &Engine, name: &str, kind: &str) -> Result<Vec<String>, String> {
+fn resources(engine: &Engine, name: &str, kind: &str, cancel: Option<&AtomicBool>) -> Result<Vec<String>, String> {
     let filter = format!("label=com.docker.compose.project={name}");
-    resource_names(engine, kind, Some(&filter))
+    resource_names(engine, kind, Some(&filter), cancel)
 }
 
 fn resource_names(
     engine: &Engine,
     kind: &str,
     filter: Option<&str>,
+    cancel: Option<&AtomicBool>,
 ) -> Result<Vec<String>, String> {
     let mut args = vec!["ls", "--format", "{{json .Name}}"];
     if let Some(filter) = filter {
         args.extend(["--filter", filter]);
     }
     let output = engine
-        .read(kind, &args)
+        .read_with_cancel(kind, &args, cancel)
         .map_err(|_| format!("Could not verify the project’s existing {kind} resources."))?;
     let mut names = parse_json_lines(&output)
         .map_err(|_| format!("Docker returned an unreadable {kind} list."))?
@@ -149,11 +150,11 @@ fn resource_names(
     Ok(names)
 }
 
-pub(super) fn footprint(engine: &Engine, project: &Project) -> Result<Footprint, String> {
+pub(super) fn footprint(engine: &Engine, project: &Project, cancel: Option<&AtomicBool>) -> Result<Footprint, String> {
     Ok(Footprint {
-        containers: containers(engine, project, None)?,
-        volumes: resources(engine, &project.name, "volume")?,
-        networks: resources(engine, &project.name, "network")?,
+        containers: containers(engine, project, cancel)?,
+        volumes: resources(engine, &project.name, "volume", cancel)?,
+        networks: resources(engine, &project.name, "network", cancel)?,
     })
 }
 
@@ -185,7 +186,7 @@ pub(super) fn verify_managed_assets(
         let Some(definitions) = config[field].as_object() else {
             continue;
         };
-        let existing = resource_names(engine, kind, None)?;
+        let existing = resource_names(engine, kind, None, None)?;
         for (key, definition) in definitions {
             if definition["external"].as_bool() == Some(true) {
                 continue;

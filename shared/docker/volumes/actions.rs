@@ -34,7 +34,7 @@ pub(super) fn submit(engine: &Engine, queue: &mut JobQueue, form: &Form) -> Resu
         Form::Remove(volume) => {
             let expected = volume.clone();
             preflight = Box::new(move || {
-                let current = inspect(target, &expected.name)?;
+                let current = inspect(target, &expected.name, None)?;
                 if !same_identity(&current.volume, &expected) {
                     return Err("This volume changed. Inspect it again before removing it.".into());
                 }

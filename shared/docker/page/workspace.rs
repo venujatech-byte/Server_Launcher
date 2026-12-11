@@ -81,6 +81,9 @@ impl DockerPage {
             if self.view != View::Images {
                 self.images.pause_reads();
             }
+            if self.view != View::Volumes {
+                self.volumes.pause_reads();
+            }
             ui.add_space(3.0);
             use super::super::events::Inventory;
             let name = host.map(target_label).unwrap_or_else(|| "This PC".into());
@@ -178,6 +181,7 @@ impl DockerPage {
                         Some(tabs),
                     ) {
                         self.volumes.close_form();
+                        self.volumes.pause_reads();
                         self.view = View::Containers;
                         self.lifecycle.clear_review();
                         self.containers.view_container(ui, engine, id);

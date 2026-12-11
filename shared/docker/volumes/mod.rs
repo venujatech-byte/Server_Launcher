@@ -13,7 +13,8 @@ mod view;
 use backend::*;
 
 use super::{
-    containers::{cell, chip, poll, spawn},
+    containers::{cell, chip},
+    ui_kit::requests::Read,
     jobs::{Job, JobEngine, JobQueue, JobState, JobTarget, Preflight},
     page, parse_json_lines, Engine,
 };
@@ -21,7 +22,6 @@ use egui::{RichText, Ui};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
-    sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
 
@@ -47,7 +47,7 @@ struct Record {
 pub struct Volumes {
     target: Option<JobTarget>,
     current: Option<Inventory>,
-    pending: Option<Receiver<Result<Inventory, String>>>,
+    pending: Option<Read<Inventory>>,
     list_error: Option<String>,
     revision: u64,
     refreshed: Option<Instant>,
@@ -56,8 +56,9 @@ pub struct Volumes {
     visible: page::FilteredIndex<Filter>,
     selected: Option<String>,
     inspected: Option<Result<Inspection, String>>,
-    inspecting: Option<Receiver<Result<Inspection, String>>>,
-    measure: Option<super::ui_kit::requests::Read<String>>,
+    inspecting: Option<Read<Inspection>>,
+    resume_inspection: bool,
+    measure: Option<Read<String>>,
     measured: Option<Result<String, String>>,
     form: Option<Form>,
     form_error: Option<String>,
@@ -74,6 +75,14 @@ impl Volumes {
 
     pub fn invalidate(&mut self) {
         self.refreshed = None;
+    }
+
+    pub(super) fn pause_reads(&mut self) {
+        if self.pending.take().is_some() {
+            self.invalidate();
+        }
+        self.resume_inspection |= self.inspecting.take().is_some();
+        self.measure = None;
     }
 
     pub fn close_form(&mut self) {
@@ -145,7 +154,7 @@ impl Volumes {
                 } else { job.output.trim() });
             }
         }
-        if let Some(result) = poll(&mut self.pending) {
+        if let Some(result) = Read::poll(&mut self.pending) {
             match result {
                 Ok(inventory) => {
                     if let Some(name) = self.selected.clone() {
@@ -157,6 +166,7 @@ impl Volumes {
                             self.selected = None;
                             self.inspected = None;
                             self.inspecting = None;
+                            self.resume_inspection = false;
                             self.measure = None;
                             self.measured = None;
                             if matches!(self.form, Some(Form::Remove(_))) {
@@ -171,7 +181,12 @@ impl Volumes {
                 Err(error) => self.list_error = Some(error),
             }
         }
-        if let Some(result) = poll(&mut self.inspecting) {
+        if !stale && std::mem::take(&mut self.resume_inspection) {
+            if let Some(name) = self.selected.clone() {
+                self.select(ui, engine, name);
+            }
+        }
+        if let Some(result) = Read::poll(&mut self.inspecting) {
             if let Some((old, new)) = self
                 .inspected
                 .as_ref()
@@ -198,7 +213,7 @@ impl Volumes {
             if wait.is_zero() {
                 self.refreshed = Some(Instant::now());
                 self.revision = revision;
-                self.pending = Some(spawn(ui, engine, read_inventory));
+                self.pending = Some(Read::start(ui, engine, read_inventory));
             } else {
                 ui.ctx().request_repaint_after(wait);
             }
@@ -224,6 +239,9 @@ impl Volumes {
             self.measured = None;
         }
         self.selected = Some(name.clone());
-        self.inspecting = Some(spawn(ui, engine, move |engine| inspect(engine, &name)));
+        self.resume_inspection = false;
+        self.inspecting = Some(Read::start(ui, engine, move |engine, cancel| {
+            inspect(engine, &name, Some(cancel))
+        }));
     }
 }

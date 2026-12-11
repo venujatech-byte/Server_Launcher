@@ -59,7 +59,7 @@ fn a_volume_list_completed_while_stale_does_not_launch_inspection() {
     })).unwrap();
     let mut volumes = Volumes {
         target: Some(engine.job_target()),
-        pending: Some(pending),
+        pending: Some(Read::from_receiver(pending)),
         selected: Some("fixture-data".into()),
         ..Default::default()
     };
@@ -72,4 +72,26 @@ fn a_volume_list_completed_while_stale_does_not_launch_inspection() {
     });
     assert_eq!(volumes.current.as_ref().unwrap().rows.len(), 1);
     assert!(volumes.inspecting.is_none());
+}
+
+#[test]
+fn hiding_volumes_discards_pending_reads_and_keeps_the_last_measurement() {
+    let (inventory, pending) = std::sync::mpsc::channel();
+    let (inspection, inspecting) = std::sync::mpsc::channel();
+    let (measurement, measure) = std::sync::mpsc::channel();
+    let mut volumes = Volumes {
+        pending: Some(Read::from_receiver(pending)),
+        inspecting: Some(Read::from_receiver(inspecting)),
+        measure: Some(Read::from_receiver(measure)),
+        refreshed: Some(Instant::now()),
+        measured: Some(Ok("1MB".into())),
+        ..Default::default()
+    };
+    volumes.pause_reads();
+    assert!(inventory.send(Err("fixture".into())).is_err());
+    assert!(inspection.send(Err("fixture".into())).is_err());
+    assert!(measurement.send(Ok("2MB".into())).is_err());
+    assert!(volumes.refreshed.is_none());
+    assert!(volumes.resume_inspection);
+    assert_eq!(volumes.measured, Some(Ok("1MB".into())));
 }

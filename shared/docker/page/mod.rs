@@ -408,6 +408,7 @@ impl DockerPage {
         self.builds.reset_editor();
         self.compose.close_editor();
         self.volumes.close_form();
+        self.volumes.pause_reads();
         self.networks.close_form();
         self.lifecycle.clear_review();
         self.image_actions.close_review();

@@ -293,11 +293,6 @@ impl LogView {
                         ui.spacing_mut().interact_size.y = 19.0;
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.spacing_mut().button_padding.y = 1.0;
-                        for style in [egui::TextStyle::Monospace, egui::TextStyle::Small] {
-                            if let Some(font) = ui.style_mut().text_styles.get_mut(&style) {
-                                font.size = 10.5;
-                            }
-                        }
                         if visible.is_empty() {
                             ui.colored_label(
                                 p.text_muted,

@@ -265,7 +265,7 @@ pub(in crate::docker) fn match_widgets(ui: &mut Ui) {
         (egui::TextStyle::Heading, 16.0),
         (egui::TextStyle::Body, 12.0),
         (egui::TextStyle::Button, 11.5),
-        (egui::TextStyle::Small, 10.5),
+        (egui::TextStyle::Small, 11.0),
         (egui::TextStyle::Monospace, 11.0),
     ] {
         if let Some(font) = style.text_styles.get_mut(&text_style) {

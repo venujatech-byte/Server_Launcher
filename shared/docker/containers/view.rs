@@ -4,6 +4,19 @@ use crate::docker::page;
 use egui::{RichText, Ui};
 use super::{cell, chip,backend::public_summary, Containers, Filter};
 
+fn columns(available: f32, spacing: f32) -> [f32; 4] {
+    // Leave room for row padding, the scroll bar, and the menu button.
+    let width = (available - 56.0 - spacing).max(0.0);
+    let status = if width >= 290.0 { 94.0 } else if width >= 160.0 { 76.0 } else { 0.0 };
+    let image = if width >= 290.0 { width * 0.25 } else { 0.0 };
+    let ports = if width >= 435.0 { width * 0.20 } else { 0.0 };
+    let name = width - [status, image, ports].into_iter()
+        .filter(|width| *width > 0.0)
+        .map(|width| width + spacing)
+        .sum::<f32>();
+    [name.max(0.0), status, image, ports]
+}
+
 impl Containers {
     pub(super) fn list(&mut self, ui: &mut Ui, stale: bool) -> Option<String> {
         let mut chosen = None;
@@ -47,32 +60,12 @@ impl Containers {
                     return;
                 }
                 let p = page::theme(ui);
-                let width = (ui.available_width() - 60.0).max(120.0);
-                let show_ports = width >= 435.0;
-                let show_image = width >= 290.0;
-                let status_width = if width >= 290.0 { 94.0 } else { 76.0 };
-                let name_width = width
-                    * if show_ports {
-                        0.30
-                    } else if show_image {
-                        0.43
-                    } else {
-                        0.58
-                    };
-                let image_width = if show_ports {
-                    width * 0.25
-                } else {
-                    (width - name_width - status_width).max(65.0)
-                };
-                let ports_width = (width - name_width - status_width - image_width).max(70.0);
-                let mut columns = vec![("CONTAINER", name_width), ("STATUS", status_width)];
-                if show_image {
-                    columns.push(("IMAGE", image_width));
-                }
-                if show_ports {
-                    columns.push(("PORTS", ports_width));
-                }
-                page::table_header(ui, &columns);
+                let widths = columns(ui.available_width(), ui.spacing().item_spacing.x);
+                let [name_width, status_width, image_width, ports_width] = widths;
+                let column_count = 1 + widths[1..].iter().filter(|width| **width > 0.0).count();
+                let headers = [("CONTAINER", name_width), ("STATUS", status_width),
+                    ("IMAGE", image_width), ("PORTS", ports_width)];
+                page::table_header(ui, &headers[..column_count]);
                 if self.public_visible {
                     ui.colored_label(
                         page::theme(ui).warning,
@@ -115,16 +108,16 @@ impl Containers {
                                     "paused" | "restarting" => p.warning,
                                     _ => p.text_muted,
                                 };
-                                page::column(ui, status_width, 20.0,
-                                    |ui| {
+                                if status_width > 0.0 {
+                                    page::column(ui, status_width, 20.0, |ui| {
                                         chip(ui, &format!("● {}", row.state), color);
-                                    },
-                                );
-                                if show_image {
+                                    });
+                                }
+                                if image_width > 0.0 {
                                     cell(ui, &row.image, image_width, p.text_primary);
                                 }
                                 let public = public_summary(&row.ports);
-                                if show_ports {
+                                if ports_width > 0.0 {
                                     let ports = if public {
                                         format!("Public · {}", row.ports)
                                     } else if row.ports.is_empty() {
@@ -140,10 +133,13 @@ impl Containers {
                                     );
                                 }
                                 ui.menu_button("⋯", |ui| {
-                                    if !show_image {
+                                    if status_width == 0.0 {
+                                        chip(ui, &format!("● {}", row.state), color);
+                                    }
+                                    if image_width == 0.0 {
                                         ui.label(&row.image);
                                     }
-                                    if !show_ports && !row.ports.is_empty() {
+                                    if ports_width == 0.0 && !row.ports.is_empty() {
                                         if public {
                                             chip(ui, "Public", p.warning);
                                         }
@@ -160,5 +156,16 @@ impl Containers {
                     });
             });
         chosen
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn container_columns_reserve_room_for_the_menu() {
+    for available in [160.0, 224.0, 353.0, 354.0, 498.0, 499.0, 620.0] {
+        let columns = columns(available, 8.0);
+        let used = columns.iter().filter(|width| **width > 0.0).count();
+        assert!(columns.iter().sum::<f32>() + used as f32 * 8.0 + 56.0 <= available + 0.01);
+        assert!(columns[0] >= 72.0);
     }
 }

@@ -8,8 +8,9 @@ pub(super) mod registry;
 
 mod backend;
 mod details;
-mod dialog_archive;
 mod dialog_confirm_remove;
+mod dialog_export;
+mod dialog_import;
 mod dialog_login;
 mod dialog_pull_image;
 mod dialog_push;

@@ -6,7 +6,10 @@ use crate::docker::{
     page, Engine,
 };
 use egui::{RichText, Ui};
-use super::{catalog::Catalog, dialog_archive, dialog_confirm_remove, dialog_login, dialog_pull_image, dialog_push, dialog_tag, mutation::{image_tags, submit}};
+use super::{
+    catalog::Catalog, dialog_confirm_remove, dialog_export, dialog_import, dialog_login,
+    dialog_pull_image, dialog_push, dialog_tag, mutation::{image_tags, submit},
+};
 pub(in crate::docker) use super::mutation::valid_reference;
 
 pub struct Selection<'a> {
@@ -320,8 +323,8 @@ impl ImageActions {
                     Action::Pull => dialog_pull_image::render(ui, engine, &mut self.catalog, &mut review.input),
                     Action::Push { destination, .. } => dialog_push::render(ui, destination),
                     Action::Login { destination } => dialog_login::render(ui, destination, &mut review.input, &mut review.secret),
-                    Action::Import { path } => dialog_archive::import(ui, path),
-                    Action::Export { path, reference, .. } => dialog_archive::export(ui, path, reference),
+                    Action::Import { path } => dialog_import::render(ui, path),
+                    Action::Export { path, reference, .. } => dialog_export::render(ui, path, reference),
                     Action::Tag { source, .. } => dialog_tag::render(ui, source, &mut review.input),
                     Action::Remove { id, reference, tag_only } => {
                         dialog_confirm_remove::render(ui, reference.as_deref().unwrap_or(id), *tag_only);

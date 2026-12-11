@@ -26,7 +26,8 @@ The paths below are relative to `shared/docker/`.
 | Remove Image or tag | `images/dialog_confirm_remove.rs` | `images/mutation.rs`, `images/backend.rs` |
 | Registry Login | `images/dialog_login.rs` | `images/registry.rs` |
 | Push Image | `images/dialog_push.rs` | `images/registry.rs` |
-| Import or export image archive | `images/dialog_archive.rs` | `images/archives.rs` |
+| Import image archive | `images/dialog_import.rs` | `images/archives.rs` |
+| Export image archive | `images/dialog_export.rs` | `images/archives.rs` |
 | Build history and New Build | `builds/history.rs`, `builds/editor.rs` | `builds/runner.rs`, `builds/spec.rs`, `context_upload/mod.rs` |
 | Build Dockerfile | `builds/tab_dockerfile.rs` | `builds/runner.rs` |
 | Build Context | `builds/tab_context.rs` | `builds/spec.rs`, `context_upload/mod.rs` |

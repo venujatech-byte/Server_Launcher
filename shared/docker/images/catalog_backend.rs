@@ -137,13 +137,20 @@ pub(super) fn load_tags(engine: &Engine, repository: &str, exact: Option<&str>) 
     .filter(|tag| tag_name(&tag.name) && exact.is_none_or(|expected| tag.name == expected))
     .collect();
     let platform = engine
-        .read("version", &["--format", "{{.Server.Os}}/{{.Server.Arch}}"])
+        .read(
+            "version",
+            &["--format", r#"{"os":{{json .Server.Os}},"architecture":{{json .Server.Arch}}}"#],
+        )
         .ok()
-        .and_then(|server| {
-            let (os, arch) = server.trim().split_once('/')?;
-            Some((os.to_owned(), arch.to_owned()))
-        });
+        .and_then(|server| engine_platform(&server));
     Ok(Tags { platform, tags })
+}
+
+fn engine_platform(server: &str) -> Option<(String, String)> {
+    let Platform { os, architecture } = serde_json::from_str(server).ok()?;
+    let (os, arch) = (os?, architecture?);
+    let known = |part: &str| !part.is_empty() && part != "unknown";
+    (known(&os) && known(&arch)).then_some((os, arch))
 }
 
 #[cfg(test)]
@@ -166,5 +173,21 @@ mod tests {
         assert!(tag_name("1.29-alpine"));
         assert!(!tag_name("../latest"));
         assert!(!tag_name("tag?extra=true"));
+    }
+
+    #[test]
+    fn unavailable_engine_platform_does_not_mark_tags_incompatible() {
+        assert_eq!(
+            engine_platform(r#"{"os":"linux","architecture":"arm64"}"#),
+            Some(("linux".into(), "arm64".into()))
+        );
+        for output in [
+            "linux/arm64",
+            r#"{"os":"linux"}"#,
+            r#"{"os":"linux","architecture":"unknown"}"#,
+            r#"{"os":"","architecture":"arm64"}"#,
+        ] {
+            assert_eq!(engine_platform(output), None, "{output}");
+        }
     }
 }

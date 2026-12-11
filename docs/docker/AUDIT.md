@@ -50,7 +50,8 @@ follow streams, selection-triggered detail reads and explicit job checks.
 | Compose | 1 successful list; +1 version on list failure | Same |
 
 An empty batched Networks refresh skips the container listing and all
-attachment inspection commands. Wall-clock impact was not measured.
+attachment inspection commands. Wall-clock impact was not measured. Network
+attachment counts index configured memberships once per inventory.
 
 On **This PC**, the same CLI counts apply with zero SSH invocations. Connecting
 or refreshing adds two local Docker discovery calls, plus a Windows registry

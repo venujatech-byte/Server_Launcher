@@ -142,6 +142,31 @@ pub(super) struct Inventory {
     pub(super) counts: HashMap<String, usize>,
 }
 
+pub(super) fn attachment_counts(
+    networks: &[Network], containers: &[Container],
+) -> HashMap<String, usize> {
+    let mut by_id: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut by_name: HashMap<&str, Vec<&str>> = HashMap::new();
+    for container in containers {
+        for (name, configured) in container.networks.iter().flatten() {
+            if configured.id.is_empty() {
+                by_name.entry(name).or_default().push(&container.id);
+            } else {
+                by_id.entry(&configured.id).or_default().push(&container.id);
+            }
+        }
+    }
+    let mut unique = HashSet::new();
+    networks.iter().map(|network| {
+        unique.clear();
+        unique.extend(network.containers.iter().flat_map(BTreeMap::keys).map(String::as_str));
+        for ids in [by_id.get(network.id.as_str()), by_name.get(network.name.as_str())].into_iter().flatten() {
+            unique.extend(ids.iter().copied());
+        }
+        (network.id.clone(), unique.len())
+    }).collect()
+}
+
 const NETWORK_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"driver":{{json .Driver}},"scope":{{json .Scope}},"ingress":{{json .Ingress}},"ipam":{{if .IPAM}}{{json .IPAM.Config}}{{else}}null{{end}},"containers":{{json .Containers}},"compose":{{if .Labels}}{{json (index .Labels "com.docker.compose.project")}}{{else}}null{{end}},"default_bridge":{{if .Options}}{{json (index .Options "com.docker.network.bridge.default_bridge")}}{{else}}null{{end}}}"#;
 const CONTAINER_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"state":{{json .State.Status}},"mode":{{json .HostConfig.NetworkMode}},"networks":{{json .NetworkSettings.Networks}}}"#;
 
@@ -168,12 +193,7 @@ pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory
     };
     let counts = containers
         .as_ref()
-        .map(|containers| {
-            networks
-                .iter()
-                .map(|network| (network.id.clone(), attachments(network, containers).len()))
-                .collect()
-        })
+        .map(|containers| attachment_counts(&networks, containers))
         .unwrap_or_default();
     Ok(Inventory {
         networks,

@@ -93,3 +93,26 @@ fn hiding_networks_restarts_interrupted_inventory_without_clearing_selection() {
     assert!(networks.refreshed.is_none());
     assert_eq!(networks.selected, Some(id));
 }
+
+#[test]
+fn attachment_counts_match_details_without_counting_the_same_container_twice() {
+    let id = "a".repeat(64);
+    let first = "b".repeat(64);
+    let network: Network = serde_json::from_value(serde_json::json!({
+        "id": id, "name": "app_net", "driver": "bridge",
+        "containers": { (first.clone()): { "Name": "app" }, "unknown": { "Name": "legacy" } }
+    })).unwrap();
+    let container = |id: String, networks| {
+        serde_json::from_value::<Container>(serde_json::json!({
+            "id": id, "name": "/app", "state": "exited", "mode": "app_net", "networks": networks
+        })).unwrap()
+    };
+    let containers = [
+        container(first, serde_json::json!({"app_net": {"NetworkID": id}, "alias": {"NetworkID": id}})),
+        container("c".repeat(64), serde_json::json!({"app_net": {"NetworkID": ""}})),
+        container("d".repeat(64), serde_json::json!({"app_net": {"NetworkID": "e".repeat(64)}})),
+    ];
+    let counts = attachment_counts(std::slice::from_ref(&network), &containers);
+    assert_eq!(counts[&network.id], 3);
+    assert_eq!(counts[&network.id], attachments(&network, &containers).len());
+}

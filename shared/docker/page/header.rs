@@ -1,4 +1,4 @@
-//! Draw the Docker status header, target picker, and target-specific actions.
+//! Draw the Docker status header, engine menu, and target-specific actions.
 
 use super::*;
 
@@ -12,12 +12,19 @@ impl DockerPage {
         ui: &mut Ui,
         selected: &str,
         host: Option<&SshRemoteHost>,
-        hosts: &[SshRemoteHost],
         event_state: EventState,
-    ) -> Option<String> {
+    ) -> bool {
         let p = theme(ui);
         let stale = !event_state.reachable;
-        let mut next = selected.to_owned();
+        let supports_service = (host.is_some() || cfg!(target_os = "linux"))
+            && match &self.connection {
+                Some(Connection::Online(_, engine)) => matches!(
+                    engine.target().context(),
+                    "unix:///var/run/docker.sock" | "unix:///run/docker.sock"
+                ),
+                Some(Connection::Unavailable("Engine unavailable", _)) => true,
+                _ => false,
+            };
         let metadata = match &self.connection {
             Some(Connection::Online(meta, _)) => Some(match (stale, self.verified_at) {
                 (true, Some(when)) => format!("{meta} · stale, verified {}s ago", when.elapsed().as_secs()),
@@ -44,7 +51,7 @@ impl DockerPage {
                     None => ("Checking engine", p.text_muted),
                 };
                 let inline_metadata = ui.available_width() >= 620.0;
-                let mut identity = |ui: &mut Ui| {
+                let identity = |ui: &mut Ui, page: &mut Self| {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new("Docker")
@@ -53,25 +60,22 @@ impl DockerPage {
                                 .color(p.text_primary),
                         );
                         super::super::containers::chip(ui, &format!("●  {label}"), color);
-                        ui.scope(|ui| {
-                            ui.visuals_mut().widgets.inactive.bg_fill = p.bg_button;
-                            ComboBox::from_id_salt("docker-target")
-                                .width(112.0)
-                                .truncate()
-                                .selected_text(
-                                    host.map(target_label).unwrap_or_else(|| "This PC".into()),
-                                )
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut next, "local".to_owned(), "This PC");
-                                    for host in hosts {
-                                        ui.selectable_value(
-                                            &mut next,
-                                            host.id.clone(),
-                                            target_label(host),
-                                        );
-                                    }
-                                });
-                        });
+                        ui.menu_button("⋯", |ui| {
+                            if ui.add_enabled(supports_service, egui::Button::new(format!(
+                                "{}  Restart Docker", crate::lucide::REFRESH_CW,
+                            )))
+                            .on_disabled_hover_text("Requires the system Docker service on a Linux host.")
+                            .clicked() {
+                                page.restart_confirm = true;
+                                ui.close_menu();
+                            }
+                            if let Some(Connection::Online(_, engine)) = &page.connection {
+                                if ui.add_enabled(!stale, egui::Button::new("Disk Usage & Maintenance")).clicked() {
+                                    page.maintenance.open(ui, engine);
+                                    ui.close_menu();
+                                }
+                            }
+                        }).response.on_hover_text("Docker controls");
                         if let Some(meta) = &metadata {
                             if inline_metadata {
                                 let caption = if event_state.live && !stale {
@@ -101,7 +105,7 @@ impl DockerPage {
                         ui.allocate_ui_with_layout(
                             egui::vec2(width - 245.0, 0.0),
                             egui::Layout::top_down(egui::Align::Min),
-                            &mut identity,
+                            |ui| identity(ui, self),
                         );
                         // Top-align actions even when the header has the full panel height.
                         ui.allocate_ui_with_layout(
@@ -111,7 +115,7 @@ impl DockerPage {
                         );
                     });
                 } else {
-                    identity(ui);
+                    identity(ui, self);
                     ui.allocate_ui_with_layout(
                         egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
                         egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
@@ -144,7 +148,36 @@ impl DockerPage {
         if self.sudo_prompt {
             self.sudo_dialog(ui, selected, host);
         }
-        (next != selected).then_some(next)
+        if !self.restart_confirm {
+            return false;
+        }
+        let mut restart = false;
+        let mut cancel = false;
+        let title = "Restart Docker";
+        dialog(ui.ctx(), "docker-restart-service", title)
+            .title_bar(false)
+            .default_height(0.0)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .frame(Frame::window(&ui.ctx().style()).fill(p.bg_card).rounding(12.0).inner_margin(12.0))
+            .show(ui.ctx(), |ui| {
+                match_widgets(ui);
+                ui.set_width(widgets::form_width(ui.ctx(), 320.0));
+                ui.horizontal(|ui| {
+                    ui.colored_label(p.warning, crate::lucide::REFRESH_CW);
+                    ui.label(RichText::new(title).heading().strong());
+                });
+                ui.label("Restarting the Docker service may interrupt running containers on this machine.");
+                let target = host.map(target_label).unwrap_or_else(|| "This PC".to_owned());
+                code(ui, &format!("{target}\nsystemctl restart docker.service"));
+                ui.add_space(4.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    restart = ui.add_enabled(supports_service, focus_button(primary(ui, "Restart Docker").rounding(6.0))).clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+                cancel |= ui.input(|input| input.key_pressed(egui::Key::Escape));
+            });
+        self.restart_confirm = !(cancel || restart);
+        restart
     }
 
     fn header_actions(

@@ -17,7 +17,7 @@ pub(super) use widgets::{cell, code, column, detail_header, detail_tab, dialog, 
 use connection::{Connection, PendingProbe};
 use super::{events::{EventState, Events}, ssh_engine::QuerySession, sudo::Secret, Engine};
 use crate::config::SshRemoteHost;
-use egui::{ComboBox, Frame, RichText, Ui};
+use egui::{Frame, RichText, Ui};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
@@ -80,6 +80,7 @@ pub struct DockerPage {
     sudo_passwords: HashMap<String, Secret>,
     ssh_queries: HashMap<String, QuerySession>,
     sudo_prompt: bool,
+    restart_confirm: bool,
     sudo_input: Zeroizing<String>,
     events: Option<Events>,
     view: View,
@@ -248,7 +249,7 @@ impl DockerPage {
         ui: &mut Ui,
         selected: &str,
         hosts: &[SshRemoteHost],
-    ) -> Option<String> {
+    ) -> bool {
         let ctx = ui.ctx().clone();
         self.jobs.wake_on_change(move || ctx.request_repaint());
         match_widgets(ui);
@@ -363,17 +364,21 @@ impl DockerPage {
                 }
             }
         }
-        let next = self.render_header(ui, selected, host, hosts, event_state);
+        let restart = self.render_header(ui, selected, host, event_state);
         let install_available = self.pending.is_none()
             && (matches!(self.connection, Some(Connection::CliMissing | Connection::Unavailable("Engine unavailable", _)))
                 || self.probe_failure.as_ref().is_some_and(|(label, _)| *label == "Engine unavailable")
                 || (host.is_some() && matches!(self.connection, Some(Connection::Unavailable("Probe failed", _)))));
-        if self.installer.render(ui, &self.target, host, install_available && next.is_none()) {
+        if self.installer.render(ui, &self.target, host, install_available && !self.restart_confirm && !restart) {
             self.recheck = true;
             ui.ctx().request_repaint();
         }
         self.render_workspace(ui, selected, host, event_state);
-        next
+        restart
+    }
+
+    pub(crate) fn recheck_engine(&mut self) {
+        self.recheck = true;
     }
 
     pub fn take_lifecycle_notification(&mut self) -> Option<(String, bool)> {
@@ -385,6 +390,7 @@ impl DockerPage {
         self.events = None;
         self.jobs_view.disconnected();
         self.maintenance.close();
+        self.restart_confirm = false;
         self.installer.close_review();
         self.builds.reset_editor();
         self.compose.close_editor();

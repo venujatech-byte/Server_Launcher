@@ -148,6 +148,12 @@ pub enum PendingSudoAction {
 }
 
 impl PendingSudoAction {
+    fn restarts_docker(&self) -> bool {
+        matches!(self, Self::ServiceAction {
+            unit, action: "restart", user_mode: false
+        } if unit == "docker.service")
+    }
+
     // A file may already be written when reload asks for sudo. Resume without recreating it.
     fn authenticated_retry(self, error: &str) -> Self {
         match &self {
@@ -3526,9 +3532,13 @@ impl eframe::App for LauncherApp {
                 .frame(Frame::none().fill(p.bg_main).inner_margin(12.0))
                 .show(ctx, |ui| {
                     if listener_dialog_open { ui.disable(); }
-                    if let Some(target) = self.docker_page.render(ui, &self.selected_machine, &self.ssh_hosts) {
-                        self.machine_sidebar_tabs.insert(target.clone(), SidebarTab::Docker);
-                        self.selected_machine = target;
+                    if self.docker_page.render(ui, &self.selected_machine, &self.ssh_hosts) {
+                        let host = self.ssh_hosts.iter().find(|host| host.id == self.selected_machine);
+                        self.queue_systemd_action(PendingSudoAction::ServiceAction {
+                            unit: "docker.service".into(),
+                            action: "restart",
+                            user_mode: false,
+                        }, host, None);
                         ctx.request_repaint();
                     }
                 });
@@ -6357,7 +6367,13 @@ impl LauncherApp {
             && self.service_query_errors.get(&key).is_some_and(|time| time.elapsed() < Duration::from_secs(5)) { return; }
         if !self.systemd_actions_in_flight.lock().unwrap().insert(key.clone()) { return; }
         let from_popup = password.is_some();
-        let host = host.cloned();
+        let host = host.cloned().map(|mut host| {
+            if action.restarts_docker() {
+                host.strict_host_key = true;
+                host.remote_cwd.clear();
+            }
+            host
+        });
         let password = if matches!(action, PendingSudoAction::UnlockSensorAccess) {
             None
         } else {
@@ -6499,10 +6515,15 @@ impl LauncherApp {
                             self.sudo_popup.error = result.from_popup.then_some(error);
                             self.sudo_popup.just_opened = true;
                         }
-                    } else if matching_popup {
-                        self.sudo_popup.open = false;
-                        self.sudo_popup.pending = None;
-                        self.sudo_popup.password_input.clear();
+                    } else {
+                        if action.restarts_docker() && current_host {
+                            self.import_status_msg = Some((format!("Docker restart failed: {error}"), true, Instant::now()));
+                        }
+                        if matching_popup {
+                            self.sudo_popup.open = false;
+                            self.sudo_popup.pending = None;
+                            self.sudo_popup.password_input.clear();
+                        }
                     }
                 }
                 Ok(value) => {
@@ -6539,6 +6560,10 @@ impl LauncherApp {
                             self.service_details_cache.insert(format!("{}:{}:{}", host_key, service.name, service.is_user), (service, Instant::now()));
                         }
                         SystemdActionValue::Message(message) => {
+                            if current_host && action.restarts_docker() {
+                                self.docker_page.recheck_engine();
+                                self.import_status_msg = Some(("Docker restarted.".into(), false, Instant::now()));
+                            }
                             if current_service {
                                 if result.host_id.is_some() { *self.remote_service_action_msg.lock().unwrap() = Some(message.clone()); }
                                 else { self.service_action_msg = Some(message.clone()); }

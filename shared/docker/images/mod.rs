@@ -24,12 +24,12 @@ mod view;
 mod tests;
 
 pub(super) use backend::{dependents, inspect_image, validate_id};
-use super::{containers::{poll, spawn}, page, Engine};
+use super::{page, Engine};
 use super::ui_kit::requests::Read;
 use backend::{inventory, matches_key, Inventory};
 use egui::Ui;
 use serde_json::Value;
-use std::{sync::mpsc::Receiver, time::{Duration, Instant}};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Filter {
@@ -54,7 +54,7 @@ pub struct Images {
     query: String,
     current: Option<Inventory>,
     visible: page::FilteredIndex<Filter>,
-    pending: Option<Receiver<Result<Inventory, String>>>,
+    pending: Option<Read<Inventory>>,
     error: Option<String>,
     selected: Option<(String, String, String)>,
     inspect: Option<Result<Value, String>>,
@@ -84,9 +84,16 @@ impl Images {
         self.updated = None;
     }
 
-    pub(super) fn pause_details(&mut self) {
+    fn pause_details(&mut self) {
         self.inspect_pending = None;
         self.history_pending = None;
+    }
+
+    pub(super) fn pause_reads(&mut self) {
+        self.pause_details();
+        if self.pending.take().is_some() {
+            self.invalidate();
+        }
     }
 
     pub fn render(
@@ -98,7 +105,7 @@ impl Images {
         stale: bool,
         tabs: Option<egui::Rect>,
     ) {
-        if let Some(result) = poll(&mut self.pending) {
+        if let Some(result) = Read::poll(&mut self.pending) {
             match result {
                 Ok(inventory) => {
                     if self.selected.as_ref().is_some_and(|key| {
@@ -147,7 +154,7 @@ impl Images {
             if wait.is_zero() {
                 self.revision = revision;
                 self.updated = Some(Instant::now());
-                self.pending = Some(spawn(ui, engine, inventory));
+                self.pending = Some(Read::start(ui, engine, inventory));
             } else {
                 ui.ctx().request_repaint_after(wait);
             }

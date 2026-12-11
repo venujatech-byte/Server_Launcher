@@ -79,7 +79,7 @@ impl DockerPage {
                 self.containers.pause_reads();
             }
             if self.view != View::Images {
-                self.images.pause_details();
+                self.images.pause_reads();
             }
             ui.add_space(3.0);
             use super::super::events::Inventory;
@@ -148,7 +148,7 @@ impl DockerPage {
                     );
                     if let Some((id, label)) = self.image_actions.take_create_request() {
                         self.image_actions.close_review();
-                        self.images.pause_details();
+                        self.images.pause_reads();
                         self.view = View::Containers;
                         self.create = super::super::create::Create::from_image(id, label);
                         ui.ctx().request_repaint();

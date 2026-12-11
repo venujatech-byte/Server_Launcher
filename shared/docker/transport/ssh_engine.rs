@@ -161,8 +161,10 @@ impl SshEngine {
         )
     }
 
-    pub(in crate::docker) fn probe_script(&self, script: &str) -> Result<Vec<u8>, SshDockerFailure> {
-        self.read_script(script, Duration::from_secs(35), None, false)
+    pub(in crate::docker) fn probe_script(
+        &self, script: &str, cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<u8>, SshDockerFailure> {
+        self.read_script(script, Duration::from_secs(35), cancel, false)
     }
 
     fn read_script(&self, script: &str, budget: Duration, cancel: Option<&AtomicBool>, retry_timeout: bool) -> Result<Vec<u8>, SshDockerFailure> {

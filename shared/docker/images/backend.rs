@@ -37,9 +37,10 @@ const LIST_FORMAT: &str = concat!(
 const LIST_FLAGS: &[&str] = &["--no-trunc", "--format", LIST_FORMAT];
 const USE_FORMAT: &str = r#"{"id":{{json .Id}},"image":{{json .Image}},"name":{{json .Name}}}"#;
 
-pub(super) fn inventory(engine: Engine) -> Result<Inventory, String> {
+pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory, String> {
+    let cancel = Some(cancel);
     let list = DockerCommand::new(engine.target(), "images").args(LIST_FLAGS.iter().copied());
-    if let Some(snapshot) = crate::docker::inventory::remote_snapshot(&engine, list, None, USE_FORMAT) {
+    if let Some(snapshot) = crate::docker::inventory::remote_snapshot(&engine, list, None, USE_FORMAT, cancel) {
         let snapshot = snapshot?;
         let images = image_rows(&snapshot.rows)?;
         let dependents = if images.is_empty() {
@@ -54,11 +55,11 @@ pub(super) fn inventory(engine: Engine) -> Result<Inventory, String> {
         };
         return Ok(Inventory { images, dependents });
     }
-    let images = image_rows(&engine.read("images", LIST_FLAGS)?)?;
+    let images = image_rows(&engine.read_with_cancel("images", LIST_FLAGS, cancel)?)?;
     let dependents = if images.is_empty() {
         Some(HashMap::new())
     } else {
-        dependents(&engine).ok()
+        read_dependents(&engine, cancel).ok()
     };
     Ok(Inventory { images, dependents })
 }
@@ -74,7 +75,11 @@ fn add_uses(result: &mut HashMap<String, Vec<String>>, uses: Vec<Use>) {
 }
 
 pub(in crate::docker) fn dependents(engine: &Engine) -> Result<HashMap<String, Vec<String>>, String> {
-    let rows = engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"])?;
+    read_dependents(engine, None)
+}
+
+fn read_dependents(engine: &Engine, cancel: Option<&AtomicBool>) -> Result<HashMap<String, Vec<String>>, String> {
+    let rows = engine.read_with_cancel("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"], cancel)?;
     let ids = resource_ids(&rows)?;
     let mut result: HashMap<String, Vec<String>> = HashMap::new();
     for batch in ids.chunks(64) {
@@ -85,7 +90,7 @@ pub(in crate::docker) fn dependents(engine: &Engine) -> Result<HashMap<String, V
             "--",
         ];
         args.extend(batch.iter().map(String::as_str));
-        let lines = engine.read("container", &args)?;
+        let lines = engine.read_with_cancel("container", &args, cancel)?;
         add_uses(&mut result, verified_uses(&lines, batch)?);
     }
     Ok(result)

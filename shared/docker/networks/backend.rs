@@ -149,7 +149,7 @@ pub(super) fn inventory(engine: Engine) -> Result<Inventory, String> {
     let list = DockerCommand::new(engine.target(), "network").args(LIST.iter().copied());
     let inspect = DockerCommand::new(engine.target(), "network")
         .args(["inspect", "--format", NETWORK_FORMAT, "--"]);
-    let snapshot = remote_snapshot(&engine, list, Some(inspect), CONTAINER_FORMAT).transpose()?;
+    let snapshot = remote_snapshot(&engine, list, Some(inspect), CONTAINER_FORMAT, None).transpose()?;
     let (networks, batched_containers) = if let Some(snapshot) = snapshot {
         let containers = snapshot.attachments
             .ok_or_else(|| "Could not verify container network settings.".to_owned())

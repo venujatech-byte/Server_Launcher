@@ -42,18 +42,23 @@ fn stale_image_history_does_not_start_an_engine_request() {
 }
 
 #[test]
-fn hiding_images_discards_pending_details_and_preserves_cached_data() {
+fn hiding_images_discards_pending_reads_and_preserves_cached_details() {
     use super::{Images, Read};
     let (inspect, inspection) = std::sync::mpsc::channel();
     let (history, revisions) = std::sync::mpsc::channel();
+    let (inventory, pending) = std::sync::mpsc::channel();
     let details = serde_json::json!({"Id":"fixture"});
     let mut images = Images {
         inspect: Some(Ok(details.clone())),
+        pending: Some(Read::from_receiver(pending)),
+        updated: Some(std::time::Instant::now()),
         inspect_pending: Some(Read::from_receiver(inspection)),
         history_pending: Some(Read::from_receiver(revisions)),
         ..Default::default()
     };
-    images.pause_details();
+    images.pause_reads();
+    assert!(inventory.send(Err("fixture".into())).is_err());
+    assert!(images.updated.is_none());
     assert!(inspect.send(Ok(details.clone())).is_err());
     assert!(history.send(Ok(Vec::new())).is_err());
     assert_eq!(images.inspect, Some(Ok(details)));

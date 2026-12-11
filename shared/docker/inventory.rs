@@ -1,6 +1,7 @@
 //! Batch a resource list and its container attachments over one SSH session.
 
 use super::{sudo::Access, DockerCommand, Engine, ProbeFailure, SshDockerFailure, CLEARED_DOCKER_ENV};
+use std::sync::atomic::AtomicBool;
 
 pub(super) const LIST_SEPARATOR: &str = "\x1d\n";
 const SEPARATOR: &str = "\x1e\n";
@@ -16,6 +17,7 @@ pub(super) fn remote_snapshot(
     list: DockerCommand,
     inspect_list: Option<DockerCommand>,
     inspect_format: &str,
+    cancel: Option<&AtomicBool>,
 ) -> Option<Result<InventoryRead, String>> {
     let Engine::Remote(ssh) = engine else {
         return None;
@@ -25,7 +27,7 @@ pub(super) fn remote_snapshot(
         return None;
     }
     let command = snapshot_script(engine, list, inspect_list, inspect_format);
-    snapshot_result(ssh.probe_script(&command))
+    snapshot_result(ssh.probe_script(&command, cancel))
 }
 
 fn snapshot_result(result: Result<Vec<u8>, SshDockerFailure>) -> Option<Result<InventoryRead, String>> {

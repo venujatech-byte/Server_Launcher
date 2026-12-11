@@ -20,6 +20,7 @@ pub(super) struct LogView {
     source: Option<Arc<str>>,
     lines: Vec<Line>,
     counts: [usize; 3],
+    visible: page::FilteredIndex<Level>,
     search: String,
     level: Level,
     raw: bool,
@@ -94,6 +95,7 @@ impl LogView {
         self.source = None;
         self.lines.clear();
         self.counts = [0; 3];
+        self.visible = Default::default();
         self.export_error = None;
     }
 
@@ -105,6 +107,7 @@ impl LogView {
         {
             self.source = Some(source.clone());
             self.lines = source.lines().map(Line::parse).collect();
+            self.visible.invalidate();
             self.counts = [0; 3];
             for entry in &self.lines {
                 match entry.level {
@@ -172,6 +175,14 @@ impl LogView {
             crate::docker::ui_kit::search_field(ui, &mut self.search, hint, ui.available_width());
             render_levels(ui, &mut self.level);
         }
+        self.update_filter();
+    }
+
+    fn update_filter(&mut self) {
+        self.visible.update(&self.search, self.level, &self.lines, |line, level, search| {
+            (level == Level::All || line.level == Some(level))
+                && (search.is_empty() || line.raw.to_lowercase().contains(search))
+        });
     }
 
     pub(super) fn options(&mut self, ui: &mut Ui) {
@@ -307,16 +318,7 @@ impl LogView {
             ui.colored_label(p.danger, error);
         }
 
-        let search = self.search.trim().to_lowercase();
-        let visible = self
-            .lines
-            .iter()
-            .enumerate()
-            .filter(|(_, line)| {
-                (self.level == Level::All || line.level == Some(self.level))
-                    && (search.is_empty() || line.raw.to_lowercase().contains(&search))
-            })
-            .collect::<Vec<_>>();
+        let visible = &self.visible.rows;
         let displayed = if self.raw {
             visible.len()
         } else {
@@ -357,7 +359,7 @@ impl LogView {
                         } else if self.raw {
                             let filtered = visible
                                 .iter()
-                                .map(|(_, line)| line.raw.as_str())
+                                .map(|&index| self.lines[index].raw.as_str())
                                 .collect::<Vec<_>>()
                                 .join("\n");
                             ui.add(
@@ -373,7 +375,8 @@ impl LogView {
                             );
                         } else {
                             let mut date = None;
-                            for &(index, line) in visible.iter().skip(visible.len() - displayed) {
+                            for &index in &visible[visible.len() - displayed..] {
+                                let line = &self.lines[index];
                                 if line.date != date {
                                     date = line.date;
                                     if let Some(date) = date {
@@ -548,4 +551,26 @@ fn formatted_postgres_logs_keep_the_pid_and_severity() {
     assert_eq!(line.context, "30");
     assert_eq!(line.postgres_level.as_deref(), Some("LOG"));
     assert_eq!(line.message, "checkpoint complete");
+}
+
+#[cfg(test)]
+#[test]
+fn log_filter_tracks_level_query_and_capture_changes() {
+    let mut logs = LogView {
+        lines: [
+            r#"{"level":"warn","msg":"Retrying"}"#,
+            r#"{"level":"info","msg":"Retrying"}"#,
+            "Unrelated entry",
+        ].into_iter().map(Line::parse).collect(),
+        ..Default::default()
+    };
+    logs.search = " RETRY ".into();
+    logs.update_filter();
+    assert_eq!(logs.visible.rows, [0, 1]);
+    logs.level = Level::Warn;
+    logs.update_filter();
+    assert_eq!(logs.visible.rows, [0]);
+    logs.clear_capture();
+    logs.update_filter();
+    assert!(logs.visible.rows.is_empty());
 }

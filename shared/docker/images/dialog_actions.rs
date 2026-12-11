@@ -1,16 +1,20 @@
 //! Review image mutations and pass them to the engine job queue.
 
+pub(in crate::docker) use super::mutation::valid_reference;
+use super::{
+    catalog::Catalog,
+    dialog_confirm_remove, dialog_export, dialog_import, dialog_login, dialog_pull_image,
+    dialog_push, dialog_tag,
+    mutation::{image_tags, submit},
+};
 use crate::docker::{
     images::validate_id,
     jobs::{Job, JobQueue, JobState},
-    page, Engine,
+    page,
+    ui_kit::{form_dialog, form_header},
+    Engine,
 };
 use egui::{RichText, Ui};
-use super::{
-    catalog::Catalog, dialog_confirm_remove, dialog_export, dialog_import, dialog_login,
-    dialog_pull_image, dialog_push, dialog_tag, mutation::{image_tags, submit},
-};
-pub(in crate::docker) use super::mutation::valid_reference;
 
 pub struct Selection<'a> {
     pub id: &'a str,
@@ -331,55 +335,99 @@ impl ImageActions {
         };
         let mut close = false;
         let mut job = None;
-        let dialog = page::dialog(ui.ctx(), "docker-image-action", review.action.label());
-        let dialog = if matches!(review.action, Action::Pull) {
-            dialog.vscroll(true).max_height((ui.ctx().screen_rect().height() - 72.0).max(170.0))
+        let pull = matches!(review.action, Action::Pull);
+        let dialog = if pull {
+            form_dialog(ui.ctx(), "docker-image-pull", "Pull image", 610.0)
         } else {
-            dialog
+            page::dialog(ui.ctx(), "docker-image-action", review.action.label())
         };
-        dialog
-            .show(ui.ctx(), |ui| {
+        dialog.show(ui.ctx(), |ui| {
+            if pull {
+                close = form_header(ui, "Pull image", engine_name, true);
+            } else {
                 page::dialog_style(ui);
                 ui.label(RichText::new(engine_name).color(page::theme(ui).text_muted));
-                match &review.action {
-                    Action::Pull => dialog_pull_image::render(ui, engine, &mut self.catalog, &mut review.input),
-                    Action::Push { destination, .. } => dialog_push::render(ui, destination),
-                    Action::Login { destination } => dialog_login::render(ui, destination, &mut review.input, &mut review.secret),
-                    Action::Import { path } => dialog_import::render(ui, path),
-                    Action::Export { path, reference, .. } => dialog_export::render(ui, path, reference),
-                    Action::Tag { source, .. } => dialog_tag::render(ui, source, &mut review.input),
-                    Action::Remove { id, reference, tag_only } => {
-                        dialog_confirm_remove::render(ui, reference.as_deref().unwrap_or(id), *tag_only);
-                    }
+            }
+            match &review.action {
+                Action::Pull => {
+                    egui::ScrollArea::vertical()
+                        .max_height((ui.ctx().screen_rect().height() - 175.0).max(110.0))
+                        .show(ui, |ui| {
+                            dialog_pull_image::render(
+                                ui,
+                                engine,
+                                &mut self.catalog,
+                                &mut review.input,
+                            )
+                        });
                 }
-                if let Some(error) = &review.error {
-                    ui.colored_label(page::theme(ui).danger, error);
+                Action::Push { destination, .. } => dialog_push::render(ui, destination),
+                Action::Login { destination } => {
+                    dialog_login::render(ui, destination, &mut review.input, &mut review.secret)
                 }
-                if stale {
-                    ui.colored_label(page::theme(ui).warning, "Wait for the engine connection.");
+                Action::Import { path } => dialog_import::render(ui, path),
+                Action::Export {
+                    path, reference, ..
+                } => dialog_export::render(ui, path, reference),
+                Action::Tag { source, .. } => dialog_tag::render(ui, source, &mut review.input),
+                Action::Remove {
+                    id,
+                    reference,
+                    tag_only,
+                } => {
+                    dialog_confirm_remove::render(
+                        ui,
+                        reference.as_deref().unwrap_or(id),
+                        *tag_only,
+                    );
                 }
-                ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() {
-                        close = true;
-                    }
-                    if ui
-                        .add_enabled(!stale, page::focus_button(if matches!(review.action, Action::Pull) {
-                            page::primary(ui, review.action.label())
+            }
+            if let Some(error) = &review.error {
+                ui.colored_label(page::theme(ui).danger, error);
+            }
+            if stale {
+                ui.colored_label(page::theme(ui).warning, "Wait for the engine connection.");
+            }
+            let layout = if pull {
+                egui::Layout::right_to_left(egui::Align::Center)
+            } else {
+                egui::Layout::left_to_right(egui::Align::Center)
+            };
+            ui.with_layout(layout, |ui| {
+                if !pull && ui.button("Cancel").clicked() {
+                    close = true;
+                }
+                let pull_label = format!("{}  Pull image", crate::lucide::DOWNLOAD);
+                if ui
+                    .add_enabled(
+                        !stale,
+                        page::focus_button(if pull {
+                            page::primary(ui, &pull_label)
                         } else {
                             egui::Button::new(review.action.label())
-                        }))
-                        .clicked()
-                    {
-                        match submit(engine, queue, &review.action, review.input.trim(), std::mem::take(&mut review.secret)) {
-                            Ok(queued) => {
-                                job = Some(queued);
-                                close = true;
-                            }
-                            Err(error) => review.error = Some(error),
+                        }),
+                    )
+                    .clicked()
+                {
+                    match submit(
+                        engine,
+                        queue,
+                        &review.action,
+                        review.input.trim(),
+                        std::mem::take(&mut review.secret),
+                    ) {
+                        Ok(queued) => {
+                            job = Some(queued);
+                            close = true;
                         }
+                        Err(error) => review.error = Some(error),
                     }
-                });
+                }
+                if pull && ui.button("Cancel").clicked() {
+                    close = true;
+                }
             });
+        });
         if close {
             self.review = None;
             self.catalog = Default::default();

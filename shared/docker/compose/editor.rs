@@ -1,6 +1,7 @@
 //! Open projects and create Compose files without overwriting an existing file.
 
 use super::*;
+use crate::docker::ui_kit::{form_dialog, form_header, form_label, form_section, form_text};
 
 fn create(
     engine: Engine,
@@ -31,8 +32,9 @@ fn create(
             })?;
         }
         Engine::Remote(ssh) => {
-            let temp =
-                super::super::quote_posix(&format!("{directory}/.server-launcher-compose.XXXXXXXX"));
+            let temp = super::super::quote_posix(&format!(
+                "{directory}/.server-launcher-compose.XXXXXXXX"
+            ));
             let script = format!(
                 r#"umask 077
 temp=$(mktemp -- {temp}) || exit 1
@@ -52,37 +54,63 @@ ln -T -- "$temp" {}
 }
 
 impl Compose {
-    pub(super) fn render_editor(&mut self, ui: &Ui, engine: &Engine, engine_name: &str, stale: bool) {
+    pub(super) fn render_editor(
+        &mut self,
+        ui: &Ui,
+        engine: &Engine,
+        engine_name: &str,
+        stale: bool,
+    ) {
         let editor = self.editor.as_mut().expect("editor open");
         let mut dismiss = false;
         let mut opened = None;
-        let title = if editor.create { "New Compose Project" } else { "Open Compose Project" };
-        page::dialog(ui.ctx(), "compose-project-editor", title)
-            .default_width(460.0)
+        let title = if editor.create {
+            "New Compose project"
+        } else {
+            "Open Compose project"
+        };
+        form_dialog(ui.ctx(), "compose-project-editor", title, 580.0)
             .show(ui.ctx(), |ui| {
-                page::dialog_style(ui);
-                ui.label(engine_name);
-                field(ui, "Project name", "my-project", &mut editor.name);
-                field(ui, "Project directory on this machine", "Absolute path", &mut editor.directory);
-                ui.label(if editor.create { "New Compose file path" } else { "Compose files on this machine, one absolute path per line" });
-                ui.add(egui::TextEdit::multiline(&mut editor.files).desired_width(420.0).desired_rows(2));
-                if !editor.create && matches!(engine, Engine::Local(_)) && ui.button("Browse files").clicked() {
-                    if let Some(files) = rfd::FileDialog::new().add_filter("Compose YAML", &["yaml", "yml"]).pick_files() {
-                        if let Some(first) = files.first().and_then(|path| path.parent()) {
-                            editor.directory = first.to_string_lossy().into_owned();
-                        }
-                        editor.files = files.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>().join("\n");
-                    }
-                }
-                if editor.create {
-                    field(ui, "Service name", "web", &mut editor.service);
-                    field(ui, "Service image", "nginx:alpine", &mut editor.image);
-                    ui.label(RichText::new("Creates one Compose file in an existing directory. Existing files are preserved.").color(page::theme(ui).text_muted));
-                }
+                dismiss = form_header(ui, title, engine_name, self.pending_create.is_none());
+                egui::ScrollArea::vertical()
+                    .max_height((ui.ctx().screen_rect().height() - 175.0).max(110.0))
+                    .show(ui, |ui| {
+                        form_section(ui, |ui| {
+                            form_label(ui, "Project name");
+                            form_text(ui, &mut editor.name, "my-project");
+                            form_label(ui, "Project directory");
+                            form_text(ui, &mut editor.directory, "Absolute path on this machine");
+                            form_label(ui, if editor.create { "New Compose file" } else { "Compose files" });
+                            ui.add(egui::TextEdit::multiline(&mut editor.files)
+                                .font(egui::TextStyle::Monospace)
+                                .hint_text("/path/to/compose.yaml")
+                                .desired_width(f32::INFINITY).desired_rows(3));
+                            if !editor.create {
+                                ui.horizontal_wrapped(|ui| {
+                                    form_label(ui, "One absolute path per line, on this machine.");
+                                    if matches!(engine, Engine::Local(_)) && ui.button(format!("{}  Browse files", crate::lucide::FOLDER_OPEN)).clicked() {
+                                        if let Some(files) = rfd::FileDialog::new().add_filter("Compose YAML", &["yaml", "yml"]).pick_files() {
+                                            if let Some(first) = files.first().and_then(|path| path.parent()) {
+                                                editor.directory = first.to_string_lossy().into_owned();
+                                            }
+                                            editor.files = files.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>().join("\n");
+                                        }
+                                    }
+                                });
+                            } else {
+                                ui.columns(2, |columns| {
+                                    form_label(&mut columns[0], "Service name");
+                                    form_text(&mut columns[0], &mut editor.service, "web");
+                                    form_label(&mut columns[1], "Service image");
+                                    form_text(&mut columns[1], &mut editor.image, "nginx:alpine");
+                                });
+                                form_label(ui, "Creates one Compose file in an existing directory. Existing files are preserved.");
+                            }
+                        });
+                    });
                 if let Some(error) = &editor.error { ui.colored_label(page::theme(ui).danger, error); }
                 if self.pending_create.is_some() { ui.spinner(); }
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(self.pending_create.is_none(), egui::Button::new("Cancel")).clicked() { dismiss = true; }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let button = page::primary(ui, if editor.create { "Create file" } else { "Open project" });
                     let blocked = blocked_request(stale, self.pending_create.is_some(), "A Compose file is being created.");
                     if ui.add_enabled(blocked.is_none(), page::focus_button(button))
@@ -106,6 +134,7 @@ impl Compose {
                             dismiss = true;
                         }
                     }
+                    dismiss |= ui.add_enabled(self.pending_create.is_none(), egui::Button::new("Cancel")).clicked();
                 });
             });
         if dismiss {
@@ -117,19 +146,14 @@ impl Compose {
     }
 }
 
-pub(super) fn blocked_request(stale: bool, pending: bool, busy: &'static str) -> Option<&'static str> {
+pub(super) fn blocked_request(
+    stale: bool,
+    pending: bool,
+    busy: &'static str,
+) -> Option<&'static str> {
     if stale {
         Some("Wait for the engine connection.")
     } else {
         pending.then_some(busy)
     }
-}
-
-fn field(ui: &mut Ui, name: &str, hint: &str, value: &mut String) {
-    ui.label(name);
-    ui.add(
-        egui::TextEdit::singleline(value)
-            .hint_text(hint)
-            .desired_width(420.0),
-    );
 }

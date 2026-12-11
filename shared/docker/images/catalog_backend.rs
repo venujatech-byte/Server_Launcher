@@ -11,6 +11,8 @@ use std::{
 pub(super) struct Repository {
     #[serde(rename = "Name")]
     pub(super) name: String,
+    #[serde(rename = "Description", default)]
+    pub(super) description: String,
     #[serde(rename = "IsOfficial")]
     official: String,
 }

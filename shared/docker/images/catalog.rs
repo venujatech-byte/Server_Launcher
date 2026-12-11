@@ -1,12 +1,15 @@
 //! Browse public Docker Hub repositories and fill the existing pull review.
 
-use super::catalog_backend::{canonical_repository, load_tags, search_hub, tag_name, Repository, Tags};
+use super::catalog_backend::{
+    canonical_repository, load_tags, search_hub, tag_name, Repository, Tags,
+};
+use crate::docker::ui_kit::{chip, form_label};
 use crate::docker::{
     containers::{poll, spawn},
     images::validate_id,
     page, Engine,
 };
-use egui::Ui;
+use egui::{RichText, Ui};
 use std::sync::mpsc::Receiver;
 
 type Request<T> = Option<Receiver<Result<T, String>>>;
@@ -23,7 +26,12 @@ pub(in crate::docker) struct Catalog {
 }
 
 impl Catalog {
-    pub(in crate::docker) fn render(&mut self, ui: &mut Ui, engine: &Engine, reference: &mut String) {
+    pub(in crate::docker) fn render(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        reference: &mut String,
+    ) {
         if let Some(result) = poll(&mut self.search) {
             self.repositories = Some(result);
         }
@@ -31,18 +39,27 @@ impl Catalog {
             self.tags = Some(result);
         }
 
-        ui.label("Search Docker Hub");
+        ui.strong("Search Docker Hub");
         let search = ui
             .horizontal(|ui| {
-                let edit = ui.add(
+                let width = (ui.available_width() - 78.0).max(60.0);
+                let edit = ui.add_sized(
+                    [width, ui.spacing().interact_size.y],
                     egui::TextEdit::singleline(&mut self.query)
-                        .hint_text("nginx, alpine, or nginx:alpine")
+                        .hint_text(format!(
+                            "{}  nginx, alpine, or nginx:alpine",
+                            crate::lucide::SEARCH
+                        ))
                         .char_limit(128),
                 );
+                let p = page::theme(ui);
                 let submit = ui
                     .add_enabled(
                         self.search.is_none() && !self.query.trim().is_empty(),
-                        egui::Button::new("Search"),
+                        page::focus_button(
+                            egui::Button::new(RichText::new("Search").color(p.info))
+                                .fill(p.info_subtle),
+                        ),
                     )
                     .clicked();
                 submit
@@ -79,19 +96,72 @@ impl Catalog {
                     .id_salt("docker-hub-repositories")
                     .max_height(115.0)
                     .show(ui, |ui| {
-                        for repository in repositories {
+                        let p = page::theme(ui);
+                        let row_height = 2.0 * ui.text_style_height(&egui::TextStyle::Body)
+                            + ui.spacing().item_spacing.y;
+                        for (index, repository) in repositories.iter().enumerate() {
                             let Some(name) = canonical_repository(&repository.name) else {
                                 continue;
                             };
-                            let label = if repository.official() {
-                                format!("{name} · Official")
-                            } else {
-                                name.clone()
-                            };
-                            if ui
-                                .selectable_label(self.repository.as_deref() == Some(&name), label)
-                                .clicked()
-                            {
+                            let display = name.strip_prefix("library/").unwrap_or(&name);
+                            let is_selected = self.repository.as_deref() == Some(&name);
+                            if page::table_row(
+                                ui,
+                                &name,
+                                display,
+                                index,
+                                is_selected,
+                                true,
+                                row_height,
+                                |ui| {
+                                    chip(ui, crate::lucide::BOX, p.info);
+                                    let width = (ui.available_width() - 22.0).max(20.0);
+                                    page::column(ui, width, row_height, |ui| {
+                                        ui.horizontal(|ui| {
+                                            let badge =
+                                                if repository.official() { 54.0 } else { 0.0 };
+                                            let font = egui::TextStyle::Body.resolve(ui.style());
+                                            let title_width = ui
+                                                .painter()
+                                                .layout_no_wrap(
+                                                    display.to_owned(),
+                                                    font,
+                                                    p.text_primary,
+                                                )
+                                                .size()
+                                                .x
+                                                + 5.0;
+                                            let label =
+                                                egui::Label::new(RichText::new(display).strong())
+                                                    .truncate();
+                                            page::table_label(
+                                                ui,
+                                                title_width
+                                                    .min((ui.available_width() - badge).max(18.0)),
+                                                label,
+                                            )
+                                            .on_hover_text(display);
+                                            if repository.official() {
+                                                chip(ui, "Official", p.success);
+                                            }
+                                        });
+                                        if !repository.description.trim().is_empty() {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&repository.description)
+                                                        .small()
+                                                        .color(p.text_muted),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(&repository.description);
+                                        }
+                                    });
+                                    if is_selected {
+                                        ui.colored_label(p.accent_text, crate::lucide::CHECK);
+                                    }
+                                },
+                            ) {
                                 selected = Some(name);
                             }
                         }
@@ -111,23 +181,29 @@ impl Catalog {
         let Some(repository) = self.repository.clone() else {
             return;
         };
-        ui.label(format!("Tags for {repository}"));
         let requested = ui
-            .horizontal(|ui| {
-                let edit = ui.add(
-                    egui::TextEdit::singleline(&mut self.exact_tag)
-                        .hint_text("Exact tag")
-                        .char_limit(128),
-                );
-                let find = ui
-                    .add_enabled(
-                        self.pending_tags.is_none() && tag_name(self.exact_tag.trim()),
-                        egui::Button::new("Find tag"),
-                    )
-                    .clicked();
-                find || (edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)))
+            .collapsing("Find exact tag", |ui| {
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 83.0).max(60.0);
+                    let edit = ui.add_sized(
+                        [width, ui.spacing().interact_size.y],
+                        egui::TextEdit::singleline(&mut self.exact_tag)
+                            .hint_text("Exact tag")
+                            .char_limit(128),
+                    );
+                    let find = ui
+                        .add_enabled(
+                            self.pending_tags.is_none() && tag_name(self.exact_tag.trim()),
+                            egui::Button::new("Find tag"),
+                        )
+                        .clicked();
+                    find || (edit.lost_focus()
+                        && ui.input(|input| input.key_pressed(egui::Key::Enter)))
+                })
+                .inner
             })
-            .inner;
+            .body_returned
+            .unwrap_or(false);
         if requested && self.pending_tags.is_none() && tag_name(self.exact_tag.trim()) {
             let exact = self.exact_tag.trim().to_owned();
             self.start_tags(ui, engine, repository.clone(), Some(exact));
@@ -153,60 +229,66 @@ impl Catalog {
 }
 
 fn show_tags(ui: &mut Ui, repository: &str, data: &Tags, reference: &mut String) {
-    if let Some((os, arch)) = &data.platform {
-        ui.label(format!("Engine platform {os}/{arch}"));
-    }
     if data.tags.is_empty() {
-        ui.label("No tags found.");
+        form_label(ui, "No tags found.");
+        return;
     }
+    let p = page::theme(ui);
+    let mut selected_digest = None;
     egui::ScrollArea::vertical()
         .id_salt("docker-hub-tags")
-        .max_height(150.0)
+        .max_height(94.0)
         .show(ui, |ui| {
-            for tag in &data.tags {
-                let compatible = data.platform.as_ref().and_then(|(os, arch)| {
-                    let mut known = tag
-                        .images
-                        .iter()
-                        .filter_map(|p| Some((p.os.as_deref()?, p.architecture.as_deref()?)))
-                        .filter(|(os, arch)| *os != "unknown" && *arch != "unknown")
-                        .peekable();
-                    known.peek()?;
-                    Some(known.any(|platform| platform == (os.as_str(), arch.as_str())))
-                });
-                let digest = tag
-                    .digest
-                    .as_deref()
-                    .filter(|digest| validate_id(digest).is_ok());
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(&tag.name);
-                    match compatible {
-                        Some(false) => {
-                            ui.label("Platform mismatch");
-                        }
-                        None => {
-                            ui.label("Platform unverified");
-                        }
-                        Some(true) => {}
+            ui.horizontal_wrapped(|ui| {
+                form_label(ui, "Tag");
+                for tag in &data.tags {
+                    let compatible = data.platform.as_ref().and_then(|(os, arch)| {
+                        let mut known = tag
+                            .images
+                            .iter()
+                            .filter_map(|p| Some((p.os.as_deref()?, p.architecture.as_deref()?)))
+                            .filter(|(os, arch)| *os != "unknown" && *arch != "unknown")
+                            .peekable();
+                        known.peek()?;
+                        Some(known.any(|platform| platform == (os.as_str(), arch.as_str())))
+                    });
+                    let digest = tag
+                        .digest
+                        .as_deref()
+                        .filter(|digest| validate_id(digest).is_ok())
+                        .map(|digest| format!("docker.io/{repository}@{digest}"));
+                    let tagged = format!("docker.io/{repository}:{}", tag.name);
+                    let selected = reference.as_str() == tagged.as_str()
+                        || digest.as_deref() == Some(reference.as_str());
+                    let button = egui::Button::new(RichText::new(&tag.name).color(if selected {
+                        p.info
+                    } else {
+                        p.text_secondary
+                    }))
+                    .fill(if selected { p.info_subtle } else { p.bg_button })
+                    .rounding(100.0)
+                    .selected(selected);
+                    let clicked = ui
+                        .add_enabled(compatible != Some(false), page::focus_button(button))
+                        .on_hover_text(if compatible.is_none() {
+                            "Platform unverified"
+                        } else {
+                            &tagged
+                        })
+                        .on_disabled_hover_text("This tag does not match the engine platform.")
+                        .clicked();
+                    if clicked {
+                        *reference = tagged;
                     }
-                    if ui
-                        .add_enabled(compatible != Some(false), egui::Button::new("Use tag"))
-                        .clicked()
-                    {
-                        *reference = format!("docker.io/{repository}:{}", tag.name);
+                    if compatible != Some(false) && (selected || clicked) {
+                        selected_digest = digest;
                     }
-                    if let Some(digest) = digest {
-                        if ui
-                            .add_enabled(
-                                compatible != Some(false),
-                                egui::Button::new("Pin by digest"),
-                            )
-                            .clicked()
-                        {
-                            *reference = format!("docker.io/{repository}@{digest}");
-                        }
-                    }
-                });
-            }
+                }
+            });
         });
+    if let Some(digest) = selected_digest {
+        if ui.button("Pin by digest").clicked() {
+            *reference = digest;
+        }
+    }
 }

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/docker-management
+      - chore/docker-audit
 
 permissions:
   contents: read

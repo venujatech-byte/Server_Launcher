@@ -98,14 +98,14 @@ fn verify_action(
     operation: &str,
     selected: Option<&str>,
 ) -> Result<(), String> {
-    let networks = inspect_networks(engine, &[id.to_owned()])?;
+    let networks = inspect_networks(engine, &[id.to_owned()], None)?;
     let network = networks
         .first()
         .ok_or("The selected network no longer exists.")?;
     if let Some(reason) = network.protected() {
         return Err(reason.into());
     }
-    let containers = inspect_containers(engine)?;
+    let containers = inspect_containers(engine, None)?;
     let attached = attachments(network, &containers);
     if operation == "rm" {
         if !attached.is_empty() {

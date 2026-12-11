@@ -410,6 +410,7 @@ impl DockerPage {
         self.volumes.close_form();
         self.volumes.pause_reads();
         self.networks.close_form();
+        self.networks.pause_reads();
         self.lifecycle.clear_review();
         self.image_actions.close_review();
         self.images.pause_reads();

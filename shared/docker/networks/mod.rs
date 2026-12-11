@@ -15,7 +15,8 @@ mod tests;
 use backend::*;
 
 use super::{
-    containers::{cell, chip, poll, spawn},
+    containers::{cell, chip},
+    ui_kit::requests::Read,
     jobs::{Job, JobEngine, JobOutput, JobQueue, JobState, JobTarget, Preflight},
     page, parse_json_lines, Engine,
 };
@@ -23,7 +24,6 @@ use egui::{RichText, Ui};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
 
@@ -73,7 +73,7 @@ struct Record {
 pub struct Networks {
     target: Option<JobTarget>,
     inventory: Option<Inventory>,
-    pending: Option<Receiver<Result<Inventory, String>>>,
+    pending: Option<Read<Inventory>>,
     refreshed: Option<Instant>,
     revision: u64,
     error: Option<String>,
@@ -99,6 +99,12 @@ impl Networks {
 
     pub fn invalidate(&mut self) {
         self.refreshed = None;
+    }
+
+    pub(super) fn pause_reads(&mut self) {
+        if self.pending.take().is_some() {
+            self.invalidate();
+        }
     }
 
     pub fn close_form(&mut self) {
@@ -176,7 +182,7 @@ impl Networks {
                 } else { job.output.trim() });
             }
         }
-        if let Some(result) = poll(&mut self.pending) {
+        if let Some(result) = Read::poll(&mut self.pending) {
             match result {
                 Ok(inventory) => {
                     if self.selected.as_ref().is_some_and(|id| {
@@ -199,7 +205,7 @@ impl Networks {
             if delay.is_zero() {
                 self.refreshed = Some(Instant::now());
                 self.revision = revision;
-                self.pending = Some(spawn(ui, engine, inventory));
+                self.pending = Some(Read::start(ui, engine, inventory));
             } else {
                 ui.ctx().request_repaint_after(delay);
             }

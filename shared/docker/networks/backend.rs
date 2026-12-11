@@ -1,6 +1,7 @@
 //! Read Docker resource details and reconcile container attachments.
 
 use super::*;
+use std::sync::atomic::AtomicBool;
 use crate::docker::{inventory::{remote_snapshot, LIST_SEPARATOR}, parsers::{json_rows, resource_ids, verified_rows}, DockerCommand};
 
 #[derive(Clone, Deserialize)]
@@ -144,25 +145,26 @@ pub(super) struct Inventory {
 const NETWORK_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"driver":{{json .Driver}},"scope":{{json .Scope}},"ingress":{{json .Ingress}},"ipam":{{if .IPAM}}{{json .IPAM.Config}}{{else}}null{{end}},"containers":{{json .Containers}},"compose":{{if .Labels}}{{json (index .Labels "com.docker.compose.project")}}{{else}}null{{end}},"default_bridge":{{if .Options}}{{json (index .Options "com.docker.network.bridge.default_bridge")}}{{else}}null{{end}}}"#;
 const CONTAINER_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"state":{{json .State.Status}},"mode":{{json .HostConfig.NetworkMode}},"networks":{{json .NetworkSettings.Networks}}}"#;
 
-pub(super) fn inventory(engine: Engine) -> Result<Inventory, String> {
+pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory, String> {
+    let cancel = Some(cancel);
     const LIST: &[&str] = &["ls", "--no-trunc", "--format", "{{json .ID}}"];
     let list = DockerCommand::new(engine.target(), "network").args(LIST.iter().copied());
     let inspect = DockerCommand::new(engine.target(), "network")
         .args(["inspect", "--format", NETWORK_FORMAT, "--"]);
-    let snapshot = remote_snapshot(&engine, list, Some(inspect), CONTAINER_FORMAT, None).transpose()?;
+    let snapshot = remote_snapshot(&engine, list, Some(inspect), CONTAINER_FORMAT, cancel).transpose()?;
     let (networks, batched_containers) = if let Some(snapshot) = snapshot {
         let containers = snapshot.attachments
             .ok_or_else(|| "Could not verify container network settings.".to_owned())
             .and_then(|(ids, rows)| checked_containers(&rows, &resource_ids(&ids)?));
         (checked_network_snapshot(&snapshot.rows)?, Some(containers))
     } else {
-        let ids = resource_ids(&engine.read("network", LIST)?)?;
-        (inspect_networks(&engine, &ids)?, None)
+        let ids = resource_ids(&engine.read_with_cancel("network", LIST, cancel)?)?;
+        (inspect_networks(&engine, &ids, cancel)?, None)
     };
     let containers = if networks.is_empty() {
         Ok(Vec::new())
     } else {
-        batched_containers.unwrap_or_else(|| inspect_containers(&engine))
+        batched_containers.unwrap_or_else(|| inspect_containers(&engine, cancel))
     };
     let counts = containers
         .as_ref()
@@ -180,7 +182,7 @@ pub(super) fn inventory(engine: Engine) -> Result<Inventory, String> {
     })
 }
 
-pub(super) fn inspect_networks(engine: &Engine, ids: &[String]) -> Result<Vec<Network>, String> {
+pub(super) fn inspect_networks(engine: &Engine, ids: &[String], cancel: Option<&AtomicBool>) -> Result<Vec<Network>, String> {
     let mut networks = Vec::new();
     for batch in ids.chunks(16) {
         let mut args = vec!["inspect", "--format", NETWORK_FORMAT, "--"];
@@ -190,7 +192,7 @@ pub(super) fn inspect_networks(engine: &Engine, ids: &[String]) -> Result<Vec<Ne
             }
             args.push(id);
         }
-        let output = engine.read("network", &args)?;
+        let output = engine.read_with_cancel("network", &args, cancel)?;
         networks.extend(checked_networks(&output, batch)?);
     }
     Ok(networks)
@@ -208,14 +210,14 @@ fn checked_networks(output: &str, requested: &[String]) -> Result<Vec<Network>, 
     verified_rows(rows, requested, |row| &row.id, "The inspected networks do not match the inventory. Refresh and try again.")
 }
 
-pub(super) fn inspect_containers(engine: &Engine) -> Result<Vec<Container>, String> {
-    let output = engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"])?;
+pub(super) fn inspect_containers(engine: &Engine, cancel: Option<&AtomicBool>) -> Result<Vec<Container>, String> {
+    let output = engine.read_with_cancel("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"], cancel)?;
     let ids = resource_ids(&output)?;
     let mut containers = Vec::new();
     for batch in ids.chunks(48) {
         let mut args = vec!["inspect", "--format", CONTAINER_FORMAT, "--"];
         args.extend(batch.iter().map(String::as_str));
-        let output = engine.read("container", &args)?;
+        let output = engine.read_with_cancel("container", &args, cancel)?;
         containers.extend(checked_containers(&output, batch)?);
     }
     Ok(containers)

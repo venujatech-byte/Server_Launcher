@@ -77,3 +77,19 @@ fn batched_network_details_must_match_the_resource_list() {
     assert!(checked_network_snapshot(&format!("{listed}\n{separator}{row}\n{row}\n")).is_err());
     assert!(checked_network_snapshot(&format!("\n{separator}")).unwrap().is_empty());
 }
+
+#[test]
+fn hiding_networks_restarts_interrupted_inventory_without_clearing_selection() {
+    let (send, receiver) = std::sync::mpsc::channel();
+    let id = "a".repeat(64);
+    let mut networks = Networks {
+        pending: Some(Read::from_receiver(receiver)),
+        refreshed: Some(Instant::now()),
+        selected: Some(id.clone()),
+        ..Default::default()
+    };
+    networks.pause_reads();
+    assert!(send.send(Err("fixture".into())).is_err());
+    assert!(networks.refreshed.is_none());
+    assert_eq!(networks.selected, Some(id));
+}

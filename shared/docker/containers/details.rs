@@ -13,8 +13,7 @@ impl Containers {
         queue: &mut jobs::JobQueue,
         engine_name: &str,
         stale: bool,
-    ) -> bool {
-        let mut finished = false;
+    ) {
         egui::Frame::none().fill(page::theme(ui).bg_card).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             let p = page::theme(ui);
@@ -66,8 +65,7 @@ impl Containers {
                 exec::render(ui, engine, engine_name, info, blocked, &mut self.exec_error);
                 return;
             }
-            finished = self.overview(ui, engine, lifecycle, queue, engine_name, stale);
+            self.overview(ui, engine, lifecycle, queue, engine_name, stale);
         });
-        finished
     }
 }

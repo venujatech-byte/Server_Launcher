@@ -14,15 +14,14 @@ impl Containers {
         queue: &mut jobs::JobQueue,
         engine_name: &str,
         stale: bool,
-    ) -> bool {
-        let mut finished = false;
+    ) {
         let p = page::theme(ui);
         egui::ScrollArea::vertical().id_salt("docker-overview").max_height(ui.available_height()).show(ui, |ui| {
             match &self.overview {
                 Some(Ok(info)) => {
                     let blocked = stale || self.inventory_error.is_some();
                     if self.detail.is_none() {
-                        finished = lifecycle.render(ui, engine, engine_name, info, queue, blocked);
+                        lifecycle.render(ui, engine, engine_name, info, queue, blocked);
                     }
                     let running = self.selected.as_ref().is_some_and(|id| {
                         self.rows.iter().any(|row| row.id == *id && row.state == "running")
@@ -101,6 +100,5 @@ impl Containers {
                 None => { ui.label(RichText::new("Select a container to see its details.").color(page::theme(ui).text_muted)); }
             }
         });
-        finished
     }
 }

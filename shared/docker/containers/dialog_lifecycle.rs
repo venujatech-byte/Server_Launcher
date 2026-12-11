@@ -5,7 +5,7 @@ use super::{
     lifecycle_backend::{actions, dependencies, submit, verify_review, Action, Review},
 };
 use crate::docker::{
-    jobs::{JobQueue, JobState},
+    jobs::{Job, JobQueue, JobState},
     valid_container_id, Engine,
 };
 use egui::{RichText, Ui};
@@ -28,15 +28,27 @@ impl Action {
 #[derive(Default)]
 pub struct Lifecycle {
     review: Option<Review>,
-    jobs: Vec<crate::docker::jobs::Job>,
+    jobs: Vec<(Job, JobState)>,
     error: Option<String>,
-    busy: bool,
 }
 
 impl Lifecycle {
     pub fn clear_review(&mut self) {
         self.review = None;
         self.error = None;
+    }
+
+    pub(super) fn take_completed(&mut self, engine: &Engine) -> bool {
+        let target = engine.job_target();
+        let mut completed = false;
+        for (job, previous) in &mut self.jobs {
+            let snapshot = job.snapshot();
+            if snapshot.target == target {
+                completed |= active(*previous) && !active(snapshot.state);
+                *previous = snapshot.state;
+            }
+        }
+        completed
     }
 
     pub fn render(
@@ -47,7 +59,7 @@ impl Lifecycle {
         details: &Value,
         queue: &mut JobQueue,
         stale: bool,
-    ) -> bool {
+    ) {
         let id = details["Id"].as_str().unwrap_or_default();
         let name = details["Name"]
             .as_str()
@@ -59,13 +71,9 @@ impl Lifecycle {
             .jobs
             .iter()
             .rev()
-            .map(|job| job.snapshot())
+            .map(|(job, _)| job.snapshot())
             .find(|job| job.target == target);
-        let busy = latest
-            .as_ref()
-            .is_some_and(|job| matches!(job.state, JobState::Queued | JobState::Running));
-        let was_busy = std::mem::replace(&mut self.busy, busy);
-        let changed = was_busy && !busy;
+        let busy = latest.as_ref().is_some_and(|job| active(job.state));
         if let Some(job) = &latest {
             let status = match job.state {
                 JobState::Queued => "Queued",
@@ -86,7 +94,7 @@ impl Lifecycle {
             ui.colored_label(crate::docker::page::theme(ui).danger, error);
         }
         if !valid_container_id(id) || name.is_empty() {
-            return changed;
+            return;
         }
         let available = actions(state);
         let p = crate::docker::page::theme(ui);
@@ -124,17 +132,17 @@ impl Lifecycle {
             }
         });
         let Some(review) = self.review.as_mut() else {
-            return changed;
+            return;
         };
         if stale {
             self.review = None;
-            return changed;
+            return;
         }
         if let Err(error) = verify_review(review, details) {
             self.review = None;
             self.error = Some(error);
             ui.ctx().request_repaint();
-            return changed;
+            return;
         }
 
         ui.label(
@@ -172,10 +180,7 @@ impl Lifecycle {
                 .clicked()
             {
                 match submit(engine, queue, review) {
-                    Ok(job) => {
-                        self.jobs.push(job);
-                        self.busy = true;
-                    }
+                    Ok(job) => self.jobs.push((job, JobState::Queued)),
                     Err(error) => self.error = Some(error),
                 }
                 close = true;
@@ -184,6 +189,54 @@ impl Lifecycle {
         if close {
             self.review = None;
         }
-        changed
+    }
+}
+
+fn active(state: JobState) -> bool {
+    matches!(state, JobState::Queued | JobState::Running)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::docker::{
+        jobs::{JobEngine, JobOutput},
+        EngineTarget,
+    };
+    use std::{sync::mpsc, time::Duration};
+
+    #[test]
+    fn lifecycle_completion_is_consumed_once_by_its_engine() {
+        let target = EngineTarget::new("fixture").unwrap();
+        let mut queue = JobQueue::default();
+        let (notify, wakes) = mpsc::channel();
+        queue.wake_on_change(move || {
+            let _ = notify.send(());
+        });
+        let job = queue
+            .submit_checked(
+                JobEngine::Local(&target),
+                "container",
+                &["stop", "--", &"a".repeat(64)],
+                Duration::from_secs(1),
+                JobOutput::Hidden,
+                Some(Box::new(|| {
+                    Err("Fixture stops before running Docker.".into())
+                })),
+            )
+            .unwrap();
+        while job.snapshot().state != JobState::Failed {
+            wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+        }
+
+        let target = Engine::Local(target);
+        let other = Engine::Local(EngineTarget::new("other").unwrap());
+        let mut lifecycle = Lifecycle {
+            jobs: vec![(job, JobState::Queued)],
+            ..Default::default()
+        };
+        assert!(!lifecycle.take_completed(&other));
+        assert!(lifecycle.take_completed(&target));
+        assert!(!lifecycle.take_completed(&target));
     }
 }

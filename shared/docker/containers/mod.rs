@@ -99,6 +99,9 @@ impl Containers {
         if stale {
             self.preview.close();
         }
+        if lifecycle.take_completed(engine) {
+            self.invalidate();
+        }
         if let Some(result) = poll(&mut self.inventory) {
             match result {
                 Ok(rows) => {
@@ -140,12 +143,11 @@ impl Containers {
             }
         }
 
-        let mut finished = false;
         let mut chosen = None;
         super::page::resource_panes(ui, |ui, pane| match pane {
             super::page::Pane::List => chosen = self.list(ui, stale),
             super::page::Pane::Detail => {
-                finished = self.details(ui, engine, lifecycle, queue, engine_name, stale);
+                self.details(ui, engine, lifecycle, queue, engine_name, stale);
             }
         });
         if let Some(id) = chosen {

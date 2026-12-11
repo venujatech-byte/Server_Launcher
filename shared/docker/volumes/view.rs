@@ -32,21 +32,30 @@ impl Volumes {
             let name_width = width * 0.39;
             let driver_width = width * 0.19;
             let used_width = width - name_width - driver_width;
-            page::table_header(ui, &[
-                ("VOLUME", name_width),
-                ("DRIVER", driver_width),
-                ("USED BY", used_width),
-            ]);
+            page::table_header(
+                ui,
+                &[
+                    ("VOLUME", name_width),
+                    ("DRIVER", driver_width),
+                    ("USED BY", used_width),
+                ],
+            );
             let attachments = inventory.attachments.as_ref().ok();
-            self.visible.update(&self.search, self.filter, &inventory.rows, |row, filter, query| {
-                let attached = attachments.map(|index| index.get(&row.name).map_or(&[][..], Vec::as_slice));
-                let matches_filter = match filter {
-                    Filter::All => true,
-                    Filter::InUse => attached.is_some_and(|items| !items.is_empty()),
-                    Filter::Unused => attached.is_some_and(<[_]>::is_empty),
-                };
-                matches_filter && row.name.to_lowercase().contains(query)
-            });
+            self.visible.update(
+                &self.search,
+                self.filter,
+                &inventory.rows,
+                |row, filter, query| {
+                    let attached = attachments
+                        .map(|index| index.get(&row.name).map_or(&[][..], Vec::as_slice));
+                    let matches_filter = match filter {
+                        Filter::All => true,
+                        Filter::InUse => attached.is_some_and(|items| !items.is_empty()),
+                        Filter::Unused => attached.is_some_and(<[_]>::is_empty),
+                    };
+                    matches_filter && row.name.to_lowercase().contains(query)
+                },
+            );
             if self.visible.rows.is_empty() {
                 ui.label("No volumes match these filters.");
                 return;
@@ -55,40 +64,56 @@ impl Volumes {
             egui::ScrollArea::vertical()
                 .id_salt("docker-volume-list")
                 .max_height(ui.available_height())
-                .show_rows(ui, row_content + 8.0, self.visible.rows.len(), |ui, range| {
-                    for visible in range {
-                        let row = &inventory.rows[self.visible.rows[visible]];
-                        let attached = attachments.map(|index| index.get(&row.name).map_or(&[][..], Vec::as_slice));
-                        let selected = self.selected.as_deref() == Some(&row.name);
-                        page::table_row(ui, &row.name, visible, selected, row_content, |ui| {
-                            let label = egui::Label::new(
-                                RichText::new(&row.name).strong().color(page::theme(ui).text_primary),
-                            )
-                            .truncate()
-                            .halign(egui::Align::Min)
-                            .sense(if stale { egui::Sense::hover() } else { egui::Sense::click() });
-                            if page::table_label(ui, name_width, label)
-                                .on_hover_text(if stale {
-                                    "Wait for the engine connection to inspect this volume."
-                                } else {
-                                    &row.name
-                                })
-                                .clicked()
-                            {
+                .show_rows(
+                    ui,
+                    row_content + 8.0,
+                    self.visible.rows.len(),
+                    |ui, range| {
+                        for visible in range {
+                            let row = &inventory.rows[self.visible.rows[visible]];
+                            let attached = attachments
+                                .map(|index| index.get(&row.name).map_or(&[][..], Vec::as_slice));
+                            let selected = self.selected.as_deref() == Some(&row.name);
+                            if page::table_row(
+                                ui,
+                                &row.name,
+                                &row.name,
+                                visible,
+                                selected,
+                                !stale,
+                                row_content,
+                                |ui| {
+                                    page::table_label(
+                                        ui,
+                                        name_width,
+                                        egui::Label::new(
+                                            RichText::new(&row.name)
+                                                .strong()
+                                                .color(page::theme(ui).text_primary),
+                                        ),
+                                    )
+                                    .on_hover_text(&row.name);
+                                    cell(
+                                        ui,
+                                        &row.driver,
+                                        driver_width,
+                                        page::theme(ui).text_primary,
+                                    );
+                                    match attached {
+                                        Some([]) => chip(ui, "Unused", page::theme(ui).text_muted),
+                                        Some(items) => {
+                                            let names = attachment_names(items);
+                                            cell(ui, &names, used_width, page::theme(ui).success);
+                                        }
+                                        None => chip(ui, "Unknown", page::theme(ui).warning),
+                                    }
+                                },
+                            ) {
                                 chosen = Some(row.name.clone());
                             }
-                            cell(ui, &row.driver, driver_width, page::theme(ui).text_primary);
-                            match attached {
-                                Some([]) => chip(ui, "Unused", page::theme(ui).text_muted),
-                                Some(items) => {
-                                    let names = attachment_names(items);
-                                    cell(ui, &names, used_width, page::theme(ui).success);
-                                }
-                                None => chip(ui, "Unknown", page::theme(ui).warning),
-                            }
-                        });
-                    }
-                });
+                        }
+                    },
+                );
         });
         chosen
     }

@@ -1,9 +1,9 @@
 //! Draws the selected container overview and its links to other actions.
 
+use super::{backend::mount_description, Containers, DetailTab};
 use crate::docker::{jobs, lifecycle, page, Engine};
 use egui::{RichText, Ui};
 use std::net::IpAddr;
-use super::{backend::mount_description, chip, Containers, DetailTab};
 
 impl Containers {
     pub(super) fn overview(
@@ -23,25 +23,19 @@ impl Containers {
                     if self.detail.is_none() {
                         lifecycle.render(ui, engine, engine_name, info, queue, blocked);
                     }
-                    let running = self.selected.as_ref().is_some_and(|id| {
-                        self.rows.iter().any(|row| row.id == *id && row.state == "running")
-                    });
-                    if running {
-                        self.stats.cached(ui);
-                        if ui.small_button("Open Stats").clicked() {
-                            self.tab = DetailTab::Stats;
-                        }
+                    if let Some(id) = self.selected.as_ref().filter(|id| {
+                        self.rows.iter().any(|row| row.id == **id && row.state == "running")
+                    }) {
+                        self.stats.snapshot(ui, engine, id, blocked);
                     } else {
                         self.stats.close();
                     }
-                    let created = info["Created"].as_str().unwrap_or("Unavailable");
+                    ui.add_space(8.0);
                     let policy = info["HostConfig"]["RestartPolicy"]["Name"].as_str().unwrap_or("Unavailable");
-                    ui.columns(2, |columns| {
-                        page::tile(&mut columns[0], "Created", created);
-                        page::tile(&mut columns[1], "Restart policy", policy);
-                    });
+                    let image = info["Config"]["Image"].as_str().unwrap_or("Unavailable");
+                    overview_field(ui, "Image", |ui| { ui.label(image); });
                     if let Some(ports) = info["NetworkSettings"]["Ports"].as_object() {
-                        ui.label(RichText::new("Published ports").strong().color(page::theme(ui).text_primary));
+                        overview_field(ui, "Ports", |ui| {
                         let mut published = false;
                         for (port, bindings) in ports {
                             for binding in bindings.as_array().into_iter().flatten() {
@@ -50,21 +44,30 @@ impl Containers {
                                 published = true;
                                 ui.horizontal_wrapped(|ui| {
                                     let address = if ip.contains(':') { format!("[{ip}]") } else { ip.into() };
-                                    ui.label(RichText::new(format!("{address}:{host_port} → {port}")).color(page::theme(ui).text_primary));
+                                    ui.monospace(format!("{address}:{host_port} → {port}"));
                                     if let Engine::Remote(remote) = engine {
                                         self.preview.render(ui, remote, ip, host_port, port, stale);
                                     }
                                     if ip.parse::<IpAddr>().is_ok_and(|ip| !ip.is_loopback()) {
-                                        chip(ui, "Public", page::theme(ui).warning);
+                                        page::status_dot(ui, "Public", p.warning, true);
                                         ui.label(RichText::new("Published ports can bypass host firewall rules.").color(page::theme(ui).warning));
                                     }
                                 });
                             }
                         }
-                        if !published { ui.label(RichText::new("No published ports.").color(page::theme(ui).text_muted)); }
+                        if !published { ui.colored_label(p.text_muted, "No published ports"); }
+                        });
                     }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.strong("Health");
+                    if let Some(mounts) = info["Mounts"].as_array().filter(|mounts| !mounts.is_empty()) {
+                        overview_field(ui, "Mounts", |ui| {
+                            for mount in mounts {
+                                let description = mount_description(mount);
+                                ui.add(egui::Label::new(RichText::new(description).monospace()).wrap().selectable(true));
+                            }
+                        });
+                    }
+                    overview_field(ui, "Restart policy", |ui| { ui.label(policy); });
+                    overview_field(ui, "Health", |ui| {
                         if let Some(health) = info["State"]["Health"]["Status"].as_str() {
                             let color = match health {
                                 "healthy" => p.success,
@@ -72,25 +75,23 @@ impl Containers {
                                 "starting" => p.warning,
                                 _ => p.text_muted,
                             };
-                            chip(ui, health, color);
+                            ui.colored_label(color, health);
                         } else {
                             ui.colored_label(p.text_muted, "No status reported");
                         }
                     });
-                    if let Some(mounts) = info["Mounts"].as_array().filter(|mounts| !mounts.is_empty()) {
-                        ui.strong("Mounts");
-                        for mount in mounts {
-                            let description = mount_description(mount);
-                            ui.add(egui::Label::new(description).wrap().selectable(true));
-                        }
+                    if let Some(created) = info["Created"].as_str() {
+                        overview_field(ui, "Created", |ui| { ui.label(created); });
                     }
                     if let Some(id) = &self.selected {
                         ui.add_space(5.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.strong("Recent logs");
-                            if ui.small_button("Open Logs").clicked() {
-                                self.tab = DetailTab::Logs;
-                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.link("Open Logs").clicked() {
+                                    self.tab = DetailTab::Logs;
+                                }
+                            });
                         });
                         self.recent_logs.preview(ui, engine, id, blocked);
                     }
@@ -101,4 +102,13 @@ impl Containers {
             }
         });
     }
+}
+
+fn overview_field(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui)) {
+    let p = page::theme(ui);
+    ui.horizontal_top(|ui| {
+        page::cell(ui, label, 86.0, p.text_muted);
+        ui.vertical(value);
+    });
+    ui.add_space(3.0);
 }

@@ -43,12 +43,12 @@ pub fn set_theme(ctx: &egui::Context, palette: &crate::theme::ThemePalette) {
     if vivid.bg_main == crate::theme::ThemeMode::default().palette().bg_main {
         // Vivid SVG surfaces for the default theme. Preserve the user's accent.
         let rgb = egui::Color32::from_rgb;
-        vivid.bg_card = rgb(21, 25, 41);
-        vivid.bg_subtle = rgb(26, 31, 49);
+        vivid.bg_card = rgb(18, 21, 29);
+        vivid.bg_subtle = rgb(22, 25, 34);
         vivid.bg_input = rgb(11, 14, 23);
         vivid.bg_button = rgb(38, 44, 61);
         vivid.terminal_bg = vivid.bg_input;
-        vivid.bg_card_active = vivid.bg_card.lerp_to_gamma(vivid.accent, 0.30);
+        vivid.bg_card_active = vivid.bg_card.lerp_to_gamma(vivid.accent, 0.19);
         vivid.text_muted = rgb(143, 152, 179);
         vivid.success = rgb(46, 225, 154);
     }
@@ -196,6 +196,28 @@ pub(in crate::docker) fn panel(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
         });
 }
 
+pub(in crate::docker) fn detail_header(
+    ui: &mut Ui,
+    title: impl FnOnce(&mut Ui),
+    actions: impl FnOnce(&mut Ui),
+) {
+    let width = ui.available_width();
+    if width >= 400.0 {
+        ui.horizontal_top(|ui| {
+            let title_width = width * 0.48;
+            column(ui, title_width, 0.0, title);
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                egui::Layout::right_to_left(egui::Align::Min).with_main_wrap(true),
+                actions,
+            );
+        });
+    } else {
+        title(ui);
+        actions(ui);
+    }
+}
+
 pub(in crate::docker) fn tile(ui: &mut Ui, label: &str, value: &str) {
     let p = theme(ui);
     Frame::none()
@@ -255,30 +277,88 @@ pub(in crate::docker) fn loading_rows(ui: &mut Ui, label: &str) {
 pub(in crate::docker) fn table_row(
     ui: &mut Ui,
     id: impl std::hash::Hash,
+    label: &str,
     index: usize,
     selected: bool,
+    enabled: bool,
     content_height: f32,
     draw: impl FnOnce(&mut Ui),
-) {
+) -> bool {
     let palette = theme(ui);
-    let fill = if selected {
-        palette.bg_card_active
-    } else if index % 2 == 0 {
-        palette.bg_subtle
-    } else {
-        palette.bg_card
-    };
     ui.push_id(id, |ui| {
+        let rect = egui::Rect::from_min_size(
+            ui.available_rect_before_wrap().min,
+            egui::vec2(ui.available_width(), content_height + 8.0),
+        );
+        let sense = if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        // Register the row before its children so the menu keeps its own click target.
+        let mut response = ui.interact(rect, ui.id().with("select-row"), sense);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::Button,
+                ui.is_enabled() && enabled,
+                selected,
+                label,
+            )
+        });
+        response = if enabled {
+            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            response.on_hover_text("Wait for the engine connection.")
+        };
+        let fill = if selected {
+            palette.bg_card_active
+        } else if enabled && response.hovered() {
+            palette.bg_card_hover
+        } else if index % 2 == 0 {
+            palette.bg_subtle
+        } else {
+            palette.bg_card
+        };
         Frame::none()
             .fill(fill)
-            .rounding(6.0)
+            .rounding(8.0)
             .inner_margin(egui::Margin::symmetric(6.0, 4.0))
             .show(ui, |ui| {
+                ui.style_mut().interaction.selectable_labels = false;
                 ui.set_min_width(ui.available_width());
                 ui.set_min_height(content_height);
-                ui.horizontal(draw);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), content_height),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    draw,
+                );
             });
+        if response.has_focus() {
+            ui.painter()
+                .rect_stroke(rect, 8.0, egui::Stroke::new(1.0_f32, palette.accent));
+        }
+        enabled && response.clicked()
+    })
+    .inner
+}
+
+pub(in crate::docker) fn row_menu(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+        ui.menu_button("⋯", contents)
+            .response
+            .on_hover_text("Row options");
     });
+}
+
+pub(in crate::docker) fn status_dot(ui: &mut Ui, text: &str, color: egui::Color32, filled: bool) {
+    let dot = if filled { "●" } else { "○" };
+    ui.label(
+        RichText::new(format!("{dot}  {text}"))
+            .small()
+            .strong()
+            .color(color),
+    );
 }
 
 pub(in crate::docker) fn cell(ui: &mut Ui, text: &str, width: f32, color: egui::Color32) {

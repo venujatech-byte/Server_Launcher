@@ -51,62 +51,53 @@ impl Lifecycle {
         completed
     }
 
-    pub fn render(
-        &mut self,
-        ui: &mut Ui,
-        engine: &Engine,
-        engine_name: &str,
-        details: &Value,
-        queue: &mut JobQueue,
-        stale: bool,
-    ) {
+    fn latest(&self, engine: &Engine) -> Option<crate::docker::jobs::JobSnapshot> {
+        let target = engine.job_target();
+        self.jobs
+            .iter()
+            .rev()
+            .map(|(job, _)| job.snapshot())
+            .find(|job| job.target == target)
+    }
+
+    pub(super) fn controls(&mut self, ui: &mut Ui, engine: &Engine, details: &Value, stale: bool) {
         let id = details["Id"].as_str().unwrap_or_default();
         let name = details["Name"]
             .as_str()
             .unwrap_or_default()
             .trim_start_matches('/');
         let state = details["State"]["Status"].as_str().unwrap_or_default();
-        let target = engine.job_target();
-        let latest = self
-            .jobs
-            .iter()
-            .rev()
-            .map(|(job, _)| job.snapshot())
-            .find(|job| job.target == target);
-        let busy = latest.as_ref().is_some_and(|job| active(job.state));
-        if let Some(job) = &latest {
-            let status = match job.state {
-                JobState::Queued => "Queued",
-                JobState::Running => "Running",
-                JobState::Succeeded => "Succeeded",
-                JobState::Failed => "Failed",
-                JobState::Canceled => "Canceled",
-                JobState::Unknown => {
-                    "Outcome unknown. Refresh and check the engine before retrying."
-                }
-            };
-            ui.label(format!("{} · {status}", job.details.label));
-            if job.state == JobState::Failed && !job.output.trim().is_empty() {
-                ui.colored_label(crate::docker::page::theme(ui).danger, job.output.trim());
-            }
-        }
-        if let Some(error) = &self.error {
-            ui.colored_label(crate::docker::page::theme(ui).danger, error);
-        }
+        let busy = self.latest(engine).is_some_and(|job| active(job.state));
         if !valid_container_id(id) || name.is_empty() {
             return;
         }
         let available = actions(state);
         let p = crate::docker::page::theme(ui);
         ui.horizontal_wrapped(|ui| {
-            for &action in available {
+            let reversed = ui.layout().main_dir() == egui::Direction::RightToLeft;
+            for index in 0..available.len() {
+                let action = available[if reversed {
+                    available.len() - index - 1
+                } else {
+                    index
+                }];
+                let icon = match action {
+                    Action::Stop => crate::lucide::SQUARE,
+                    Action::Restart => crate::lucide::REFRESH_CW,
+                    _ => "",
+                };
+                let label = if icon.is_empty() {
+                    action.label().to_owned()
+                } else {
+                    format!("{icon}  {}", action.label())
+                };
                 let (fill, text) = match action {
                     Action::Stop => (p.danger, egui::Color32::WHITE),
                     Action::Restart => (p.info_subtle, p.info),
                     Action::Start => (p.accent, p.accent_text),
                     _ => (p.bg_button, p.text_secondary),
                 };
-                let button = egui::Button::new(RichText::new(action.label()).color(text))
+                let button = egui::Button::new(RichText::new(label).color(text))
                     .fill(fill)
                     .stroke(egui::Stroke::NONE)
                     .rounding(8.0);
@@ -131,6 +122,42 @@ impl Lifecycle {
                 }
             }
         });
+    }
+
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        engine_name: &str,
+        details: &Value,
+        queue: &mut JobQueue,
+        stale: bool,
+    ) {
+        let latest = self.latest(engine);
+        let busy = latest.as_ref().is_some_and(|job| active(job.state));
+        if let Some(job) = &latest {
+            let status = match job.state {
+                JobState::Queued => "Queued",
+                JobState::Running => "Running",
+                JobState::Succeeded => "Succeeded",
+                JobState::Failed => "Failed",
+                JobState::Canceled => "Canceled",
+                JobState::Unknown => {
+                    "Outcome unknown. Refresh and check the engine before retrying."
+                }
+            };
+            ui.label(format!("{} · {status}", job.details.label));
+            if job.state == JobState::Failed && !job.output.trim().is_empty() {
+                ui.colored_label(crate::docker::page::theme(ui).danger, job.output.trim());
+            }
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(crate::docker::page::theme(ui).danger, error);
+        }
+        let name = details["Name"]
+            .as_str()
+            .unwrap_or_default()
+            .trim_start_matches('/');
         let Some(review) = self.review.as_mut() else {
             return;
         };

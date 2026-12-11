@@ -5,7 +5,11 @@ use super::*;
 fn columns(available: f32, spacing: f32) -> [(&'static str, f32); 5] {
     // Reserve room for the row margins and scroll bar.
     let width = (available - 26.0).max(0.0);
-    let (driver, subnet) = if width >= 440.0 { (65.0, 115.0) } else { (0.0, 0.0) };
+    let (driver, subnet) = if width >= 440.0 {
+        (65.0, 115.0)
+    } else {
+        (0.0, 0.0)
+    };
     let badge = if width >= 225.0 { 60.0 } else { 0.0 };
     let count = 84.0_f32.min(width / 3.0);
     let reserved = [driver, subnet, count, badge]
@@ -47,18 +51,24 @@ impl Networks {
             }
             let columns = columns(ui.available_width(), ui.spacing().item_spacing.x);
             let [(_, name_width), (_, driver), (_, subnet), (_, count), (_, badge)] = columns;
-            let headers: Vec<_> = columns.into_iter()
+            let headers: Vec<_> = columns
+                .into_iter()
                 .filter(|(label, width)| !label.is_empty() && *width > 0.0)
                 .collect();
             page::table_header(ui, &headers);
-            self.visible.update(&self.search, self.filter, &inventory.networks, |network, filter, query| {
-                let matches_filter = match filter {
-                    Filter::All => true,
-                    Filter::System => network.system(),
-                    Filter::Compose => compose(network).is_some(),
-                };
-                matches_filter && network.name.to_lowercase().contains(query)
-            });
+            self.visible.update(
+                &self.search,
+                self.filter,
+                &inventory.networks,
+                |network, filter, query| {
+                    let matches_filter = match filter {
+                        Filter::All => true,
+                        Filter::System => network.system(),
+                        Filter::Compose => compose(network).is_some(),
+                    };
+                    matches_filter && network.name.to_lowercase().contains(query)
+                },
+            );
             if self.visible.rows.is_empty() {
                 ui.label("No networks match these filters.");
                 return;
@@ -67,40 +77,66 @@ impl Networks {
             egui::ScrollArea::vertical()
                 .id_salt("docker-network-list")
                 .max_height(ui.available_height())
-                .show_rows(ui, row_content + 8.0, self.visible.rows.len(), |ui, range| {
-                    for index in range {
-                        let network = &inventory.networks[self.visible.rows[index]];
-                        let selected = self.selected.as_deref() == Some(&network.id);
-                        page::table_row(ui, &network.id, index, selected, row_content, |ui| {
-                            let name = egui::Label::new(
-                                RichText::new(&network.name).strong().color(page::theme(ui).text_primary),
-                            )
-                            .truncate()
-                            .halign(egui::Align::Min)
-                            .sense(egui::Sense::click());
-                            if page::table_label(ui, name_width, name)
-                                .on_hover_text(&network.name)
-                                .clicked()
-                            {
+                .show_rows(
+                    ui,
+                    row_content + 8.0,
+                    self.visible.rows.len(),
+                    |ui, range| {
+                        for index in range {
+                            let network = &inventory.networks[self.visible.rows[index]];
+                            let selected = self.selected.as_deref() == Some(&network.id);
+                            if page::table_row(
+                                ui,
+                                &network.id,
+                                &network.name,
+                                index,
+                                selected,
+                                true,
+                                row_content,
+                                |ui| {
+                                    page::table_label(
+                                        ui,
+                                        name_width,
+                                        egui::Label::new(
+                                            RichText::new(&network.name)
+                                                .strong()
+                                                .color(page::theme(ui).text_primary),
+                                        ),
+                                    )
+                                    .on_hover_text(&network.name);
+                                    if driver > 0.0 {
+                                        cell(
+                                            ui,
+                                            &network.driver,
+                                            driver,
+                                            page::theme(ui).text_primary,
+                                        );
+                                    }
+                                    if subnet > 0.0 {
+                                        cell(
+                                            ui,
+                                            &subnet_text(network),
+                                            subnet,
+                                            page::theme(ui).text_primary,
+                                        );
+                                    }
+                                    let attachments = inventory
+                                        .counts
+                                        .get(&network.id)
+                                        .map_or_else(|| "Unknown".to_owned(), usize::to_string);
+                                    cell(ui, &attachments, count, page::theme(ui).text_primary);
+                                    if badge > 0.0 && network.system() {
+                                        page::column(ui, badge, 20.0, |ui| {
+                                            chip(ui, "System", page::theme(ui).text_muted);
+                                        });
+                                    }
+                                },
+                            ) {
                                 selection = Some(network.id.clone());
                             }
-                            if driver > 0.0 {
-                                cell(ui, &network.driver, driver, page::theme(ui).text_primary);
-                            }
-                            if subnet > 0.0 {
-                                cell(ui, &subnet_text(network), subnet, page::theme(ui).text_primary);
-                            }
-                            let attachments = inventory.counts.get(&network.id)
-                                .map_or_else(|| "Unknown".to_owned(), usize::to_string);
-                            cell(ui, &attachments, count, page::theme(ui).text_primary);
-                            if badge > 0.0 && network.system() {
-                                page::column(ui, badge, 20.0, |ui| {
-                                    chip(ui, "System", page::theme(ui).text_muted);
-                                });
-                            }
-                        });
-                    }
-                });
+                        }
+                    },
+                );
         });
         selection
     }

@@ -3,7 +3,12 @@
 use super::*;
 
 impl Compose {
-    pub(super) fn projects(&mut self, ui: &mut Ui, target: &JobTarget, stale: bool) -> Option<Project> {
+    pub(super) fn projects(
+        &mut self,
+        ui: &mut Ui,
+        target: &JobTarget,
+        stale: bool,
+    ) -> Option<Project> {
         let mut chosen = None;
         page::panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -22,6 +27,10 @@ impl Compose {
             let name_width = ui.available_width() * 0.59;
             let status_width = (ui.available_width() - name_width - 26.0).max(0.0);
             page::table_header(ui, &[("PROJECT", name_width), ("STATUS", status_width)]);
+            let row_content = (ui.text_style_height(&egui::TextStyle::Body)
+                + ui.text_style_height(&egui::TextStyle::Small)
+                + ui.spacing().item_spacing.y)
+                .ceil();
             egui::ScrollArea::vertical()
                 .id_salt("compose-projects")
                 .max_height(ui.available_height())
@@ -37,42 +46,48 @@ impl Compose {
                                 return;
                             }
                             let selected = self.selected.as_ref() == Some(project);
-                            let fill = if selected {
-                                page::theme(ui).bg_card_active
-                            } else if index % 2 == 0 {
-                                page::theme(ui).bg_subtle
-                            } else {
-                                page::theme(ui).bg_card
-                            };
-                            index += 1;
-                            egui::Frame::none()
-                                .fill(fill)
-                                .rounding(7.0)
-                                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    ui.horizontal(|ui| {
-                                        page::column(ui, name_width, 0.0,
-                                            |ui| {
-                                                let name = egui::Label::new(RichText::new(&project.name).strong())
-                                                    .truncate()
-                                                    .sense(egui::Sense::click());
-                                                if ui.add_enabled(!stale, name)
-                                                    .on_disabled_hover_text("Wait for the engine connection.")
-                                                    .on_hover_text(&project.name).clicked() {
-                                                    chosen = Some(project.clone());
-                                                }
-                                                ui.add(egui::Label::new(
-                                                    RichText::new(&project.directory).small().color(page::theme(ui).text_muted),
-                                                ).truncate()).on_hover_text(&project.directory);
-                                            },
-                                        );
-                                        page::column(ui, status_width, 20.0, |ui| {
-                                            let p = page::theme(ui);
-                                            chip(ui, status, if running == Some(true) { p.success } else { p.text_muted });
-                                        });
+                            if page::table_row(
+                                ui,
+                                &project.name,
+                                &project.name,
+                                index,
+                                selected,
+                                !stale,
+                                row_content,
+                                |ui| {
+                                    page::column(ui, name_width, 0.0, |ui| {
+                                        let name =
+                                            egui::Label::new(RichText::new(&project.name).strong())
+                                                .truncate();
+                                        ui.add(name).on_hover_text(&project.name);
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&project.directory)
+                                                    .small()
+                                                    .color(page::theme(ui).text_muted),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(&project.directory);
                                     });
-                                });
+                                    page::column(ui, status_width, 20.0, |ui| {
+                                        let p = page::theme(ui);
+                                        page::status_dot(
+                                            ui,
+                                            status,
+                                            if running == Some(true) {
+                                                p.success
+                                            } else {
+                                                p.text_muted
+                                            },
+                                            running == Some(true),
+                                        );
+                                    });
+                                },
+                            ) {
+                                chosen = Some(project.clone());
+                            }
+                            index += 1;
                         };
                     for row in &self.rows {
                         record(ui, &row.project, &row.status, Some(row.running));

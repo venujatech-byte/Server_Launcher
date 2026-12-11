@@ -34,13 +34,18 @@ impl JobsView {
                 self.list_revision = revision;
                 self.visible.invalidate();
             }
-            self.visible.update(&self.search, self.filter, records.iter().rev(), |job, filter, query| {
-                let data = job.data.lock().unwrap();
-                filter.matches(data.state)
-                    && (query.is_empty()
-                        || data.details.label.to_lowercase().contains(query)
-                        || data.target.label().to_lowercase().contains(query))
-            });
+            self.visible.update(
+                &self.search,
+                self.filter,
+                records.iter().rev(),
+                |job, filter, query| {
+                    let data = job.data.lock().unwrap();
+                    filter.matches(data.state)
+                        && (query.is_empty()
+                            || data.details.label.to_lowercase().contains(query)
+                            || data.target.label().to_lowercase().contains(query))
+                },
+            );
             let rows = &self.visible.rows;
             if rows.is_empty() {
                 ui.label(if records.is_empty() {
@@ -51,7 +56,8 @@ impl JobsView {
                 return;
             }
             let small = ui.text_style_height(&egui::TextStyle::Small);
-            let first_line = ui.text_style_height(&egui::TextStyle::Body)
+            let first_line = ui
+                .text_style_height(&egui::TextStyle::Body)
                 .max(ui.spacing().interact_size.y)
                 .max(small + 4.0)
                 .max(20.0);
@@ -63,41 +69,53 @@ impl JobsView {
                     for index in range {
                         let snapshot = records[records.len() - 1 - rows[index]].snapshot();
                         let selected = self.selected == Some(snapshot.id);
-                        page::table_row(ui, snapshot.id, index, selected, row_content, |ui| {
-                            ui.vertical(|ui| {
-                                ui.horizontal(|ui| {
-                                    let title = egui::Label::new(
-                                        RichText::new(&snapshot.details.label).strong(),
-                                    )
-                                    .sense(egui::Sense::click())
-                                    .halign(egui::Align::Min);
-                                    if page::table_label(ui, operation_width, title)
-                                        .on_hover_text(&snapshot.details.label)
-                                        .clicked()
-                                    {
-                                        self.selected = Some(snapshot.id);
-                                    }
-                                    let (label, color) = state_badge(ui, snapshot.state);
-                                    page::column(ui, status_width, first_line, |ui| {
-                                        chip(ui, label, color);
-                                    });
-                                    if show_started {
+                        if page::table_row(
+                            ui,
+                            snapshot.id,
+                            &snapshot.details.label,
+                            index,
+                            selected,
+                            true,
+                            row_content,
+                            |ui| {
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
                                         cell(
                                             ui,
-                                            &stamp(snapshot.started_at.or(Some(snapshot.queued_at))),
-                                            time_width,
-                                            p.text_muted,
+                                            &snapshot.details.label,
+                                            operation_width,
+                                            p.text_primary,
                                         );
-                                    }
+                                        let (label, color) = state_badge(ui, snapshot.state);
+                                        page::column(ui, status_width, first_line, |ui| {
+                                            chip(ui, label, color);
+                                        });
+                                        if show_started {
+                                            cell(
+                                                ui,
+                                                &stamp(
+                                                    snapshot
+                                                        .started_at
+                                                        .or(Some(snapshot.queued_at)),
+                                                ),
+                                                time_width,
+                                                p.text_muted,
+                                            );
+                                        }
+                                    });
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(snapshot.target.label())
+                                                .small()
+                                                .color(p.text_muted),
+                                        )
+                                        .truncate(),
+                                    );
                                 });
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(snapshot.target.label()).small().color(p.text_muted),
-                                    )
-                                    .truncate(),
-                                );
-                            });
-                        });
+                            },
+                        ) {
+                            self.selected = Some(snapshot.id);
+                        }
                     }
                 });
         });

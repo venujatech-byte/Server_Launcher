@@ -160,8 +160,11 @@ impl Containers {
             }
         });
         if let Some(id) = chosen {
-            lifecycle.clear_review();
-            self.select(ui, engine, id);
+            self.tab = DetailTab::Overview;
+            if self.selected.as_deref() != Some(&id) {
+                lifecycle.clear_review();
+                self.select(ui, engine, id);
+            }
         }
     }
 

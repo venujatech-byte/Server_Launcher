@@ -262,3 +262,45 @@ fn resource_panes_stay_inside_the_workspace_and_stack_when_narrow() {
         });
     }
 }
+
+#[test]
+fn docker_row_body_and_action_have_independent_click_targets() {
+    let ctx = egui::Context::default();
+    let mut body = egui::Pos2::ZERO;
+    let mut action = egui::Pos2::ZERO;
+    let mut row_clicks = 0;
+    let mut action_clicks = 0;
+    let mut frame = |events| {
+        let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_width(350.0);
+                let row_start = ui.available_rect_before_wrap().min;
+                if table_row(ui, "fixture", "Container", 0, false, true, 28.0, |ui| {
+                    ui.label("Container");
+                    let button = ui.button("Options");
+                    action = button.rect.center();
+                    action_clicks += usize::from(button.clicked());
+                }) {
+                    row_clicks += 1;
+                }
+                body = row_start + egui::vec2(240.0, 15.0);
+            });
+        });
+        (body, action)
+    };
+
+    let (body, action) = frame(Vec::new());
+    for target in [body, action] {
+        frame(vec![egui::Event::PointerMoved(target)]);
+        for pressed in [true, false] {
+            frame(vec![egui::Event::PointerButton {
+                pos: target,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+    }
+    assert_eq!(row_clicks, 1);
+    assert_eq!(action_clicks, 1);
+}

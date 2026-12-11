@@ -1,8 +1,8 @@
 //! Draws the selected image header and dispatches its detail tabs.
 
+use super::{backend, tab_history, tab_layers, tab_overview, Images, Tab};
 use crate::docker::{containers::spawn, image_actions, page, Engine};
 use egui::{RichText, Ui};
-use super::{backend, tab_history, tab_layers, tab_overview, Images, Tab};
 
 impl Images {
     pub(super) fn details(
@@ -17,39 +17,50 @@ impl Images {
                 ui.label("Select an image to inspect it.");
                 return;
             };
-            ui.label(
-                RichText::new(format!("{repo}:{tag}"))
-                    .text_style(egui::TextStyle::Heading)
-                    .strong()
-                    .color(page::theme(ui).text_primary),
-            );
             let dependents = self
                 .current
                 .as_ref()
                 .and_then(|inventory| inventory.dependents.as_ref())
                 .map(|deps| deps.get(id).map_or(&[][..], Vec::as_slice));
-            actions.controls(
+            let blocked = stale || self.error.is_some();
+            let view = image_actions::Selection {
+                id,
+                repository: repo,
+                tag,
+                inspect: self
+                    .inspect
+                    .as_ref()
+                    .and_then(|result| result.as_ref().ok()),
+                dependents,
+            };
+            page::detail_header(
                 ui,
-                image_actions::Selection {
-                    id,
-                    repository: repo,
-                    tag,
-                    inspect: self
-                        .inspect
-                        .as_ref()
-                        .and_then(|result| result.as_ref().ok()),
-                    dependents,
+                |ui| {
+                    let title = format!("{repo}:{tag}");
+                    ui.add(egui::Label::new(RichText::new(&title).heading().strong()).truncate())
+                        .on_hover_text(title);
+                    let p = page::theme(ui);
+                    crate::docker::containers::chip(ui, "Image", p.info);
                 },
-                stale || self.error.is_some(),
+                |ui| {
+                    actions.create_button(ui, &view, blocked);
+                },
             );
-            ui.horizontal(|ui| {
+            actions.controls(ui, view, blocked);
+            ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Overview, "Overview");
                 ui.selectable_value(&mut self.tab, Tab::Layers, "Layers");
                 ui.selectable_value(&mut self.tab, Tab::History, "History");
             });
-            if !stale && self.tab == Tab::History && self.history.is_none() && self.history_pending.is_none() {
+            if !stale
+                && self.tab == Tab::History
+                && self.history.is_none()
+                && self.history_pending.is_none()
+            {
                 let id = id.clone();
-                self.history_pending = Some(spawn(ui, engine, move |engine| backend::history(&engine, &id)));
+                self.history_pending = Some(spawn(ui, engine, move |engine| {
+                    backend::history(&engine, &id)
+                }));
             }
 
             egui::ScrollArea::vertical()
@@ -62,7 +73,7 @@ impl Images {
                     Tab::History => tab_history::render(ui, self.history.as_ref()),
                     Tab::Overview | Tab::Layers => match &self.inspect {
                         Some(Ok(info)) if self.tab == Tab::Layers => tab_layers::render(ui, info),
-                        Some(Ok(info)) => tab_overview::render(ui, id, info),
+                        Some(Ok(info)) => tab_overview::render(ui, id, info, dependents, repo, tag),
                         Some(Err(error)) => {
                             ui.colored_label(page::theme(ui).danger, error);
                         }

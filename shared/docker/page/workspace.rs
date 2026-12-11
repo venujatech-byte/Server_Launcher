@@ -14,66 +14,47 @@ impl DockerPage {
         let stale = !event_state.reachable;
         if let Some(Connection::Online(_, engine)) = &self.connection {
             ui.add_space(6.0);
-            Frame::none()
-                .fill(p.bg_card)
-                .rounding(10.0)
-                .inner_margin(4.0)
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for view in VIEWS {
-                            let (label, count) = match view {
-                                View::Containers => ("Containers", self.containers.count()),
-                                View::Images => ("Images", self.images.count()),
-                                View::Builds => ("Builds", Some(self.builds.count(engine))),
-                                View::Compose => ("Compose", self.compose.count(engine)),
-                                View::Volumes => ("Volumes", self.volumes.count(engine)),
-                                View::Networks => ("Networks", self.networks.count(engine)),
-                                View::Jobs => {
-                                    ("Jobs", Some(self.jobs_view.active_count(&self.jobs)))
-                                }
-                            };
-                            let active = self.view == *view;
-                            let mut text = egui::text::LayoutJob::default();
-                            let color = if active { p.accent_text } else { p.text_secondary };
-                            text.append(label, 0.0, egui::TextFormat::simple(
-                                egui::TextStyle::Button.resolve(ui.style()), color,
-                            ));
-                            if let Some(count) = count {
-                                text.append(&count.to_string(), 6.0, egui::TextFormat {
-                                    background: if active {
-                                        color.gamma_multiply(0.18)
-                                    } else {
-                                        p.bg_button
-                                    },
-                                    ..egui::TextFormat::simple(
-                                        egui::TextStyle::Small.resolve(ui.style()), color,
-                                    )
-                                });
-                            }
-                            let fill = if active { p.accent } else { egui::Color32::TRANSPARENT };
-                            if ui
-                                .add(
-                                    focus_button(egui::Button::new(text)
-                                    .fill(fill)
-                                    .stroke(egui::Stroke::NONE)
-                                    .rounding(8.0)
-                                    .selected(active)),
-                                )
-                                .clicked()
-                            {
-                                self.view = *view;
-                                self.containers.close_streams();
-                                self.create = Default::default();
-                                self.image_actions.close_review();
-                                self.builds.reset_editor();
-                                self.compose.close_editor();
-                                self.volumes.close_form();
-                                self.networks.close_form();
-                                self.maintenance.close();
-                            }
+            let kit = crate::remote_desktop::ui_kit::segmented_track(&p);
+            kit.show(ui, |ui| {
+                let min_width = 96.0;
+                let width = ((ui.available_width() - 4.0 * (VIEWS.len() - 1) as f32)
+                    / VIEWS.len() as f32)
+                    .max(min_width);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.horizontal_wrapped(|ui| {
+                    for view in VIEWS {
+                        let (label, count) = match view {
+                            View::Containers => ("Containers", self.containers.count()),
+                            View::Images => ("Images", self.images.count()),
+                            View::Builds => ("Builds", Some(self.builds.count(engine))),
+                            View::Compose => ("Compose", self.compose.count(engine)),
+                            View::Volumes => ("Volumes", self.volumes.count(engine)),
+                            View::Networks => ("Networks", self.networks.count(engine)),
+                            View::Jobs => ("Jobs", Some(self.jobs_view.active_count(&self.jobs))),
+                        };
+                        if crate::remote_desktop::ui_kit::segmented_tab(
+                            ui,
+                            &p,
+                            width,
+                            label,
+                            count.unwrap_or_default(),
+                            self.view == *view,
+                        )
+                        .clicked()
+                        {
+                            self.view = *view;
+                            self.containers.close_streams();
+                            self.create = Default::default();
+                            self.image_actions.close_review();
+                            self.builds.reset_editor();
+                            self.compose.close_editor();
+                            self.volumes.close_form();
+                            self.networks.close_form();
+                            self.maintenance.close();
                         }
-                    });
+                    }
                 });
+            });
             if self.view != View::Containers {
                 self.containers.pause_inventory();
             }

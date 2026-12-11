@@ -143,6 +143,25 @@ impl ImageActions {
         self.create_from_image = None;
     }
 
+    pub(super) fn create_button(&mut self, ui: &mut Ui, view: &Selection<'_>, stale: bool) {
+        if ui
+            .add_enabled(
+                validate_id(view.id).is_ok() && !stale,
+                page::focus_button(page::primary(
+                    ui,
+                    &format!("{}  Create Container", crate::lucide::BOX),
+                )),
+            )
+            .on_disabled_hover_text("A verified online image is required.")
+            .clicked()
+        {
+            self.create_from_image = Some((
+                view.id.into(),
+                view.reference().unwrap_or_else(|| view.id.into()),
+            ));
+        }
+    }
+
     pub fn controls(&mut self, ui: &mut Ui, view: Selection<'_>, stale: bool) {
         let id_ok = validate_id(view.id).is_ok();
         let reference = view.reference();
@@ -171,22 +190,12 @@ impl ImageActions {
         } else {
             None
         };
-        if let Some(names) = view.dependents.filter(|names| !names.is_empty()) {
-            ui.colored_label(page::theme(ui).warning, format!("In use by {}", names.join(", ")));
-        }
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(id_ok && !stale, page::focus_button(page::primary(ui, "Create Container")))
-                .on_disabled_hover_text("A verified online image is required.")
-                .clicked()
-            {
-                self.create_from_image = Some((
-                    view.id.into(),
-                    reference.clone().unwrap_or_else(|| view.id.into()),
-                ));
-            }
-            if ui
-                .add_enabled(id_ok && !stale, egui::Button::new("Tag"))
+                .add_enabled(
+                    id_ok && !stale,
+                    egui::Button::new(format!("{}  Tag", crate::lucide::TAG)),
+                )
                 .on_disabled_hover_text("A verified online image is required.")
                 .clicked()
             {
@@ -195,11 +204,14 @@ impl ImageActions {
                     reference.clone().unwrap_or_else(|| view.id.into()),
                 );
             }
-            if let Some(reference) = reference
-                .filter(|reference| crate::docker::registry::Destination::parse(reference).is_some())
-            {
+            if let Some(reference) = reference.filter(|reference| {
+                crate::docker::registry::Destination::parse(reference).is_some()
+            }) {
                 if ui
-                    .add_enabled(id_ok && !stale, egui::Button::new("Push"))
+                    .add_enabled(
+                        id_ok && !stale,
+                        egui::Button::new(format!("{}  Push", crate::lucide::UPLOAD)),
+                    )
                     .on_disabled_hover_text("Wait for the engine connection.")
                     .clicked()
                 {
@@ -221,7 +233,10 @@ impl ImageActions {
                 }
             }
             if ui
-                .add_enabled(id_ok && !stale, egui::Button::new("Export"))
+                .add_enabled(
+                    id_ok && !stale,
+                    egui::Button::new(format!("{}  Export", crate::lucide::DOWNLOAD)),
+                )
                 .on_disabled_hover_text("A verified online image is required.")
                 .clicked()
             {
@@ -243,7 +258,14 @@ impl ImageActions {
                 }
             }
             if ui
-                .add_enabled(remove_block.is_none(), egui::Button::new(action.label()).fill(page::theme(ui).danger_subtle))
+                .add_enabled(
+                    remove_block.is_none(),
+                    egui::Button::new(
+                        RichText::new(format!("{}  {}", crate::lucide::TRASH, action.label()))
+                            .color(page::theme(ui).danger),
+                    )
+                    .fill(page::theme(ui).danger_subtle),
+                )
                 .on_disabled_hover_text(remove_block.unwrap_or_default())
                 .clicked()
             {

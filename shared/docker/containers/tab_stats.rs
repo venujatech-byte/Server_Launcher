@@ -1,9 +1,12 @@
 //! Draws the selected container's statistics and tracks the visible subscription.
 
+use super::stats_backend::{start_stream, Pending, Sample};
 use crate::docker::{Engine, FormattedValue};
 use egui::{RichText, Ui};
-use std::{sync::mpsc::TryRecvError, time::{Duration, Instant}};
-use super::stats_backend::{start_stream, Pending, Sample};
+use std::{
+    sync::mpsc::TryRecvError,
+    time::{Duration, Instant},
+};
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
@@ -33,11 +36,12 @@ impl Stats {
         self.retry_at = None;
     }
 
-    pub(super) fn cached(&self, ui: &mut Ui) {
-        if self.latest.is_none() {
-            return;
+    pub(super) fn snapshot(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool) {
+        if self.latest.is_some() || self.error.is_some() {
+            self.pause();
+        } else if crate::docker::valid_container_id(id) {
+            self.sample(ui, engine, id, stale, false);
         }
-        ui.label("Last sample");
         self.metrics(ui);
     }
 
@@ -47,7 +51,11 @@ impl Stats {
             ui.label("Stats are available for running containers.");
             return;
         }
+        self.sample(ui, engine, id, stale, true);
+        self.metrics(ui);
+    }
 
+    fn sample(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool, live: bool) {
         if stale {
             self.pause();
         } else {
@@ -69,6 +77,10 @@ impl Stats {
                     self.retry_at = Some(Instant::now() + RETRY_DELAY);
                 }
             }
+            if !live && (self.latest.is_some() || self.error.is_some()) {
+                self.pause();
+                return;
+            }
             if self.pending.is_none() {
                 let wait = self.retry_at.map_or(Duration::ZERO, |deadline| {
                     deadline.saturating_duration_since(Instant::now())
@@ -89,6 +101,9 @@ impl Stats {
             }
         }
 
+        if !live {
+            return;
+        }
         let p = crate::docker::page::theme(ui);
         if stale {
             ui.colored_label(p.warning, "Waiting for the Docker connection.");
@@ -105,8 +120,6 @@ impl Stats {
                 ui.label("Waiting for the first Docker sample…");
             });
         }
-
-        self.metrics(ui);
     }
 
     fn metrics(&self, ui: &mut Ui) {
@@ -124,7 +137,7 @@ impl Stats {
             })
             .unwrap_or(["Unavailable"; 4]);
         let width = ui.available_width();
-        let columns = if width >= 520.0 {
+        let columns = if width >= 365.0 {
             4
         } else if width >= 240.0 {
             2
@@ -159,20 +172,31 @@ impl Stats {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    };
 
     #[test]
     fn pausing_cancels_the_worker_and_keeps_the_last_sample() {
         let (_sent, done) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        let empty = FormattedValue { raw: String::new(), value: None };
+        let empty = FormattedValue {
+            raw: String::new(),
+            value: None,
+        };
         let mut stats = Stats {
             pending: Some(Pending {
                 latest: Arc::new(Mutex::new(None)),
                 done,
                 cancel: Arc::clone(&cancel),
             }),
-            latest: Some(Sample { cpu: crate::docker::parse_formatted_percent("1%"), memory: empty.clone(), network: empty.clone(), block: empty }),
+            latest: Some(Sample {
+                cpu: crate::docker::parse_formatted_percent("1%"),
+                memory: empty.clone(),
+                network: empty.clone(),
+                block: empty,
+            }),
             error: None,
             retry_at: Some(Instant::now()),
         };

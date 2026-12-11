@@ -88,7 +88,7 @@ pub struct Events {
 #[derive(Debug, PartialEq)]
 enum Event {
     Timed(u64, Resource),
-    Oversized,
+    Gap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -163,7 +163,8 @@ impl Events {
                                                 cursor = Some(time.max(cursor.unwrap_or_default()));
                                                 changed |= state.apply(resource);
                                             }
-                                            Event::Oversized => {
+                                            Event::Gap => {
+                                                cursor = None;
                                                 state.invalidate_all();
                                                 changed = true;
                                             }
@@ -281,11 +282,12 @@ fn next_event(reader: &mut impl BufRead) -> io::Result<Option<Event>> {
             return Ok(None);
         }
         if line.last() != Some(&b'\n') {
-            // Resume can replay this record. Drain it without growing the parse buffer.
+            // Drain the unread part without growing the parse buffer.
             reader.skip_until(b'\n')?;
-            return Ok(Some(Event::Oversized));
-        } else if let Some(event) = parse_event(&line) {
-            return Ok(Some(event));
+            return Ok(Some(Event::Gap));
+        }
+        if !line.iter().all(u8::is_ascii_whitespace) {
+            return Ok(Some(parse_event(&line).unwrap_or(Event::Gap)));
         }
     }
 }
@@ -348,13 +350,14 @@ mod tests {
     }
 
     #[test]
-    fn oversized_events_do_not_prevent_later_events_from_refreshing_inventory() {
+    fn dropped_event_records_signal_a_gap_and_allow_later_events() {
         let input = format!(
-            "{{\"timeNano\":123,\"label\":\"{}\"}}\ninvalid\n{{\"timeNano\":456}}\n",
+            "{{\"timeNano\":123,\"label\":\"{}\"}}\ninvalid\n\n{{\"timeNano\":456}}\n",
             "x".repeat(80 * 1024)
         );
         let mut input = input.as_bytes();
-        assert_eq!(next_event(&mut input).unwrap(), Some(Event::Oversized));
+        assert_eq!(next_event(&mut input).unwrap(), Some(Event::Gap));
+        assert_eq!(next_event(&mut input).unwrap(), Some(Event::Gap));
         assert_eq!(next_event(&mut input).unwrap(), Some(Event::Timed(456, Resource::Unknown)));
         assert_eq!(next_event(&mut input).unwrap(), None);
     }

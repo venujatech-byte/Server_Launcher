@@ -49,6 +49,9 @@ follow streams, selection-triggered detail reads and explicit job checks.
 | Networks | 1 if empty; otherwise 2 + ceil(M/16) + ceil(N/48) | Baseline same; now 1 with direct or noninteractive sudo SSH access |
 | Compose | 1 successful list; +1 version on list failure | Same |
 
+An empty batched Networks refresh skips the container listing and all
+attachment inspection commands. Wall-clock impact was not measured.
+
 On **This PC**, the same CLI counts apply with zero SSH invocations. Connecting
 or refreshing adds two local Docker discovery calls, plus a Windows registry
 check. The baseline used two SSH calls for discovery, plus one on sudo fallback. The combined discovery now uses one SSH call, plus one on sudo fallback.

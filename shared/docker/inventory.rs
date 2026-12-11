@@ -64,6 +64,10 @@ fn snapshot_script(
             r#"inspect_list() {{ {} "$@"; }}
 ids=$({}) || exit "$?"
 printf '%s\n\035\n' "$ids"
+if [ -z "$ids" ]; then
+    printf '\036\n\036\n'
+    exit 0
+fi
 inspect_ids 16 inspect_list || exit "$?""#,
             inspect_list.to_posix_shell(),
             list.to_posix_shell(),
@@ -177,5 +181,25 @@ mod tests {
         );
         assert!(script.contains("'--host' 'unix:///path with spaces/docker.sock'"));
         assert!(script.contains(r#"case "$id" in *[!0-9A-Fa-f]*) return 1 ;; esac"#));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_empty_batched_network_list_skips_attachment_commands() {
+        let engine = Engine::Local(EngineTarget::endpoint("unix:///var/run/docker.sock").unwrap());
+        let script = snapshot_script(
+            &engine,
+            DockerCommand::new(engine.target(), "network").arg("ls"),
+            Some(DockerCommand::new(engine.target(), "network").arg("inspect")),
+            "{{json .}}",
+        );
+        let mock = r#"docker() { [ "$3" = network ] && [ "$4" = ls ] || exit 73; }"#;
+        let output = std::process::Command::new("sh")
+            .args(["-c", &format!("{mock}\n{script}")])
+            .output().unwrap();
+        assert!(output.status.success());
+        let snapshot = split_snapshot(String::from_utf8(output.stdout).unwrap()).unwrap();
+        assert_eq!(snapshot.rows.split_once(LIST_SEPARATOR), Some(("\n", "")));
+        assert_eq!(snapshot.attachments, Some((String::new(), String::new())));
     }
 }

@@ -110,7 +110,6 @@ pub struct Create {
     pub(super) error: Option<String>,
     pub(super) port_index: usize,
     pub(super) mount_index: usize,
-    pub(super) section: u8,
     pub(super) image_request: Option<crate::docker::ui_kit::requests::Read<Vec<String>>>,
     pub(super) images: Option<Result<Vec<String>, String>>,
 }

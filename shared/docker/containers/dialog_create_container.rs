@@ -1,4 +1,4 @@
-//! Configure a stopped container without scrolling the dialog itself.
+//! Configure a stopped container in a bounded dialog with a scrollable form.
 
 use super::create_backend::{Create, Mount, Port, Restart};
 use crate::docker::{
@@ -27,87 +27,106 @@ impl Create {
         if let Some(result) = Read::poll(&mut self.image_request) {
             self.images = Some(result);
         }
-        let viewport = ui.ctx().screen_rect().size();
-        const WIDTH: f32 = 560.0;
+        const WIDTH: f32 = 500.0;
         let width = form_width(ui.ctx(), WIDTH);
-        let short = viewport.y < 575.0 || width < 445.0;
+        let height = (ui.ctx().screen_rect().height() - 48.0).clamp(120.0, 640.0);
         let mut close = false;
         let mut submitted = None;
-        form_dialog(ui.ctx(), "docker-create", "New container", WIDTH).show(ui.ctx(), |ui| {
-            close = form_header(ui, "New container", engine_name, true);
-            ui.spacing_mut().item_spacing.y = 4.0;
-            let p = page::theme(ui);
-            ui.colored_label(
-                p.text_muted,
-                "Creates a stopped container from an image on this engine.",
-            );
-            if short {
-                ui.horizontal_wrapped(|ui| {
-                    for (section, label) in [(0, "Container"), (1, "Bindings"), (2, "Resources")] {
-                        page::detail_tab(ui, &mut self.section, section, label);
-                    }
-                });
-            }
-            if !short || self.section == 0 {
-                self.identity(ui, engine, stale);
-            }
-            if !short || self.section == 1 {
-                self.published_ports(ui);
-                self.bind_mounts(ui);
-            }
-            if !short || self.section == 0 {
-                self.environment_editor(ui);
-            }
-            if !short || self.section == 2 {
-                self.resources(ui);
-            }
-            if let Some(error) = &self.error {
-                ui.colored_label(p.danger, error);
-            }
-            if stale {
-                ui.colored_label(
-                    p.warning,
-                    "Wait for the engine connection before creating a container.",
+        form_dialog(ui.ctx(), "docker-create", "New container", WIDTH)
+            .fixed_size([width, height])
+            .show(ui.ctx(), |ui| {
+                close = form_header(ui, "New container", engine_name, true);
+                let p = page::theme(ui);
+                ui.label(
+                    RichText::new("Creates a stopped container from an image on this engine.")
+                        .small()
+                        .color(p.text_muted),
                 );
-            }
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    if ui
-                        .add_enabled(
-                            !stale,
-                            page::focus_button(page::primary(ui, "Create container")),
-                        )
-                        .clicked()
-                    {
-                        let windows_local = cfg!(windows) && matches!(engine, Engine::Local(_));
-                        match self.flags(windows_local).and_then(|(args, environment)| {
-                            queue
-                                .submit_create(engine, args, environment)
-                                .map_err(|error| error.to_string())
-                        }) {
-                            Ok(job) => {
-                                submitted = Some(job);
-                                close = true;
+                let buttons_height = ui.spacing().interact_size.y;
+                let gap = ui.spacing().item_spacing.y;
+                let status_height = if self.error.is_some() || stale {
+                    ui.text_style_height(&egui::TextStyle::Small) + gap
+                } else {
+                    0.0
+                };
+                let body_height =
+                    (ui.available_height() - buttons_height - status_height - 2.0 * gap).max(12.0);
+                let scroll = egui::ScrollArea::vertical()
+                    .id_salt("create-container-form")
+                    .max_height(body_height)
+                    .min_scrolled_height(body_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.identity(ui, engine, stale);
+                        self.published_ports(ui);
+                        self.bind_mounts(ui);
+                        self.environment_editor(ui);
+                        self.resources(ui);
+                    });
+                let status = self
+                    .error
+                    .as_deref()
+                    .map(|error| (error, p.danger))
+                    .or(stale.then_some((
+                        "Wait for the engine connection before creating a container.",
+                        p.warning,
+                    )));
+                if let Some((message, color)) = status {
+                    ui.add(
+                        egui::Label::new(RichText::new(message).small().color(color)).truncate(),
+                    )
+                    .on_hover_text(message);
+                }
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if ui
+                            .add_enabled(
+                                !stale,
+                                page::focus_button(page::primary(ui, "Create container")),
+                            )
+                            .clicked()
+                        {
+                            let windows_local = cfg!(windows) && matches!(engine, Engine::Local(_));
+                            match self.flags(windows_local).and_then(|(args, environment)| {
+                                queue
+                                    .submit_create(engine, args, environment)
+                                    .map_err(|error| error.to_string())
+                            }) {
+                                Ok(job) => {
+                                    submitted = Some(job);
+                                    close = true;
+                                }
+                                Err(error) => self.error = Some(error),
                             }
-                            Err(error) => self.error = Some(error),
                         }
-                    }
-                    close |= ui
-                        .add(page::focus_button(egui::Button::new("Cancel")))
-                        .clicked();
-                    if ui.available_width() > 235.0 {
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.colored_label(
-                                p.text_muted,
-                                "Start it from Containers after creation.",
+                        close |= ui
+                            .add(page::focus_button(egui::Button::new("Cancel")))
+                            .clicked();
+                        if ui.available_width() > 185.0 {
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(
+                                                "Start it from Containers after creation.",
+                                            )
+                                            .small()
+                                            .color(p.text_muted),
+                                        )
+                                        .truncate(),
+                                    );
+                                },
                             );
-                        });
-                    }
-                },
-            );
-        });
+                        }
+                    },
+                );
+                if close {
+                    egui::scroll_area::State::default().store(ui.ctx(), scroll.id);
+                }
+            });
         if close {
             *self = Self::default();
         }
@@ -125,76 +144,88 @@ impl Create {
                         .add(egui::Label::new(RichText::new(label).monospace()).truncate())
                         .on_hover_text(&self.image);
                 } else {
-                    image.horizontal(|ui| {
-                        let picker_width = 2.0 * ui.spacing().button_padding.x
-                            + ui.spacing().icon_width
-                            + ui.spacing().icon_spacing;
-                        let width =
-                            (ui.available_width() - picker_width - ui.spacing().item_spacing.x)
-                                .max(0.0);
-                        ui.add_sized(
-                            [width, ui.spacing().interact_size.y],
-                            text_input(
-                                ui,
-                                egui::TextEdit::singleline(&mut self.image)
-                                    .font(egui::TextStyle::Monospace),
-                                "nginx:latest",
-                            )
-                            .desired_width(f32::INFINITY),
-                        );
-                        egui::ComboBox::from_id_salt("create-installed-images")
-                            .width(picker_width)
-                            .selected_text("")
-                            .show_ui(ui, |ui| {
-                                if self.images.is_none() && self.image_request.is_none() && !stale {
-                                    self.image_request =
-                                        Some(Read::start(ui, engine, |engine, cancel| {
-                                            let output = engine.read_with_cancel(
-                                                "image",
-                                                &["ls", "--format", "{{.Repository}}:{{.Tag}}"],
-                                                Some(cancel),
-                                            )?;
-                                            let mut refs = output
-                                                .lines()
-                                                .filter(|name| {
-                                                    !name.is_empty() && !name.contains("<none>")
-                                                })
-                                                .map(str::to_owned)
-                                                .collect::<Vec<_>>();
-                                            refs.sort_unstable();
-                                            refs.dedup();
-                                            Ok(refs)
-                                        }));
-                                }
-                                match &self.images {
-                                    Some(Ok(images)) if !images.is_empty() => {
-                                        for image in images {
-                                            ui.selectable_value(
-                                                &mut self.image,
-                                                image.clone(),
-                                                image,
-                                            );
+                    input_surface(image, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            let picker_width = 2.0 * ui.spacing().button_padding.x
+                                + ui.spacing().icon_width
+                                + ui.spacing().icon_spacing;
+                            let width =
+                                (ui.available_width() - picker_width - ui.spacing().item_spacing.x)
+                                    .max(0.0);
+                            ui.add_sized(
+                                [width, ui.spacing().interact_size.y],
+                                text_input(
+                                    ui,
+                                    egui::TextEdit::singleline(&mut self.image)
+                                        .font(egui::TextStyle::Monospace),
+                                    "nginx:latest",
+                                )
+                                .frame(false)
+                                .desired_width(f32::INFINITY),
+                            );
+                            let widgets = &mut ui.visuals_mut().widgets;
+                            widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                            widgets.hovered.rounding = egui::Rounding::same(8.0);
+                            egui::ComboBox::from_id_salt("create-installed-images")
+                                .width(picker_width)
+                                .selected_text("")
+                                .show_ui(ui, |ui| {
+                                    if self.images.is_none()
+                                        && self.image_request.is_none()
+                                        && !stale
+                                    {
+                                        self.image_request =
+                                            Some(Read::start(ui, engine, |engine, cancel| {
+                                                let output = engine.read_with_cancel(
+                                                    "image",
+                                                    &["ls", "--format", "{{.Repository}}:{{.Tag}}"],
+                                                    Some(cancel),
+                                                )?;
+                                                let mut refs = output
+                                                    .lines()
+                                                    .filter(|name| {
+                                                        !name.is_empty() && !name.contains("<none>")
+                                                    })
+                                                    .map(str::to_owned)
+                                                    .collect::<Vec<_>>();
+                                                refs.sort_unstable();
+                                                refs.dedup();
+                                                Ok(refs)
+                                            }));
+                                    }
+                                    match &self.images {
+                                        Some(Ok(images)) if !images.is_empty() => {
+                                            for image in images {
+                                                ui.selectable_value(
+                                                    &mut self.image,
+                                                    image.clone(),
+                                                    image,
+                                                );
+                                            }
+                                        }
+                                        Some(Ok(_)) => {
+                                            ui.label("No tagged images on this engine.");
+                                        }
+                                        Some(Err(error)) => {
+                                            ui.label("Could not list images. Enter a reference.")
+                                                .on_hover_text(error);
+                                            if ui.button("Retry").clicked() {
+                                                self.images = None;
+                                            }
+                                        }
+                                        None => {
+                                            ui.label(if stale {
+                                                "Waiting for the engine."
+                                            } else {
+                                                "Loading images…"
+                                            });
                                         }
                                     }
-                                    Some(Ok(_)) => {
-                                        ui.label("No tagged images on this engine.");
-                                    }
-                                    Some(Err(error)) => {
-                                        ui.label("Could not list images. Enter a reference.")
-                                            .on_hover_text(error);
-                                        if ui.button("Retry").clicked() {
-                                            self.images = None;
-                                        }
-                                    }
-                                    None => {
-                                        ui.label(if stale {
-                                            "Waiting for the engine."
-                                        } else {
-                                            "Loading images…"
-                                        });
-                                    }
-                                }
-                            });
+                                })
+                                .response
+                                .on_hover_text("Choose an installed image");
+                        });
                     });
                 }
                 field(&mut columns[1], "Name", "my-container", &mut self.name);
@@ -221,21 +252,43 @@ impl Create {
             };
             let mut remove = false;
             ui.push_id(("port", self.port_index), |ui| {
-                if ui.available_width() >= 520.0 {
-                    ui.columns(4, |columns| {
-                        field(&mut columns[0], "Host IP", "127.0.0.1", &mut port.bind);
-                        field(&mut columns[1], "Host port", "8080", &mut port.host);
-                        field(&mut columns[2], "Container port", "80", &mut port.container);
-                        columns[3].colored_label(p.text_muted, "Protocol");
-                        remove = port_controls(&mut columns[3], port);
+                let field_names = ["Host IP", "Host port", "Container port"];
+                let hints = ["127.0.0.1", "8080", "80"];
+                let values = [&mut port.bind, &mut port.host, &mut port.container];
+                if ui.available_width() >= 420.0 {
+                    let controls_width = 111.0;
+                    let fields_width = ui.available_width()
+                        - controls_width
+                        - 4.0 * ui.spacing().item_spacing.x
+                        - 13.0;
+                    ui.horizontal_top(|ui| {
+                        for (index, value) in values.into_iter().enumerate() {
+                            if index == 2 {
+                                page::column(ui, 13.0, 0.0, |ui| {
+                                    ui.add_space(
+                                        ui.text_style_height(&egui::TextStyle::Body)
+                                            + ui.spacing().item_spacing.y,
+                                    );
+                                    ui.label("→");
+                                });
+                            }
+                            let width = fields_width * if index == 0 { 0.38 } else { 0.31 };
+                            page::column(ui, width, 0.0, |ui| {
+                                field(ui, field_names[index], hints[index], value)
+                            });
+                        }
+                        page::column(ui, controls_width, 0.0, |ui| {
+                            ui.colored_label(p.text_muted, "Protocol");
+                            remove = port_controls(ui, &mut port.udp);
+                        });
                     });
                 } else {
                     ui.columns(3, |columns| {
-                        field(&mut columns[0], "Host IP", "127.0.0.1", &mut port.bind);
-                        field(&mut columns[1], "Host port", "8080", &mut port.host);
-                        field(&mut columns[2], "Container port", "80", &mut port.container);
+                        for (index, value) in values.into_iter().enumerate() {
+                            field(&mut columns[index], field_names[index], hints[index], value);
+                        }
                     });
-                    remove = port_controls(ui, port);
+                    remove = port_controls(ui, &mut port.udp);
                 }
                 if let Ok(address) = port.address() {
                     ui.horizontal_wrapped(|ui| {
@@ -318,18 +371,22 @@ impl Create {
             ui.strong("Environment");
             egui::ScrollArea::vertical()
                 .id_salt("create-env-input")
-                .max_height(44.0)
+                .max_height(62.0)
                 .show(ui, |ui| {
-                    let mut edit = text_input(
-                        ui,
-                        egui::TextEdit::multiline(&mut *self.environment).code_editor(),
-                        "NAME=value",
-                    )
-                    .desired_rows(2)
-                    .desired_width(f32::INFINITY)
-                    .show(ui);
-                    edit.state.clear_undoer();
-                    edit.state.store(ui.ctx(), edit.response.id);
+                    input_surface(ui, |ui| {
+                        let mut edit = text_input(
+                            ui,
+                            egui::TextEdit::multiline(&mut *self.environment).code_editor(),
+                            "NAME=value",
+                        )
+                        .frame(false)
+                        .vertical_align(egui::Align::Min)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY)
+                        .show(ui);
+                        edit.state.clear_undoer();
+                        edit.state.store(ui.ctx(), edit.response.id);
+                    });
                 });
             ui.horizontal_wrapped(|ui| {
                 chip(ui, "Visible", p.warning);
@@ -373,10 +430,13 @@ impl Create {
     }
 }
 
-fn port_controls(ui: &mut Ui, port: &mut Port) -> bool {
-    ui.horizontal_wrapped(|ui| {
-        page::filter(ui, &mut port.udp, false, "tcp");
-        page::filter(ui, &mut port.udp, true, "udp");
+fn port_controls(ui: &mut Ui, udp: &mut bool) -> bool {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().button_padding.x = 6.0;
+        page::column(ui, 75.0, 0.0, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            form_segments(ui, udp, &[(false, "tcp"), (true, "udp")]);
+        });
         ui.button(crate::lucide::X)
             .on_hover_text("Remove this port")
             .clicked()
@@ -408,9 +468,29 @@ fn binding_header(ui: &mut Ui, title: &str, add: &str, count: usize, index: &mut
     add_clicked
 }
 
+fn input_surface(ui: &mut Ui, draw: impl FnOnce(&mut Ui)) {
+    egui::Frame::none()
+        .fill(page::theme(ui).bg_input)
+        .rounding(8.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            draw(ui);
+        });
+}
+
 fn field(ui: &mut Ui, label: &str, hint: &str, value: &mut String) {
     ui.colored_label(page::theme(ui).text_muted, label);
-    ui.add(text_input(ui, egui::TextEdit::singleline(value), hint).desired_width(f32::INFINITY));
+    input_surface(ui, |ui| {
+        ui.add(
+            text_input(
+                ui,
+                egui::TextEdit::singleline(value).font(egui::TextStyle::Monospace),
+                hint,
+            )
+            .frame(false)
+            .desired_width(f32::INFINITY),
+        );
+    });
 }
 
 pub fn job_message(state: JobState) -> &'static str {

@@ -66,7 +66,7 @@ pub(in crate::docker) fn probe_budget(operation: &str, args: &[&str]) -> Duratio
 }
 
 pub(in crate::docker) fn run_probe_with_budget(command: Command, budget: Duration, cancel: Option<&AtomicBool>) -> Result<Vec<u8>, ProbeFailure> {
-    let output = crate::remote::docker_process_output(command, budget, cancel, None)
+    let output = crate::docker::transport::capture::output(command, budget, cancel, None)
         .map_err(local_capture_failure)?;
     if !output.status.success() {
         return Err(classify_probe_failure(&output_text(&output)));

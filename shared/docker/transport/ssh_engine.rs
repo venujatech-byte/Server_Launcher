@@ -110,7 +110,7 @@ impl Drop for QuerySocket {
             command.args(["-F", "/dev/null", "-S"]).arg(path)
                 .args(["-O", "exit", "--", "docker-control"]);
             let _ = std::thread::Builder::new().name("docker-ssh-close".into()).spawn(move || {
-                let _ = crate::remote::docker_process_output(command, Duration::from_secs(2), None, None);
+                let _ = crate::docker::transport::capture::output(command, Duration::from_secs(2), None, None);
                 drop(directory);
             });
         }
@@ -249,7 +249,7 @@ fn retryable_disconnect(output: &Output) -> bool {
 fn capture_probe(command: Command, host: &SshRemoteHost, budget: Duration, cancel: Option<&AtomicBool>) -> Result<(Output, bool), SshDockerFailure> {
     let uses_sshpass = command.get_program() == "sshpass" || command.get_args().nth(1).is_some_and(|arg| arg == "sshpass");
     let mut partial = (Vec::new(), Vec::new());
-    let mut output = crate::remote::docker_ssh_probe_output(host, command, budget, cancel, &mut partial)
+    let mut output = crate::docker::transport::capture::ssh_output(host, command, budget, cancel, &mut partial)
         .map_err(|error| remote_capture_failure(error, has_start_marker(&partial.1)))?;
     if let Some(marker) = output.stderr.windows(PROBE_STARTED.len()).position(|part| part == PROBE_STARTED.as_bytes()) {
         output.stderr.drain(marker..marker + PROBE_STARTED.len());

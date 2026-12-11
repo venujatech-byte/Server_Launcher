@@ -214,10 +214,11 @@ impl RemoteWriteReview {
             return Err("Review and approve the SSH file replacement first.".into());
         }
         let script = self.write_script(unchanged);
-        let output = remote::docker_process_input(
+        let output = crate::docker::transport::capture::output(
             crate::docker::ssh_engine::build_docker_binary_ssh_command(&self.host, &script),
             IO_TIMEOUT,
-            self.proposed.as_bytes(),
+            None,
+            Some(self.proposed.as_bytes()),
         )
         .map_err(|_| "SSH save outcome could not be confirmed. Review the project files again before retrying.")?;
         match output.status.code() {

@@ -320,7 +320,7 @@ fn load_tags(engine: &Engine, repository: &str, exact: Option<&str>) -> Result<T
         &url,
     ])
     .stdin(Stdio::null());
-    let output = crate::remote::docker_process_output(curl, Duration::from_secs(14), None, None)
+    let output = crate::docker::transport::capture::output(curl, Duration::from_secs(14), None, None)
         .map_err(|_| {
             "Could not look up Docker Hub tags. Check the connection and that curl is installed."
                 .to_owned()

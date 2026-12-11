@@ -112,7 +112,7 @@ impl Request {
             let preview =
                 format!("cd -- {directory} && test -f {file} && head -c {PREVIEW_LIMIT} -- {file}");
             let command = crate::docker::ssh_engine::build_docker_binary_ssh_command(&ssh.host, &preview);
-            let file_output = crate::remote::docker_process_output(
+            let file_output = crate::docker::transport::capture::output(
                 command,
                 Duration::from_secs(15),
                 Some(job.cancel_flag()),

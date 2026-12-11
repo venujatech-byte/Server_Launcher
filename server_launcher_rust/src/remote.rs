@@ -222,31 +222,16 @@ pub(crate) fn ssh_clipboard_output(
     ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false, false, None)
 }
 
-pub(crate) fn docker_ssh_probe_output(
-    host: &SshRemoteHost,
+pub(crate) fn docker_capture(
     command: Command,
     timeout: std::time::Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
-    partial: &mut (Vec<u8>, Vec<u8>),
-) -> std::io::Result<std::process::Output> {
-    let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
-    run.redact_secret(&host.password);
-    ssh_probe_output_inner(command, timeout, cancel, None, Some(partial), 4 * 1024 * 1024, true, false, Some(run))
-}
-
-pub(crate) fn docker_process_output(
-    command: Command,
-    timeout: std::time::Duration,
-    cancel: Option<&std::sync::atomic::AtomicBool>,
+    input: Option<&[u8]>,
     partial: Option<&mut (Vec<u8>, Vec<u8>)>,
+    max_output: u64,
+    run: Option<Run>,
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, cancel, None, partial, 1024 * 1024, true, false, None)
-}
-
-pub(crate) fn docker_process_input(
-    command: Command, timeout: std::time::Duration, input: &[u8],
-) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, None, Some(input), None, 1024 * 1024, true, false, None)
+    ssh_probe_output_inner(command, timeout, cancel, input, partial, max_output, true, false, run)
 }
 
 fn ssh_probe_output_inner(

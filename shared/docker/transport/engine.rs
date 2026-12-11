@@ -52,9 +52,7 @@ impl Engine {
             .map_err(SshDockerFailure::Docker),
             Self::Remote(engine) => engine.probe_with_cancel(operation, args, cancel),
         };
-        result
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .map_err(read_failure)
+        result.map_err(read_failure).and_then(decode_read)
     }
 
     pub(in crate::docker) fn command(&self, docker: DockerCommand) -> Command {
@@ -72,6 +70,10 @@ impl Engine {
             Self::Remote(engine) => remote_binary_command(engine, &remote_docker_command(&docker)),
         }
     }
+}
+
+fn decode_read(bytes: Vec<u8>) -> Result<String, String> {
+    String::from_utf8(bytes).map_err(|_| "Docker returned output that is not valid UTF-8.".into())
 }
 
 pub(in crate::docker) fn stop_stream(child: &mut std::process::Child) {
@@ -102,4 +104,12 @@ pub(in crate::docker) fn read_failure(failure: SshDockerFailure) -> String {
             ProbeFailure::DaemonUnavailable(reason) | ProbeFailure::CommandFailed(reason),
         ) => reason,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn docker_reads_preserve_unicode_and_reject_invalid_utf8() {
+    let row = r#"{"Name":"café"}"#;
+    assert_eq!(decode_read(row.as_bytes().to_vec()).unwrap(), row);
+    assert!(decode_read(b"{\"Name\":\"caf\xff\"}".to_vec()).is_err());
 }

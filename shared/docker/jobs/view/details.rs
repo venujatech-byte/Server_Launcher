@@ -171,7 +171,7 @@ impl JobsView {
                                     ui.vertical(|ui| {
                                         ui.colored_label(p.danger, RichText::new(label).strong());
                                         ui.label(if report.trim().is_empty() {
-                                            "Docker returned no job output."
+                                            "No error output was captured for this job."
                                         } else {
                                             "See the job output below."
                                         });

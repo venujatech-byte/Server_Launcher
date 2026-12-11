@@ -90,7 +90,7 @@ pub(super) fn submit(
             "container",
             &args,
             Duration::from_secs(120),
-            JobOutput::Hidden,
+            JobOutput::Redact(Vec::new()),
             Some(check),
         )
         .map_err(|error| error.to_string())

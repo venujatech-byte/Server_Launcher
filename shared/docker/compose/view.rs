@@ -3,7 +3,7 @@
 use super::*;
 
 impl Compose {
-    pub(super) fn projects(&mut self, ui: &mut Ui, target: &JobTarget) -> Option<Project> {
+    pub(super) fn projects(&mut self, ui: &mut Ui, target: &JobTarget, stale: bool) -> Option<Project> {
         let mut chosen = None;
         page::panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -57,7 +57,9 @@ impl Compose {
                                                 let name = egui::Label::new(RichText::new(&project.name).strong())
                                                     .truncate()
                                                     .sense(egui::Sense::click());
-                                                if ui.add(name).on_hover_text(&project.name).clicked() {
+                                                if ui.add_enabled(!stale, name)
+                                                    .on_disabled_hover_text("Wait for the engine connection.")
+                                                    .on_hover_text(&project.name).clicked() {
                                                     chosen = Some(project.clone());
                                                 }
                                                 ui.add(egui::Label::new(

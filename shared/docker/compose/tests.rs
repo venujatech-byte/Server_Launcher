@@ -5,6 +5,16 @@ use super::projects::{missing_compose, Listed};
 use super::review::{port, verify_status_ids, ServiceStatus};
 
 #[test]
+fn compose_file_and_config_requests_require_a_reachable_engine() {
+    use super::editor::blocked_request;
+    let busy = "A request is running.";
+    assert!(blocked_request(false, false, busy).is_none());
+    assert_eq!(blocked_request(false, true, busy), Some(busy));
+    assert_eq!(blocked_request(true, false, busy), Some("Wait for the engine connection."));
+    assert_eq!(blocked_request(true, true, busy), Some("Wait for the engine connection."));
+}
+
+#[test]
 fn missing_compose_requires_a_cli_diagnostic() {
     assert!(missing_compose("docker: unknown command: docker compose\n\nRun 'docker --help'"));
     assert!(missing_compose("docker: 'compose' is not a docker command."));

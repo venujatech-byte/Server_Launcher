@@ -1,6 +1,6 @@
 //! Draws the selected Compose project header and dispatches detail tabs.
 
-use super::*;
+use super::{editor::blocked_request, *};
 
 impl Compose {
     pub(super) fn details(
@@ -35,13 +35,15 @@ impl Compose {
             );
             self.actions.show_status(ui, engine, &project);
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(self.pending_review.is_none(), egui::Button::new("Review config"))
-                    .on_disabled_hover_text("A config review is running.").clicked() {
+                let blocked = blocked_request(stale, self.pending_review.is_some(), "A config review is running.");
+                if ui.add_enabled(blocked.is_none(), egui::Button::new("Review config"))
+                    .on_disabled_hover_text(blocked.unwrap_or_default()).clicked() {
                     let project = project.clone();
                     self.pending_review = Some(spawn(ui, engine, move |engine| review(engine, &project)));
                 }
-                if ui.add_enabled(self.pending_validation.is_none(), egui::Button::new("Validate config"))
-                    .on_disabled_hover_text("Validation is running.").clicked() {
+                let blocked = blocked_request(stale, self.pending_validation.is_some(), "Validation is running.");
+                if ui.add_enabled(blocked.is_none(), egui::Button::new("Validate config"))
+                    .on_disabled_hover_text(blocked.unwrap_or_default()).clicked() {
                     self.validation = None;
                     let project = project.clone();
                     self.pending_validation = Some(spawn(ui, engine, move |engine| {

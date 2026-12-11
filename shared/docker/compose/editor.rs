@@ -52,7 +52,7 @@ ln -T -- "$temp" {}
 }
 
 impl Compose {
-    pub(super) fn render_editor(&mut self, ui: &Ui, engine: &Engine, engine_name: &str) {
+    pub(super) fn render_editor(&mut self, ui: &Ui, engine: &Engine, engine_name: &str, stale: bool) {
         let editor = self.editor.as_mut().expect("editor open");
         let mut dismiss = false;
         let mut opened = None;
@@ -84,7 +84,9 @@ impl Compose {
                 ui.horizontal(|ui| {
                     if ui.add_enabled(self.pending_create.is_none(), egui::Button::new("Cancel")).clicked() { dismiss = true; }
                     let button = page::primary(ui, if editor.create { "Create file" } else { "Open project" });
-                    if ui.add_enabled(self.pending_create.is_none(), button).clicked() {
+                    let blocked = blocked_request(stale, self.pending_create.is_some(), "A Compose file is being created.");
+                    if ui.add_enabled(blocked.is_none(), button)
+                        .on_disabled_hover_text(blocked.unwrap_or_default()).clicked() {
                         let project = Project {
                             name: editor.name.trim().into(),
                             directory: editor.directory.trim().into(),
@@ -112,6 +114,14 @@ impl Compose {
         if let Some(project) = opened {
             self.open_project(ui, engine, project);
         }
+    }
+}
+
+pub(super) fn blocked_request(stale: bool, pending: bool, busy: &'static str) -> Option<&'static str> {
+    if stale {
+        Some("Wait for the engine connection.")
+    } else {
+        pending.then_some(busy)
     }
 }
 

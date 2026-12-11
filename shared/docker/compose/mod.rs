@@ -168,7 +168,7 @@ impl Compose {
         if let Some(result) = poll(&mut self.pending_review) {
             self.review = Some(result);
         }
-        if self.actions.tick(engine) {
+        if !stale && self.actions.tick(engine) {
             self.invalidate();
             if let Some(project) = self.selected.clone() {
                 self.pending_review =
@@ -178,7 +178,8 @@ impl Compose {
         if let Some(result) = poll(&mut self.pending_validation) {
             self.validation = Some(result);
         }
-        if let Some(result) = poll(&mut self.pending_create) {
+        let create_result = if stale { None } else { poll(&mut self.pending_create) };
+        if let Some(result) = create_result {
             match result {
                 Ok(project) => {
                     self.editor = None;
@@ -213,11 +214,11 @@ impl Compose {
             return;
         }
         if self.editor.is_some() {
-            self.render_editor(ui, engine, engine_name);
+            self.render_editor(ui, engine, engine_name, stale);
         }
         let mut chosen = None;
         page::resource_panes(ui, |ui, pane| match pane {
-            page::Pane::List => chosen = self.projects(ui, &target),
+            page::Pane::List => chosen = self.projects(ui, &target, stale),
             page::Pane::Detail => self.details(ui, engine, engine_name, stale),
         });
         if let Some(project) = chosen {

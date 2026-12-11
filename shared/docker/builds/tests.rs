@@ -119,7 +119,6 @@ fn dockerize_progress_only_reaches_the_bound_console() {
         show_job_output: true,
         console: Some((
             Arc::downgrade(&owner),
-            egui::Context::default(),
             "fixture@example.invalid:2222 · rootless".into(),
         )),
         ..Progress::default()

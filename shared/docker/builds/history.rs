@@ -101,9 +101,6 @@ impl Builds {
                                     );
                                 });
                             });
-                        if matches!(job.state, JobState::Queued | JobState::Running) {
-                            ui.ctx().request_repaint_after(Duration::from_millis(250));
-                        }
                     }
                     if !displayed {
                         let message = if self.count_for(target) == 0 {

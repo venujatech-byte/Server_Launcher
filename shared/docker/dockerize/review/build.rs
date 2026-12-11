@@ -63,8 +63,6 @@ impl ProjectReview {
             builds::state(snapshot.state)
         ));
         if matches!(snapshot.state, JobState::Queued | JobState::Running) {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(250));
             if let Some(progress) = build.job.build_progress() {
                 ui.label(progress);
             }

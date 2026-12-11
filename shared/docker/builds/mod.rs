@@ -60,7 +60,7 @@ pub(super) struct Progress {
     log: String,
     dockerfile: String,
     image_id: Option<String>,
-    console: Option<(ServerConsole, egui::Context, String)>,
+    console: Option<(ServerConsole, String)>,
 }
 
 pub type ServerConsole =
@@ -78,7 +78,7 @@ impl Progress {
     }
 
     pub(super) fn mirror(&self, text: &str) {
-        if let Some((owner, ctx, target)) = &self.console {
+        if let Some((owner, target)) = &self.console {
             let Some(console) = owner.upgrade() else {
                 return;
             };
@@ -88,7 +88,6 @@ impl Progress {
                 2000,
                 crate::service::LogKind::Launcher,
             );
-            ctx.request_repaint();
         }
     }
 }
@@ -216,7 +215,7 @@ impl Builds {
         directory: String,
         tag: String,
         context: ReviewedContext,
-        console: (ServerConsole, egui::Context),
+        console: ServerConsole,
     ) -> Result<Job, String> {
         let (upload, recipe) = match context {
             ReviewedContext::Snapshot(manifest) => (Some(manifest), None),
@@ -229,10 +228,9 @@ impl Builds {
             tag,
             ..Default::default()
         };
-        let (owner, ctx) = console;
         let progress = Progress {
             show_job_output: true,
-            console: Some((owner, ctx, engine_name.clone())),
+            console: Some((console, engine_name.clone())),
             ..Default::default()
         };
         let job = self.enqueue(

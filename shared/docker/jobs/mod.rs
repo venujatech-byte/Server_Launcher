@@ -242,7 +242,7 @@ struct Live {
 }
 
 impl Job {
-    fn wake(&self) {
+    pub(in crate::docker) fn wake(&self) {
         if let Some(wake) = &self.wake {
             wake();
         }

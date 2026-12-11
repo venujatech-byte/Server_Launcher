@@ -53,7 +53,10 @@ pub(super) fn run_progress(
                 Ok::<_, io::Error>(bytes)
             })();
             match read {
-                Ok(bytes) => update_progress(progress, &String::from_utf8_lossy(&bytes)),
+                Ok(bytes) => {
+                    update_progress(progress, &String::from_utf8_lossy(&bytes));
+                    job.wake();
+                }
                 Err(error) => {
                     super::super::stop_stream(&mut child);
                     return Err(error);
@@ -82,6 +85,7 @@ pub(super) fn run_progress(
         progress_reader.seek(SeekFrom::Start(final_length.saturating_sub(LOG_LIMIT)))?;
         let text = read_preview(progress_reader, LOG_LIMIT)?;
         update_progress(progress, &text);
+        job.wake();
     }
     let mut result = result;
     result.rewind()?;

@@ -219,6 +219,8 @@ impl DockerPage {
         context: super::builds::ReviewedContext,
         console: (super::builds::ServerConsole, egui::Context),
     ) -> Result<super::jobs::Job, String> {
+        let (console, ctx) = console;
+        self.jobs.wake_on_change(move || ctx.request_repaint());
         self.builds
             .submit_dockerize(&mut self.jobs, engine, directory, image, context, console)
     }

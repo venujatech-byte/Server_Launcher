@@ -19,3 +19,23 @@ fn image_dependencies_require_exactly_the_requested_containers() {
     assert!(verified_uses(&format!("{first}\n{first}"), &["first", "second"]).is_err());
     assert!(verified_uses(&second, &["first"]).is_err());
 }
+
+#[test]
+fn stale_image_history_does_not_start_an_engine_request() {
+    use super::{Engine, Images, Tab};
+    use crate::docker::image_actions;
+    let engine = Engine::Local(crate::docker::EngineTarget::new("fixture").unwrap());
+    let mut images = Images {
+        selected: Some((format!("sha256:{}", "a".repeat(64)), "fixture".into(), "latest".into())),
+        tab: Tab::History,
+        ..Default::default()
+    };
+    let mut actions = image_actions::ImageActions::default();
+    let context = egui::Context::default();
+    let _ = context.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            images.details(ui, &engine, &mut actions, true);
+        });
+    });
+    assert!(images.history_pending.is_none());
+}

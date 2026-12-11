@@ -47,7 +47,7 @@ impl Images {
                 ui.selectable_value(&mut self.tab, Tab::Layers, "Layers");
                 ui.selectable_value(&mut self.tab, Tab::History, "History");
             });
-            if self.tab == Tab::History && self.history.is_none() && self.history_pending.is_none() {
+            if !stale && self.tab == Tab::History && self.history.is_none() && self.history_pending.is_none() {
                 let id = id.clone();
                 self.history_pending = Some(spawn(ui, engine, move |engine| backend::history(&engine, &id)));
             }
@@ -56,6 +56,9 @@ impl Images {
                 .id_salt("docker-image-details")
                 .max_height(ui.available_height())
                 .show(ui, |ui| match self.tab {
+                    Tab::History if stale && self.history.is_none() => {
+                        ui.label("Wait for the engine connection to read image history.");
+                    }
                     Tab::History => tab_history::render(ui, self.history.as_ref()),
                     Tab::Overview | Tab::Layers => match &self.inspect {
                         Some(Ok(info)) if self.tab == Tab::Layers => tab_layers::render(ui, info),

@@ -98,7 +98,8 @@ impl Images {
                         self.select(ui, engine, None);
                     }
                     self.error = None;
-                    if let Some((id, tag)) = self.focus.take() {
+                    let focus = if stale { None } else { self.focus.take() };
+                    if let Some((id, tag)) = focus {
                         let mut matching = inventory.images.iter().filter(|image| image.id == id);
                         let preferred = matching
                             .clone()
@@ -147,7 +148,7 @@ impl Images {
 
         let mut chosen = None;
         page::resource_panes(ui, |ui, pane| match pane {
-            page::Pane::List => chosen = self.list(ui),
+            page::Pane::List => chosen = self.list(ui, stale),
             page::Pane::Detail => self.details(ui, engine, actions, stale),
         });
         if chosen.is_some() {

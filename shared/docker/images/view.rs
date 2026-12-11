@@ -5,7 +5,7 @@ use egui::{RichText, Ui};
 use super::{matches_key, Filter, Images, Tab};
 
 impl Images {
-    pub(super) fn list(&mut self, ui: &mut Ui) -> Option<(String, String, String)> {
+    pub(super) fn list(&mut self, ui: &mut Ui, stale: bool) -> Option<(String, String, String)> {
         let mut chosen = None;
         page::panel(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -94,9 +94,13 @@ impl Images {
                                         )
                                         .truncate()
                                         .halign(egui::Align::Min)
-                                        .sense(egui::Sense::click());
+                                        .sense(if stale { egui::Sense::hover() } else { egui::Sense::click() });
                                         if page::table_label(ui, repo_width, name)
-                                            .on_hover_text(&image.repository)
+                                            .on_hover_text(if stale {
+                                                "Wait for the engine connection to inspect this image."
+                                            } else {
+                                                &image.repository
+                                            })
                                             .clicked()
                                         {
                                             chosen = Some((
@@ -123,7 +127,8 @@ impl Images {
                                             if !show_size {
                                                 ui.label(format!("Size: {size}"));
                                             }
-                                            if ui.button("View overview").clicked() {
+                                            if ui.add_enabled(!stale, egui::Button::new("View overview"))
+                                                .on_disabled_hover_text("Wait for the engine connection.").clicked() {
                                                 self.tab = Tab::Overview;
                                                 chosen = Some((
                                                     image.id.clone(),

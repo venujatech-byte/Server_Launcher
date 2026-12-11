@@ -2,7 +2,9 @@
 
 use super::{
     backend::{port_scope, public_summary},
-    chip, Containers, Filter,
+    chip,
+    lifecycle_backend::{actions, Action},
+    Containers, DetailTab, Filter, RowAction,
 };
 use crate::docker::page;
 use egui::{RichText, Ui};
@@ -29,7 +31,13 @@ fn columns(available: f32, spacing: f32) -> [f32; 4] {
 }
 
 impl Containers {
-    pub(super) fn list(&mut self, ui: &mut Ui, stale: bool) -> Option<String> {
+    pub(super) fn list(
+        &mut self,
+        ui: &mut Ui,
+        stale: bool,
+        busy: bool,
+        remote: bool,
+    ) -> Option<(String, RowAction)> {
         let mut chosen = None;
         egui::Frame::none()
             .fill(page::theme(ui).bg_card)
@@ -257,25 +265,68 @@ impl Containers {
                                                     }
                                                     ui.label(&row.ports);
                                                 }
-                                                if ui
-                                                    .add_enabled(
-                                                        !stale,
-                                                        egui::Button::new("View overview"),
-                                                    )
-                                                    .on_disabled_hover_text(
-                                                        "Wait for the engine connection.",
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    chosen = Some(row.id.clone());
-                                                    ui.close_menu();
+                                                let mut item =
+                                                    |ui: &mut Ui, label, action, enabled| {
+                                                        if ui
+                                                            .add_enabled(
+                                                                enabled,
+                                                                egui::Button::new(label),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            chosen = Some((row.id.clone(), action));
+                                                            ui.close_menu();
+                                                        }
+                                                    };
+                                                item(
+                                                    ui,
+                                                    "Show details",
+                                                    RowAction::Show(DetailTab::Overview),
+                                                    !stale,
+                                                );
+                                                item(
+                                                    ui,
+                                                    "Show logs",
+                                                    RowAction::Show(DetailTab::Logs),
+                                                    !stale,
+                                                );
+                                                if remote {
+                                                    item(
+                                                        ui,
+                                                        "Open SSH terminal",
+                                                        RowAction::SshTerminal,
+                                                        true,
+                                                    );
+                                                }
+                                                let available = actions(&row.state)
+                                                    .iter()
+                                                    .copied()
+                                                    .filter(|action| {
+                                                        !matches!(
+                                                            action,
+                                                            Action::Rename | Action::Remove
+                                                        )
+                                                    });
+                                                if available.clone().next().is_some() {
+                                                    ui.separator();
+                                                }
+                                                for action in available {
+                                                    item(
+                                                        ui,
+                                                        action.label(),
+                                                        RowAction::Review(action),
+                                                        !stale
+                                                            && !busy
+                                                            && self.inventory_error.is_none(),
+                                                    );
                                                 }
                                             });
                                         },
                                     );
                                 },
                             ) {
-                                chosen = Some(row.id.clone());
+                                chosen =
+                                    Some((row.id.clone(), RowAction::Show(DetailTab::Overview)));
                             }
                         }
                     });

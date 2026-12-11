@@ -29,6 +29,7 @@ pub(super) use super::ui_kit::{cell, chip};
 use super::Engine;
 use backend::Container;
 use egui::Ui;
+use lifecycle_backend::Action;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -49,6 +50,12 @@ enum DetailTab {
     Exec,
 }
 
+enum RowAction {
+    Show(DetailTab),
+    Review(Action),
+    SshTerminal,
+}
+
 #[derive(Default)]
 pub struct Containers {
     filter: Filter,
@@ -63,6 +70,8 @@ pub struct Containers {
     selected: Option<String>,
     overview: Option<Result<serde_json::Value, String>>,
     detail: Option<Receiver<Result<serde_json::Value, String>>>,
+    row_review: Option<Action>,
+    row_action_error: Option<String>,
     last_refresh: Option<Instant>,
     revision: u64,
     tab: DetailTab,
@@ -83,6 +92,8 @@ impl Containers {
     }
 
     pub fn close_streams(&mut self) {
+        self.row_review = None;
+        self.row_action_error = None;
         self.preview.close();
         self.exec.close();
         self.stats.close();
@@ -143,6 +154,21 @@ impl Containers {
         }
         if let Some(result) = poll(&mut self.detail) {
             self.preview.reconcile(result.as_ref().ok());
+            if let Some(action) = self.row_review.take() {
+                if stale || self.inventory_error.is_some() || lifecycle.busy(engine) {
+                    self.row_action_error =
+                        Some("Wait for the engine and any container job, then try again.".into());
+                } else if let Ok(details) = &result {
+                    self.row_action_error = if details["Id"].as_str() == self.selected.as_deref() {
+                        lifecycle
+                            .review_action(details, action)
+                            .err()
+                            .map(str::to_owned)
+                    } else {
+                        Some("Docker returned details for a different container.".into())
+                    };
+                }
+            }
             self.overview = Some(result);
         }
 
@@ -164,18 +190,40 @@ impl Containers {
         }
 
         let mut chosen = None;
+        let remote = matches!(engine, Engine::Remote(_));
         super::page::resource_panes(ui, tabs, |ui, pane| match pane {
-            super::page::Pane::List => chosen = self.list(ui, stale),
+            super::page::Pane::List => {
+                chosen = self.list(ui, stale, lifecycle.busy(engine), remote)
+            }
             super::page::Pane::Detail => {
                 self.details(ui, engine, lifecycle, queue, engine_name, stale);
             }
         });
-        if let Some(id) = chosen {
-            self.tab = DetailTab::Overview;
-            if self.selected.as_deref() != Some(&id) {
-                lifecycle.clear_review();
-                self.select(ui, engine, id);
+        if let Some((id, action)) = chosen {
+            self.row_review = None;
+            self.row_action_error = None;
+            match action {
+                RowAction::Show(tab) => {
+                    self.tab = tab;
+                    if self.selected.as_deref() != Some(&id) {
+                        lifecycle.clear_review();
+                        self.select(ui, engine, id);
+                    }
+                }
+                RowAction::Review(action) => {
+                    lifecycle.clear_review();
+                    self.tab = DetailTab::Overview;
+                    self.select(ui, engine, id);
+                    self.row_review = Some(action);
+                }
+                RowAction::SshTerminal => {
+                    if let Engine::Remote(engine) = engine {
+                        self.row_action_error =
+                            crate::remote::launch_external_ssh_terminal(&engine.host).err();
+                    }
+                }
             }
+            ui.ctx().request_repaint();
         }
     }
 

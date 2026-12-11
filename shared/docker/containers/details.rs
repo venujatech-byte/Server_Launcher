@@ -21,6 +21,9 @@ impl Containers {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 let p = page::theme(ui);
+                if let Some(error) = &self.row_action_error {
+                    ui.colored_label(p.danger, error);
+                }
                 let info = self.overview.as_ref().and_then(|value| value.as_ref().ok());
                 let blocked = stale || self.inventory_error.is_some();
                 if let Some(info) = info {

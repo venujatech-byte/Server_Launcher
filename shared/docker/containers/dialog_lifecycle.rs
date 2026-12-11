@@ -12,7 +12,7 @@ use egui::{RichText, Ui};
 use serde_json::Value;
 
 impl Action {
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Start => "Start",
             Self::Stop => "Stop",
@@ -85,6 +85,36 @@ impl Lifecycle {
             .find(|job| job.target == target)
     }
 
+    pub(super) fn busy(&self, engine: &Engine) -> bool {
+        self.latest(engine).is_some_and(|job| active(job.state))
+    }
+
+    pub(super) fn review_action(
+        &mut self,
+        details: &Value,
+        action: Action,
+    ) -> Result<(), &'static str> {
+        let id = details["Id"].as_str().unwrap_or_default();
+        let name = details["Name"]
+            .as_str()
+            .unwrap_or_default()
+            .trim_start_matches('/');
+        let state = details["State"]["Status"].as_str().unwrap_or_default();
+        if !valid_container_id(id) || name.is_empty() || !actions(state).contains(&action) {
+            return Err("This action is no longer available for the container.");
+        }
+        self.error = None;
+        self.review = Some(Review {
+            action,
+            id: id.into(),
+            name: name.into(),
+            state: state.into(),
+            rename_to: String::new(),
+            dependencies: dependencies(details),
+        });
+        Ok(())
+    }
+
     pub(super) fn controls(
         &mut self,
         ui: &mut Ui,
@@ -99,7 +129,7 @@ impl Lifecycle {
             .unwrap_or_default()
             .trim_start_matches('/');
         let state = details["State"]["Status"].as_str().unwrap_or_default();
-        let busy = self.latest(engine).is_some_and(|job| active(job.state));
+        let busy = self.busy(engine);
         if !valid_container_id(id) || name.is_empty() {
             return;
         }
@@ -182,15 +212,7 @@ impl Lifecycle {
             }
         }
         if let Some(action) = requested {
-            self.error = None;
-            self.review = Some(Review {
-                action,
-                id: id.into(),
-                name: name.into(),
-                state: state.into(),
-                rename_to: String::new(),
-                dependencies: dependencies(details),
-            });
+            let _ = self.review_action(details, action);
         }
     }
 

@@ -1,6 +1,6 @@
 //! Reads disk usage and submits a scoped build-cache cleanup to the queue.
 
-use crate::docker::{jobs::{Job, JobEngine, JobOutput, JobQueue}, parse_formatted_bytes, parse_json_lines, Engine};
+use crate::docker::{jobs::{Job, JobEngine, JobOutput, JobQueue}, parse_json_lines, Engine};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
@@ -52,15 +52,6 @@ pub(super) fn count(value: &Value) -> String {
         .as_u64()
         .or_else(|| value.as_str()?.parse().ok())
         .map_or("Unavailable".into(), |value| value.to_string())
-}
-
-pub(super) fn readable_size(raw: &str) -> &str {
-    let value = raw.split_once(" (").map_or(raw, |(value, _)| value);
-    if parse_formatted_bytes(value).value.is_some() {
-        raw
-    } else {
-        "Unavailable"
-    }
 }
 
 pub(super) fn cache_filter(days: u16) -> Option<String> {

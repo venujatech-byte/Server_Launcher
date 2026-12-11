@@ -212,10 +212,10 @@ impl DockerPage {
                             ui.ctx().request_repaint();
                         }
                     }
-                    self.maintenance
-                        .render(ui, engine, &engine_name, stale, &mut self.jobs);
                 }
             });
+            self.maintenance
+                .render(ui, engine, &engine_name, stale, &mut self.jobs);
         } else {
             ui.add_space(8.0);
             if ui

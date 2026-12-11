@@ -1,6 +1,7 @@
 //! Coordinates engine discovery, the Docker navigation, and the active resource view.
 
 mod connection;
+mod dialog_sudo;
 mod header;
 mod workspace;
 use super::ui_kit as widgets;

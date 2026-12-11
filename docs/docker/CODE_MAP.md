@@ -6,6 +6,7 @@ The paths below are relative to `shared/docker/`.
 | Tab or popup | UI file | Backend file |
 | --- | --- | --- |
 | Docker header and target picker | `page/header.rs` | `page/connection.rs`, `transport/discovery.rs`, `transport/ssh_engine.rs` |
+| Docker sudo password | `page/dialog_sudo.rs` | `page/connection.rs`, `transport/sudo.rs` |
 | Workspace navigation | `page/workspace.rs` | `page/connection.rs`, `transport/events.rs` |
 | Containers list | `containers/view.rs` | `containers/backend.rs` |
 | Container Overview | `containers/tab_overview.rs` | `containers/backend.rs`, `containers/preview.rs` |

@@ -34,7 +34,7 @@ const USE_FORMAT: &str = r#"{"id":{{json .Id}},"image":{{json .Image}},"name":{{
 
 pub(super) fn inventory(engine: Engine) -> Result<Inventory, String> {
     let list = DockerCommand::new(engine.target(), "images").args(LIST_FLAGS.iter().copied());
-    if let Some(snapshot) = crate::docker::inventory::remote_snapshot(&engine, list, USE_FORMAT) {
+    if let Some(snapshot) = crate::docker::inventory::remote_snapshot(&engine, list, None, USE_FORMAT) {
         let snapshot = snapshot?;
         let images = image_rows(&snapshot.rows)?;
         let dependents = if images.is_empty() {

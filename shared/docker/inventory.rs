@@ -2,6 +2,7 @@
 
 use super::{sudo::Access, DockerCommand, Engine, ProbeFailure, SshDockerFailure, CLEARED_DOCKER_ENV};
 
+pub(super) const LIST_SEPARATOR: &str = "\x1d\n";
 const SEPARATOR: &str = "\x1e\n";
 const FAILED: &str = "\x1efailed\n";
 
@@ -13,6 +14,7 @@ pub(super) struct InventoryRead {
 pub(super) fn remote_snapshot(
     engine: &Engine,
     list: DockerCommand,
+    inspect_list: Option<DockerCommand>,
     inspect_format: &str,
 ) -> Option<Result<InventoryRead, String>> {
     let Engine::Remote(ssh) = engine else {
@@ -22,7 +24,7 @@ pub(super) fn remote_snapshot(
     if matches!(engine.target().access, Access::Password(_)) {
         return None;
     }
-    let command = snapshot_script(engine, list, inspect_format);
+    let command = snapshot_script(engine, list, inspect_list, inspect_format);
     snapshot_result(ssh.probe_script(&command))
 }
 
@@ -37,7 +39,12 @@ fn snapshot_result(result: Result<Vec<u8>, SshDockerFailure>) -> Option<Result<I
     }))
 }
 
-fn snapshot_script(engine: &Engine, list: DockerCommand, inspect_format: &str) -> String {
+fn snapshot_script(
+    engine: &Engine,
+    list: DockerCommand,
+    inspect_list: Option<DockerCommand>,
+    inspect_format: &str,
+) -> String {
     let ps = DockerCommand::new(engine.target(), "ps").args([
         "--all",
         "--no-trunc",
@@ -50,14 +57,24 @@ fn snapshot_script(engine: &Engine, list: DockerCommand, inspect_format: &str) -
         inspect_format,
         "--",
     ]);
+    let list = if let Some(inspect_list) = inspect_list {
+        format!(
+            r#"inspect_list() {{ {} "$@"; }}
+ids=$({}) || exit "$?"
+printf '%s\n\035\n' "$ids"
+inspect_ids 16 inspect_list || exit "$?""#,
+            inspect_list.to_posix_shell(),
+            list.to_posix_shell(),
+        )
+    } else {
+        format!(r#"{} || exit "$?""#, list.to_posix_shell())
+    };
     format!(
         r#"unset {}
 set -f
-{} || exit "$?"
-printf '\036\n'
-read_attachments() {{
-    ids=$({}) || return 1
-    printf '%s\n\036\n' "$ids"
+inspect_ids() {{
+    limit=$1
+    inspect=$2
     set --
     for record in $ids; do
         case "$record" in '"'*'"') ;; *) return 1 ;; esac
@@ -66,22 +83,28 @@ read_attachments() {{
         case "$id" in *[!0-9A-Fa-f]*) return 1 ;; esac
         [ "${{#id}}" -eq 64 ] || return 1
         set -- "$@" "$id"
-        if [ "$#" -eq 64 ]; then
-            {} "$@" || return 1
+        if [ "$#" -eq "$limit" ]; then
+            "$inspect" "$@" || return 1
             set --
         fi
     done
     if [ "$#" -ne 0 ]; then
-        {} "$@" || return 1
+        "$inspect" "$@" || return 1
     fi
+}}
+{list}
+printf '\036\n'
+inspect_container() {{ {} "$@"; }}
+read_attachments() {{
+    ids=$({}) || return 1
+    printf '%s\n\036\n' "$ids"
+    inspect_ids 64 inspect_container
 }}
 read_attachments || printf '\036failed\n'
 "#,
         CLEARED_DOCKER_ENV.join(" "),
-        list.to_posix_shell(),
+        inspect.to_posix_shell(),
         ps.to_posix_shell(),
-        inspect.to_posix_shell(),
-        inspect.to_posix_shell(),
     )
 }
 
@@ -146,6 +169,7 @@ mod tests {
         let script = snapshot_script(
             &engine,
             DockerCommand::new(engine.target(), "images"),
+            None,
             "{{json .}}",
         );
         assert!(script.contains("'--host' 'unix:///path with spaces/docker.sock'"));

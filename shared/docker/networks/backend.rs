@@ -1,13 +1,7 @@
 //! Read Docker resource details and reconcile container attachments.
 
 use super::*;
-use crate::docker::{inventory::remote_snapshot, DockerCommand};
-
-#[derive(Deserialize)]
-struct Listed {
-    #[serde(rename = "ID")]
-    id: String,
-}
+use crate::docker::{inventory::{remote_snapshot, LIST_SEPARATOR}, DockerCommand};
 
 #[derive(Clone, Deserialize)]
 pub(super) struct Network {
@@ -151,26 +145,20 @@ const NETWORK_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"driver
 const CONTAINER_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"state":{{json .State.Status}},"mode":{{json .HostConfig.NetworkMode}},"networks":{{json .NetworkSettings.Networks}}}"#;
 
 pub(super) fn inventory(engine: Engine) -> Result<Inventory, String> {
-    const LIST: &[&str] = &["ls", "--no-trunc", "--format", "{{json .}}"];
-    let command = DockerCommand::new(engine.target(), "network").args(LIST.iter().copied());
-    let snapshot = remote_snapshot(&engine, command, CONTAINER_FORMAT).transpose()?;
-    let (output, batched_containers) = if let Some(snapshot) = snapshot {
+    const LIST: &[&str] = &["ls", "--no-trunc", "--format", "{{json .ID}}"];
+    let list = DockerCommand::new(engine.target(), "network").args(LIST.iter().copied());
+    let inspect = DockerCommand::new(engine.target(), "network")
+        .args(["inspect", "--format", NETWORK_FORMAT, "--"]);
+    let snapshot = remote_snapshot(&engine, list, Some(inspect), CONTAINER_FORMAT).transpose()?;
+    let (networks, batched_containers) = if let Some(snapshot) = snapshot {
         let containers = snapshot.attachments
             .ok_or_else(|| "Could not verify container network settings.".to_owned())
-            .and_then(|(ids, rows)| checked_containers(&rows, &container_ids(&ids)?));
-        (snapshot.rows, Some(containers))
+            .and_then(|(ids, rows)| checked_containers(&rows, &resource_ids(&ids)?));
+        (checked_network_snapshot(&snapshot.rows)?, Some(containers))
     } else {
-        (engine.read("network", LIST)?, None)
+        let ids = resource_ids(&engine.read("network", LIST)?)?;
+        (inspect_networks(&engine, &ids)?, None)
     };
-    let ids = parse_json_lines(&output)?
-        .into_iter()
-        .map(|row| {
-            serde_json::from_value::<Listed>(row)
-                .map(|list| list.id)
-                .map_err(|_| "Docker returned an unreadable network entry.".to_owned())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let networks = inspect_networks(&engine, &ids)?;
     let containers = if networks.is_empty() {
         Ok(Vec::new())
     } else {
@@ -203,29 +191,41 @@ pub(super) fn inspect_networks(engine: &Engine, ids: &[String]) -> Result<Vec<Ne
             args.push(id);
         }
         let output = engine.read("network", &args)?;
-        let rows = parse_json_lines(&output)?;
-        let mut checked = HashSet::new();
-        for row in rows {
-            let network: Network = serde_json::from_value(row)
-                .map_err(|_| "Docker returned unreadable network details.".to_owned())?;
-            if !batch.contains(&network.id) || !checked.insert(network.id.clone()) {
-                return Err(
-                    "The inspected networks do not match the inventory. Refresh and try again."
-                        .into(),
-                );
-            }
-            networks.push(network);
+        networks.extend(checked_networks(&output, batch)?);
+    }
+    Ok(networks)
+}
+
+pub(super) fn checked_network_snapshot(output: &str) -> Result<Vec<Network>, String> {
+    let (ids, rows) = output.split_once(LIST_SEPARATOR)
+        .ok_or("Docker returned incomplete network inventory.")?;
+    checked_networks(rows, &resource_ids(ids)?)
+}
+
+fn checked_networks(output: &str, requested: &[String]) -> Result<Vec<Network>, String> {
+    let changed = "The inspected networks do not match the inventory. Refresh and try again.";
+    let mut expected = requested.iter().map(String::as_str).collect::<HashSet<_>>();
+    if expected.len() != requested.len() {
+        return Err(changed.into());
+    }
+    let mut networks = Vec::new();
+    for row in parse_json_lines(output)? {
+        let network: Network = serde_json::from_value(row)
+            .map_err(|_| "Docker returned unreadable network details.".to_owned())?;
+        if !expected.remove(network.id.as_str()) {
+            return Err(changed.into());
         }
-        if checked.len() != batch.len() {
-            return Err("A network changed during inspection. Refresh and try again.".into());
-        }
+        networks.push(network);
+    }
+    if !expected.is_empty() {
+        return Err(changed.into());
     }
     Ok(networks)
 }
 
 pub(super) fn inspect_containers(engine: &Engine) -> Result<Vec<Container>, String> {
     let output = engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"])?;
-    let ids = container_ids(&output)?;
+    let ids = resource_ids(&output)?;
     let mut containers = Vec::new();
     for batch in ids.chunks(48) {
         let mut args = vec!["inspect", "--format", CONTAINER_FORMAT, "--"];
@@ -236,14 +236,14 @@ pub(super) fn inspect_containers(engine: &Engine) -> Result<Vec<Container>, Stri
     Ok(containers)
 }
 
-fn container_ids(output: &str) -> Result<Vec<String>, String> {
+fn resource_ids(output: &str) -> Result<Vec<String>, String> {
     parse_json_lines(output)?
         .into_iter()
         .map(|id| {
             id.as_str()
                 .filter(|id| super::super::valid_container_id(id))
                 .map(str::to_owned)
-                .ok_or_else(|| "Docker returned an invalid container ID.".to_owned())
+                .ok_or_else(|| "Docker returned an invalid resource ID.".to_owned())
         })
         .collect()
 }

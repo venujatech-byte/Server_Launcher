@@ -65,7 +65,7 @@ const LIST_FLAGS: &[&str] = &["ls", "--format", "{{json .}}"];
 
 pub(super) fn read_inventory(engine: Engine) -> Result<Inventory, String> {
     let list = crate::docker::DockerCommand::new(engine.target(), "volume").args(LIST_FLAGS.iter().copied());
-    if let Some(snapshot) = crate::docker::inventory::remote_snapshot(&engine, list, MOUNT_FORMAT) {
+    if let Some(snapshot) = crate::docker::inventory::remote_snapshot(&engine, list, None, MOUNT_FORMAT) {
         let snapshot = snapshot?;
         let rows = volume_rows(&snapshot.rows)?;
         let attachments = match snapshot.attachments {

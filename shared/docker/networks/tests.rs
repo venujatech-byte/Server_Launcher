@@ -64,3 +64,16 @@ fn network_attachment_inventory_requires_every_requested_container() {
     assert!(checked_containers("", &[id.clone()]).is_err());
     assert!(checked_containers(&format!("{row}\n{row}"), &[id]).is_err());
 }
+
+#[test]
+fn batched_network_details_must_match_the_resource_list() {
+    let separator = crate::docker::inventory::LIST_SEPARATOR;
+    let id = "a".repeat(64);
+    let listed = serde_json::json!(id);
+    let row = serde_json::json!({"id": id, "name": "fixture", "driver": "bridge"});
+    assert_eq!(checked_network_snapshot(&format!("{listed}\n{separator}{row}\n")).unwrap().len(), 1);
+    assert!(checked_network_snapshot(&format!("{listed}\n{separator}")).is_err());
+    assert!(checked_network_snapshot(&format!("{separator}{row}\n")).is_err());
+    assert!(checked_network_snapshot(&format!("{listed}\n{separator}{row}\n{row}\n")).is_err());
+    assert!(checked_network_snapshot(&format!("\n{separator}")).unwrap().is_empty());
+}

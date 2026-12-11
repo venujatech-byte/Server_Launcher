@@ -192,3 +192,16 @@ fn compose_project_filter_deduplicates_opened_projects_on_the_current_target() {
     compose.filter_projects(&local);
     assert_eq!(compose.visible.rows, [2]);
 }
+
+#[test]
+fn compose_row_identity_distinguishes_same_name_projects() {
+    let project = Project {
+        name: "fixture".into(),
+        directory: "/srv/fixture".into(),
+        files: vec!["/srv/fixture/first.yaml".into()],
+    };
+    let mut other = project.clone();
+    other.files = vec!["/srv/fixture/second.yaml".into()];
+    let list = egui::Id::new("compose-projects");
+    assert_ne!(list.with(&project), list.with(&other));
+}

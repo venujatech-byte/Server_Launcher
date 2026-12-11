@@ -53,7 +53,7 @@ impl Compose {
                         let selected = self.selected.as_ref() == Some(project);
                         if page::table_row(
                             ui,
-                            &project.name,
+                            project,
                             &project.name,
                             index,
                             selected,

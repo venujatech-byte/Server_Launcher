@@ -70,58 +70,97 @@ impl Stats {
             return;
         }
         let p = crate::docker::page::theme(ui);
-        ui.horizontal_wrapped(|ui| {
-            let (label, color) = if self.paused {
+        let status = |ui: &mut Ui, stats: &Self| {
+            let (label, color) = if stats.paused {
                 ("Paused", p.text_muted)
-            } else if stale || self.error.is_some() {
+            } else if stale || stats.error.is_some() {
                 ("Reconnecting", p.warning)
-            } else if self.pending.is_some() && !self.history.is_empty() {
+            } else if stats.pending.is_some() && !stats.history.is_empty() {
                 ("● Live", p.success)
             } else {
                 ("Connecting", p.text_muted)
             };
             crate::docker::ui_kit::chip(ui, label, color);
             if label == "● Live" {
-                let mut recent = self.history.iter().rev();
+                let mut recent = stats.history.iter().rev();
                 if let Some(((latest, _), (previous, _))) = recent.next().zip(recent.next()) {
                     let interval = latest.duration_since(*previous).as_secs_f32();
-                    if interval <= 12.0 {
-                        ui.colored_label(p.text_muted, format!("Last interval {interval:.1} s"));
+                    ui.colored_label(p.text_muted, format!("Sample interval {interval:.1} s"))
+                        .on_hover_text("Time between the two most recent samples");
+                }
+            }
+        };
+        let controls = |ui: &mut Ui, stats: &mut Self| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    let label = if stats.paused {
+                        format!("{}  Resume", crate::lucide::PLAY)
+                    } else {
+                        format!("{}  Pause", crate::lucide::PAUSE)
+                    };
+                    if ui
+                        .add(crate::docker::page::focus_button(
+                            egui::Button::new(label).rounding(100.0),
+                        ))
+                        .clicked()
+                    {
+                        stats.paused = !stats.paused;
+                        if stats.paused {
+                            stats.pause();
+                        }
+                        ui.ctx().request_repaint();
                     }
-                }
-            }
-            for (seconds, label) in [(60, "1 min"), (300, "5 min"), (900, "15 min")] {
-                crate::docker::page::detail_tab(ui, &mut self.window, seconds, label);
-            }
-            let label = if self.paused {
-                "Resume sampling"
-            } else {
-                "Pause sampling"
-            };
-            if ui
-                .add(crate::docker::page::focus_button(egui::Button::new(label)))
-                .clicked()
-            {
-                self.paused = !self.paused;
-                if self.paused {
-                    self.pause();
-                }
-                ui.ctx().request_repaint();
-            }
-        });
+                    egui::Frame::none()
+                        .fill(p.bg_input)
+                        .rounding(100.0)
+                        .inner_margin(2.0)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 1.0;
+                                for (seconds, label) in
+                                    [(900, "15 min"), (300, "5 min"), (60, "1 min")]
+                                {
+                                    let active = stats.window == seconds;
+                                    let (fill, color) = if active {
+                                        (p.bg_button, p.text_primary)
+                                    } else {
+                                        (egui::Color32::TRANSPARENT, p.text_muted)
+                                    };
+                                    let button =
+                                        egui::Button::new(RichText::new(label).color(color))
+                                            .fill(fill)
+                                            .stroke(egui::Stroke::NONE)
+                                            .rounding(100.0)
+                                            .selected(active);
+                                    if ui.add(crate::docker::page::focus_button(button)).clicked() {
+                                        stats.window = seconds;
+                                    }
+                                }
+                            });
+                        });
+                },
+            );
+        };
+        if ui.available_width() >= 455.0 {
+            ui.horizontal(|ui| {
+                status(ui, self);
+                controls(ui, self);
+            });
+        } else {
+            ui.horizontal(|ui| status(ui, self));
+            controls(ui, self);
+        }
         if !self.paused {
             self.sample(ui, engine, id, stale, true);
         }
-        egui::ScrollArea::vertical()
-            .id_salt("docker-stats-history")
-            .show(ui, |ui| {
-                stats_charts::render(
-                    ui,
-                    &self.history,
-                    Duration::from_secs(self.window),
-                    self.paused,
-                );
-            });
+        stats_charts::render(
+            ui,
+            &self.history,
+            Duration::from_secs(self.window),
+            self.paused,
+        );
     }
 
     fn sample(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool, live: bool) {

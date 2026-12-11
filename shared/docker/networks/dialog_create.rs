@@ -2,7 +2,7 @@
 
 use crate::docker::{
     page,
-    ui_kit::{chip, form_label, form_section},
+    ui_kit::{chip, form_label, form_section, text_input},
 };
 use egui::Ui;
 
@@ -11,10 +11,13 @@ pub(super) fn render(ui: &mut Ui, name: &mut String) {
         form_label(ui, "Name");
         ui.add_sized(
             [ui.available_width(), ui.spacing().interact_size.y],
-            egui::TextEdit::singleline(name)
-                .font(egui::TextStyle::Monospace)
-                .hint_text("application-network")
-                .char_limit(255),
+            text_input(
+                ui,
+                egui::TextEdit::singleline(name).font(egui::TextStyle::Monospace),
+                "application-network",
+            )
+            .desired_width(f32::INFINITY)
+            .char_limit(255),
         );
         form_label(
             ui,

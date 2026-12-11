@@ -104,70 +104,67 @@ impl Lifecycle {
             "A job is already running on this engine."
         };
         let mut requested = None;
-        ui.horizontal_wrapped(|ui| {
-            for &action in available {
-                let (icon, fill, text) = match action {
-                    Action::Restart => (crate::lucide::REFRESH_CW, p.info_subtle, p.info),
-                    Action::Pause | Action::Unpause => {
-                        (crate::lucide::PAUSE, p.bg_button, p.text_primary)
-                    }
-                    Action::Start => (crate::lucide::PLAY_FILLED, p.accent, p.accent_text),
-                    _ => continue,
-                };
-                let button = egui::Button::new(
-                    RichText::new(format!("{icon}  {}", action.label())).color(text),
-                )
-                .fill(fill)
-                .rounding(100.0);
-                if ui
-                    .add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
-                    .on_disabled_hover_text(reason)
-                    .clicked()
-                {
-                    requested = Some(action);
-                }
-            }
-            if available
-                .iter()
-                .any(|action| matches!(action, Action::Rename | Action::Remove))
+        // This toolbar is laid out from the trailing edge of the header.
+        if available.contains(&Action::Stop) {
+            let button = egui::Button::new(
+                RichText::new(crate::lucide::STOP_FILLED).color(egui::Color32::WHITE),
+            )
+            .fill(p.danger)
+            .stroke(egui::Stroke::NONE)
+            .rounding(100.0)
+            .min_size(egui::Vec2::splat(ui.spacing().interact_size.y));
+            if ui
+                .add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
+                .on_hover_text("Stop container")
+                .on_disabled_hover_text(reason)
+                .clicked()
             {
-                ui.menu_button("⋯", |ui| {
-                    for &action in available
-                        .iter()
-                        .filter(|action| matches!(action, Action::Rename | Action::Remove))
-                    {
-                        if ui
-                            .add_enabled(!busy && !stale, egui::Button::new(action.label()))
-                            .on_disabled_hover_text(reason)
-                            .clicked()
-                        {
-                            requested = Some(action);
-                            ui.close_menu();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("More container actions");
+                requested = Some(Action::Stop);
             }
-            if available.contains(&Action::Stop) {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let caption = format!("{}  Stop", crate::lucide::STOP_FILLED);
-                    let button = egui::Button::new(
-                        RichText::new(caption).strong().color(egui::Color32::WHITE),
-                    )
-                    .fill(p.danger)
-                    .stroke(egui::Stroke::NONE)
-                    .rounding(100.0);
+        }
+        if available
+            .iter()
+            .any(|action| matches!(action, Action::Rename | Action::Remove))
+        {
+            ui.menu_button("⋯", |ui| {
+                for &action in available
+                    .iter()
+                    .filter(|action| matches!(action, Action::Rename | Action::Remove))
+                {
                     if ui
-                        .add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
+                        .add_enabled(!busy && !stale, egui::Button::new(action.label()))
                         .on_disabled_hover_text(reason)
                         .clicked()
                     {
-                        requested = Some(Action::Stop);
+                        requested = Some(action);
+                        ui.close_menu();
                     }
-                });
+                }
+            })
+            .response
+            .on_hover_text("More container actions");
+        }
+        for &action in available.iter().rev() {
+            let (icon, fill, text) = match action {
+                Action::Restart => (crate::lucide::REFRESH_CW, p.info_subtle, p.info),
+                Action::Pause => (crate::lucide::PAUSE, p.bg_button, p.text_primary),
+                Action::Unpause => (crate::lucide::PLAY, p.bg_button, p.text_primary),
+                Action::Start => (crate::lucide::PLAY_FILLED, p.accent, p.accent_text),
+                _ => continue,
+            };
+            let button = egui::Button::new(RichText::new(icon).color(text))
+                .fill(fill)
+                .rounding(100.0)
+                .min_size(egui::Vec2::splat(ui.spacing().interact_size.y));
+            if ui
+                .add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
+                .on_hover_text(action.label())
+                .on_disabled_hover_text(reason)
+                .clicked()
+            {
+                requested = Some(action);
             }
-        });
+        }
         if let Some(action) = requested {
             self.error = None;
             self.review = Some(Review {

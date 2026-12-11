@@ -9,6 +9,8 @@ pub struct JobQueue {
     next_id: u64,
     revision: Arc<AtomicU64>,
     wake: Option<Wake>,
+    history: Option<Arc<history::History>>,
+    history_error: Option<String>,
 }
 
 struct Worker {
@@ -35,6 +37,30 @@ impl Worker {
 }
 
 impl JobQueue {
+    pub(in crate::docker) fn with_history(path: &std::path::Path) -> Self {
+        let mut queue = Self::default();
+        match history::History::open(path, &queue.revision) {
+            Ok((history, records)) => {
+                queue.next_id = records.iter().map(|job| job.snapshot().id).max()
+                    .map_or(0, |id| id.saturating_add(1));
+                queue.records = records;
+                queue.history = Some(Arc::new(history));
+            }
+            Err(error) => queue.history_error = Some(format!("Could not open Docker job history: {error}")),
+        }
+        queue
+    }
+
+    pub(super) fn history_error(&self) -> Option<String> {
+        self.history_error.clone().or_else(|| self.history.as_ref()?.error())
+    }
+
+    fn update_history(&self) {
+        if let Some(history) = &self.history {
+            history.update(&self.records);
+        }
+    }
+
     pub(in crate::docker) fn wake_on_change(&mut self, callback: impl Fn() + Send + Sync + 'static) {
         self.wake.get_or_insert_with(|| Arc::new(callback));
     }
@@ -50,6 +76,7 @@ impl JobQueue {
     pub(super) fn clear_finished(&mut self) {
         self.records.retain(|job| matches!(job.snapshot().state, JobState::Queued | JobState::Running | JobState::Unknown));
         self.revision.fetch_add(1, Ordering::Release);
+        self.update_history();
     }
 
     pub(in crate::docker) fn submit_create(
@@ -229,7 +256,7 @@ impl JobQueue {
             return Err(io::Error::other("Docker job queue is full"));
         }
         let id = self.next_id;
-        self.next_id += 1;
+        self.next_id = id.checked_add(1).ok_or_else(|| io::Error::other("Docker job ID limit reached"))?;
         let build = match &input {
             Input::Build(request) => Some(request.job_progress()),
             _ => None,
@@ -252,6 +279,7 @@ impl JobQueue {
             live: Arc::new(Mutex::new(Live::default())),
             build,
             queue: Arc::downgrade(&worker.pending),
+            history: self.history.as_ref().map_or_else(Weak::new, Arc::downgrade),
         };
         // A pending wake-up covers every item in the queue.
         if matches!(worker.ready.try_send(()), Err(mpsc::TrySendError::Disconnected(()))) {
@@ -267,7 +295,7 @@ impl JobQueue {
                 input,
         });
         drop(pending);
-        while self.records.len() >= 128 {
+        while self.records.len() >= history::LIMIT {
             let Some(index) = self.records.iter().position(|job| {
                 !matches!(job.snapshot().state, JobState::Queued | JobState::Running)
             }) else {
@@ -277,6 +305,7 @@ impl JobQueue {
         }
         self.records.push_back(job.clone());
         self.revision.fetch_add(1, Ordering::Release);
+        self.update_history();
         job.wake();
         Ok(job)
     }

@@ -83,9 +83,12 @@ impl Exec {
                     &mut state.directory
                 };
                 ui.add(
-                    egui::TextEdit::singleline(field)
-                        .hint_text("Container default")
-                        .desired_width(f32::INFINITY),
+                    crate::docker::ui_kit::text_input(
+                        ui,
+                        egui::TextEdit::singleline(field),
+                        "Container default",
+                    )
+                    .desired_width(f32::INFINITY),
                 );
             }
         };
@@ -169,11 +172,14 @@ impl Exec {
         let mut run_clicked = false;
         ui.horizontal(|ui| {
             let width = (ui.available_width() - 70.0).max(24.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.command)
-                    .hint_text("e.g. ls -la /app/data/storage")
-                    .font(egui::TextStyle::Monospace)
-                    .desired_width(width),
+            ui.add_sized(
+                [width, ui.spacing().interact_size.y],
+                crate::docker::ui_kit::text_input(
+                    ui,
+                    egui::TextEdit::singleline(&mut self.command).font(egui::TextStyle::Monospace),
+                    "e.g. ls -la /app/data/storage",
+                )
+                .desired_width(f32::INFINITY),
             );
             let run_label = format!("{}  Run", crate::lucide::PLAY);
             run_clicked = ui

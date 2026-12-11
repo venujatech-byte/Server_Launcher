@@ -70,36 +70,40 @@ impl Networks {
             } else {
                 egui::Layout::left_to_right(egui::Align::Center)
             };
-            ui.with_layout(layout, |ui| {
-                if !create && ui.button("Cancel").clicked() {
-                    close = true;
-                }
-                if ui
-                    .add_enabled(
-                        ready && !blocked,
-                        page::focus_button(if create {
-                            page::primary(ui, title)
-                        } else {
-                            egui::Button::new(title)
-                        }),
-                    )
-                    .on_disabled_hover_text(
-                        "Select an eligible container and wait for the engine connection.",
-                    )
-                    .clicked()
-                {
-                    match super::actions::submit(engine, queue, form) {
-                        Ok(job) => {
-                            submitted = Some(job);
-                            close = true;
-                        }
-                        Err(error) => self.form_error = Some(error),
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                layout,
+                |ui| {
+                    if !create && ui.button("Cancel").clicked() {
+                        close = true;
                     }
-                }
-                if create && ui.button("Cancel").clicked() {
-                    close = true;
-                }
-            });
+                    if ui
+                        .add_enabled(
+                            ready && !blocked,
+                            page::focus_button(if create {
+                                page::primary(ui, title)
+                            } else {
+                                egui::Button::new(title)
+                            }),
+                        )
+                        .on_disabled_hover_text(
+                            "Select an eligible container and wait for the engine connection.",
+                        )
+                        .clicked()
+                    {
+                        match super::actions::submit(engine, queue, form) {
+                            Ok(job) => {
+                                submitted = Some(job);
+                                close = true;
+                            }
+                            Err(error) => self.form_error = Some(error),
+                        }
+                    }
+                    if create && ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                },
+            );
         });
         if let Some(job) = submitted {
             self.records.push(Record {

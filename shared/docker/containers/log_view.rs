@@ -32,6 +32,7 @@ struct Line {
     date: Option<chrono::NaiveDate>,
     time: Option<String>,
     level: Option<Level>,
+    postgres_level: Option<String>,
     context: String,
     message: String,
 }
@@ -48,20 +49,40 @@ impl Line {
             });
         let entry = serde_json::from_str::<serde_json::Value>(body).ok();
         let field = |name: &str| entry.as_ref().and_then(|entry| entry[name].as_str());
-        let level = field("level").and_then(|level| match level.to_ascii_lowercase().as_str() {
-            "info" => Some(Level::Info),
-            "warn" | "warning" => Some(Level::Warn),
-            "error" | "fatal" | "critical" => Some(Level::Error),
-            _ => None,
+        let postgres = body.split_once(" [").and_then(|(stamp, rest)| {
+            chrono::NaiveDate::parse_from_str(stamp.get(..10)?, "%Y-%m-%d").ok()?;
+            let (pid, rest) = rest.split_once("] ")?;
+            pid.parse::<u32>().ok()?;
+            let (level, message) = rest.split_once(':')?;
+            let level = match level {
+                "LOG" | "DEBUG" | "INFO" | "NOTICE" | "WARNING" | "ERROR" | "FATAL" | "PANIC" => {
+                    level
+                }
+                _ => return None,
+            };
+            Some((pid, level, message.trim_start()))
         });
+        let level = field("level")
+            .or_else(|| postgres.map(|(_, level, _)| level))
+            .and_then(|level| match level.to_ascii_lowercase().as_str() {
+                "info" => Some(Level::Info),
+                "warn" | "warning" => Some(Level::Warn),
+                "error" | "fatal" | "critical" | "panic" => Some(Level::Error),
+                _ => None,
+            });
         Self {
             raw: raw.into(),
             date: at.map(|at| at.date_naive()),
             time: at.map(|at| at.format("%H:%M:%S%.3f").to_string()),
             level,
-            context: field("context").unwrap_or_default().into(),
+            postgres_level: postgres.map(|(_, level, _)| level.to_owned()),
+            context: field("context")
+                .or_else(|| postgres.map(|(pid, _, _)| pid))
+                .unwrap_or_default()
+                .into(),
             message: field("msg")
                 .or_else(|| field("message"))
+                .or_else(|| postgres.map(|(_, _, message)| message))
                 .unwrap_or(body)
                 .into(),
         }
@@ -94,23 +115,106 @@ impl LogView {
                 }
             }
         }
-        ui.horizontal_wrapped(|ui| {
-            page::search(ui, &mut self.search, "Filter by text or context");
-            for (level, label, count) in [
-                (Level::All, "All", self.lines.len()),
-                (Level::Info, "Info", self.counts[0]),
-                (Level::Warn, "Warn", self.counts[1]),
-                (Level::Error, "Error", self.counts[2]),
-            ] {
-                page::detail_tab(ui, &mut self.level, level, &format!("{label} {count}"));
-            }
-        });
+        let p = page::theme(ui);
+        let render_levels = |ui: &mut Ui, selected: &mut Level| {
+            egui::Frame::none()
+                .fill(p.terminal_bg)
+                .rounding(100.0)
+                .inner_margin(2.0)
+                .show(ui, |ui| {
+                    let choices = [
+                        (Level::All, "All", self.lines.len(), None),
+                        (Level::Info, "Info", self.counts[0], Some(p.success)),
+                        (Level::Warn, "Warn", self.counts[1], Some(p.warning)),
+                        (Level::Error, "Error", self.counts[2], Some(p.danger)),
+                    ];
+                    let rtl = ui.layout().prefer_right_to_left();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 1.0;
+                        for index in 0..choices.len() {
+                            let (level, label, count, color) = choices[if rtl {
+                                choices.len() - 1 - index
+                            } else {
+                                index
+                            }];
+                            let caption = format!("{label} {count}");
+                            if !rtl {
+                                if let Some(color) = color {
+                                    ui.label(RichText::new("●").small().color(color));
+                                }
+                            }
+                            page::detail_tab(ui, selected, level, &caption);
+                            if rtl {
+                                if let Some(color) = color {
+                                    ui.label(RichText::new("●").small().color(color));
+                                }
+                            }
+                        }
+                    });
+                });
+        };
+        let hint = "Filter by text or context";
+        if ui.available_width() >= 455.0 {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    render_levels(ui, &mut self.level);
+                    crate::docker::ui_kit::search_field(
+                        ui,
+                        &mut self.search,
+                        hint,
+                        ui.available_width(),
+                    );
+                },
+            );
+        } else {
+            crate::docker::ui_kit::search_field(ui, &mut self.search, hint, ui.available_width());
+            render_levels(ui, &mut self.level);
+        }
     }
 
     pub(super) fn options(&mut self, ui: &mut Ui) {
-        ui.checkbox(&mut self.wrap, "Wrap lines");
-        page::detail_tab(ui, &mut self.raw, false, "Formatted");
-        page::detail_tab(ui, &mut self.raw, true, "Raw");
+        let p = page::theme(ui);
+        egui::Frame::none()
+            .fill(p.bg_button)
+            .rounding(100.0)
+            .inner_margin(egui::Margin::symmetric(6.0, 0.0))
+            .show(ui, |ui| {
+                let width = ui
+                    .painter()
+                    .layout_no_wrap(
+                        "Wrap lines".into(),
+                        egui::TextStyle::Body.resolve(ui.style()),
+                        p.text_secondary,
+                    )
+                    .size()
+                    .x;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width + 43.0, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        crate::remote_desktop::ui_kit::switch(
+                            ui,
+                            &mut self.wrap,
+                            "Wrap lines",
+                            None,
+                            &p,
+                        )
+                    },
+                );
+            });
+        egui::Frame::none()
+            .fill(p.terminal_bg)
+            .rounding(100.0)
+            .inner_margin(2.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    page::detail_tab(ui, &mut self.raw, false, "Formatted");
+                    page::detail_tab(ui, &mut self.raw, true, "Raw");
+                });
+            });
     }
 
     pub(super) fn download(&mut self, ui: &mut Ui, text: &str) {
@@ -156,7 +260,7 @@ impl LogView {
         } else {
             visible.len().min(RENDER_LIMIT)
         };
-        let height = (ui.available_height() - 33.0).max(48.0);
+        let height = (ui.available_height() - 45.0).max(24.0);
         egui::Frame::none()
             .fill(p.terminal_bg)
             .rounding(12.0)
@@ -166,7 +270,7 @@ impl LogView {
                 ui.set_min_width(width);
                 egui::ScrollArea::both()
                     .id_salt("container-log-well")
-                    .max_height((height - 16.0).max(32.0))
+                    .max_height(height)
                     .auto_shrink([false, false])
                     .stick_to_bottom(auto_scroll)
                     .show(ui, |ui| {
@@ -216,81 +320,115 @@ impl LogView {
                             }
                         }
                     });
+                ui.horizontal(|ui| {
+                    ui.colored_label(
+                        p.text_muted,
+                        format!("Showing {displayed} of {} captured lines", self.lines.len()),
+                    );
+                    if following {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                chip(ui, "● Following live", p.success);
+                            },
+                        );
+                    }
+                });
             });
-        ui.horizontal_wrapped(|ui| {
-            ui.colored_label(
-                p.text_muted,
-                format!("Showing {displayed} of {} captured lines", self.lines.len()),
-            );
-            if following {
-                chip(ui, "● Following live", p.success);
-            }
-        });
     }
 
     fn entry(&self, ui: &mut Ui, index: usize, line: &Line) {
         let p = page::theme(ui);
         let fill = if line.level == Some(Level::Error) {
             p.bg_card.lerp_to_gamma(p.danger, 0.10)
+        } else if index % 2 == 0 {
+            p.terminal_bg.lerp_to_gamma(p.bg_card, 0.42)
         } else {
             p.terminal_bg
         };
         egui::Frame::none()
             .fill(fill)
-            .rounding(8.0)
-            .inner_margin(5.0)
+            .rounding(7.0)
+            .inner_margin(egui::Margin::symmetric(7.0, 2.0))
             .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal_top(|ui| {
-                    if let Some(time) = &line.time {
-                        ui.label(RichText::new(time).small().monospace().color(p.text_muted));
-                    }
-                    if let Some((label, color)) = match line.level {
-                        Some(Level::Info) => Some(("INFO", p.success)),
-                        Some(Level::Warn) => Some(("WARN", p.warning)),
-                        Some(Level::Error) => Some(("ERROR", p.danger)),
-                        _ => None,
-                    } {
-                        chip(ui, label, color);
-                    }
-                    let id = ui.make_persistent_id(("formatted-log", index, line.time.as_deref()));
-                    egui::collapsing_header::CollapsingState::load_with_default_open(
-                        ui.ctx(),
-                        id,
-                        false,
-                    )
-                    .show_header(ui, |ui| {
-                        ui.vertical(|ui| {
-                            if !line.context.is_empty() {
+                let id = ui.make_persistent_id(("formatted-log", index, line.time.as_deref()));
+                let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                    ui.ctx(),
+                    id,
+                    false,
+                );
+                let icon = if state.is_open() {
+                    crate::lucide::CHEVRON_DOWN
+                } else {
+                    crate::lucide::CHEVRON_RIGHT
+                };
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        let expand = ui
+                            .add(page::focus_button(egui::Button::new(icon).frame(false)))
+                            .on_hover_text("Toggle full log entry");
+                        let response = ui
+                            .with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                if let Some(time) = &line.time {
+                                    ui.label(
+                                        RichText::new(time).small().monospace().color(p.text_muted),
+                                    );
+                                }
+                                let (label, color) = match line.level {
+                                    Some(Level::Info) => ("INFO", p.success),
+                                    Some(Level::Warn) => ("WARN", p.warning),
+                                    Some(Level::Error) => ("ERROR", p.danger),
+                                    _ => (line.postgres_level.as_deref().unwrap_or("LOG"), p.info),
+                                };
+                                chip(ui, label, color);
+                                if !line.context.is_empty() && ui.available_width() >= 85.0 {
+                                    crate::docker::ui_kit::table_label(
+                                        ui,
+                                        if line.postgres_level.is_some() {
+                                            29.0
+                                        } else {
+                                            (ui.available_width() * 0.26).min(120.0)
+                                        },
+                                        egui::Label::new(
+                                            RichText::new(&line.context)
+                                                .small()
+                                                .monospace()
+                                                .color(p.text_muted),
+                                        ),
+                                    )
+                                    .on_hover_text(&line.context);
+                                }
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(&line.context)
-                                            .small()
+                                        RichText::new(&line.message)
                                             .monospace()
-                                            .color(p.text_muted),
+                                            .color(p.log_stdout),
                                     )
-                                    .truncate(),
-                                )
-                                .on_hover_text(&line.context);
-                            }
-                            ui.add(
-                                egui::Label::new(RichText::new(&line.message).color(p.log_stdout))
+                                    .sense(egui::Sense::click())
                                     .wrap_mode(if self.wrap {
                                         egui::TextWrapMode::Wrap
                                     } else {
                                         egui::TextWrapMode::Truncate
                                     }),
-                            );
-                        });
-                    })
-                    .body(|ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(&line.raw).monospace())
-                                .wrap()
-                                .selectable(true),
-                        );
-                    });
-                });
+                                )
+                            })
+                            .inner;
+                        if expand.clicked() || response.clicked() {
+                            state.toggle(ui);
+                            state.store(ui.ctx());
+                        }
+                    },
+                );
+                if state.is_open() {
+                    ui.add(
+                        egui::Label::new(RichText::new(&line.raw).monospace())
+                            .wrap()
+                            .selectable(true),
+                    );
+                }
             });
     }
 }
@@ -309,4 +447,15 @@ fn formatted_logs_keep_plain_messages_and_parse_structured_severity() {
         Line::parse("plain log message").message,
         "plain log message"
     );
+}
+
+#[cfg(test)]
+#[test]
+fn formatted_postgres_logs_keep_the_pid_and_severity() {
+    let line = Line::parse(
+        "2026-12-09T14:46:28.044Z 2026-12-09 14:46:28.044 UTC [30] LOG:  checkpoint complete",
+    );
+    assert_eq!(line.context, "30");
+    assert_eq!(line.postgres_level.as_deref(), Some("LOG"));
+    assert_eq!(line.message, "checkpoint complete");
 }

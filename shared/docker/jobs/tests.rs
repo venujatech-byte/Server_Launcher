@@ -25,6 +25,7 @@ fn fixture_job(state: JobState) -> Job {
         live: Arc::new(Mutex::new(Live::default())),
         build: None,
         queue: Weak::new(),
+        history: Weak::new(),
     }
 }
 

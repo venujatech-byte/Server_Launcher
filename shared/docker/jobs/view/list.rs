@@ -6,6 +6,9 @@ use crate::docker::ui_kit::{primary_line, row_column};
 impl JobsView {
     pub(super) fn list(&mut self, ui: &mut Ui, queue: &mut JobQueue) {
         page::panel(ui, |ui| {
+            if let Some(error) = queue.history_error() {
+                ui.colored_label(page::theme(ui).warning, error);
+            }
             let states = queue
                 .records()
                 .iter()

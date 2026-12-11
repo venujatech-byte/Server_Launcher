@@ -101,14 +101,18 @@ pub(super) fn render(
             values: |point| pair(point.block),
         },
     ];
-    let columns = if ui.available_width() >= 325.0 { 2 } else { 1 };
-    for row in card.chunks(columns) {
-        ui.columns(columns, |columns| {
+    let gap = ui.spacing().item_spacing.y;
+    let row_height = (ui.available_height() - gap) / 2.0;
+    let small = ui.text_style_height(&egui::TextStyle::Small);
+    let body = ui.text_style_height(&egui::TextStyle::Body);
+    let plot_height = (row_height - 14.0 - body - 20.0 - 2.0 * small - 4.0 * gap).clamp(4.0, 110.0);
+    for row in card.chunks(2) {
+        ui.columns(2, |columns| {
             for (column, metric) in columns.iter_mut().zip(row) {
                 egui::Frame::none()
                     .fill(p.bg_subtle)
                     .rounding(12.0)
-                    .inner_margin(10.0)
+                    .inner_margin(7.0)
                     .show(column, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(RichText::new(metric.label).color(p.text_muted));
@@ -124,8 +128,7 @@ pub(super) fn render(
                             .truncate(),
                         )
                         .on_hover_text(&metric.note);
-                        ui.add_space(4.0);
-                        plot(ui, &points, metric);
+                        plot(ui, &points, metric, plot_height);
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(format!("{} min ago", window.as_secs() / 60))
@@ -164,9 +167,11 @@ struct Metric {
     values: fn(&Point) -> [Option<f64>; 2],
 }
 
-fn plot(ui: &mut Ui, points: &[Point], metric: &Metric) {
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::hover());
+fn plot(ui: &mut Ui, points: &[Point], metric: &Metric, height: f32) {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
     let max = points
         .iter()
         .flat_map(|p| (metric.values)(p).into_iter().flatten())

@@ -48,7 +48,7 @@ fn a_container_list_completed_while_stale_does_not_launch_inspection() {
     let context = egui::Context::default();
     let _ = context.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            containers.render(ui, &engine, 0, &mut lifecycle, &mut queue, "Fixture", true);
+            containers.render(ui, &engine, 0, &mut lifecycle, &mut queue, "Fixture", true, None);
         });
     });
     assert_eq!(containers.rows.len(), 1);

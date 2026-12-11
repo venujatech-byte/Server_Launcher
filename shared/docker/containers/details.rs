@@ -29,34 +29,49 @@ impl Containers {
                         .unwrap_or_default()
                         .trim_start_matches('/');
                     let state = info["State"]["Status"].as_str().unwrap_or("Unavailable");
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add(egui::Label::new(RichText::new(name).heading().strong()).truncate())
-                            .on_hover_text(name);
-                        let (status, color) = match state {
-                            "running" => ("● Running", p.success),
-                            "paused" => ("● Paused", p.warning),
-                            "restarting" => ("● Restarting", p.warning),
-                            "exited" | "dead" | "created" => ("○ Stopped", p.text_muted),
-                            _ => (state, p.text_muted),
-                        };
-                        super::chip(ui, status, color);
-                        if let Some(id) = info["Id"].as_str().filter(|id| !id.is_empty()) {
-                            let short = id.get(..12).unwrap_or(id);
-                            if ui
-                                .button(
-                                    RichText::new(format!("{short}  {}", crate::lucide::COPY))
-                                        .monospace(),
-                                )
-                                .on_hover_text("Copy full container ID")
-                                .clicked()
-                            {
-                                ui.ctx().copy_text(id.to_owned());
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            if self.detail.is_none() {
+                                lifecycle.controls(ui, engine, info, blocked);
                             }
-                        }
-                    });
-                    if self.detail.is_none() {
-                        lifecycle.controls(ui, engine, info, blocked);
-                    }
+                            let (status, color) = match state {
+                                "running" => ("● Running", p.success),
+                                "paused" => ("● Paused", p.warning),
+                                "restarting" => ("● Restarting", p.warning),
+                                "exited" | "dead" | "created" => ("○ Stopped", p.text_muted),
+                                _ => (state, p.text_muted),
+                            };
+                            if let Some(id) = info["Id"].as_str().filter(|id| !id.is_empty()) {
+                                let short = id.get(..12).unwrap_or(id);
+                                let caption = if ui.available_width() >= 280.0 {
+                                    format!("{short}  {}", crate::lucide::COPY)
+                                } else {
+                                    crate::lucide::COPY.to_owned()
+                                };
+                                if ui
+                                    .button(RichText::new(caption).monospace())
+                                    .on_hover_text(format!("Copy container ID: {id}"))
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(id.to_owned());
+                                }
+                            }
+                            super::chip(ui, status, color);
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(RichText::new(name).heading().strong())
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(name);
+                                },
+                            );
+                        },
+                    );
                 }
                 if self.selected.is_none() {
                     ui.colored_label(p.text_muted, "Select a container to see its details.");

@@ -72,8 +72,10 @@ impl Compose {
         form_dialog(ui.ctx(), "compose-project-editor", title, 580.0)
             .show(ui.ctx(), |ui| {
                 dismiss = form_header(ui, title, engine_name, self.pending_create.is_none());
+                let body_height = (ui.ctx().screen_rect().height() - 175.0).max(110.0);
                 egui::ScrollArea::vertical()
-                    .max_height((ui.ctx().screen_rect().height() - 175.0).max(110.0))
+                    .min_scrolled_height(body_height)
+                    .max_height(body_height)
                     .show(ui, |ui| {
                         form_section(ui, |ui| {
                             form_label(ui, "Project name");
@@ -81,9 +83,7 @@ impl Compose {
                             form_label(ui, "Project directory");
                             form_text(ui, &mut editor.directory, "Absolute path on this machine");
                             form_label(ui, if editor.create { "New Compose file" } else { "Compose files" });
-                            ui.add(egui::TextEdit::multiline(&mut editor.files)
-                                .font(egui::TextStyle::Monospace)
-                                .hint_text("/path/to/compose.yaml")
+                            ui.add(crate::docker::ui_kit::text_input(ui, egui::TextEdit::multiline(&mut editor.files).font(egui::TextStyle::Monospace), "/path/to/compose.yaml")
                                 .desired_width(f32::INFINITY).desired_rows(3));
                             if !editor.create {
                                 ui.horizontal_wrapped(|ui| {

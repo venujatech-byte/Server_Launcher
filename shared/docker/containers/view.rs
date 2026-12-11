@@ -37,21 +37,32 @@ impl Containers {
             .rounding(12.0)
             .inner_margin(12.0)
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    page::search(ui, &mut self.search, "Search by name, image or port");
-                    for (filter, label, count) in [
-                        (Filter::All, "All", self.rows.len()),
-                        (Filter::Running, "Running", self.running_count),
-                        (Filter::Stopped, "Stopped", self.stopped_count),
-                    ] {
-                        let caption = if self.count().is_some() {
-                            format!("{label}  {count}")
-                        } else {
-                            label.into()
-                        };
-                        page::filter(ui, &mut self.filter, filter, &caption);
-                    }
-                });
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        for (filter, label, count) in [
+                            (Filter::Stopped, "Stopped", self.stopped_count),
+                            (Filter::Running, "Running", self.running_count),
+                            (Filter::All, "All", self.rows.len()),
+                        ] {
+                            let caption =
+                                if self.count().is_some() && ui.max_rect().width() >= 390.0 {
+                                    format!("{label}  {count}")
+                                } else {
+                                    label.into()
+                                };
+                            page::filter(ui, &mut self.filter, filter, &caption);
+                        }
+                        crate::docker::ui_kit::search_field(
+                            ui,
+                            &mut self.search,
+                            "Search by name, image or port",
+                            ui.available_width(),
+                        );
+                    },
+                );
                 if let Some(error) = &self.inventory_error {
                     ui.colored_label(page::theme(ui).danger, error);
                 }

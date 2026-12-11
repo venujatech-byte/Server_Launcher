@@ -48,9 +48,10 @@ impl ProjectReview {
             let directory_changed = ui
                 .add_sized(
                     [path_width, ui.spacing().interact_size.y],
-                    egui::TextEdit::singleline(&mut self.directory)
-                        .font(egui::TextStyle::Monospace)
-                        .hint_text("Absolute project path"),
+                    crate::docker::ui_kit::text_input(
+                        ui, egui::TextEdit::singleline(&mut self.directory).font(egui::TextStyle::Monospace),
+                        "Absolute project path",
+                    ).desired_width(f32::INFINITY),
                 )
                 .changed();
             if source_changed || directory_changed {
@@ -409,7 +410,8 @@ impl ProjectReview {
         recipe: Result<Recipe, String>,
     ) -> bool {
         let mut cancel = false;
-        ui.with_layout(
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
             egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
             |ui| {
                 if ui
@@ -531,7 +533,7 @@ fn field_label(ui: &mut Ui, title: &str) {
 fn text_field(ui: &mut Ui, value: &mut String, hint: &str) -> bool {
     ui.add_sized(
         [ui.available_width(), ui.spacing().interact_size.y],
-        egui::TextEdit::singleline(value).hint_text(hint),
+        crate::docker::ui_kit::text_input(ui, egui::TextEdit::singleline(value), hint).desired_width(f32::INFINITY),
     )
     .changed()
 }

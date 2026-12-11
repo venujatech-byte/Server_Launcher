@@ -206,9 +206,7 @@ impl Installer {
                             ui.colored_label(theme(ui).text_muted, "Docker management over SSH requires a Linux host with a Unix socket.");
                         }
                         if plan.accepts_password() {
-                            let mut edit = egui::TextEdit::singleline(&mut *self.password)
-                                .password(true)
-                                .hint_text("Sudo password (if required)")
+                            let mut edit = crate::docker::ui_kit::text_input(ui, egui::TextEdit::singleline(&mut *self.password).password(true), "Sudo password (if required)")
                                 .show(ui);
                             edit.state.clear_undoer();
                             edit.state.store(ui.ctx(), edit.response.id);

@@ -45,12 +45,13 @@ impl Catalog {
                 let width = (ui.available_width() - 78.0).max(60.0);
                 let edit = ui.add_sized(
                     [width, ui.spacing().interact_size.y],
-                    egui::TextEdit::singleline(&mut self.query)
-                        .hint_text(format!(
-                            "{}  nginx, alpine, or nginx:alpine",
-                            crate::lucide::SEARCH
-                        ))
-                        .char_limit(128),
+                    crate::docker::ui_kit::text_input(
+                        ui,
+                        egui::TextEdit::singleline(&mut self.query),
+                        format!("{}  nginx, alpine, or nginx:alpine", crate::lucide::SEARCH),
+                    )
+                    .desired_width(f32::INFINITY)
+                    .char_limit(128),
                 );
                 let p = page::theme(ui);
                 let submit = ui
@@ -187,9 +188,13 @@ impl Catalog {
                     let width = (ui.available_width() - 83.0).max(60.0);
                     let edit = ui.add_sized(
                         [width, ui.spacing().interact_size.y],
-                        egui::TextEdit::singleline(&mut self.exact_tag)
-                            .hint_text("Exact tag")
-                            .char_limit(128),
+                        crate::docker::ui_kit::text_input(
+                            ui,
+                            egui::TextEdit::singleline(&mut self.exact_tag),
+                            "Exact tag",
+                        )
+                        .desired_width(f32::INFINITY)
+                        .char_limit(128),
                     );
                     let find = ui
                         .add_enabled(

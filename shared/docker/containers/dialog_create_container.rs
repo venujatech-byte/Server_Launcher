@@ -5,7 +5,8 @@ use crate::docker::{
     jobs::{Job, JobQueue, JobState},
     page,
     ui_kit::{
-        chip, detail_card, form_dialog, form_header, form_section, form_segments, requests::Read,
+        chip, detail_card, form_dialog, form_header, form_section, form_segments, form_width,
+        requests::Read, text_input,
     },
     Engine,
 };
@@ -27,11 +28,12 @@ impl Create {
             self.images = Some(result);
         }
         let viewport = ui.ctx().screen_rect().size();
-        let width = (viewport.x - 44.0).clamp(220.0, 700.0);
+        const WIDTH: f32 = 560.0;
+        let width = form_width(ui.ctx(), WIDTH);
         let short = viewport.y < 575.0 || width < 445.0;
         let mut close = false;
         let mut submitted = None;
-        form_dialog(ui.ctx(), "docker-create", "New container", 700.0).show(ui.ctx(), |ui| {
+        form_dialog(ui.ctx(), "docker-create", "New container", WIDTH).show(ui.ctx(), |ui| {
             close = form_header(ui, "New container", engine_name, true);
             ui.spacing_mut().item_spacing.y = 4.0;
             let p = page::theme(ui);
@@ -68,36 +70,43 @@ impl Create {
                     "Wait for the engine connection before creating a container.",
                 );
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled(
-                        !stale,
-                        page::focus_button(page::primary(ui, "Create container")),
-                    )
-                    .clicked()
-                {
-                    let windows_local = cfg!(windows) && matches!(engine, Engine::Local(_));
-                    match self.flags(windows_local).and_then(|(args, environment)| {
-                        queue
-                            .submit_create(engine, args, environment)
-                            .map_err(|error| error.to_string())
-                    }) {
-                        Ok(job) => {
-                            submitted = Some(job);
-                            close = true;
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                egui::Layout::right_to_left(egui::Align::Center),
+                |ui| {
+                    if ui
+                        .add_enabled(
+                            !stale,
+                            page::focus_button(page::primary(ui, "Create container")),
+                        )
+                        .clicked()
+                    {
+                        let windows_local = cfg!(windows) && matches!(engine, Engine::Local(_));
+                        match self.flags(windows_local).and_then(|(args, environment)| {
+                            queue
+                                .submit_create(engine, args, environment)
+                                .map_err(|error| error.to_string())
+                        }) {
+                            Ok(job) => {
+                                submitted = Some(job);
+                                close = true;
+                            }
+                            Err(error) => self.error = Some(error),
                         }
-                        Err(error) => self.error = Some(error),
                     }
-                }
-                close |= ui
-                    .add(page::focus_button(egui::Button::new("Cancel")))
-                    .clicked();
-                if ui.available_width() > 235.0 {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.colored_label(p.text_muted, "Start it from Containers after creation.");
-                    });
-                }
-            });
+                    close |= ui
+                        .add(page::focus_button(egui::Button::new("Cancel")))
+                        .clicked();
+                    if ui.available_width() > 235.0 {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.colored_label(
+                                p.text_muted,
+                                "Start it from Containers after creation.",
+                            );
+                        });
+                    }
+                },
+            );
         });
         if close {
             *self = Self::default();
@@ -117,15 +126,24 @@ impl Create {
                         .on_hover_text(&self.image);
                 } else {
                     image.horizontal(|ui| {
-                        let width = (ui.available_width() - 45.0).max(24.0);
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.image)
-                                .hint_text("nginx:latest")
-                                .font(egui::TextStyle::Monospace)
-                                .desired_width(width),
+                        let picker_width = 2.0 * ui.spacing().button_padding.x
+                            + ui.spacing().icon_width
+                            + ui.spacing().icon_spacing;
+                        let width =
+                            (ui.available_width() - picker_width - ui.spacing().item_spacing.x)
+                                .max(0.0);
+                        ui.add_sized(
+                            [width, ui.spacing().interact_size.y],
+                            text_input(
+                                ui,
+                                egui::TextEdit::singleline(&mut self.image)
+                                    .font(egui::TextStyle::Monospace),
+                                "nginx:latest",
+                            )
+                            .desired_width(f32::INFINITY),
                         );
                         egui::ComboBox::from_id_salt("create-installed-images")
-                            .width(28.0)
+                            .width(picker_width)
                             .selected_text("")
                             .show_ui(ui, |ui| {
                                 if self.images.is_none() && self.image_request.is_none() && !stale {
@@ -302,12 +320,14 @@ impl Create {
                 .id_salt("create-env-input")
                 .max_height(44.0)
                 .show(ui, |ui| {
-                    let mut edit = egui::TextEdit::multiline(&mut *self.environment)
-                        .code_editor()
-                        .hint_text("NAME=value")
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY)
-                        .show(ui);
+                    let mut edit = text_input(
+                        ui,
+                        egui::TextEdit::multiline(&mut *self.environment).code_editor(),
+                        "NAME=value",
+                    )
+                    .desired_rows(2)
+                    .desired_width(f32::INFINITY)
+                    .show(ui);
                     edit.state.clear_undoer();
                     edit.state.store(ui.ctx(), edit.response.id);
                 });
@@ -390,11 +410,7 @@ fn binding_header(ui: &mut Ui, title: &str, add: &str, count: usize, index: &mut
 
 fn field(ui: &mut Ui, label: &str, hint: &str, value: &mut String) {
     ui.colored_label(page::theme(ui).text_muted, label);
-    ui.add(
-        egui::TextEdit::singleline(value)
-            .hint_text(hint)
-            .desired_width(f32::INFINITY),
-    );
+    ui.add(text_input(ui, egui::TextEdit::singleline(value), hint).desired_width(f32::INFINITY));
 }
 
 pub fn job_message(state: JobState) -> &'static str {

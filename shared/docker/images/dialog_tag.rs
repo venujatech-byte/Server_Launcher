@@ -1,9 +1,15 @@
 //! Draws the new image tag prompt.
 
-use egui::{TextEdit, Ui};
+use crate::docker::ui_kit::{form_label, form_section, form_text};
+use egui::{Label, RichText, Ui};
 
 pub(super) fn render(ui: &mut Ui, source: &str, input: &mut String) {
-    ui.label(format!("Source image: {source}"));
-    ui.label("New repository and tag");
-    ui.add(TextEdit::singleline(input).hint_text("my-image:latest"));
+    form_section(ui, |ui| {
+        form_label(ui, "Source image");
+        ui.add(Label::new(RichText::new(source).monospace()).truncate())
+            .on_hover_text(source);
+        ui.add_space(4.0);
+        form_label(ui, "New repository and tag");
+        form_text(ui, input, "my-image:latest");
+    });
 }

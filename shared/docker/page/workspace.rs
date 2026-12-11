@@ -13,14 +13,13 @@ impl DockerPage {
         let p = theme(ui);
         let stale = !event_state.reachable;
         if let Some(Connection::Online(_, engine)) = &self.connection {
-            ui.add_space(6.0);
-            Frame::none()
+            ui.add_space(3.0);
+            let tabs = Frame::none()
                 .fill(p.bg_card)
                 .rounding(14.0)
-                .inner_margin(egui::Margin::same(5.0))
+                .inner_margin(egui::Margin::same(3.0))
                 .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = 4.0;
                     ui.horizontal_wrapped(|ui| {
                         for view in VIEWS {
                             let (label, count) = match view {
@@ -66,11 +65,13 @@ impl DockerPage {
                             }
                         }
                     });
-                });
+                })
+                .response
+                .rect;
             if self.view != View::Containers {
                 self.containers.pause_inventory();
             }
-            ui.add_space(6.0);
+            ui.add_space(3.0);
             use super::super::events::Inventory;
             let name = host.map(target_label).unwrap_or_else(|| "This PC".into());
             let engine_name = format!("{name} · {}", engine.target().context());
@@ -117,6 +118,7 @@ impl DockerPage {
                         &mut self.jobs,
                         &engine_name,
                         stale,
+                        Some(tabs),
                     );
                 }
                 View::Images => {

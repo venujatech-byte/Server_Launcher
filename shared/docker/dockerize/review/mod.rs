@@ -228,7 +228,7 @@ impl ProjectReview {
         }
         let mut close = false;
         let viewport = ctx.screen_rect().size();
-        let width = (viewport.x - 56.0).clamp(200.0, 1040.0);
+        let width = (viewport.x - 56.0).clamp(200.0, 960.0);
         let id = egui::Id::new("dockerize-project-review");
         crate::modals::modal_backdrop(ctx, id);
         egui::Window::new("Dockerize this project")
@@ -238,6 +238,9 @@ impl ProjectReview {
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .default_width(width)
+            .min_width(width)
+            .max_width(width)
+            .default_height(0.0)
             .frame(
                 card(page::theme_for(ctx).bg_main)
                     .rounding(20.0)
@@ -263,6 +266,7 @@ impl ProjectReview {
                 let body_height =
                     (viewport.y - ui.min_rect().height() - footer_height - 44.0).max(75.0);
                 let recipe = egui::ScrollArea::vertical()
+                    .min_scrolled_height(body_height)
                     .max_height(body_height)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {

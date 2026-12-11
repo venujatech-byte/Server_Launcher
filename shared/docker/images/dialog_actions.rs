@@ -336,22 +336,34 @@ impl ImageActions {
         let mut close = false;
         let mut job = None;
         let pull = matches!(review.action, Action::Pull);
+        let compact_form = match review.action {
+            Action::Tag { .. } => Some(("docker-image-tag", "Tag image")),
+            Action::Push { .. } => Some(("docker-image-push", "Push image")),
+            Action::Login { .. } => Some(("docker-image-login", "Registry login")),
+            _ => None,
+        };
+        let themed_form = pull || compact_form.is_some();
         let dialog = if pull {
-            form_dialog(ui.ctx(), "docker-image-pull", "Pull image", 610.0)
+            form_dialog(ui.ctx(), "docker-image-pull", "Pull image", 500.0)
+        } else if let Some((id, title)) = compact_form {
+            form_dialog(ui.ctx(), id, title, 410.0)
         } else {
             page::dialog(ui.ctx(), "docker-image-action", review.action.label())
         };
         dialog.show(ui.ctx(), |ui| {
-            if pull {
-                close = form_header(ui, "Pull image", engine_name, true);
+            if themed_form {
+                let title = compact_form.map_or("Pull image", |(_, title)| title);
+                close = form_header(ui, title, engine_name, true);
             } else {
                 page::dialog_style(ui);
                 ui.label(RichText::new(engine_name).color(page::theme(ui).text_muted));
             }
             match &review.action {
                 Action::Pull => {
+                    let body_height = (ui.ctx().screen_rect().height() - 175.0).max(110.0);
                     egui::ScrollArea::vertical()
-                        .max_height((ui.ctx().screen_rect().height() - 175.0).max(110.0))
+                        .min_scrolled_height(body_height)
+                        .max_height(body_height)
                         .show(ui, |ui| {
                             dialog_pull_image::render(
                                 ui,
@@ -388,45 +400,54 @@ impl ImageActions {
             if stale {
                 ui.colored_label(page::theme(ui).warning, "Wait for the engine connection.");
             }
-            let layout = if pull {
+            if compact_form.is_some() {
+                ui.add_space(5.0);
+            }
+            let layout = if themed_form {
                 egui::Layout::right_to_left(egui::Align::Center)
             } else {
                 egui::Layout::left_to_right(egui::Align::Center)
             };
-            ui.with_layout(layout, |ui| {
-                if !pull && ui.button("Cancel").clicked() {
-                    close = true;
-                }
-                let pull_label = format!("{}  Pull image", crate::lucide::DOWNLOAD);
-                if ui
-                    .add_enabled(
-                        !stale,
-                        page::focus_button(if pull {
-                            page::primary(ui, &pull_label)
-                        } else {
-                            egui::Button::new(review.action.label())
-                        }),
-                    )
-                    .clicked()
-                {
-                    match submit(
-                        engine,
-                        queue,
-                        &review.action,
-                        review.input.trim(),
-                        std::mem::take(&mut review.secret),
-                    ) {
-                        Ok(queued) => {
-                            job = Some(queued);
-                            close = true;
-                        }
-                        Err(error) => review.error = Some(error),
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                layout,
+                |ui| {
+                    if !themed_form && ui.button("Cancel").clicked() {
+                        close = true;
                     }
-                }
-                if pull && ui.button("Cancel").clicked() {
-                    close = true;
-                }
-            });
+                    let pull_label = format!("{}  Pull image", crate::lucide::DOWNLOAD);
+                    if ui
+                        .add_enabled(
+                            !stale,
+                            page::focus_button(if pull {
+                                page::primary(ui, &pull_label)
+                            } else if themed_form {
+                                page::primary(ui, review.action.label())
+                            } else {
+                                egui::Button::new(review.action.label())
+                            }),
+                        )
+                        .clicked()
+                    {
+                        match submit(
+                            engine,
+                            queue,
+                            &review.action,
+                            review.input.trim(),
+                            std::mem::take(&mut review.secret),
+                        ) {
+                            Ok(queued) => {
+                                job = Some(queued);
+                                close = true;
+                            }
+                            Err(error) => review.error = Some(error),
+                        }
+                    }
+                    if themed_form && ui.button("Cancel").clicked() {
+                        close = true;
+                    }
+                },
+            );
         });
         if close {
             self.review = None;

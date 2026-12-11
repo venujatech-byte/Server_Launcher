@@ -16,9 +16,7 @@ impl DockerPage {
                 ui.strong(host.map_or("This PC", |host| &host.name));
                 ui.label(message);
                 let password = ui.add(
-                    egui::TextEdit::singleline(&mut *self.sudo_input)
-                        .password(true)
-                        .hint_text("Sudo password")
+                    crate::docker::ui_kit::text_input(ui, egui::TextEdit::singleline(&mut *self.sudo_input).password(true), "Sudo password")
                         .desired_width(360.0),
                 );
                 if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), password.id) {

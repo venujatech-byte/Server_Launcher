@@ -1,6 +1,7 @@
 //! Track Docker job targets, state transitions, execution, and reconciliation details.
 
 pub(super) mod view;
+mod history;
 mod output;
 mod queue;
 #[cfg(test)]
@@ -24,7 +25,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct JobTarget {
     machine: String,
     endpoint: String,
@@ -84,7 +85,8 @@ impl JobEngine<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum JobState {
     Queued,
     Running,
@@ -233,6 +235,7 @@ pub struct Job {
     live: Arc<Mutex<Live>>,
     build: Option<Arc<Mutex<super::builds::Progress>>>,
     queue: Weak<Mutex<VecDeque<Pending>>>,
+    history: Weak<history::History>,
 }
 
 #[derive(Default)]
@@ -246,6 +249,12 @@ impl Job {
     pub(in crate::docker) fn wake(&self) {
         if let Some(wake) = &self.wake {
             wake();
+        }
+    }
+
+    fn persist_history(&self) {
+        if let Some(history) = self.history.upgrade() {
+            history.flush();
         }
     }
 
@@ -318,6 +327,7 @@ impl Job {
                     queue.lock().unwrap().retain(|pending| !Arc::ptr_eq(&pending.job.data, &self.data));
                 }
                 self.mirror_build("Canceled before the build started.");
+                self.persist_history();
                 self.wake();
             }
             JobState::Running => self.cancel.store(true, Ordering::Release),
@@ -361,6 +371,7 @@ impl Pending {
             self.job.snapshot().target.label()
         ));
         self.job.live.lock().unwrap().stage = "Checking prerequisites";
+        self.job.persist_history();
         self.job.wake();
         let check = self.preflight.map_or(Ok(()), |check| check());
         if check.is_err() || self.job.cancel_requested() {
@@ -375,6 +386,7 @@ impl Pending {
             let state = data.state;
             drop(data);
             self.job.mirror_build(super::builds::state(state));
+            self.job.persist_history();
             self.job.wake();
             return;
         }
@@ -467,6 +479,7 @@ impl Pending {
         data.output = output.into();
         drop(data);
         self.job.mirror_build(super::builds::state(state));
+        self.job.persist_history();
         self.job.wake();
     }
 }

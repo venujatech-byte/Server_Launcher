@@ -43,6 +43,7 @@ impl DockerPage {
                     Some(Connection::Unavailable(label, _)) => (*label, p.danger),
                     None => ("Checking engine", p.text_muted),
                 };
+                let inline_container_metadata = self.view == View::Containers && ui.available_width() >= 620.0;
                 let mut identity = |ui: &mut Ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
@@ -72,9 +73,24 @@ impl DockerPage {
                                 });
                         });
                         if let Some(meta) = &metadata {
-                            ui.label(RichText::new(meta).small().color(p.text_muted));
-                            if event_state.live && !stale {
-                                ui.label(RichText::new("Live updates on").small().color(p.text_muted));
+                            if inline_container_metadata {
+                                let caption = if event_state.live && !stale {
+                                    format!("{meta} · Live updates on")
+                                } else {
+                                    meta.clone()
+                                };
+                                if ui.available_width() >= 24.0 {
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&caption).small().color(p.text_muted))
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(caption);
+                                }
+                            } else {
+                                ui.label(RichText::new(meta).small().color(p.text_muted));
+                                if event_state.live && !stale {
+                                    ui.label(RichText::new("Live updates on").small().color(p.text_muted));
+                                }
                             }
                         }
                     });

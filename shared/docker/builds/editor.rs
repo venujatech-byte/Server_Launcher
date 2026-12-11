@@ -35,7 +35,7 @@ impl Builds {
             }
         }
         let mut close = false;
-        form_dialog(ui.ctx(), "docker-build-editor", "New build", 620.0).show(ui.ctx(), |ui| {
+        form_dialog(ui.ctx(), "docker-build-editor", "New build", 520.0).show(ui.ctx(), |ui| {
             close = form_header(ui, "New build", engine_name, true);
             let remote = matches!(engine, Engine::Remote(_));
             if remote {
@@ -51,8 +51,10 @@ impl Builds {
                     self.draft.directory.clear();
                 }
             }
+            let body_height = (ui.ctx().screen_rect().height() - 205.0).max(125.0);
             egui::ScrollArea::vertical()
-                .max_height((ui.ctx().screen_rect().height() - 205.0).max(125.0))
+                .min_scrolled_height(body_height)
+                .max_height(body_height)
                 .show(ui, |ui| {
                     form_section(ui, |ui| {
                         let folder = if remote && !self.draft.upload {
@@ -154,7 +156,8 @@ impl Builds {
             } else if self.pending_buildx.is_some() {
                 form_label(ui, "Checking Buildx support…");
             }
-            ui.with_layout(
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
                 egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
                 |ui| {
                     for (caption, check) in [("Build image", false), ("Check Dockerfile", true)] {

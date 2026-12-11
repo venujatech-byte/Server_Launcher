@@ -104,11 +104,13 @@ pub(in crate::docker) fn form_dialog(
     title: &str,
     max_width: f32,
 ) -> egui::Window<'static> {
-    let width = (ctx.screen_rect().width() - 44.0).clamp(220.0, max_width);
+    let width = form_width(ctx, max_width);
     dialog(ctx, id, title)
         .title_bar(false)
         .default_width(width)
+        .min_width(width)
         .max_width(width)
+        .default_height(0.0)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .frame(
             ui_kit::dialog_frame(&dialog_palette(ctx))
@@ -118,6 +120,10 @@ pub(in crate::docker) fn form_dialog(
         )
 }
 
+pub(in crate::docker) fn form_width(ctx: &egui::Context, width: f32) -> f32 {
+    (ctx.screen_rect().width() - 44.0).clamp(220.0, width)
+}
+
 pub(in crate::docker) fn form_header(
     ui: &mut Ui,
     title: &str,
@@ -125,7 +131,7 @@ pub(in crate::docker) fn form_header(
     closable: bool,
 ) -> bool {
     match_widgets(ui);
-    ui.set_min_width(ui.available_width());
+    ui.set_width(ui.available_width());
     let engine_label = engine.rsplit_once(" · ").map_or(engine, |(name, _)| name);
     let closed = ui
         .horizontal(|ui| {
@@ -173,10 +179,20 @@ pub(in crate::docker) fn form_label(ui: &mut Ui, text: &str) {
 pub(in crate::docker) fn form_text(ui: &mut Ui, value: &mut String, hint: &str) -> egui::Response {
     ui.add_sized(
         [ui.available_width(), ui.spacing().interact_size.y],
-        egui::TextEdit::singleline(value)
-            .font(egui::TextStyle::Monospace)
-            .hint_text(hint),
+        text_input(ui, egui::TextEdit::singleline(value).font(egui::TextStyle::Monospace), hint)
+            .desired_width(f32::INFINITY),
     )
+}
+
+pub(in crate::docker) fn text_input<'a>(
+    ui: &Ui,
+    edit: egui::TextEdit<'a>,
+    hint: impl Into<String>,
+) -> egui::TextEdit<'a> {
+    edit.hint_text(RichText::new(hint).color(theme(ui).text_muted))
+        .margin(egui::Margin::symmetric(9.0, 4.0))
+        .vertical_align(egui::Align::Center)
+        .min_size(egui::vec2(0.0, ui.spacing().interact_size.y))
 }
 
 pub(in crate::docker) fn form_segments<T: Copy + PartialEq>(
@@ -321,11 +337,14 @@ pub(in crate::docker) fn detail_tab<T: PartialEq>(ui: &mut Ui, value: &mut T, op
 
 pub(in crate::docker) fn search(ui: &mut Ui, query: &mut String, hint: &str) {
     let width = (ui.available_width() * 0.55).clamp(110.0, 345.0);
-    ui.add(
-        egui::TextEdit::singleline(query)
-            .hint_text(format!("{}  {hint}", crate::lucide::SEARCH))
-            .desired_width(width)
-            .min_size(egui::vec2(0.0, ui.spacing().interact_size.y)),
+    search_field(ui, query, hint, width.min(ui.available_width()));
+}
+
+pub(in crate::docker) fn search_field(ui: &mut Ui, query: &mut String, hint: &str, width: f32) {
+    ui.add_sized(
+        egui::vec2(width.max(0.0), ui.spacing().interact_size.y),
+        text_input(ui, egui::TextEdit::singleline(query), format!("{}  {hint}", crate::lucide::SEARCH))
+            .desired_width(f32::INFINITY),
     );
 }
 
@@ -607,7 +626,15 @@ pub(in crate::docker) enum Pane {
     Detail,
 }
 
-pub(in crate::docker) fn resource_panes(ui: &mut Ui, mut show: impl FnMut(&mut Ui, Pane)) {
+pub(in crate::docker) fn resource_panes(ui: &mut Ui, show: impl FnMut(&mut Ui, Pane)) {
+    resource_panes_with_tabs(ui, None, show);
+}
+
+pub(in crate::docker) fn resource_panes_with_tabs(
+    ui: &mut Ui,
+    tabs: Option<egui::Rect>,
+    mut show: impl FnMut(&mut Ui, Pane),
+) {
     let available = ui.available_size();
     let minimum = if available.x < 790.0 { 560.0 } else { 350.0 };
     if available.y < minimum {
@@ -617,22 +644,31 @@ pub(in crate::docker) fn resource_panes(ui: &mut Ui, mut show: impl FnMut(&mut U
                 draw_panes(
                     ui,
                     egui::vec2(ui.available_width(), minimum),
+                    None,
                     &mut show,
                 );
             });
     } else {
-        draw_panes(ui, available, &mut show);
+        draw_panes(ui, available, tabs, &mut show);
     }
 }
 
-fn draw_panes(ui: &mut Ui, size: egui::Vec2, show: &mut impl FnMut(&mut Ui, Pane)) {
+fn draw_panes(
+    ui: &mut Ui,
+    size: egui::Vec2,
+    tabs: Option<egui::Rect>,
+    show: &mut impl FnMut(&mut Ui, Pane),
+) {
     let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let gap = 14.0;
     let (list, detail) = if size.x >= 790.0 {
         let split = area.left() + (size.x - gap) * 0.50;
+        let detail_top = tabs
+            .filter(|tabs| tabs.right() <= split)
+            .map_or(area.top(), |tabs| tabs.top());
         (
             egui::Rect::from_min_max(area.min, egui::pos2(split, area.bottom())),
-            egui::Rect::from_min_max(egui::pos2(split + gap, area.top()), area.max),
+            egui::Rect::from_min_max(egui::pos2(split + gap, detail_top), area.max),
         )
     } else {
         let split = area.top() + (size.y - gap) * 0.45;

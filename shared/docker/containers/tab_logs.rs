@@ -115,11 +115,18 @@ impl Logs {
         if container {
             self.view.filters(ui, &text);
         }
+        let p = crate::docker::page::theme(ui);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            let reload = if container {
+                format!("{}  Reload", crate::lucide::REFRESH_CW)
+            } else {
+                "Reload recent".into()
+            };
             if ui
                 .add_enabled(
                     !stale,
-                    egui::Button::new(if container { "Reload" } else { "Reload recent" }),
+                    crate::docker::page::focus_button(egui::Button::new(reload)),
                 )
                 .on_disabled_hover_text(STALE_MESSAGE)
                 .clicked()
@@ -129,11 +136,15 @@ impl Logs {
             if ui
                 .add_enabled(
                     !stale,
-                    egui::Button::new(if following {
-                        "Stop following"
-                    } else {
-                        "Follow"
-                    }),
+                    crate::docker::page::focus_button(egui::Button::new(
+                        if following && container {
+                            RichText::new("●  Stop following").color(p.success)
+                        } else if following {
+                            RichText::new("Stop following")
+                        } else {
+                            RichText::new("Follow")
+                        },
+                    )),
                 )
                 .on_disabled_hover_text(STALE_MESSAGE)
                 .clicked()
@@ -152,7 +163,11 @@ impl Logs {
             if ui
                 .add_enabled(
                     !text.is_empty(),
-                    egui::Button::new(if container { "Copy" } else { "Copy logs" }),
+                    crate::docker::page::focus_button(egui::Button::new(if container {
+                        format!("{}  Copy", crate::lucide::COPY)
+                    } else {
+                        "Copy logs".into()
+                    })),
                 )
                 .on_hover_text("Copy all captured logs")
                 .clicked()

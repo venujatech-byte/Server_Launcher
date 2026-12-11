@@ -109,6 +109,7 @@ impl Containers {
         queue: &mut super::jobs::JobQueue,
         engine_name: &str,
         stale: bool,
+        tabs: Option<egui::Rect>,
     ) {
         if stale {
             self.preview.close();
@@ -163,7 +164,7 @@ impl Containers {
         }
 
         let mut chosen = None;
-        super::page::resource_panes(ui, |ui, pane| match pane {
+        super::ui_kit::resource_panes_with_tabs(ui, tabs, |ui, pane| match pane {
             super::page::Pane::List => chosen = self.list(ui, stale),
             super::page::Pane::Detail => {
                 self.details(ui, engine, lifecycle, queue, engine_name, stale);

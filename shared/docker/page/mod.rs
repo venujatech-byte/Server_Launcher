@@ -122,7 +122,12 @@ pub(super) struct ExistingBuildHandoff {
 
 impl DockerPage {
     pub(crate) fn with_sudo_hosts(sudo_hosts: BTreeSet<String>) -> Self {
-        Self { sudo_hosts, ..Self::default() }
+        let history_path = crate::config::ConfigFile::default_path().with_file_name("docker-jobs.json");
+        Self {
+            sudo_hosts,
+            jobs: super::jobs::JobQueue::with_history(&history_path),
+            ..Self::default()
+        }
     }
 
     pub(crate) fn sudo_hosts(&self) -> &BTreeSet<String> {

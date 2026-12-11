@@ -1,6 +1,6 @@
 //! Draws the selected container overview and its links to other actions.
 
-use super::{backend::mount_description, Containers, DetailTab};
+use super::{backend::mount_details, Containers, DetailTab};
 use crate::docker::{jobs, lifecycle, page, Engine};
 use egui::{RichText, Ui};
 use std::net::IpAddr;
@@ -45,6 +45,9 @@ impl Containers {
                                 ui.horizontal_wrapped(|ui| {
                                     let address = if ip.contains(':') { format!("[{ip}]") } else { ip.into() };
                                     ui.monospace(format!("{address}:{host_port} → {port}"));
+                                    if ip.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
+                                        super::chip(ui, "Loopback", p.success);
+                                    }
                                     if let Engine::Remote(remote) = engine {
                                         self.preview.render(ui, remote, ip, host_port, port, stale);
                                     }
@@ -61,8 +64,12 @@ impl Containers {
                     if let Some(mounts) = info["Mounts"].as_array().filter(|mounts| !mounts.is_empty()) {
                         overview_field(ui, "Mounts", |ui| {
                             for mount in mounts {
-                                let description = mount_description(mount);
-                                ui.add(egui::Label::new(RichText::new(description).monospace()).wrap().selectable(true));
+                                let (path, kind, access) = mount_details(mount);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.add(egui::Label::new(RichText::new(path).monospace()).wrap().selectable(true));
+                                    super::chip(ui, kind, p.text_muted);
+                                    super::chip(ui, access, p.text_muted);
+                                });
                             }
                         });
                     }
@@ -76,19 +83,26 @@ impl Containers {
                                 _ => p.text_muted,
                             };
                             ui.colored_label(color, health);
+                        } else if info["Config"]["Healthcheck"].is_null()
+                            || info["Config"]["Healthcheck"]["Test"][0].as_str() == Some("NONE")
+                        {
+                            ui.colored_label(p.text_muted, "No health check configured");
                         } else {
                             ui.colored_label(p.text_muted, "No status reported");
                         }
                     });
                     if let Some(created) = info["Created"].as_str() {
-                        overview_field(ui, "Created", |ui| { ui.label(created); });
+                        let timestamp = chrono::DateTime::parse_from_rfc3339(created)
+                            .map(|date| date.with_timezone(&chrono::Utc).format("%b %-d, %Y, %H:%M UTC").to_string())
+                            .unwrap_or_else(|_| created.to_owned());
+                        overview_field(ui, "Created", |ui| { ui.label(timestamp).on_hover_text(created); });
                     }
                     if let Some(id) = &self.selected {
                         ui.add_space(5.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.strong("Recent logs");
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.link("Open Logs").clicked() {
+                                if ui.link(format!("Open logs  {}", crate::lucide::CHEVRON_RIGHT)).clicked() {
                                     self.tab = DetailTab::Logs;
                                 }
                             });

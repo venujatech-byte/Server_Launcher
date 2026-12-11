@@ -136,6 +136,11 @@ impl Stats {
                 ]
             })
             .unwrap_or(["Unavailable"; 4]);
+        let sample = self.latest.as_ref();
+        let cpu = sample.and_then(|sample| sample.cpu.value).map(|percent| (percent / 100.0) as f32);
+        let memory = sample.and_then(|sample| sample.memory.value).and_then(|[used, limit]| {
+            (limit > 0).then(|| used as f32 / limit as f32)
+        });
         let width = ui.available_width();
         let columns = if width >= 365.0 {
             4
@@ -145,14 +150,14 @@ impl Stats {
             1
         };
         let metrics = [
-            ("CPU", values[0]),
-            ("Memory", values[1]),
-            ("Network I/O", values[2]),
-            ("Block I/O", values[3]),
+            ("CPU", values[0], cpu),
+            ("Memory", values[1], memory),
+            ("Network I/O", values[2], None),
+            ("Block I/O", values[3], None),
         ];
         for row in metrics.chunks(columns) {
             ui.columns(row.len(), |columns| {
-                for (column, &(label, value)) in columns.iter_mut().zip(row) {
+                for (column, &(label, value, usage)) in columns.iter_mut().zip(row) {
                     egui::Frame::none()
                         .fill(p.bg_subtle)
                         .rounding(8.0)
@@ -162,6 +167,15 @@ impl Stats {
                             ui.label(RichText::new(label).small().color(p.text_muted));
                             ui.add(egui::Label::new(RichText::new(value).strong()).truncate())
                                 .on_hover_text(value);
+                            let (track, _) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 3.0), egui::Sense::hover(),
+                            );
+                            if let Some(usage) = usage {
+                                ui.painter().rect_filled(track, 2.0, p.bg_button);
+                                let mut fill = track;
+                                fill.set_width(track.width() * usage.clamp(0.0, 1.0));
+                                ui.painter().rect_filled(fill, 2.0, p.accent);
+                            }
                         });
                 }
             });

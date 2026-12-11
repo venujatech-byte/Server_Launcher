@@ -73,55 +73,61 @@ impl Lifecycle {
         }
         let available = actions(state);
         let p = crate::docker::page::theme(ui);
+        let reason = if stale {
+            "Refresh the inventory before changing this container."
+        } else {
+            "A job is already running on this engine."
+        };
+        let mut requested = None;
         ui.horizontal_wrapped(|ui| {
-            let reversed = ui.layout().main_dir() == egui::Direction::RightToLeft;
-            for index in 0..available.len() {
-                let action = available[if reversed {
-                    available.len() - index - 1
-                } else {
-                    index
-                }];
-                let icon = match action {
-                    Action::Stop => crate::lucide::SQUARE,
-                    Action::Restart => crate::lucide::REFRESH_CW,
-                    _ => "",
+            for &action in available {
+                let (icon, fill, text) = match action {
+                    Action::Restart => (crate::lucide::REFRESH_CW, p.info_subtle, p.info),
+                    Action::Pause | Action::Unpause => (crate::lucide::PAUSE, p.bg_button, p.text_primary),
+                    Action::Start => (crate::lucide::PLAY_FILLED, p.accent, p.accent_text),
+                    _ => continue,
                 };
-                let label = if icon.is_empty() {
-                    action.label().to_owned()
-                } else {
-                    format!("{icon}  {}", action.label())
-                };
-                let (fill, text) = match action {
-                    Action::Stop => (p.danger, egui::Color32::WHITE),
-                    Action::Restart => (p.info_subtle, p.info),
-                    Action::Start => (p.accent, p.accent_text),
-                    _ => (p.bg_button, p.text_secondary),
-                };
-                let button = egui::Button::new(RichText::new(label).color(text))
-                    .fill(fill)
-                    .stroke(egui::Stroke::NONE)
-                    .rounding(8.0);
-                if ui
-                    .add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
-                    .on_disabled_hover_text(if stale {
-                        "Refresh the inventory before changing this container."
-                    } else {
-                        "A job is already running on this engine."
-                    })
-                    .clicked()
-                {
-                    self.error = None;
-                    self.review = Some(Review {
-                        action,
-                        id: id.into(),
-                        name: name.into(),
-                        state: state.into(),
-                        rename_to: String::new(),
-                        dependencies: dependencies(details),
-                    });
+                let button = egui::Button::new(RichText::new(format!("{icon}  {}", action.label())).color(text))
+                    .fill(fill).rounding(100.0);
+                if ui.add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
+                    .on_disabled_hover_text(reason).clicked() {
+                    requested = Some(action);
                 }
             }
+            if available.iter().any(|action| matches!(action, Action::Rename | Action::Remove)) {
+                ui.menu_button("⋯", |ui| {
+                    for &action in available.iter().filter(|action| matches!(action, Action::Rename | Action::Remove)) {
+                        if ui.add_enabled(!busy && !stale, egui::Button::new(action.label()))
+                            .on_disabled_hover_text(reason).clicked() {
+                            requested = Some(action);
+                            ui.close_menu();
+                        }
+                    }
+                }).response.on_hover_text("More container actions");
+            }
+            if available.contains(&Action::Stop) {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let caption = format!("{}  Stop", crate::lucide::STOP_FILLED);
+                    let button = egui::Button::new(RichText::new(caption).strong().color(egui::Color32::WHITE))
+                        .fill(p.danger).stroke(egui::Stroke::NONE).rounding(100.0);
+                    if ui.add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
+                        .on_disabled_hover_text(reason).clicked() {
+                        requested = Some(Action::Stop);
+                    }
+                });
+            }
         });
+        if let Some(action) = requested {
+            self.error = None;
+            self.review = Some(Review {
+                action,
+                id: id.into(),
+                name: name.into(),
+                state: state.into(),
+                rename_to: String::new(),
+                dependencies: dependencies(details),
+            });
+        }
     }
 
     pub fn render(

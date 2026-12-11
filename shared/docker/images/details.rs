@@ -48,9 +48,9 @@ impl Images {
             );
             actions.controls(ui, view, blocked);
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Overview, "Overview");
-                ui.selectable_value(&mut self.tab, Tab::Layers, "Layers");
-                ui.selectable_value(&mut self.tab, Tab::History, "History");
+                page::detail_tab(ui, &mut self.tab, Tab::Overview, "Overview");
+                page::detail_tab(ui, &mut self.tab, Tab::Layers, "Layers");
+                page::detail_tab(ui, &mut self.tab, Tab::History, "History");
             });
             if !stale
                 && self.tab == Tab::History

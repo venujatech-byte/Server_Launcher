@@ -72,6 +72,9 @@ impl DockerPage {
                         });
                         if let Some(meta) = &metadata {
                             ui.label(RichText::new(meta).small().color(p.text_muted));
+                            if event_state.live && !stale {
+                                ui.label(RichText::new("Live updates on").small().color(p.text_muted));
+                            }
                         }
                     });
                 };
@@ -223,7 +226,7 @@ impl DockerPage {
         let button = egui::Button::new(RichText::new(format!("{}  Refresh", crate::lucide::REFRESH_CW)).color(p.text_primary))
             .fill(p.bg_button)
             .stroke(egui::Stroke::NONE)
-            .rounding(8.0);
+            .rounding(100.0);
         if ui
             .add_enabled(self.pending.is_none(), focus_button(button))
             .on_disabled_hover_text("An engine check is already running.")

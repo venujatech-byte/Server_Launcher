@@ -43,12 +43,12 @@ pub fn set_theme(ctx: &egui::Context, palette: &crate::theme::ThemePalette) {
     if vivid.bg_main == crate::theme::ThemeMode::default().palette().bg_main {
         // Vivid SVG surfaces for the default theme. Preserve the user's accent.
         let rgb = egui::Color32::from_rgb;
-        vivid.bg_card = rgb(18, 21, 29);
-        vivid.bg_subtle = rgb(22, 25, 34);
+        vivid.bg_card = rgb(21, 25, 39);
+        vivid.bg_subtle = rgb(28, 33, 49);
         vivid.bg_input = rgb(11, 14, 23);
         vivid.bg_button = rgb(38, 44, 61);
         vivid.terminal_bg = vivid.bg_input;
-        vivid.bg_card_active = vivid.bg_card.lerp_to_gamma(vivid.accent, 0.19);
+        vivid.bg_card_active = vivid.bg_card.lerp_to_gamma(vivid.accent, 0.24);
         vivid.text_muted = rgb(143, 152, 179);
         vivid.success = rgb(46, 225, 154);
     }
@@ -117,14 +117,14 @@ pub(in crate::docker) fn primary<'a>(ui: &Ui, label: &'a str) -> egui::Button<'a
     egui::Button::new(RichText::new(label).strong().color(p.accent_text))
         .fill(p.accent)
         .stroke(egui::Stroke::NONE)
-        .rounding(8.0)
+        .rounding(100.0)
 }
 
 pub(in crate::docker) fn match_widgets(ui: &mut Ui) {
     let p = theme(ui);
     let style = ui.style_mut();
     for (text_style, size) in [
-        (egui::TextStyle::Heading, 17.0),
+        (egui::TextStyle::Heading, 19.0),
         (egui::TextStyle::Body, 12.5),
         (egui::TextStyle::Button, 12.0),
         (egui::TextStyle::Small, 11.0),
@@ -134,9 +134,9 @@ pub(in crate::docker) fn match_widgets(ui: &mut Ui) {
             font.size = size;
         }
     }
-    style.spacing.item_spacing = egui::vec2(6.0, 4.0);
-    style.spacing.button_padding = egui::vec2(8.0, 3.0);
-    style.spacing.interact_size.y = 22.0;
+    style.spacing.item_spacing = egui::vec2(6.0, 6.0);
+    style.spacing.button_padding = egui::vec2(10.0, 4.0);
+    style.spacing.interact_size.y = 26.0;
     style.spacing.icon_width = 12.0;
     style.spacing.icon_width_inner = 7.0;
     style.visuals.extreme_bg_color = p.bg_input;
@@ -148,6 +148,9 @@ pub(in crate::docker) fn match_widgets(ui: &mut Ui) {
         egui::Stroke::new(1.0_f32, p.bg_card.lerp_to_gamma(p.text_muted, 0.18));
     widgets.inactive.bg_fill = p.bg_button;
     widgets.inactive.weak_bg_fill = p.bg_button;
+    widgets.inactive.rounding = egui::Rounding::same(13.0);
+    widgets.hovered.rounding = widgets.inactive.rounding;
+    widgets.active.rounding = widgets.inactive.rounding;
     widgets.hovered.bg_fill = p.bg_button_hover;
     widgets.hovered.weak_bg_fill = p.bg_button_hover;
     widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, p.accent);
@@ -175,6 +178,25 @@ pub(in crate::docker) fn filter<T: PartialEq>(ui: &mut Ui, value: &mut T, option
     }
 }
 
+pub(in crate::docker) fn detail_tab<T: PartialEq>(ui: &mut Ui, value: &mut T, option: T, label: &str) {
+    let p = theme(ui);
+    let selected = *value == option;
+    let (fill, color) = if selected {
+        (p.info_subtle, p.info)
+    } else {
+        (egui::Color32::TRANSPARENT, p.text_secondary)
+    };
+    if ui.add(focus_button(
+        egui::Button::new(RichText::new(label).color(color))
+            .fill(fill)
+            .stroke(egui::Stroke::NONE)
+            .rounding(100.0)
+            .selected(selected),
+    )).clicked() {
+        *value = option;
+    }
+}
+
 pub(in crate::docker) fn search(ui: &mut Ui, query: &mut String, hint: &str) {
     let width = (ui.available_width() * 0.55).clamp(110.0, 345.0);
     ui.add(
@@ -188,7 +210,7 @@ pub(in crate::docker) fn search(ui: &mut Ui, query: &mut String, hint: &str) {
 pub(in crate::docker) fn panel(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     Frame::none()
         .fill(theme(ui).bg_card)
-        .rounding(12.0)
+        .rounding(14.0)
         .inner_margin(12.0)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -333,6 +355,13 @@ pub(in crate::docker) fn table_row(
                     draw,
                 );
             });
+        if selected {
+            let marker = egui::Rect::from_center_size(
+                rect.left_center() + egui::vec2(1.5, 0.0),
+                egui::vec2(3.0, rect.height() * 0.54),
+            );
+            ui.painter().rect_filled(marker, 2.0, palette.accent);
+        }
         if response.has_focus() {
             ui.painter()
                 .rect_stroke(rect, 8.0, egui::Stroke::new(1.0_f32, palette.accent));
@@ -383,7 +412,11 @@ pub(in crate::docker) fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
         ui.horizontal(|ui| {
             ui.add_space(6.0);
             for &(label, width) in columns {
-                cell(ui, label, width, p.text_muted);
+                let mut title = label.to_ascii_lowercase();
+                if let Some(first) = title.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                cell(ui, &title, width, p.text_muted);
             }
         });
     });
@@ -434,7 +467,7 @@ fn draw_panes(ui: &mut Ui, size: egui::Vec2, show: &mut impl FnMut(&mut Ui, Pane
     let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let gap = 14.0;
     let (list, detail) = if size.x >= 790.0 {
-        let split = area.left() + (size.x - gap) * 0.55;
+        let split = area.left() + (size.x - gap) * 0.50;
         (
             egui::Rect::from_min_max(area.min, egui::pos2(split, area.bottom())),
             egui::Rect::from_min_max(egui::pos2(split + gap, area.top()), area.max),
@@ -447,7 +480,7 @@ fn draw_panes(ui: &mut Ui, size: egui::Vec2, show: &mut impl FnMut(&mut Ui, Pane
         )
     };
     for (pane, rect) in [(Pane::List, list), (Pane::Detail, detail)] {
-        ui.painter().rect_filled(rect, 12.0, theme(ui).bg_card);
+        ui.painter().rect_filled(rect, 14.0, theme(ui).bg_card);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .id_salt(pane)

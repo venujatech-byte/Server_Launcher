@@ -1,7 +1,7 @@
 //! Render the selected resource tab against the verified engine.
 
-use super::*;
 use super::header::target_label;
+use super::*;
 
 impl DockerPage {
     pub(super) fn render_workspace(
@@ -14,47 +14,59 @@ impl DockerPage {
         let stale = !event_state.reachable;
         if let Some(Connection::Online(_, engine)) = &self.connection {
             ui.add_space(6.0);
-            let kit = crate::remote_desktop::ui_kit::segmented_track(&p);
-            kit.show(ui, |ui| {
-                let min_width = 96.0;
-                let width = ((ui.available_width() - 4.0 * (VIEWS.len() - 1) as f32)
-                    / VIEWS.len() as f32)
-                    .max(min_width);
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.horizontal_wrapped(|ui| {
-                    for view in VIEWS {
-                        let (label, count) = match view {
-                            View::Containers => ("Containers", self.containers.count()),
-                            View::Images => ("Images", self.images.count()),
-                            View::Builds => ("Builds", Some(self.builds.count(engine))),
-                            View::Compose => ("Compose", self.compose.count(engine)),
-                            View::Volumes => ("Volumes", self.volumes.count(engine)),
-                            View::Networks => ("Networks", self.networks.count(engine)),
-                            View::Jobs => ("Jobs", Some(self.jobs_view.active_count(&self.jobs))),
-                        };
-                        if crate::remote_desktop::ui_kit::segmented_tab(
-                            ui,
-                            &p,
-                            width,
-                            label,
-                            count.unwrap_or_default(),
-                            self.view == *view,
-                        )
-                        .clicked()
-                        {
-                            self.view = *view;
-                            self.containers.close_streams();
-                            self.create = Default::default();
-                            self.image_actions.close_review();
-                            self.builds.reset_editor();
-                            self.compose.close_editor();
-                            self.volumes.close_form();
-                            self.networks.close_form();
-                            self.maintenance.close();
+            Frame::none()
+                .fill(p.bg_card)
+                .rounding(14.0)
+                .inner_margin(egui::Margin::same(5.0))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.horizontal_wrapped(|ui| {
+                        for view in VIEWS {
+                            let (label, count) = match view {
+                                View::Containers => ("Containers", self.containers.count()),
+                                View::Images => ("Images", self.images.count()),
+                                View::Builds => ("Builds", Some(self.builds.count(engine))),
+                                View::Compose => ("Compose", self.compose.count(engine)),
+                                View::Volumes => ("Volumes", self.volumes.count(engine)),
+                                View::Networks => ("Networks", self.networks.count(engine)),
+                                View::Jobs => {
+                                    ("Jobs", Some(self.jobs_view.active_count(&self.jobs)))
+                                }
+                            };
+                            let active = self.view == *view;
+                            let color = if active { p.accent_text } else { p.text_muted };
+                            let caption = match count {
+                                Some(count) if count > 0 => format!("{label}  {count}"),
+                                _ => label.to_owned(),
+                            };
+                            if ui
+                                .add(focus_button(
+                                    egui::Button::new(RichText::new(caption).color(color))
+                                        .fill(if active {
+                                            p.accent
+                                        } else {
+                                            egui::Color32::TRANSPARENT
+                                        })
+                                        .stroke(egui::Stroke::NONE)
+                                        .rounding(100.0)
+                                        .selected(active),
+                                ))
+                                .clicked()
+                            {
+                                self.view = *view;
+                                self.containers.close_streams();
+                                self.create = Default::default();
+                                self.image_actions.close_review();
+                                self.builds.reset_editor();
+                                self.compose.close_editor();
+                                self.volumes.close_form();
+                                self.networks.close_form();
+                                self.maintenance.close();
+                            }
                         }
-                    }
+                    });
                 });
-            });
             if self.view != View::Containers {
                 self.containers.pause_inventory();
             }
@@ -70,7 +82,8 @@ impl DockerPage {
                 if !matches!(
                     snapshot.state,
                     super::super::jobs::JobState::Queued | super::super::jobs::JobState::Running
-                ) && snapshot.state != *last_state {
+                ) && snapshot.state != *last_state
+                {
                     self.containers.invalidate();
                 }
                 *last_state = snapshot.state;
@@ -81,7 +94,11 @@ impl DockerPage {
                 .rev()
                 .find(|(job, _)| job.snapshot().target == engine.job_target())
             {
-                ui.label(super::super::containers::dialog_create_container::job_message(job.snapshot().state));
+                ui.label(
+                    super::super::containers::dialog_create_container::job_message(
+                        job.snapshot().state,
+                    ),
+                );
             }
             if let Some(job) = self
                 .create
@@ -109,8 +126,13 @@ impl DockerPage {
                     {
                         self.images.invalidate();
                     }
-                    self.images
-                        .render(ui, engine, event_state.revision(Inventory::Images), &mut self.image_actions, stale);
+                    self.images.render(
+                        ui,
+                        engine,
+                        event_state.revision(Inventory::Images),
+                        &mut self.image_actions,
+                        stale,
+                    );
                     if let Some((id, label)) = self.image_actions.take_create_request() {
                         self.image_actions.close_review();
                         self.view = View::Containers;
@@ -121,10 +143,14 @@ impl DockerPage {
                 View::Builds => self
                     .builds
                     .render(ui, engine, &engine_name, &mut self.jobs, stale),
-                View::Compose => {
-                    self.compose
-                        .render(ui, engine, &engine_name, event_state.revision(Inventory::Compose), &mut self.jobs, stale)
-                }
+                View::Compose => self.compose.render(
+                    ui,
+                    engine,
+                    &engine_name,
+                    event_state.revision(Inventory::Compose),
+                    &mut self.jobs,
+                    stale,
+                ),
                 View::Volumes => {
                     if let Some(id) = self.volumes.render(
                         ui,

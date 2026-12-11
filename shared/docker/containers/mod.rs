@@ -52,6 +52,8 @@ pub struct Containers {
     filter: Filter,
     search: String,
     rows: Vec<Container>,
+    running_count: usize,
+    stopped_count: usize,
     visible: super::page::FilteredIndex<Filter>,
     public_visible: bool,
     inventory: Option<Read<Vec<Container>>>,
@@ -114,6 +116,8 @@ impl Containers {
         if let Some(result) = Read::poll(&mut self.inventory) {
             match result {
                 Ok(rows) => {
+                    self.running_count = rows.iter().filter(|row| row.state == "running").count();
+                    self.stopped_count = rows.iter().filter(|row| row.is_stopped()).count();
                     self.rows = rows;
                     self.visible.invalidate();
                     self.inventory_error = None;

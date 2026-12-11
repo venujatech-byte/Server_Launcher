@@ -22,6 +22,12 @@ pub(super) struct Container {
     pub(super) ports: String,
 }
 
+impl Container {
+    pub(super) fn is_stopped(&self) -> bool {
+        matches!(self.state.as_str(), "exited" | "dead" | "created")
+    }
+}
+
 const LIST_FORMAT: &str = concat!(
     r#"{"ID":{{json .ID}},"Names":{{json .Names}},"Image":{{json .Image}},"#,
     r#""State":{{json .State}},"Status":{{json .Status}},"Ports":{{json .Ports}}}"#,
@@ -42,21 +48,45 @@ pub(super) fn inspect(engine: &Engine, id: &str) -> Result<Value, String> {
 }
 
 pub(super) fn public_summary(ports: &str) -> bool {
-    ports.split(',').map(str::trim).any(|mapping| {
-        mapping
-            .split_once("->")
-            .and_then(|(host, _)| host.rsplit_once(':'))
-            .and_then(|(ip, _)| {
-                ip.trim_start_matches('[')
-                    .trim_end_matches(']')
-                    .parse::<IpAddr>()
-                    .ok()
-            })
-            .is_some_and(|ip| !ip.is_loopback())
+    published_hosts(ports).any(|ip| ip.is_some_and(|ip| !ip.is_loopback()))
+}
+
+pub(super) fn port_scope(ports: &str, public: bool) -> Option<&'static str> {
+    if public {
+        Some("Public binding")
+    } else if ports.contains("->") {
+        published_hosts(ports)
+            .all(|ip| ip.is_some_and(|ip| ip.is_loopback()))
+            .then_some("Loopback only")
+    } else {
+        (!ports.is_empty()).then_some("Not published")
+    }
+}
+
+fn published_hosts(ports: &str) -> impl Iterator<Item = Option<IpAddr>> + '_ {
+    ports.split(',').filter_map(|mapping| {
+        let (host, _) = mapping.split_once("->")?;
+        Some(host.trim().rsplit_once(':').and_then(|(ip, _)| {
+            ip.trim_start_matches('[').trim_end_matches(']').parse().ok()
+        }))
     })
 }
 
-pub(super) fn mount_description(mount: &serde_json::Value) -> String {
+#[cfg(test)]
+#[test]
+fn port_scope_labels_only_verified_addresses() {
+    for (ports, expected) in [
+        ("127.0.0.1:3000->3000/tcp, [::1]:3001->3001/tcp", Some("Loopback only")),
+        ("127.0.0.1:3000->3000/tcp, 0.0.0.0:4000->4000/tcp", Some("Public binding")),
+        ("unknown:3000->3000/tcp", None),
+        ("3000/tcp", Some("Not published")),
+        ("", None),
+    ] {
+        assert_eq!(port_scope(ports, public_summary(ports)), expected);
+    }
+}
+
+pub(super) fn mount_details(mount: &serde_json::Value) -> (String, &str, &str) {
     let kind = mount["Type"].as_str().unwrap_or("mount");
     let source = mount["Name"]
         .as_str()
@@ -68,8 +98,9 @@ pub(super) fn mount_description(mount: &serde_json::Value) -> String {
         Some(false) => "read-only",
         None => "access unavailable",
     };
-    match source {
-        Some(source) => format!("{source} → {destination} · {kind}, {access}"),
-        None => format!("{destination} · {kind}, {access}"),
-    }
+    let path = match source {
+        Some(source) => format!("{source} → {destination}"),
+        None => destination.to_owned(),
+    };
+    (path, kind, access)
 }

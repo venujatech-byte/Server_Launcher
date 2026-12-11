@@ -59,9 +59,9 @@ impl Compose {
                 }
             });
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.detail, Detail::Services, "Services");
-                ui.selectable_value(&mut self.detail, Detail::Config, "Config");
-                ui.selectable_value(&mut self.detail, Detail::Logs, "Logs");
+                page::detail_tab(ui, &mut self.detail, Detail::Services, "Services");
+                page::detail_tab(ui, &mut self.detail, Detail::Config, "Config");
+                page::detail_tab(ui, &mut self.detail, Detail::Logs, "Logs");
             });
             if self.detail == Detail::Logs {
                 tab_logs::render(ui, &mut self.logs, engine, project, stale);

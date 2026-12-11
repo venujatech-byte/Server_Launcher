@@ -1,9 +1,9 @@
 //! Draws recent container or Compose logs and the follow controls.
 
+use super::logs_backend::{container_logs, Session};
 use crate::docker::Engine;
 use egui::{RichText, Ui};
 use std::sync::atomic::Ordering;
-use super::logs_backend::{container_logs, Session};
 
 #[derive(Default)]
 pub struct Logs {
@@ -24,10 +24,18 @@ impl Logs {
         }
         let engine = engine.clone();
         let id = id.to_owned();
-        self.render_with(ui, stale, move |follow| Ok(container_logs(&engine, &id, "200", follow)));
+        self.render_with(ui, stale, move |follow| {
+            Ok(container_logs(&engine, &id, "200", follow))
+        });
     }
 
-    pub(in crate::docker) fn preview(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool) {
+    pub(in crate::docker) fn preview(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        id: &str,
+        stale: bool,
+    ) {
         if stale || !crate::docker::valid_container_id(id) {
             self.close();
             ui.label("Recent logs are unavailable.");
@@ -36,7 +44,11 @@ impl Logs {
         let session = self.session.get_or_insert_with(|| {
             let engine = engine.clone();
             let id = id.to_owned();
-            Session::start(repaint(ui), move |_| Ok(container_logs(&engine, &id, "3", false)), false)
+            Session::start(
+                repaint(ui),
+                move |_| Ok(container_logs(&engine, &id, "3", false)),
+                false,
+            )
         });
         let (text, error, done) = {
             let mut output = session.output.lock().unwrap();
@@ -45,13 +57,13 @@ impl Logs {
         if let Some(error) = error {
             ui.colored_label(crate::docker::page::theme(ui).warning, error);
         } else if text.is_empty() {
-            ui.label(if done { "No logs were returned." } else { "Loading recent logs…" });
+            ui.label(if done {
+                "No logs were returned."
+            } else {
+                "Loading recent logs…"
+            });
         } else {
-            egui::ScrollArea::vertical()
-                .id_salt("recent-container-logs")
-                .max_height(95.0)
-                .stick_to_bottom(true)
-                .show(ui, |ui| crate::docker::page::code(ui, &text));
+            preview_entries(ui, id, &text);
         }
     }
 
@@ -97,7 +109,11 @@ impl Logs {
             if ui
                 .add_enabled(
                     !stale,
-                    egui::Button::new(if following { "Stop following" } else { "Follow" }),
+                    egui::Button::new(if following {
+                        "Stop following"
+                    } else {
+                        "Follow"
+                    }),
                 )
                 .on_disabled_hover_text(STALE_MESSAGE)
                 .clicked()
@@ -181,4 +197,75 @@ mod tests {
         assert!(logs.session.is_some());
         assert!(empty.session.is_none());
     }
+}
+
+fn preview_entries(ui: &mut Ui, container: &str, text: &str) {
+    let p = crate::docker::page::theme(ui);
+    egui::Frame::none()
+        .fill(p.terminal_bg)
+        .rounding(12.0)
+        .inner_margin(8.0)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            for (index, line) in text
+                .lines()
+                .rev()
+                .take(3)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .enumerate()
+            {
+                let (timestamp, message) = line
+                    .split_once(' ')
+                    .filter(|(prefix, _)| chrono::DateTime::parse_from_rfc3339(prefix).is_ok())
+                    .unwrap_or(("", line));
+                let entry = serde_json::from_str::<serde_json::Value>(message).ok();
+                let level = entry.as_ref().and_then(|entry| entry["level"].as_str());
+                let summary = entry
+                    .as_ref()
+                    .and_then(|entry| entry["msg"].as_str().or_else(|| entry["message"].as_str()))
+                    .unwrap_or(message);
+                let id = ui.make_persistent_id(("recent-log-entry", container, index));
+                let mut clicked = false;
+                let mut header = egui::collapsing_header::CollapsingState::load_with_default_open(
+                    ui.ctx(),
+                    id,
+                    false,
+                )
+                .show_header(ui, |ui| {
+                    if let Some(time) = timestamp.get(11..19) {
+                        ui.label(RichText::new(time).monospace().color(p.text_muted));
+                    }
+                    if let Some((label, color)) = match level {
+                        Some("error" | "ERROR" | "fatal" | "FATAL") => Some(("ERROR", p.danger)),
+                        Some("warn" | "WARN" | "warning" | "WARNING") => Some(("WARN", p.warning)),
+                        Some("info" | "INFO") => Some(("INFO", p.success)),
+                        _ => None,
+                    } {
+                        crate::docker::containers::chip(ui, label, color);
+                    }
+                    clicked = ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new(summary).monospace().color(p.log_stdout),
+                            )
+                            .truncate()
+                            .sense(egui::Sense::click()),
+                        )
+                        .on_hover_text("Open log entry")
+                        .clicked();
+                });
+                if clicked {
+                    header.toggle();
+                }
+                header.body(|ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(line).monospace())
+                            .wrap()
+                            .selectable(true),
+                    );
+                });
+            }
+        });
 }

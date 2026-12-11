@@ -19,9 +19,9 @@ impl Builds {
                 record.job.cancel();
             }
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Dockerfile, "Dockerfile");
-                ui.selectable_value(&mut self.tab, Tab::Context, "Context");
-                ui.selectable_value(&mut self.tab, Tab::Log, "Build log");
+                page::detail_tab(ui, &mut self.tab, Tab::Dockerfile, "Dockerfile");
+                page::detail_tab(ui, &mut self.tab, Tab::Context, "Context");
+                page::detail_tab(ui, &mut self.tab, Tab::Log, "Build log");
             });
             let progress = record.progress.lock().unwrap();
             if let Some(id) = &progress.image_id { ui.label(format!("Verified image: {id}")); }

@@ -1,6 +1,9 @@
 //! Draws the searchable container list and its row controls.
 
-use super::{backend::public_summary, cell, chip, Containers, Filter};
+use super::{
+    backend::{port_scope, public_summary},
+    cell, chip, Containers, Filter,
+};
 use crate::docker::page;
 use egui::{RichText, Ui};
 
@@ -34,10 +37,19 @@ impl Containers {
             .inner_margin(12.0)
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    page::search(ui, &mut self.search, "Search containers");
-                    page::filter(ui, &mut self.filter, Filter::All, "All");
-                    page::filter(ui, &mut self.filter, Filter::Running, "Running");
-                    page::filter(ui, &mut self.filter, Filter::Stopped, "Stopped");
+                    page::search(ui, &mut self.search, "Search by name, image or port");
+                    for (filter, label, count) in [
+                        (Filter::All, "All", self.rows.len()),
+                        (Filter::Running, "Running", self.running_count),
+                        (Filter::Stopped, "Stopped", self.stopped_count),
+                    ] {
+                        let caption = if self.count().is_some() {
+                            format!("{label}  {count}")
+                        } else {
+                            label.into()
+                        };
+                        page::filter(ui, &mut self.filter, filter, &caption);
+                    }
                 });
                 if let Some(error) = &self.inventory_error {
                     ui.colored_label(page::theme(ui).danger, error);
@@ -58,15 +70,14 @@ impl Containers {
                         let state = match filter {
                             Filter::All => true,
                             Filter::Running => row.state == "running",
-                            Filter::Stopped => {
-                                matches!(row.state.as_str(), "exited" | "dead" | "created")
-                            }
+                            Filter::Stopped => row.is_stopped(),
                         };
                         state
                             && (search.is_empty()
                                 || row.name.to_lowercase().contains(search)
                                 || row.image.to_lowercase().contains(search)
-                                || row.id.contains(search))
+                                || row.id.contains(search)
+                                || row.ports.to_ascii_lowercase().contains(search))
                     },
                 ) {
                     self.public_visible = self
@@ -93,9 +104,15 @@ impl Containers {
                 let text_height = ui.text_style_height(&egui::TextStyle::Body)
                     + ui.text_style_height(&egui::TextStyle::Small)
                     + ui.spacing().item_spacing.y;
-                let content_height = text_height.max(ui.spacing().interact_size.y).ceil();
+                let port_height = ui.text_style_height(&egui::TextStyle::Monospace)
+                    + ui.text_style_height(&egui::TextStyle::Small)
+                    + ui.spacing().item_spacing.y;
+                let content_height = text_height
+                    .max(port_height)
+                    .max(ui.spacing().interact_size.y)
+                    .ceil();
                 let row_height = content_height + 8.0;
-                let footer_height = if self.public_visible { 30.0 } else { 0.0 };
+                let footer_height = if self.public_visible { 48.0 } else { 24.0 };
                 egui::ScrollArea::vertical()
                     .max_height((ui.available_height() - footer_height).max(0.0))
                     .show_rows(ui, row_height, self.visible.rows.len(), |ui, range| {
@@ -141,12 +158,9 @@ impl Containers {
                                                 "restarting" => "Restarting",
                                                 state => state,
                                             };
-                                            page::status_dot(
-                                                ui,
-                                                state,
-                                                color,
-                                                row.state == "running",
-                                            );
+                                            let dot =
+                                                if row.state == "running" { "●" } else { "○" };
+                                            chip(ui, &format!("{dot} {state}"), color);
                                         });
                                     }
                                     if image_width > 0.0 {
@@ -157,42 +171,49 @@ impl Containers {
                                         let ports = if row.ports.is_empty() {
                                             "—".into()
                                         } else {
-                                            row.ports.split(", ").map(|port| {
-                                                    if let Some((host, container)) = port.split_once("->") {
-                                                        format!("{host} → {}", container.strip_suffix("/tcp").unwrap_or(container))
+                                            row.ports
+                                                .split(", ")
+                                                .map(|port| {
+                                                    if let Some((host, container)) =
+                                                        port.split_once("->")
+                                                    {
+                                                        format!(
+                                                            "{host} → {}",
+                                                            container
+                                                                .strip_suffix("/tcp")
+                                                                .unwrap_or(container)
+                                                        )
                                                     } else {
                                                         port.to_owned()
                                                     }
-                                                }).collect::<Vec<_>>().join(", ")
+                                                })
+                                                .collect::<Vec<_>>()
+                                                .join(", ")
                                         };
-                                        let badge_width = if public && ports_width >= 120.0 {
-                                            47.0
-                                        } else {
-                                            0.0
-                                        };
-                                        let color =
-                                            if public { p.warning } else { p.text_secondary };
-                                        page::column(ui, ports_width, 20.0, |ui| {
-                                            ui.horizontal(|ui| {
-                                                let gap = if badge_width > 0.0 {
-                                                    ui.spacing().item_spacing.x
-                                                } else {
-                                                    0.0
-                                                };
-                                                page::table_label(
-                                                    ui,
-                                                    (ports_width - badge_width - gap).max(0.0),
-                                                    egui::Label::new(
-                                                        RichText::new(&ports)
-                                                            .monospace()
-                                                            .color(color),
-                                                    ),
+                                        let color = if public { p.warning } else { p.text_primary };
+                                        let label = port_scope(&row.ports, public);
+                                        page::column(ui, ports_width, 0.0, |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&ports).monospace().color(color),
                                                 )
-                                                .on_hover_text(&row.ports);
-                                                if badge_width > 0.0 {
-                                                    chip(ui, "Public", p.warning);
-                                                }
-                                            });
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(&row.ports);
+                                            if let Some(label) = label {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(label).small().color(
+                                                            if public {
+                                                                p.warning
+                                                            } else {
+                                                                p.text_muted
+                                                            },
+                                                        ),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            }
                                         });
                                     }
                                     page::row_menu(ui, |ui| {
@@ -225,8 +246,24 @@ impl Containers {
                             }
                         }
                     });
+                let visible = self.visible.rows.len();
+                let total = self.rows.len();
+                let summary = if visible != total {
+                    format!("Showing {visible} of {total} containers")
+                } else if visible == 1 {
+                    "1 container".to_owned()
+                } else if self.running_count == total {
+                    format!("{total} containers, all running")
+                } else {
+                    format!("{total} containers")
+                };
+                ui.label(RichText::new(summary).small().color(p.text_muted));
                 if self.public_visible {
-                    ui.label(RichText::new("Public bindings can bypass host firewall rules.").small().color(p.warning));
+                    ui.label(
+                        RichText::new("Public bindings can bypass host firewall rules.")
+                            .small()
+                            .color(p.warning),
+                    );
                 }
             });
         chosen

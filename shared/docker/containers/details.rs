@@ -27,61 +27,49 @@ impl Containers {
                         .unwrap_or_default()
                         .trim_start_matches('/');
                     let state = info["State"]["Status"].as_str().unwrap_or("Unavailable");
-                    let image = info["Config"]["Image"].as_str().unwrap_or("Unavailable");
-                    page::detail_header(
-                        ui,
-                        |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.add(
-                                    egui::Label::new(RichText::new(name).heading().strong())
-                                        .truncate(),
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(egui::Label::new(RichText::new(name).heading().strong()).truncate())
+                            .on_hover_text(name);
+                        let (status, color) = match state {
+                            "running" => ("● Running", p.success),
+                            "paused" => ("● Paused", p.warning),
+                            "restarting" => ("● Restarting", p.warning),
+                            "exited" | "dead" | "created" => ("○ Stopped", p.text_muted),
+                            _ => (state, p.text_muted),
+                        };
+                        super::chip(ui, status, color);
+                        if let Some(id) = info["Id"].as_str().filter(|id| !id.is_empty()) {
+                            let short = id.get(..12).unwrap_or(id);
+                            if ui
+                                .button(
+                                    RichText::new(format!("{short}  {}", crate::lucide::COPY))
+                                        .monospace(),
                                 )
-                                .on_hover_text(name);
-                                let running = state == "running";
-                                let color = if running { p.success } else { p.text_muted };
-                                page::status_dot(
-                                    ui,
-                                    if running { "Running" } else { state },
-                                    color,
-                                    running,
-                                );
-                            });
-                            let id = info["Id"].as_str().unwrap_or_default();
-                            let short_id = id.get(..12).unwrap_or(id);
-                            let subtitle = if short_id.is_empty() {
-                                image.to_owned()
-                            } else {
-                                format!("{image} · {short_id}")
-                            };
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(&subtitle).small().color(p.text_muted),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(subtitle);
-                        },
-                        |ui| {
-                            if self.tab == DetailTab::Overview && self.detail.is_none() {
-                                lifecycle.controls(
-                                    ui,
-                                    engine,
-                                    info,
-                                    stale || self.inventory_error.is_some(),
-                                );
+                                .on_hover_text("Copy full container ID")
+                                .clicked()
+                            {
+                                ui.ctx().copy_text(id.to_owned());
                             }
-                        },
-                    );
+                        }
+                    });
+                    if self.tab == DetailTab::Overview && self.detail.is_none() {
+                        lifecycle.controls(
+                            ui,
+                            engine,
+                            info,
+                            stale || self.inventory_error.is_some(),
+                        );
+                    }
                 }
                 if self.selected.is_none() {
                     ui.colored_label(p.text_muted, "Select a container to see its details.");
                     return;
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut self.tab, DetailTab::Overview, "Overview");
-                    ui.selectable_value(&mut self.tab, DetailTab::Logs, "Logs");
-                    ui.selectable_value(&mut self.tab, DetailTab::Stats, "Stats");
-                    ui.selectable_value(&mut self.tab, DetailTab::Exec, "Exec");
+                    page::detail_tab(ui, &mut self.tab, DetailTab::Overview, "Overview");
+                    page::detail_tab(ui, &mut self.tab, DetailTab::Logs, "Logs");
+                    page::detail_tab(ui, &mut self.tab, DetailTab::Stats, "Stats");
+                    page::detail_tab(ui, &mut self.tab, DetailTab::Exec, "Exec");
                 });
                 ui.add_space(4.0);
                 if !matches!(self.tab, DetailTab::Overview | DetailTab::Stats) {

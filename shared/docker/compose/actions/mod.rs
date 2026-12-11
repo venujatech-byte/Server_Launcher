@@ -146,7 +146,11 @@ impl Actions {
                 Action::Restart,
                 Action::Down,
             ] {
-                let mut button = egui::Button::new(action.label());
+                let mut button = if matches!(action, Action::Stop) {
+                    egui::Button::new(format!("{}  Stop", crate::lucide::STOP_FILLED))
+                } else {
+                    egui::Button::new(action.label())
+                };
                 if matches!(action, Action::Stop | Action::Down) {
                     button = button.fill(page::theme(ui).danger_subtle);
                 }

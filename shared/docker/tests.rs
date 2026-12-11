@@ -69,6 +69,14 @@ fn output_is_bounded() {
 }
 
 #[test]
+fn typed_inventory_rows_skip_whitespace_and_report_partial_records() {
+    let mut rows = parsers::json_rows::<String>("  \r\n\"listed\"\r\n\"partial");
+    assert_eq!(rows.next().unwrap().unwrap(), "listed");
+    assert!(rows.next().unwrap().is_err());
+    assert!(rows.next().is_none());
+}
+
+#[test]
 fn parses_json_lines_and_inspect_shapes() {
     assert_eq!(
         parse_json_lines("{\"a\":1}\n\n{\"b\":2}\n").unwrap().len(),

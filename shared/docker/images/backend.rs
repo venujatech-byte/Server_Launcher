@@ -1,6 +1,6 @@
 //! Reads image inventory, dependencies, inspection and history.
 
-use crate::docker::{parse_inspect, parse_json_lines, DockerCommand, Engine};
+use crate::docker::{parse_inspect, parse_json_lines, parsers::json_rows, DockerCommand, Engine};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -64,9 +64,7 @@ pub(super) fn inventory(engine: Engine) -> Result<Inventory, String> {
 }
 
 fn image_rows(output: &str) -> Result<Vec<Image>, String> {
-    output.lines().filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).map_err(|error| error.to_string()))
-        .collect()
+    json_rows(output).collect()
 }
 
 fn container_ids(rows: &[Value]) -> Result<Vec<&str>, String> {
@@ -107,8 +105,7 @@ pub(super) fn verified_uses(lines: &str, requested: &[&str]) -> Result<Vec<Use>,
     if expected.len() != requested.len() {
         return Err(changed.into());
     }
-    let rows = lines.lines().filter(|line| !line.trim().is_empty())
-        .map(serde_json::from_str::<Use>)
+    let rows = json_rows::<Use>(lines)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| "Docker returned unreadable image dependencies.".to_owned())?;
     if !rows.iter().all(|row| expected.remove(row.id.as_str())) || !expected.is_empty() {

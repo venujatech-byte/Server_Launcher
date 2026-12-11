@@ -1,6 +1,6 @@
 //! Reads container records and interprets inspected ports and mounts.
 
-use crate::docker::{parse_inspect, parse_json_lines, valid_container_id, Engine};
+use crate::docker::{parse_inspect, parsers::json_rows, valid_container_id, Engine};
 use serde::Deserialize;
 use serde_json::Value;
 use std::net::IpAddr;
@@ -29,12 +29,7 @@ const LIST_FORMAT: &str = concat!(
 pub(super) fn inventory(engine: Engine) -> Result<Vec<Container>, String> {
     let output =
         engine.read("ps", &["--all", "--no-trunc", "--format", LIST_FORMAT])?;
-    parse_json_lines(&output)?
-        .into_iter()
-        .map(|value| {
-            serde_json::from_value(value).map_err(|error| error.to_string())
-        })
-        .collect()
+    json_rows(&output).collect()
 }
 
 pub(super) fn inspect(engine: &Engine, id: &str) -> Result<Value, String> {

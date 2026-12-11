@@ -5,11 +5,16 @@ pub fn bound_output(bytes: &[u8], max_bytes: usize) -> Vec<u8> {
 }
 
 pub fn parse_json_lines(input: &str) -> Result<Vec<serde_json::Value>, String> {
+    json_rows(input).collect()
+}
+
+pub(in crate::docker) fn json_rows<T: serde::de::DeserializeOwned>(
+    input: &str,
+) -> impl Iterator<Item = Result<T, String>> + '_ {
     input
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| serde_json::from_str(line).map_err(|error| error.to_string()))
-        .collect()
 }
 
 pub fn parse_inspect(input: &str) -> Result<Vec<serde_json::Value>, String> {

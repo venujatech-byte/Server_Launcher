@@ -1,6 +1,7 @@
 //! Read Docker resource details and reconcile container attachments.
 
 use super::*;
+use crate::docker::parsers::json_rows;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -92,8 +93,7 @@ pub(super) fn read_inventory(engine: Engine) -> Result<Inventory, String> {
 }
 
 fn volume_rows(output: &str) -> Result<Vec<Volume>, String> {
-    output.lines().filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).map_err(|_| "Docker returned an unreadable volume.".into()))
+    json_rows(output).map(|row| row.map_err(|_| "Docker returned an unreadable volume.".into()))
         .collect()
 }
 
@@ -133,8 +133,8 @@ pub(super) fn verified_attachments(
     if expected.len() != ids.len() {
         return Err(invalid.into());
     }
-    for line in output.lines().filter(|line| !line.trim().is_empty()) {
-        let container: Container = serde_json::from_str(line)
+    for row in json_rows::<Container>(output) {
+        let container = row
             .map_err(|_| "Docker returned an unreadable mount list.".to_owned())?;
         if !expected.remove(container.id.as_str()) {
             return Err(invalid.into());

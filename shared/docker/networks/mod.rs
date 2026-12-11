@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 enum Filter {
     #[default]
     All,
@@ -78,6 +78,7 @@ pub struct Networks {
     error: Option<String>,
     search: String,
     filter: Filter,
+    visible: page::FilteredIndex<Filter>,
     selected: Option<String>,
     form: Option<Action>,
     form_error: Option<String>,
@@ -183,6 +184,7 @@ impl Networks {
                         self.close_form();
                     }
                     self.inventory = Some(inventory);
+                    self.visible.invalidate();
                     self.error = None;
                 }
                 Err(error) => self.error = Some(error),

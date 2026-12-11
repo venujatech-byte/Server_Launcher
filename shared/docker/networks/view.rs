@@ -25,27 +25,36 @@ impl Networks {
                 ui.label("No networks on this engine.");
                 return;
             }
-            let width = (ui.available_width() - 112.0).max(0.0);
+            let count_width = 84.0;
+            let badge_width = 60.0;
+            let width = (ui.available_width() - count_width - badge_width - 26.0
+                - 4.0 * ui.spacing().item_spacing.x).max(0.0);
             let widths = [width * 0.44, width * 0.21, width * 0.35];
             page::table_header(ui, &[
                 ("NETWORK", widths[0]),
                 ("DRIVER", widths[1]),
                 ("SUBNET", widths[2]),
-                ("CONTAINERS", 85.0),
+                ("CONTAINERS", count_width),
             ]);
-            let query = self.search.trim().to_lowercase();
+            self.visible.update(&self.search, self.filter, &inventory.networks, |network, filter, query| {
+                let matches_filter = match filter {
+                    Filter::All => true,
+                    Filter::System => network.system(),
+                    Filter::Compose => compose(network).is_some(),
+                };
+                matches_filter && network.name.to_lowercase().contains(query)
+            });
+            if self.visible.rows.is_empty() {
+                ui.label("No networks match these filters.");
+                return;
+            }
+            let row_content = ui.spacing().interact_size.y.max(20.0);
             egui::ScrollArea::vertical()
                 .id_salt("docker-network-list")
                 .max_height(ui.available_height())
-                .show(ui, |ui| {
-                    let mut index = 0;
-                    for network in &inventory.networks {
-                        if !network.name.to_lowercase().contains(&query)
-                            || (self.filter == Filter::System && !network.system())
-                            || (self.filter == Filter::Compose && compose(network).is_none())
-                        {
-                            continue;
-                        }
+                .show_rows(ui, row_content + 8.0, self.visible.rows.len(), |ui, range| {
+                    for index in range {
+                        let network = &inventory.networks[self.visible.rows[index]];
                         let selected = self.selected.as_deref() == Some(&network.id);
                         let fill = if selected {
                             page::theme(ui).bg_card_active
@@ -54,7 +63,6 @@ impl Networks {
                         } else {
                             page::theme(ui).bg_card
                         };
-                        index += 1;
                         ui.push_id(&network.id, |ui| {
                             egui::Frame::none()
                                 .fill(fill)
@@ -62,7 +70,8 @@ impl Networks {
                                 .inner_margin(egui::Margin::symmetric(6.0, 4.0))
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
-                                    ui.horizontal_wrapped(|ui| {
+                                    ui.set_min_height(row_content);
+                                    ui.horizontal(|ui| {
                                         let name = egui::Label::new(
                                             RichText::new(&network.name).strong().color(page::theme(ui).text_primary),
                                         )
@@ -77,20 +86,17 @@ impl Networks {
                                         }
                                         cell(ui, &network.driver, widths[1], page::theme(ui).text_primary);
                                         cell(ui, &subnet_text(network), widths[2], page::theme(ui).text_primary);
-                                        if let Some(count) = inventory.counts.get(&network.id) {
-                                            ui.label(count.to_string());
-                                        } else {
-                                            ui.label("Unknown");
-                                        }
+                                        let count = inventory.counts.get(&network.id)
+                                            .map_or_else(|| "Unknown".to_owned(), usize::to_string);
+                                        cell(ui, &count, count_width, page::theme(ui).text_primary);
                                         if network.system() {
-                                            chip(ui, "System", page::theme(ui).text_muted);
+                                            page::column(ui, badge_width, 20.0, |ui| {
+                                                chip(ui, "System", page::theme(ui).text_muted);
+                                            });
                                         }
                                     });
                                 });
                         });
-                    }
-                    if index == 0 {
-                        ui.label("No networks match these filters.");
                     }
                 });
         });

@@ -43,7 +43,8 @@ The paths below are relative to `shared/docker/`.
 | Volume overview | `volumes/tab_overview.rs` | `volumes/backend.rs`, `inventory.rs` |
 | Create volume | `volumes/dialog_create.rs` | `volumes/actions.rs` |
 | Remove volume | `volumes/dialog_remove.rs` | `volumes/actions.rs` |
-| Networks list and overview | `networks/view.rs` | `networks/backend.rs`, `inventory.rs` |
+| Networks list | `networks/view.rs` | `networks/backend.rs`, `inventory.rs` |
+| Network overview | `networks/tab_overview.rs` | `networks/backend.rs`, `inventory.rs` |
 | Create network | `networks/dialog_create.rs` | `networks/actions.rs` |
 | Remove network | `networks/dialog_remove.rs` | `networks/actions.rs` |
 | Connect network | `networks/dialog_connect.rs` | `networks/actions.rs` |

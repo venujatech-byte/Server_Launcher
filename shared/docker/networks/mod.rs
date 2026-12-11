@@ -7,6 +7,7 @@ mod dialog_create;
 mod dialog_disconnect;
 mod dialog_remove;
 mod backend;
+mod tab_overview;
 mod view;
 #[cfg(test)]
 mod tests;

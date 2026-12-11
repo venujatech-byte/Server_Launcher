@@ -192,6 +192,7 @@ impl Networks {
                         let actions_width = if full_actions { 148.0 } else { 60.0 };
                         let status_width = 82.0;
                         let ip_width = 114.0;
+                        let row_height = ui.spacing().interact_size.y;
                         let name_width = width - 20.0 - 3.0 * gap - actions_width - status_width - ip_width;
                         ui.horizontal(|ui| {
                             ui.add_space(10.0);
@@ -212,28 +213,28 @@ impl Networks {
                             });
                             let (label, color) = if row.state == "running" { ("● Running", p.success) } else { (row.state, p.text_muted) };
                             ui.push_id(row.id, |ui| detail_card(ui, |ui| {
-                                ui.horizontal(|ui| {
+                                let centered = egui::Layout::left_to_right(egui::Align::Center);
+                                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), row_height), centered, |ui| {
                                     page::table_label(ui, name_width, egui::Label::new(RichText::new(row.name).strong())).on_hover_text(row.name);
-                                    page::column(ui, status_width, 0.0, |ui| {
-                                        ui.horizontal(|ui| chip(ui, label, color));
+                                    ui.allocate_ui_with_layout(egui::vec2(status_width, row_height), centered, |ui| {
+                                        ui.set_min_width(status_width);
+                                        chip(ui, label, color);
                                     });
-                                    page::column(ui, ip_width, 0.0, |ui| {
+                                    ui.allocate_ui_with_layout(egui::vec2(ip_width, row_height), centered, |ui| {
+                                        ui.set_min_width(ip_width);
                                         if let Some(address) = addresses.as_deref().filter(|address| !address.is_empty()) {
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().button_padding.x = 3.0;
-                                                ui.spacing_mut().item_spacing.x = 3.0;
-                                                let text_width = (ui.available_width() - 24.0).max(0.0);
-                                                page::table_label(ui, text_width, egui::Label::new(
-                                                    RichText::new(address).monospace().color(p.text_secondary),
-                                                )).on_hover_text(address);
-                                                if ui.add(page::focus_button(egui::Button::new(crate::lucide::COPY).frame(false)))
-                                                    .on_hover_text("Copy IP address").clicked() {
-                                                    ui.ctx().copy_text(address.to_owned());
-                                                }
-                                            });
+                                            ui.spacing_mut().button_padding.x = 3.0;
+                                            ui.spacing_mut().item_spacing.x = 3.0;
+                                            page::table_label(ui, ip_width - 24.0, egui::Label::new(
+                                                RichText::new(address).monospace().color(p.text_secondary),
+                                            )).on_hover_text(address);
+                                            if ui.add(page::focus_button(egui::Button::new(crate::lucide::COPY).frame(false)))
+                                                .on_hover_text("Copy IP address").clicked() {
+                                                ui.ctx().copy_text(address.to_owned());
+                                            }
                                         } else {
                                             let fallback = if row.endpoint.is_none() { "Configured attachment" } else { "—" };
-                                            page::cell(ui, fallback, ui.available_width(), p.text_muted);
+                                            page::cell(ui, fallback, ip_width, p.text_muted);
                                         }
                                     });
                                     ui.spacing_mut().button_padding.x = 6.0;

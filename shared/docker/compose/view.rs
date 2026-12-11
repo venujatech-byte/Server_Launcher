@@ -74,8 +74,10 @@ impl Compose {
                                         )
                                         .on_hover_text(&project.directory);
                                     });
-                                    row_column(ui, status_width, row_content, |ui| {
-                                        primary_line(ui, |ui| {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(status_width, row_content),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
                                             let p = page::theme(ui);
                                             let (dot, color) = if running == Some(true) {
                                                 ("●", p.success)
@@ -83,8 +85,8 @@ impl Compose {
                                                 ("○", p.text_muted)
                                             };
                                             chip(ui, &format!("{dot} {status}"), color);
-                                        });
-                                    });
+                                        },
+                                    );
                                 },
                             ) {
                                 chosen = Some(project.clone());

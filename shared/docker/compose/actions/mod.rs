@@ -140,9 +140,9 @@ impl Actions {
         let p = page::theme(ui);
         let mut action_button = |ui: &mut Ui, action: Action| {
             let (icon, fill, color) = match action {
-                Action::Up => (crate::lucide::PLAY, p.accent, p.accent_text),
+                Action::Up => (crate::lucide::PLAY_FILLED, p.accent, p.accent_text),
                 Action::Stop => (
-                    crate::lucide::STOP,
+                    crate::lucide::STOP_FILLED,
                     p.bg_button.lerp_to_gamma(p.warning, 0.14),
                     p.warning,
                 ),

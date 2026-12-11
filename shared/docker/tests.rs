@@ -14,7 +14,7 @@ fn excessive_inventory_has_the_same_docker_error_on_local_and_ssh_targets() {
 #[test]
 fn docker_timeouts_distinguish_a_started_remote_read_and_allow_more_time_for_inventory() {
     let timeout = || std::io::Error::from(std::io::ErrorKind::TimedOut);
-    assert!(matches!(ssh_engine::remote_capture_failure(timeout(), false), SshDockerFailure::Transport(_)));
+    assert_eq!(ssh_engine::remote_capture_failure(timeout(), false), SshDockerFailure::StartupTimeout);
     assert!(matches!(ssh_engine::remote_capture_failure(timeout(), true), SshDockerFailure::ReadTimeout));
     assert!(discovery::probe_budget("ps", &["--all"]) > discovery::probe_budget("info", &[]));
 }

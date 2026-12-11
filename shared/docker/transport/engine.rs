@@ -94,6 +94,7 @@ pub(in crate::docker) fn stop_stream(child: &mut std::process::Child) {
 pub(in crate::docker) fn read_failure(failure: SshDockerFailure) -> String {
     match failure {
         SshDockerFailure::Transport(reason) => format!("SSH unavailable: {reason}"),
+        SshDockerFailure::StartupTimeout => ssh_engine::SSH_START_TIMEOUT_MESSAGE.into(),
         SshDockerFailure::ReadTimeout => ssh_engine::READ_TIMEOUT_MESSAGE.into(),
         SshDockerFailure::Docker(ProbeFailure::PermissionDenied(_)) => {
             "Permission denied accessing the Docker socket.".into()

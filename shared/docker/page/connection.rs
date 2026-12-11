@@ -8,7 +8,7 @@ use crate::{
         sudo::{Access, Secret},
     },
 };
-use crate::docker::ssh_engine::{QuerySession, RemoteStatus, READ_TIMEOUT_MESSAGE, REMOTE_STATUS_FORMAT};
+use crate::docker::ssh_engine::{QuerySession, RemoteStatus, READ_TIMEOUT_MESSAGE, REMOTE_STATUS_FORMAT, SSH_START_TIMEOUT_MESSAGE};
 
 pub(super) enum Connection {
     Online(String, Engine),
@@ -187,6 +187,7 @@ fn remote_failure(error: SshDockerFailure, access: &Access) -> Connection {
     match error {
         SshDockerFailure::Docker(failure) => access_failure(failure, access),
         SshDockerFailure::Transport(message) => Connection::Unavailable("SSH unavailable", message),
+        SshDockerFailure::StartupTimeout => Connection::Unavailable("SSH unavailable", SSH_START_TIMEOUT_MESSAGE.into()),
         SshDockerFailure::ReadTimeout => Connection::Unavailable("Docker read timed out", READ_TIMEOUT_MESSAGE.into()),
     }
 }

@@ -27,6 +27,8 @@ pub(in crate::docker) const REMOTE_STATUS_FORMAT: &str =
     r#"{{with .Server}}{"ServerVersion":{{json .Version}},"OSType":{{json .Os}},"Architecture":{{json .Arch}}}{{end}}"#;
 pub(in crate::docker) const READ_TIMEOUT_MESSAGE: &str =
     "SSH connected, but the Docker Engine did not finish the read in time.";
+pub(in crate::docker) const SSH_START_TIMEOUT_MESSAGE: &str =
+    "SSH did not confirm that the remote Docker probe started before its deadline.";
 
 pub(in crate::docker) fn remote_context_command() -> String {
     format!(
@@ -65,6 +67,7 @@ pub(in crate::docker) fn split_remote_discovery(output: &[u8]) -> Option<(Engine
 #[derive(Debug, PartialEq, Eq)]
 pub enum SshDockerFailure {
     Transport(String),
+    StartupTimeout,
     ReadTimeout,
     Docker(ProbeFailure),
 }
@@ -261,11 +264,23 @@ fn bounded_probe(
         if remaining > delay + Duration::from_secs(1) {
             std::thread::sleep(delay);
             if !canceled() && Instant::now() < deadline {
-                return capture_probe(command(true), host, budget, deadline, cancel);
+                return keep_started_timeout(first, capture_probe(command(true), host, budget, deadline, cancel));
             }
         }
     }
     first
+}
+
+fn keep_started_timeout<T>(
+    first: Result<T, SshDockerFailure>, retry: Result<T, SshDockerFailure>,
+) -> Result<T, SshDockerFailure> {
+    if matches!(first, Err(SshDockerFailure::ReadTimeout))
+        && matches!(retry, Err(SshDockerFailure::StartupTimeout))
+    {
+        first
+    } else {
+        retry
+    }
 }
 
 fn retry_deadline(
@@ -306,8 +321,7 @@ pub(in crate::docker) fn remote_capture_failure(error: std::io::Error, started: 
     match (error.kind(), started) {
         (std::io::ErrorKind::FileTooLarge, _) => SshDockerFailure::Docker(ProbeFailure::OutputLimit),
         (std::io::ErrorKind::TimedOut, true) => SshDockerFailure::ReadTimeout,
-        (std::io::ErrorKind::TimedOut, false) => SshDockerFailure::Transport(
-            "SSH did not confirm that the remote Docker probe started before its deadline.".into()),
+        (std::io::ErrorKind::TimedOut, false) => SshDockerFailure::StartupTimeout,
         _ => SshDockerFailure::Transport(error.to_string()),
     }
 }
@@ -337,4 +351,20 @@ fn only_status_read_timeouts_extend_the_original_retry_budget() {
     assert_eq!(retry_deadline(&timeout, deadline, false), None);
     let unreachable = Err(SshDockerFailure::Transport("fixture".into()));
     assert_eq!(retry_deadline(&unreachable, deadline, true), None);
+}
+
+#[cfg(test)]
+#[test]
+fn a_retry_that_never_starts_keeps_the_confirmed_docker_timeout() {
+    let timeout = || Err(SshDockerFailure::ReadTimeout);
+    assert_eq!(
+        keep_started_timeout::<()>(timeout(), Err(SshDockerFailure::StartupTimeout)),
+        timeout()
+    );
+    assert_eq!(keep_started_timeout(timeout(), Ok(())), Ok(()));
+    let transport = Err(SshDockerFailure::Transport("fixture host key error".into()));
+    assert!(matches!(
+        keep_started_timeout::<()>(timeout(), transport),
+        Err(SshDockerFailure::Transport(message)) if message == "fixture host key error"
+    ));
 }

@@ -1,7 +1,7 @@
 //! Read Docker resource details and reconcile container attachments.
 
 use super::*;
-use crate::docker::parsers::json_rows;
+use crate::docker::parsers::{json_rows, verified_rows};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -128,21 +128,11 @@ pub(super) fn read_attachments(engine: &Engine, volume: Option<&str>) -> Result<
 pub(super) fn verified_attachments(
     output: &str, ids: &[&str], index: &mut AttachmentIndex,
 ) -> Result<(), String> {
-    let mut expected = ids.iter().copied().collect::<std::collections::HashSet<_>>();
-    let invalid = "Container inventory changed while checking volume attachments. Refresh and try again.";
-    if expected.len() != ids.len() {
-        return Err(invalid.into());
-    }
-    for row in json_rows::<Container>(output) {
-        let container = row
-            .map_err(|_| "Docker returned an unreadable mount list.".to_owned())?;
-        if !expected.remove(container.id.as_str()) {
-            return Err(invalid.into());
-        }
+    let rows = json_rows::<Container>(output)
+        .map(|row| row.map_err(|_| "Docker returned an unreadable mount list.".into()));
+    for container in verified_rows(rows, ids, |row| &row.id,
+        "Container inventory changed while checking volume attachments. Refresh and try again.")? {
         add_attachments(index, container)?;
-    }
-    if !expected.is_empty() {
-        return Err(invalid.into());
     }
     Ok(())
 }

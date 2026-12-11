@@ -77,6 +77,18 @@ fn typed_inventory_rows_skip_whitespace_and_report_partial_records() {
 }
 
 #[test]
+fn attachment_verifier_rejects_duplicate_missing_and_unrequested_rows() {
+    let check = |output, ids: &[&str]| {
+        parsers::verified_rows(parsers::json_rows::<String>(output), ids, String::as_str, "mismatch")
+    };
+    assert_eq!(check("\"b\"\n\"a\"\n", &["a", "b"]).unwrap(), ["b", "a"]);
+    assert!(check("\"a\"\n\"a\"\n", &["a"]).is_err());
+    assert!(check("\"a\"\n", &["a", "a"]).is_err());
+    assert!(check("\"b\"\n", &["a"]).is_err());
+    assert!(check("", &["a"]).is_err());
+}
+
+#[test]
 fn parses_json_lines_and_inspect_shapes() {
     assert_eq!(
         parse_json_lines("{\"a\":1}\n\n{\"b\":2}\n").unwrap().len(),

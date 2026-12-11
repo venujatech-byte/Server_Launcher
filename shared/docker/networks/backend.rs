@@ -1,7 +1,7 @@
 //! Read Docker resource details and reconcile container attachments.
 
 use super::*;
-use crate::docker::{inventory::{remote_snapshot, LIST_SEPARATOR}, DockerCommand};
+use crate::docker::{inventory::{remote_snapshot, LIST_SEPARATOR}, parsers::{json_rows, verified_rows}, DockerCommand};
 
 #[derive(Clone, Deserialize)]
 pub(super) struct Network {
@@ -203,24 +203,9 @@ pub(super) fn checked_network_snapshot(output: &str) -> Result<Vec<Network>, Str
 }
 
 fn checked_networks(output: &str, requested: &[String]) -> Result<Vec<Network>, String> {
-    let changed = "The inspected networks do not match the inventory. Refresh and try again.";
-    let mut expected = requested.iter().map(String::as_str).collect::<HashSet<_>>();
-    if expected.len() != requested.len() {
-        return Err(changed.into());
-    }
-    let mut networks = Vec::new();
-    for row in parse_json_lines(output)? {
-        let network: Network = serde_json::from_value(row)
-            .map_err(|_| "Docker returned unreadable network details.".to_owned())?;
-        if !expected.remove(network.id.as_str()) {
-            return Err(changed.into());
-        }
-        networks.push(network);
-    }
-    if !expected.is_empty() {
-        return Err(changed.into());
-    }
-    Ok(networks)
+    let rows = json_rows::<Network>(output)
+        .map(|row| row.map_err(|error| format!("Docker returned unreadable network details. {error}")));
+    verified_rows(rows, requested, |row| &row.id, "The inspected networks do not match the inventory. Refresh and try again.")
 }
 
 pub(super) fn inspect_containers(engine: &Engine) -> Result<Vec<Container>, String> {
@@ -249,22 +234,7 @@ fn resource_ids(output: &str) -> Result<Vec<String>, String> {
 }
 
 pub(super) fn checked_containers(output: &str, requested: &[String]) -> Result<Vec<Container>, String> {
-    let changed = "Container inventory changed while checking network attachments. Refresh and try again.";
-    let mut expected = requested.iter().map(String::as_str).collect::<HashSet<_>>();
-    if expected.len() != requested.len() {
-        return Err(changed.into());
-    }
-    let mut containers = Vec::new();
-    for row in parse_json_lines(output)? {
-        let container: Container = serde_json::from_value(row)
-            .map_err(|_| "Docker returned unreadable container network settings.".to_owned())?;
-        if !expected.remove(container.id.as_str()) {
-            return Err("Docker returned inconsistent container network settings.".into());
-        }
-        containers.push(container);
-    }
-    if !expected.is_empty() {
-        return Err(changed.into());
-    }
-    Ok(containers)
+    let rows = json_rows::<Container>(output)
+        .map(|row| row.map_err(|error| format!("Docker returned unreadable container network settings. {error}")));
+    verified_rows(rows, requested, |row| &row.id, "Container inventory changed while checking network attachments. Refresh and try again.")
 }

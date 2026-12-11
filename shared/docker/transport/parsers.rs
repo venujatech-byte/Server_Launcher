@@ -17,6 +17,30 @@ pub(in crate::docker) fn json_rows<T: serde::de::DeserializeOwned>(
         .map(|line| serde_json::from_str(line).map_err(|error| error.to_string()))
 }
 
+pub(in crate::docker) fn verified_rows<T>(
+    rows: impl IntoIterator<Item = Result<T, String>>,
+    requested: &[impl AsRef<str>],
+    id: impl Fn(&T) -> &str,
+    mismatch: &str,
+) -> Result<Vec<T>, String> {
+    let mut expected = requested.iter().map(AsRef::as_ref).collect::<std::collections::HashSet<_>>();
+    if expected.len() != requested.len() {
+        return Err(mismatch.into());
+    }
+    let mut verified = Vec::new();
+    for row in rows {
+        let row = row?;
+        if !expected.remove(id(&row)) {
+            return Err(mismatch.into());
+        }
+        verified.push(row);
+    }
+    if !expected.is_empty() {
+        return Err(mismatch.into());
+    }
+    Ok(verified)
+}
+
 pub fn parse_inspect(input: &str) -> Result<Vec<serde_json::Value>, String> {
     let value: serde_json::Value =
         serde_json::from_str(input).map_err(|error| error.to_string())?;

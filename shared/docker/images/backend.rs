@@ -1,9 +1,9 @@
 //! Reads image inventory, dependencies, inspection and history.
 
-use crate::docker::{parse_inspect, parse_json_lines, parsers::json_rows, DockerCommand, Engine};
+use crate::docker::{parse_inspect, parse_json_lines, parsers::{json_rows, verified_rows}, DockerCommand, Engine};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Deserialize)]
 pub(super) struct Image {
@@ -100,18 +100,10 @@ pub(in crate::docker) fn dependents(engine: &Engine) -> Result<HashMap<String, V
 }
 
 pub(super) fn verified_uses(lines: &str, requested: &[&str]) -> Result<Vec<Use>, String> {
-    let changed = "Container inventory changed while checking image dependencies. Refresh and try again.";
-    let mut expected = requested.iter().copied().collect::<HashSet<_>>();
-    if expected.len() != requested.len() {
-        return Err(changed.into());
-    }
     let rows = json_rows::<Use>(lines)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| "Docker returned unreadable image dependencies.".to_owned())?;
-    if !rows.iter().all(|row| expected.remove(row.id.as_str())) || !expected.is_empty() {
-        return Err(changed.into());
-    }
-    Ok(rows)
+        .map(|row| row.map_err(|_| "Docker returned unreadable image dependencies.".into()));
+    verified_rows(rows, requested, |row| &row.id,
+        "Container inventory changed while checking image dependencies. Refresh and try again.")
 }
 
 pub(in crate::docker) fn inspect_image(engine: &Engine, selector: &str) -> Result<Value, String> {

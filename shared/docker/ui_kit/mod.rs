@@ -1,5 +1,7 @@
 //! Docker page styling, dialogs, and the shared list/detail layout.
 
+pub(super) mod requests;
+
 use crate::remote_desktop::ui_kit;
 use egui::{Frame, RichText, Ui};
 

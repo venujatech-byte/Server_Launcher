@@ -121,9 +121,6 @@ impl JobsView {
     }
 
     pub fn render(&mut self, ui: &mut Ui, queue: &JobQueue, connected: Option<&Engine>) {
-        if self.active_count(queue) != 0 {
-            ui.ctx().request_repaint_after(Duration::from_millis(250));
-        }
         page::resource_panes(ui, |ui, pane| match pane {
             page::Pane::List => self.list(ui, queue),
             page::Pane::Detail => self.details(ui, queue, connected),

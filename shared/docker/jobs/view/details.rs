@@ -23,6 +23,9 @@ impl JobsView {
                 return;
             };
             let snapshot = job.snapshot();
+            if snapshot.started_at.is_some() && snapshot.finished_at.is_none() {
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
+            }
             ui.label(
                 RichText::new(&snapshot.details.label)
                     .text_style(egui::TextStyle::Heading)

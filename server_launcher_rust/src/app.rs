@@ -3978,10 +3978,16 @@ impl eframe::App for LauncherApp {
         self.render_add_device_selector_modal(ctx);
         self.render_adb_add_modal(ctx);
 
+        if self.import_status_msg.is_none() {
+            if let Some((message, is_error)) = self.docker_page.take_lifecycle_notification() {
+                self.import_status_msg = Some((message, is_error, Instant::now()));
+            }
+        }
         if let Some((message, is_error, shown_at)) = &self.import_status_msg {
             let remaining = Duration::from_secs(6).saturating_sub(shown_at.elapsed());
             if !*is_error && remaining.is_zero() {
                 self.import_status_msg = None;
+                ctx.request_repaint();
             } else {
                 if !*is_error {
                     ctx.request_repaint_after(remaining);

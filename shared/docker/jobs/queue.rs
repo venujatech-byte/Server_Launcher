@@ -47,6 +47,11 @@ impl JobQueue {
         self.revision.load(Ordering::Acquire)
     }
 
+    pub(super) fn clear_finished(&mut self) {
+        self.records.retain(|job| matches!(job.snapshot().state, JobState::Queued | JobState::Running | JobState::Unknown));
+        self.revision.fetch_add(1, Ordering::Release);
+    }
+
     pub(in crate::docker) fn submit_create(
         &mut self,
         engine: &super::super::Engine,

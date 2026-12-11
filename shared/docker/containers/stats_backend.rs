@@ -1,6 +1,8 @@
 //! Captures and parses selected container statistics on a cancellable worker.
 
-use crate::docker::{parse_formatted_bytes, parse_formatted_percent, DockerCommand, Engine, FormattedValue};
+use crate::docker::{
+    parse_formatted_bytes, parse_formatted_percent, DockerCommand, Engine, FormattedValue,
+};
 use serde_json::Value;
 use std::{
     io::{self, BufRead, BufReader, Read},
@@ -48,7 +50,7 @@ impl Sample {
 }
 
 pub(super) struct Pending {
-    pub(super) latest: Arc<Mutex<Option<Sample>>>,
+    pub(super) latest: Arc<Mutex<Option<(Instant, Sample)>>>,
     pub(super) done: Receiver<String>,
     pub(super) cancel: Arc<AtomicBool>,
 }
@@ -59,7 +61,11 @@ impl Drop for Pending {
     }
 }
 
-pub(super) fn start_stream(engine: &Engine, id: &str, wake: impl Fn() + Send + 'static) -> io::Result<Pending> {
+pub(super) fn start_stream(
+    engine: &Engine,
+    id: &str,
+    wake: impl Fn() + Send + 'static,
+) -> io::Result<Pending> {
     let mut command = engine
         .command(DockerCommand::new(engine.target(), "stats").args(["--format", "json", "--", id]));
     command
@@ -102,7 +108,7 @@ pub(super) fn start_stream(engine: &Engine, id: &str, wake: impl Fn() + Send + '
                         match samples.recv_timeout(Duration::from_millis(250)) {
                             Ok(sample) => {
                                 last_sample = Instant::now();
-                                *worker_latest.lock().unwrap() = Some(sample);
+                                *worker_latest.lock().unwrap() = Some((last_sample, sample));
                                 wake();
                             }
                             Err(RecvTimeoutError::Timeout) => {}

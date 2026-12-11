@@ -1,5 +1,6 @@
 //! Draws recent container or Compose logs and the follow controls.
 
+use super::log_view::LogView;
 use super::logs_backend::{container_logs, Session};
 use crate::docker::Engine;
 use egui::{RichText, Ui};
@@ -9,11 +10,14 @@ use std::sync::atomic::Ordering;
 pub struct Logs {
     session: Option<Session>,
     auto_scroll: bool,
+    view: LogView,
 }
 
 impl Logs {
     pub fn close(&mut self) {
-        self.session = None;
+        if self.session.take().is_some() {
+            self.view.clear_capture();
+        }
     }
 
     pub fn render(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool) {
@@ -24,7 +28,7 @@ impl Logs {
         }
         let engine = engine.clone();
         let id = id.to_owned();
-        self.render_with(ui, stale, move |follow| {
+        self.render_session(ui, stale, true, move |follow| {
             Ok(container_logs(&engine, &id, "200", follow))
         });
     }
@@ -73,6 +77,16 @@ impl Logs {
         stale: bool,
         make_command: impl Fn(bool) -> Result<std::process::Command, String> + Send + Clone + 'static,
     ) {
+        self.render_session(ui, stale, false, make_command);
+    }
+
+    fn render_session(
+        &mut self,
+        ui: &mut Ui,
+        stale: bool,
+        container: bool,
+        make_command: impl Fn(bool) -> Result<std::process::Command, String> + Send + Clone + 'static,
+    ) {
         const STALE_MESSAGE: &str = "Waiting for the engine connection before reading logs.";
         if stale {
             ui.colored_label(crate::docker::page::theme(ui).warning, STALE_MESSAGE);
@@ -98,9 +112,15 @@ impl Logs {
         };
         let following = session.follow && !done && !session.cancel.load(Ordering::Acquire);
         let mut restart = None;
+        if container {
+            self.view.filters(ui, &text);
+        }
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(!stale, egui::Button::new("Reload recent"))
+                .add_enabled(
+                    !stale,
+                    egui::Button::new(if container { "Reload" } else { "Reload recent" }),
+                )
                 .on_disabled_hover_text(STALE_MESSAGE)
                 .clicked()
             {
@@ -124,12 +144,23 @@ impl Logs {
                     restart = Some(true);
                 }
             }
-            ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
+            if container {
+                self.view.options(ui);
+            } else {
+                ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
+            }
             if ui
-                .add_enabled(!text.is_empty(), egui::Button::new("Copy logs"))
+                .add_enabled(
+                    !text.is_empty(),
+                    egui::Button::new(if container { "Copy" } else { "Copy logs" }),
+                )
+                .on_hover_text("Copy all captured logs")
                 .clicked()
             {
                 ui.ctx().copy_text(text.to_string());
+            }
+            if container {
+                self.view.download(ui, &text);
             }
         });
         if let Some(follow) = restart {
@@ -150,13 +181,17 @@ impl Logs {
                     .color(crate::docker::page::theme(ui).text_muted),
             );
         }
-        egui::ScrollArea::vertical()
-            .id_salt("container-logs")
-            .max_height(ui.available_height())
-            .stick_to_bottom(self.auto_scroll)
-            .show(ui, |ui| {
-                crate::docker::page::code(ui, &text);
-            });
+        if container {
+            self.view.body(ui, following, self.auto_scroll);
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("container-logs")
+                .max_height(ui.available_height())
+                .stick_to_bottom(self.auto_scroll)
+                .show(ui, |ui| {
+                    crate::docker::page::code(ui, &text);
+                });
+        }
     }
 }
 

@@ -1,31 +1,33 @@
 //! List containers and coordinate Overview, Logs, Stats, and Exec for the selected one.
 
-pub(super) mod dialog_create_container;
 pub(super) mod create_backend;
+pub(super) mod dialog_create_container;
 pub(super) mod dialog_lifecycle;
+pub(super) mod preview;
+pub(super) mod tab_exec;
 pub(super) mod tab_logs;
 pub(super) mod tab_stats;
-pub(super) mod tab_exec;
-pub(super) mod preview;
 
 mod backend;
+mod details;
 mod dialog_remove;
 mod dialog_rename;
 mod exec_backend;
 mod lifecycle_backend;
+mod log_view;
 mod logs_backend;
 mod stats_backend;
-mod details;
+mod stats_charts;
 mod tab_overview;
-mod view;
 #[cfg(test)]
 mod tests;
+mod view;
 
+use super::ui_kit::requests::Read;
 pub(super) use super::ui_kit::requests::{poll, spawn};
 pub(super) use super::ui_kit::{cell, chip};
-use backend::Container;
 use super::Engine;
-use super::ui_kit::requests::Read;
+use backend::Container;
 use egui::Ui;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -65,7 +67,7 @@ pub struct Containers {
     revision: u64,
     tab: DetailTab,
     stats: super::stats::Stats,
-    exec_error: Option<String>,
+    exec: super::exec::Exec,
     preview: super::tunnel::Preview,
     logs: super::logs::Logs,
     recent_logs: super::logs::Logs,
@@ -82,6 +84,7 @@ impl Containers {
 
     pub fn close_streams(&mut self) {
         self.preview.close();
+        self.exec.close();
         self.stats.close();
         self.logs.close();
         self.recent_logs.close();
@@ -142,7 +145,10 @@ impl Containers {
             self.overview = Some(result);
         }
 
-        if !stale && self.inventory.is_none() && (self.last_refresh.is_none() || revision != self.revision) {
+        if !stale
+            && self.inventory.is_none()
+            && (self.last_refresh.is_none() || revision != self.revision)
+        {
             let delay = self
                 .last_refresh
                 .map(|time| Duration::from_secs(1).saturating_sub(time.elapsed()))
@@ -180,12 +186,12 @@ impl Containers {
 
     fn select(&mut self, ui: &Ui, engine: &Engine, id: String) {
         if self.selected.as_deref() != Some(&id) {
-            self.exec_error = None;
             self.close_streams();
             self.overview = None;
         }
         self.selected = Some(id.clone());
-        self.detail = Some(spawn(ui, engine, move |engine| backend::inspect(&engine, &id)));
+        self.detail = Some(spawn(ui, engine, move |engine| {
+            backend::inspect(&engine, &id)
+        }));
     }
-
 }

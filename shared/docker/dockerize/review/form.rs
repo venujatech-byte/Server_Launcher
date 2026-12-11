@@ -72,7 +72,6 @@ impl ProjectReview {
         if !wide {
             ui.horizontal_wrapped(|ui| self.detect_controls(ui, hosts));
         }
-        ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             field_label(ui, "Build on");
             if machine_picker(ui, "Build on", &mut self.target, hosts) {
@@ -124,9 +123,10 @@ impl ProjectReview {
                 crate::docker::ui_kit::chip(ui, "Read from package.json", p.text_muted);
             }
         });
-        ui.add_space(3.0);
         let mut changed = false;
         let facts = self.facts.as_ref();
+        let can_opt_in_without_lock =
+            facts.is_some_and(|f| f.lock == LockStatus::Unlocked && f.manual_reason.is_none());
         // Keep the first three fields aligned as a group, with a stacked layout at narrow widths.
         field_row(ui, 3, 410.0, |index, ui| match index {
             0 => {
@@ -165,7 +165,6 @@ impl ProjectReview {
                 }
             }
         });
-        ui.add_space(4.0);
         if self.production {
             field_row(ui, 3, 410.0, |index, ui| match index {
                 0 => {
@@ -186,36 +185,45 @@ impl ProjectReview {
                 }
             });
         } else {
-            let width = ui.available_width().min(175.0);
-            page::column(ui, width, 0.0, |ui| {
+            let port = |ui: &mut Ui, review: &mut Self| {
                 field_label(ui, "Vite port");
-                if port_field(ui, &mut self.container_port) {
-                    self.startup = dev_command_json(self.container_port);
-                    changed = true;
+                let changed = port_field(ui, &mut review.container_port);
+                if changed {
+                    review.startup = dev_command_json(review.container_port);
                 }
-            });
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                field_label(ui, "Startup command (JSON array)");
-                let (status, color) = if serde_json::from_str::<Vec<String>>(&self.startup).is_ok()
-                {
-                    ("Valid JSON", p.success)
-                } else {
-                    ("Invalid JSON array", p.warning)
-                };
-                crate::docker::ui_kit::chip(ui, status, color);
-            });
-            changed |= ui
-                .add(
-                    egui::TextEdit::multiline(&mut self.startup)
+                changed
+            };
+            let command = |ui: &mut Ui, review: &mut Self| {
+                ui.horizontal_wrapped(|ui| {
+                    field_label(ui, "Startup command (JSON array)");
+                    let (status, color) =
+                        if serde_json::from_str::<Vec<String>>(&review.startup).is_ok() {
+                            ("Valid JSON", p.success)
+                        } else {
+                            ("Invalid JSON array", p.warning)
+                        };
+                    crate::docker::ui_kit::chip(ui, status, color);
+                });
+                ui.add(
+                    egui::TextEdit::multiline(&mut review.startup)
                         .code_editor()
-                        .margin(egui::Margin::symmetric(9.0, 6.0))
-                        .desired_rows(2)
+                        .margin(egui::Margin::symmetric(8.0, 4.0))
+                        .desired_rows(1)
                         .desired_width(f32::INFINITY),
                 )
-                .changed();
+                .changed()
+            };
+            if ui.available_width() >= 460.0 {
+                ui.horizontal_top(|ui| {
+                    changed |= page::column(ui, 104.0, 0.0, |ui| port(ui, self));
+                    changed |= page::column(ui, ui.available_width(), 0.0, |ui| command(ui, self));
+                });
+            } else {
+                changed |= port(ui, self);
+                changed |= command(ui, self);
+            }
         }
-        if facts.is_some_and(|f| f.lock == LockStatus::Unlocked && f.manual_reason.is_none()) {
+        if can_opt_in_without_lock {
             ui.add_space(4.0);
             changed |= ui
                 .checkbox(
@@ -231,7 +239,6 @@ impl ProjectReview {
     fn image_and_port(&mut self, ui: &mut Ui) -> bool {
         let p = page::theme(ui);
         ui.strong("Image and port");
-        ui.add_space(3.0);
         let mut changed = false;
         field_row(ui, 2, 310.0, |index, ui| {
             if index == 0 {
@@ -242,7 +249,6 @@ impl ProjectReview {
                 changed |= port_field(ui, &mut self.published_port);
             }
         });
-        ui.add_space(4.0);
         let mut options = Vec::new();
         if self.production {
             options.push((
@@ -264,11 +270,13 @@ impl ProjectReview {
         let count = options.len();
         field_row(ui, count, count as f32 * 165.0, |index, ui| {
             let (value, title, detail) = &mut options[index];
-            section(ui, p.bg_subtle, |ui| {
-                changed |=
-                    crate::remote_desktop::ui_kit::switch(ui, value, title, None, &p).changed();
-                field_label(ui, detail);
-            });
+            card(p.bg_subtle)
+                .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+                .show(ui, |ui| {
+                    changed |= crate::remote_desktop::ui_kit::switch(ui, value, title, None, &p)
+                        .on_hover_text(*detail)
+                        .changed();
+                });
         });
         if self.exposed {
             ui.colored_label(
@@ -552,6 +560,7 @@ fn field_row(ui: &mut Ui, count: usize, min_width: f32, mut field: impl FnMut(us
 
 fn section<R>(ui: &mut Ui, fill: Color32, content: impl FnOnce(&mut Ui) -> R) -> R {
     card(fill)
+        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             content(ui)

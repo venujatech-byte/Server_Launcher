@@ -1,21 +1,21 @@
 //! Coordinate the volumes inventory and its action dialogs.
 
 mod actions;
+mod backend;
 mod dialog_confirm;
 mod dialog_create;
 mod dialog_remove;
-mod backend;
 mod tab_overview;
-mod view;
 #[cfg(test)]
 mod tests;
+mod view;
 
 use backend::*;
 
 use super::{
     containers::{cell, chip, poll, spawn},
     jobs::{Job, JobEngine, JobQueue, JobState, JobTarget, Preflight},
-    page::{self, tile}, parse_json_lines, Engine,
+    page, parse_json_lines, Engine,
 };
 use egui::{RichText, Ui};
 use serde::Deserialize;
@@ -57,6 +57,8 @@ pub struct Volumes {
     selected: Option<String>,
     inspected: Option<Result<Inspection, String>>,
     inspecting: Option<Receiver<Result<Inspection, String>>>,
+    measure: Option<super::ui_kit::requests::Read<String>>,
+    measured: Option<Result<String, String>>,
     form: Option<Form>,
     form_error: Option<String>,
     records: Vec<Record>,
@@ -154,6 +156,8 @@ impl Volumes {
                             self.selected = None;
                             self.inspected = None;
                             self.inspecting = None;
+                            self.measure = None;
+                            self.measured = None;
                             if matches!(self.form, Some(Form::Remove(_))) {
                                 self.close_form();
                             }
@@ -167,9 +171,26 @@ impl Volumes {
             }
         }
         if let Some(result) = poll(&mut self.inspecting) {
+            if let Some((old, new)) = self
+                .inspected
+                .as_ref()
+                .and_then(|entry| entry.as_ref().ok())
+                .zip(result.as_ref().ok())
+            {
+                if old.volume.created != new.volume.created
+                    || old.volume.mountpoint != new.volume.mountpoint
+                    || old.volume.driver != new.volume.driver
+                {
+                    self.measure = None;
+                    self.measured = None;
+                }
+            }
             self.inspected = Some(result);
         }
-        if !stale && self.pending.is_none() && (self.refreshed.is_none() || self.revision != revision) {
+        if !stale
+            && self.pending.is_none()
+            && (self.refreshed.is_none() || self.revision != revision)
+        {
             let wait = self.refreshed.map_or(Duration::ZERO, |last| {
                 Duration::from_secs(2).saturating_sub(last.elapsed())
             });
@@ -198,9 +219,10 @@ impl Volumes {
     fn select(&mut self, ui: &Ui, engine: &Engine, name: String) {
         if self.selected.as_deref() != Some(&name) {
             self.inspected = None;
+            self.measure = None;
+            self.measured = None;
         }
         self.selected = Some(name.clone());
         self.inspecting = Some(spawn(ui, engine, move |engine| inspect(engine, &name)));
     }
-
 }

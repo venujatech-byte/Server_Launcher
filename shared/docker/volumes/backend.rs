@@ -192,3 +192,39 @@ pub(super) fn attachment_names(attachments: &[Attachment]) -> String {
     names.dedup();
     names.join(", ")
 }
+
+pub(super) fn measure_size(
+    engine: &Engine,
+    name: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<String, String> {
+    let format = r#"{{range .Volumes}}{{printf "%s\t%s\n" .Name .Size}}{{end}}"#;
+    let output = engine.read_with_cancel(
+        "system",
+        &["df", "--verbose", "--format", format],
+        Some(cancel),
+    )?;
+    measured_size(&output, name)
+        .map(str::to_owned)
+        .ok_or_else(|| "Docker did not report a size for this volume.".to_owned())
+}
+
+fn measured_size<'a>(output: &'a str, name: &str) -> Option<&'a str> {
+    output
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(volume, size)| {
+            let size = size.trim();
+            (volume == name && crate::docker::parse_formatted_bytes(size).value.is_some())
+                .then_some(size)
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn volume_size_matches_only_the_selected_volume() {
+    let output = "project_db_old\t24MB\nproject_db\t0B\nother\tN/A\n";
+    assert_eq!(measured_size(output, "project_db"), Some("0B"));
+    assert_eq!(measured_size(output, "project"), None);
+    assert_eq!(measured_size(output, "other"), None);
+}

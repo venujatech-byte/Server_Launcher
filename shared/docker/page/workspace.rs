@@ -184,8 +184,12 @@ impl DockerPage {
                     }
                 }
                 View::Jobs => {
-                    self.jobs_view
-                        .render(ui, &self.jobs, (!stale).then_some(engine));
+                    if let Some(id) = self.jobs_view.render(ui, &mut self.jobs, (!stale).then_some(engine), &self.builds) {
+                        if self.builds.open_rebuild(id, &engine.job_target()) {
+                            self.view = View::Builds;
+                            ui.ctx().request_repaint();
+                        }
+                    }
                     self.maintenance
                         .render(ui, engine, &engine_name, stale, &mut self.jobs);
                 }
@@ -199,7 +203,7 @@ impl DockerPage {
                 self.view = View::Jobs;
             }
             if self.view == View::Jobs {
-                self.jobs_view.render(ui, &self.jobs, None);
+                self.jobs_view.render(ui, &mut self.jobs, None, &self.builds);
             }
         }
     }

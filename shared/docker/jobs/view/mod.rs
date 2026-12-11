@@ -8,7 +8,7 @@ mod tests;
 use reconcile::start_check;
 
 use crate::docker::{
-    containers::{cell, chip, poll, spawn},
+    containers::{chip, poll, spawn},
     events::EventState,
     jobs::{JobQueue, JobSnapshot, JobState, JobTarget, Probe},
     page, parse_json_lines, Engine,
@@ -26,7 +26,7 @@ enum Filter {
     #[default]
     All,
     Active,
-    Succeeded,
+    Done,
     Failed,
     Unknown,
 }
@@ -36,7 +36,7 @@ impl Filter {
         match self {
             Self::All => true,
             Self::Active => active(state),
-            Self::Succeeded => state == JobState::Succeeded,
+            Self::Done => matches!(state, JobState::Succeeded | JobState::Canceled),
             Self::Failed => state == JobState::Failed,
             Self::Unknown => state == JobState::Unknown,
         }
@@ -53,13 +53,15 @@ struct Check {
 #[derive(Default)]
 pub struct JobsView {
     filter: Filter,
-    search: String,
     visible: page::FilteredIndex<Filter>,
     list_revision: u64,
     selected: Option<u64>,
     connection: Option<(JobTarget, u64)>,
     epoch: u64,
     checks: HashMap<u64, Check>,
+    raw_output: bool,
+    errors_only: bool,
+    save_error: Option<(u64, String)>,
 }
 
 impl JobsView {
@@ -122,11 +124,19 @@ impl JobsView {
             .count()
     }
 
-    pub fn render(&mut self, ui: &mut Ui, queue: &JobQueue, connected: Option<&Engine>) {
+    pub fn render(
+        &mut self,
+        ui: &mut Ui,
+        queue: &mut JobQueue,
+        connected: Option<&Engine>,
+        builds: &crate::docker::builds::Builds,
+    ) -> Option<u64> {
+        let mut rebuild = None;
         page::resource_panes(ui, |ui, pane| match pane {
             page::Pane::List => self.list(ui, queue),
-            page::Pane::Detail => self.details(ui, queue, connected),
+            page::Pane::Detail => rebuild = self.details(ui, queue, connected, builds),
         });
+        rebuild
     }
 }
 
@@ -164,16 +174,4 @@ fn elapsed(snapshot: &JobSnapshot) -> String {
     } else {
         format!("{seconds}s")
     }
-}
-
-
-fn tile(ui: &mut Ui, label: &str, value: &str) {
-    egui::Frame::none()
-        .fill(page::theme(ui).bg_subtle)
-        .rounding(7.0)
-        .inner_margin(8.0)
-        .show(ui, |ui| {
-            ui.label(RichText::new(label).color(page::theme(ui).text_muted));
-            ui.label(RichText::new(value).color(page::theme(ui).text_primary));
-        });
 }

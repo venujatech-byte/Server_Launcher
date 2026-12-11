@@ -1,6 +1,7 @@
 //! Draws the Compose project list with its search and status filters.
 
 use super::*;
+use crate::docker::ui_kit::{chip, primary_line, row_column};
 
 impl Compose {
     pub(super) fn projects(
@@ -27,7 +28,7 @@ impl Compose {
             let name_width = ui.available_width() * 0.59;
             let status_width = (ui.available_width() - name_width - 26.0).max(0.0);
             page::table_header(ui, &[("PROJECT", name_width), ("STATUS", status_width)]);
-            let row_content = (ui.text_style_height(&egui::TextStyle::Body)
+            let row_content = (ui.spacing().interact_size.y
                 + ui.text_style_height(&egui::TextStyle::Small)
                 + ui.spacing().item_spacing.y)
                 .ceil();
@@ -55,11 +56,14 @@ impl Compose {
                                 !stale,
                                 row_content,
                                 |ui| {
-                                    page::column(ui, name_width, 0.0, |ui| {
-                                        let name =
-                                            egui::Label::new(RichText::new(&project.name).strong())
-                                                .truncate();
-                                        ui.add(name).on_hover_text(&project.name);
+                                    row_column(ui, name_width, row_content, |ui| {
+                                        primary_line(ui, |ui| {
+                                            let name = egui::Label::new(
+                                                RichText::new(&project.name).strong(),
+                                            )
+                                            .truncate();
+                                            ui.add(name).on_hover_text(&project.name);
+                                        });
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(&project.directory)
@@ -70,18 +74,16 @@ impl Compose {
                                         )
                                         .on_hover_text(&project.directory);
                                     });
-                                    page::column(ui, status_width, 20.0, |ui| {
-                                        let p = page::theme(ui);
-                                        page::status_dot(
-                                            ui,
-                                            status,
-                                            if running == Some(true) {
-                                                p.success
+                                    row_column(ui, status_width, row_content, |ui| {
+                                        primary_line(ui, |ui| {
+                                            let p = page::theme(ui);
+                                            let (dot, color) = if running == Some(true) {
+                                                ("●", p.success)
                                             } else {
-                                                p.text_muted
-                                            },
-                                            running == Some(true),
-                                        );
+                                                ("○", p.text_muted)
+                                            };
+                                            chip(ui, &format!("{dot} {status}"), color);
+                                        });
                                     });
                                 },
                             ) {

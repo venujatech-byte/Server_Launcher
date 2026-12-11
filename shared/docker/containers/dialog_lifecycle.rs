@@ -6,7 +6,7 @@ use super::{
 };
 use crate::docker::{
     jobs::{Job, JobQueue, JobState},
-    valid_container_id, Engine,
+    page, valid_container_id, Engine,
 };
 use egui::{RichText, Ui};
 use serde_json::Value;
@@ -28,8 +28,14 @@ impl Action {
 #[derive(Default)]
 pub struct Lifecycle {
     review: Option<Review>,
-    jobs: Vec<(Job, JobState)>,
+    jobs: Vec<Record>,
     error: Option<String>,
+}
+
+struct Record {
+    job: Job,
+    previous: JobState,
+    notification: Option<String>,
 }
 
 impl Lifecycle {
@@ -41,14 +47,33 @@ impl Lifecycle {
     pub(super) fn take_completed(&mut self, engine: &Engine) -> bool {
         let target = engine.job_target();
         let mut completed = false;
-        for (job, previous) in &mut self.jobs {
-            let snapshot = job.snapshot();
+        for record in &mut self.jobs {
+            let snapshot = record.job.snapshot();
             if snapshot.target == target {
-                completed |= active(*previous) && !active(snapshot.state);
-                *previous = snapshot.state;
+                completed |= active(record.previous) && !active(snapshot.state);
+                record.previous = snapshot.state;
             }
         }
+        self.jobs
+            .retain(|record| active(record.previous) || record.notification.is_some());
         completed
+    }
+
+    pub(in crate::docker) fn take_notification(&mut self) -> Option<(String, bool)> {
+        self.jobs.iter_mut().find_map(|record| {
+            let (status, is_error) = match record.job.snapshot().state {
+                JobState::Queued | JobState::Running => return None,
+                JobState::Succeeded => ("succeeded.", false),
+                JobState::Failed => ("failed. See Jobs for details.", true),
+                JobState::Canceled => ("was canceled.", false),
+                JobState::Unknown => (
+                    "has an unknown outcome. Check the engine before retrying.",
+                    true,
+                ),
+            };
+            let action = record.notification.take()?;
+            Some((format!("{action} {status}"), is_error))
+        })
     }
 
     fn latest(&self, engine: &Engine) -> Option<crate::docker::jobs::JobSnapshot> {
@@ -56,7 +81,7 @@ impl Lifecycle {
         self.jobs
             .iter()
             .rev()
-            .map(|(job, _)| job.snapshot())
+            .map(|record| record.job.snapshot())
             .find(|job| job.target == target)
     }
 
@@ -83,35 +108,61 @@ impl Lifecycle {
             for &action in available {
                 let (icon, fill, text) = match action {
                     Action::Restart => (crate::lucide::REFRESH_CW, p.info_subtle, p.info),
-                    Action::Pause | Action::Unpause => (crate::lucide::PAUSE, p.bg_button, p.text_primary),
+                    Action::Pause | Action::Unpause => {
+                        (crate::lucide::PAUSE, p.bg_button, p.text_primary)
+                    }
                     Action::Start => (crate::lucide::PLAY_FILLED, p.accent, p.accent_text),
                     _ => continue,
                 };
-                let button = egui::Button::new(RichText::new(format!("{icon}  {}", action.label())).color(text))
-                    .fill(fill).rounding(100.0);
-                if ui.add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
-                    .on_disabled_hover_text(reason).clicked() {
+                let button = egui::Button::new(
+                    RichText::new(format!("{icon}  {}", action.label())).color(text),
+                )
+                .fill(fill)
+                .rounding(100.0);
+                if ui
+                    .add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
+                    .on_disabled_hover_text(reason)
+                    .clicked()
+                {
                     requested = Some(action);
                 }
             }
-            if available.iter().any(|action| matches!(action, Action::Rename | Action::Remove)) {
+            if available
+                .iter()
+                .any(|action| matches!(action, Action::Rename | Action::Remove))
+            {
                 ui.menu_button("⋯", |ui| {
-                    for &action in available.iter().filter(|action| matches!(action, Action::Rename | Action::Remove)) {
-                        if ui.add_enabled(!busy && !stale, egui::Button::new(action.label()))
-                            .on_disabled_hover_text(reason).clicked() {
+                    for &action in available
+                        .iter()
+                        .filter(|action| matches!(action, Action::Rename | Action::Remove))
+                    {
+                        if ui
+                            .add_enabled(!busy && !stale, egui::Button::new(action.label()))
+                            .on_disabled_hover_text(reason)
+                            .clicked()
+                        {
                             requested = Some(action);
                             ui.close_menu();
                         }
                     }
-                }).response.on_hover_text("More container actions");
+                })
+                .response
+                .on_hover_text("More container actions");
             }
             if available.contains(&Action::Stop) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let caption = format!("{}  Stop", crate::lucide::STOP_FILLED);
-                    let button = egui::Button::new(RichText::new(caption).strong().color(egui::Color32::WHITE))
-                        .fill(p.danger).stroke(egui::Stroke::NONE).rounding(100.0);
-                    if ui.add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
-                        .on_disabled_hover_text(reason).clicked() {
+                    let button = egui::Button::new(
+                        RichText::new(caption).strong().color(egui::Color32::WHITE),
+                    )
+                    .fill(p.danger)
+                    .stroke(egui::Stroke::NONE)
+                    .rounding(100.0);
+                    if ui
+                        .add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
+                        .on_disabled_hover_text(reason)
+                        .clicked()
+                    {
                         requested = Some(Action::Stop);
                     }
                 });
@@ -132,95 +183,89 @@ impl Lifecycle {
 
     pub fn render(
         &mut self,
-        ui: &mut Ui,
+        ui: &Ui,
         engine: &Engine,
         engine_name: &str,
-        details: &Value,
+        details: Option<&Value>,
         queue: &mut JobQueue,
         stale: bool,
     ) {
-        let latest = self.latest(engine);
-        let busy = latest.as_ref().is_some_and(|job| active(job.state));
-        if let Some(job) = &latest {
-            let status = match job.state {
-                JobState::Queued => "Queued",
-                JobState::Running => "Running",
-                JobState::Succeeded => "Succeeded",
-                JobState::Failed => "Failed",
-                JobState::Canceled => "Canceled",
-                JobState::Unknown => {
-                    "Outcome unknown. Refresh and check the engine before retrying."
-                }
-            };
-            ui.label(format!("{} · {status}", job.details.label));
-            if job.state == JobState::Failed && !job.output.trim().is_empty() {
-                ui.colored_label(crate::docker::page::theme(ui).danger, job.output.trim());
-            }
-        }
-        if let Some(error) = &self.error {
-            ui.colored_label(crate::docker::page::theme(ui).danger, error);
-        }
-        let name = details["Name"]
-            .as_str()
-            .unwrap_or_default()
-            .trim_start_matches('/');
+        let busy = self.latest(engine).is_some_and(|job| active(job.state));
         let Some(review) = self.review.as_mut() else {
             return;
         };
-        if stale {
-            self.review = None;
-            return;
-        }
-        if let Err(error) = verify_review(review, details) {
-            self.review = None;
-            self.error = Some(error);
-            ui.ctx().request_repaint();
-            return;
-        }
-
-        ui.label(
-            RichText::new(format!(
-                "{} {} on {engine_name}",
-                review.action.label(),
-                review.name
-            ))
-            .strong(),
-        );
-        for dependency in &review.dependencies {
-            ui.label(dependency);
-        }
-        let valid = match review.action {
-            Action::Remove => {
-                dialog_remove::render(ui);
-                true
-            }
-            Action::Rename => dialog_rename::render(ui, &mut review.rename_to, name),
-            _ => true,
+        let verification = if stale {
+            Err("Wait for a fresh container inspection.".into())
+        } else {
+            details
+                .ok_or_else(|| "Wait for container details.".to_owned())
+                .and_then(|details| verify_review(review, details))
         };
+        let label = review.action.label();
         let mut close = false;
-        ui.horizontal(|ui| {
-            if ui.button("Cancel").clicked() {
-                close = true;
+        page::dialog(
+            ui.ctx(),
+            "docker-container-lifecycle-confirm",
+            &format!("{label} container"),
+        )
+        .show(ui.ctx(), |ui| {
+            page::dialog_style(ui);
+            ui.label(RichText::new(&review.name).strong());
+            ui.colored_label(page::theme(ui).text_muted, engine_name);
+            for dependency in &review.dependencies {
+                ui.label(dependency);
             }
-            if ui
-                .add_enabled(
-                    valid && !busy,
-                    egui::Button::new(format!("Confirm {}", review.action.label().to_lowercase())),
-                )
-                .on_disabled_hover_text(
-                    "Enter a different name using letters, digits, dots, underscores, or hyphens.",
-                )
-                .clicked()
-            {
-                match submit(engine, queue, review) {
-                    Ok(job) => self.jobs.push((job, JobState::Queued)),
-                    Err(error) => self.error = Some(error),
+            let valid = match review.action {
+                Action::Remove => {
+                    dialog_remove::render(ui);
+                    true
                 }
-                close = true;
+                Action::Rename => dialog_rename::render(ui, &mut review.rename_to, &review.name),
+                _ => true,
+            };
+            if let Err(error) = &verification {
+                ui.colored_label(page::theme(ui).warning, error);
             }
+            if let Some(error) = &self.error {
+                ui.colored_label(page::theme(ui).danger, error);
+            }
+            ui.horizontal(|ui| {
+                close = ui.button("Cancel").clicked();
+                let button = if matches!(review.action, Action::Stop | Action::Remove) {
+                    egui::Button::new(label).fill(page::theme(ui).danger_subtle)
+                } else {
+                    page::primary(ui, label)
+                };
+                if ui
+                    .add_enabled(
+                        valid && !busy && verification.is_ok(),
+                        page::focus_button(button),
+                    )
+                    .on_disabled_hover_text(
+                        verification
+                            .as_ref()
+                            .err()
+                            .map(String::as_str)
+                            .unwrap_or("Wait for the current job or enter a valid new name."),
+                    )
+                    .clicked()
+                {
+                    match submit(engine, queue, review) {
+                        Ok(job) => {
+                            self.jobs.push(Record {
+                                job,
+                                previous: JobState::Queued,
+                                notification: Some(format!("{label} {}", review.name)),
+                            });
+                            close = true;
+                        }
+                        Err(error) => self.error = Some(error),
+                    }
+                }
+            });
         });
         if close {
-            self.review = None;
+            self.clear_review();
         }
     }
 }
@@ -265,11 +310,20 @@ mod tests {
         let target = Engine::Local(target);
         let other = Engine::Local(EngineTarget::new("other").unwrap());
         let mut lifecycle = Lifecycle {
-            jobs: vec![(job, JobState::Queued)],
+            jobs: vec![Record {
+                job,
+                previous: JobState::Queued,
+                notification: Some("Stop fixture".into()),
+            }],
             ..Default::default()
         };
         assert!(!lifecycle.take_completed(&other));
         assert!(lifecycle.take_completed(&target));
         assert!(!lifecycle.take_completed(&target));
+        assert_eq!(
+            lifecycle.take_notification(),
+            Some(("Stop fixture failed. See Jobs for details.".into(), true))
+        );
+        assert!(lifecycle.take_notification().is_none());
     }
 }

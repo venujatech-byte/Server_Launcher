@@ -1,28 +1,17 @@
 //! Draws the selected container overview and its links to other actions.
 
 use super::{backend::mount_details, Containers, DetailTab};
-use crate::docker::{jobs, lifecycle, page, Engine};
+use crate::docker::{page, Engine};
 use egui::{RichText, Ui};
 use std::net::IpAddr;
 
 impl Containers {
-    pub(super) fn overview(
-        &mut self,
-        ui: &mut Ui,
-        engine: &Engine,
-        lifecycle: &mut lifecycle::Lifecycle,
-        queue: &mut jobs::JobQueue,
-        engine_name: &str,
-        stale: bool,
-    ) {
+    pub(super) fn overview(&mut self, ui: &mut Ui, engine: &Engine, stale: bool) {
         let p = page::theme(ui);
         egui::ScrollArea::vertical().id_salt("docker-overview").max_height(ui.available_height()).show(ui, |ui| {
             match &self.overview {
                 Some(Ok(info)) => {
                     let blocked = stale || self.inventory_error.is_some();
-                    if self.detail.is_none() {
-                        lifecycle.render(ui, engine, engine_name, info, queue, blocked);
-                    }
                     if let Some(id) = self.selected.as_ref().filter(|id| {
                         self.rows.iter().any(|row| row.id == **id && row.state == "running")
                     }) {

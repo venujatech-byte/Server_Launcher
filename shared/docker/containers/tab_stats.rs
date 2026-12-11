@@ -1,9 +1,13 @@
 //! Draws the selected container's statistics and tracks the visible subscription.
 
-use super::stats_backend::{start_stream, Pending, Sample};
+use super::{
+    stats_backend::{start_stream, Pending, Sample},
+    stats_charts,
+};
 use crate::docker::{Engine, FormattedValue};
 use egui::{RichText, Ui};
 use std::{
+    collections::VecDeque,
     sync::mpsc::TryRecvError,
     time::{Duration, Instant},
 };
@@ -18,12 +22,26 @@ fn display<T>(field: &FormattedValue<T>) -> &str {
     }
 }
 
-#[derive(Default)]
 pub struct Stats {
     pending: Option<Pending>,
-    latest: Option<Sample>,
     error: Option<String>,
     retry_at: Option<Instant>,
+    history: VecDeque<(Instant, Sample)>,
+    window: u64,
+    paused: bool,
+}
+
+impl Default for Stats {
+    fn default() -> Self {
+        Self {
+            pending: None,
+            error: None,
+            retry_at: None,
+            history: VecDeque::new(),
+            window: 60,
+            paused: false,
+        }
+    }
 }
 
 impl Stats {
@@ -37,9 +55,9 @@ impl Stats {
     }
 
     pub(super) fn snapshot(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool) {
-        if self.latest.is_some() || self.error.is_some() {
+        if !self.history.is_empty() || self.error.is_some() {
             self.pause();
-        } else if crate::docker::valid_container_id(id) {
+        } else if !self.paused && crate::docker::valid_container_id(id) {
             self.sample(ui, engine, id, stale, false);
         }
         self.metrics(ui);
@@ -51,8 +69,59 @@ impl Stats {
             ui.label("Stats are available for running containers.");
             return;
         }
-        self.sample(ui, engine, id, stale, true);
-        self.metrics(ui);
+        let p = crate::docker::page::theme(ui);
+        ui.horizontal_wrapped(|ui| {
+            let (label, color) = if self.paused {
+                ("Paused", p.text_muted)
+            } else if stale || self.error.is_some() {
+                ("Reconnecting", p.warning)
+            } else if self.pending.is_some() && !self.history.is_empty() {
+                ("● Live", p.success)
+            } else {
+                ("Connecting", p.text_muted)
+            };
+            crate::docker::ui_kit::chip(ui, label, color);
+            if label == "● Live" {
+                let mut recent = self.history.iter().rev();
+                if let Some(((latest, _), (previous, _))) = recent.next().zip(recent.next()) {
+                    let interval = latest.duration_since(*previous).as_secs_f32();
+                    if interval <= 12.0 {
+                        ui.colored_label(p.text_muted, format!("Last interval {interval:.1} s"));
+                    }
+                }
+            }
+            for (seconds, label) in [(60, "1 min"), (300, "5 min"), (900, "15 min")] {
+                crate::docker::page::detail_tab(ui, &mut self.window, seconds, label);
+            }
+            let label = if self.paused {
+                "Resume sampling"
+            } else {
+                "Pause sampling"
+            };
+            if ui
+                .add(crate::docker::page::focus_button(egui::Button::new(label)))
+                .clicked()
+            {
+                self.paused = !self.paused;
+                if self.paused {
+                    self.pause();
+                }
+                ui.ctx().request_repaint();
+            }
+        });
+        if !self.paused {
+            self.sample(ui, engine, id, stale, true);
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("docker-stats-history")
+            .show(ui, |ui| {
+                stats_charts::render(
+                    ui,
+                    &self.history,
+                    Duration::from_secs(self.window),
+                    self.paused,
+                );
+            });
     }
 
     fn sample(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool, live: bool) {
@@ -60,9 +129,17 @@ impl Stats {
             self.pause();
         } else {
             if let Some(pending) = &self.pending {
-                if let Some(sample) = pending.latest.lock().unwrap().take() {
-                    self.latest = Some(sample);
+                if let Some((at, sample)) = pending.latest.lock().unwrap().take() {
+                    self.history.push_back((at, sample));
+                    while self.history.len() > 1024
+                        || self.history.front().is_some_and(|(first, _)| {
+                            at.duration_since(*first) > Duration::from_secs(900)
+                        })
+                    {
+                        self.history.pop_front();
+                    }
                     self.error = None;
+                    ui.ctx().request_repaint();
                 }
                 let error = match pending.done.try_recv() {
                     Ok(error) => Some(error),
@@ -77,7 +154,7 @@ impl Stats {
                     self.retry_at = Some(Instant::now() + RETRY_DELAY);
                 }
             }
-            if !live && (self.latest.is_some() || self.error.is_some()) {
+            if !live && (!self.history.is_empty() || self.error.is_some()) {
                 self.pause();
                 return;
             }
@@ -108,13 +185,13 @@ impl Stats {
         if stale {
             ui.colored_label(p.warning, "Waiting for the Docker connection.");
         } else if let Some(error) = &self.error {
-            let message = if self.latest.is_some() {
+            let message = if !self.history.is_empty() {
                 "Showing last sample · reconnecting…"
             } else {
                 "Waiting for Docker stats · reconnecting…"
             };
             ui.colored_label(p.warning, message).on_hover_text(error);
-        } else if self.latest.is_none() {
+        } else if self.history.is_empty() {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label("Waiting for the first Docker sample…");
@@ -124,9 +201,8 @@ impl Stats {
 
     fn metrics(&self, ui: &mut Ui) {
         let p = crate::docker::page::theme(ui);
-        let values = self
-            .latest
-            .as_ref()
+        let sample = self.history.back().map(|(_, sample)| sample);
+        let values = sample
             .map(|sample| {
                 [
                     display(&sample.cpu),
@@ -136,11 +212,12 @@ impl Stats {
                 ]
             })
             .unwrap_or(["Unavailable"; 4]);
-        let sample = self.latest.as_ref();
-        let cpu = sample.and_then(|sample| sample.cpu.value).map(|percent| (percent / 100.0) as f32);
-        let memory = sample.and_then(|sample| sample.memory.value).and_then(|[used, limit]| {
-            (limit > 0).then(|| used as f32 / limit as f32)
-        });
+        let cpu = sample
+            .and_then(|sample| sample.cpu.value)
+            .map(|percent| (percent / 100.0) as f32);
+        let memory = sample
+            .and_then(|sample| sample.memory.value)
+            .and_then(|[used, limit]| (limit > 0).then(|| used as f32 / limit as f32));
         let width = ui.available_width();
         let columns = if width >= 365.0 {
             4
@@ -168,7 +245,8 @@ impl Stats {
                             ui.add(egui::Label::new(RichText::new(value).strong()).truncate())
                                 .on_hover_text(value);
                             let (track, _) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), 3.0), egui::Sense::hover(),
+                                egui::vec2(ui.available_width(), 3.0),
+                                egui::Sense::hover(),
                             );
                             if let Some(usage) = usage {
                                 ui.painter().rect_filled(track, 2.0, p.bg_button);
@@ -205,18 +283,22 @@ mod tests {
                 done,
                 cancel: Arc::clone(&cancel),
             }),
-            latest: Some(Sample {
-                cpu: crate::docker::parse_formatted_percent("1%"),
-                memory: empty.clone(),
-                network: empty.clone(),
-                block: empty,
-            }),
+            history: VecDeque::from([(
+                Instant::now(),
+                Sample {
+                    cpu: crate::docker::parse_formatted_percent("1%"),
+                    memory: empty.clone(),
+                    network: empty.clone(),
+                    block: empty,
+                },
+            )]),
             error: None,
             retry_at: Some(Instant::now()),
+            ..Stats::default()
         };
         stats.pause();
         assert!(cancel.load(Ordering::Acquire));
         assert!(stats.retry_at.is_none());
-        assert_eq!(stats.latest.unwrap().cpu.value, Some(1.0));
+        assert_eq!(stats.history.back().unwrap().1.cpu.value, Some(1.0));
     }
 }

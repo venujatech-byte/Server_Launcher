@@ -361,6 +361,10 @@ impl DockerPage {
         next
     }
 
+    pub fn take_lifecycle_notification(&mut self) -> Option<(String, bool)> {
+        self.lifecycle.take_notification()
+    }
+
     pub fn stop_events(&mut self) {
         self.recheck |= self.pending.take().is_some();
         self.events = None;
@@ -370,6 +374,7 @@ impl DockerPage {
         self.compose.close_editor();
         self.volumes.close_form();
         self.networks.close_form();
+        self.lifecycle.clear_review();
         self.image_actions.close_review();
         self.containers.close_streams();
         self.containers.pause_inventory();

@@ -1,6 +1,10 @@
 //! Draw the selected network and its attachment details.
 
-use super::{view::{compose, subnet_text}, *};
+use super::{
+    view::{compose, subnet_text},
+    *,
+};
+use crate::docker::ui_kit::{copy_value, detail_card, removal_notice};
 
 impl Networks {
     pub(super) fn details(&self, ui: &mut Ui, blocked: bool) -> (Option<Action>, Option<String>) {
@@ -14,6 +18,7 @@ impl Networks {
             let Some(network) = inventory.networks.iter().find(|network| &network.id == id) else {
                 return;
             };
+            let p = page::theme(ui);
             let containers = inventory.containers.as_deref().unwrap_or(&[]);
             let attached = attachments(network, containers);
             let attached_ids = attached.iter().map(|row| row.id).collect::<HashSet<_>>();
@@ -24,70 +29,86 @@ impl Networks {
             } else {
                 network.protected()
             };
-
-            ui.label(
-                RichText::new(&network.name)
-                    .text_style(egui::TextStyle::Heading)
-                    .strong()
-                    .color(page::theme(ui).text_primary),
+            let scope = network.scope.as_deref().unwrap_or("Unknown");
+            page::detail_header(
+                ui,
+                |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(&network.name).heading().strong())
+                            .truncate(),
+                    )
+                    .on_hover_text(&network.name);
+                    ui.horizontal_wrapped(|ui| {
+                        chip(ui, &network.driver, p.info);
+                        chip(ui, scope, p.text_muted);
+                        if network.system() {
+                            chip(ui, "System", p.text_muted);
+                        }
+                    });
+                },
+                |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let candidates = containers.iter().any(|container| {
+                            container.supports_connect()
+                                && !attached_ids.contains(container.id.as_str())
+                        });
+                        let connect_reason = unavailable.or_else(|| {
+                            (!candidates).then_some("No eligible container is available.")
+                        });
+                        let remove_reason = unavailable.or_else(|| {
+                            (!attached.is_empty()).then_some(
+                                "Disconnect the attached containers before removing this network.",
+                            )
+                        });
+                        let icon = if remove_reason.is_some() {
+                            crate::lucide::LOCK
+                        } else {
+                            crate::lucide::TRASH
+                        };
+                        if ui
+                            .add_enabled(
+                                remove_reason.is_none(),
+                                page::focus_button(
+                                    egui::Button::new(format!("{icon}  Remove"))
+                                        .fill(p.danger_subtle),
+                                ),
+                            )
+                            .on_disabled_hover_text(remove_reason.unwrap_or_default())
+                            .clicked()
+                        {
+                            action = Some(Action::Remove {
+                                network: network.clone(),
+                            });
+                        }
+                        let label = format!("{}  Connect container", crate::lucide::PLUS);
+                        if ui
+                            .add_enabled(
+                                connect_reason.is_none(),
+                                page::focus_button(page::primary(ui, &label)),
+                            )
+                            .on_disabled_hover_text(connect_reason.unwrap_or_default())
+                            .clicked()
+                        {
+                            action = Some(Action::Connect {
+                                network: network.clone(),
+                                container: None,
+                            });
+                        }
+                    });
+                },
             );
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "{} · {}",
-                        network.driver,
-                        network.scope.as_deref().unwrap_or("Unknown")
-                    ))
-                    .color(page::theme(ui).text_muted),
-                );
-                if let Some(project) = compose(network) {
-                    chip(ui, &format!("Compose project: {project}"), page::theme(ui).text_muted);
-                }
-                if network.system() {
-                    chip(ui, "System", page::theme(ui).text_muted);
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                let candidates = containers.iter().any(|container| {
-                    container.supports_connect() && !attached_ids.contains(container.id.as_str())
+            if let Some(project) = compose(network) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(p.text_muted, "Part of Compose project");
+                    chip(ui, project, p.info);
                 });
-                let connect_reason = unavailable.or_else(|| {
-                    (!candidates).then_some("No eligible container is available.")
-                });
-                if ui
-                    .add_enabled(
-                        connect_reason.is_none(),
-                        page::focus_button(page::primary(ui, "Connect container")),
-                    )
-                    .on_disabled_hover_text(connect_reason.unwrap_or_default())
-                    .clicked()
-                {
-                    action = Some(Action::Connect {
-                        network: network.clone(),
-                        container: None,
-                    });
-                }
-                let remove_reason = unavailable.or_else(|| {
-                    (!attached.is_empty()).then_some(
-                        "Disconnect the attached containers before removing this network.",
-                    )
-                });
-                if ui
-                    .add_enabled(remove_reason.is_none(), egui::Button::new("Remove network"))
-                    .on_disabled_hover_text(remove_reason.unwrap_or_default())
-                    .clicked()
-                {
-                    action = Some(Action::Remove {
-                        network: network.clone(),
-                    });
-                }
-            });
+            }
             if let Some(reason) = network.protected() {
-                ui.label(RichText::new(reason).color(page::theme(ui).text_muted));
+                ui.colored_label(p.text_muted, reason);
             }
             if let Err(error) = &inventory.containers {
                 ui.colored_label(
-                    page::theme(ui).warning,
+                    p.warning,
                     format!("Could not verify all network attachments: {error}"),
                 );
             }
@@ -95,56 +116,81 @@ impl Networks {
                 .id_salt("docker-network-details")
                 .max_height(ui.available_height())
                 .show(ui, |ui| {
-                    let gateways = network
-                        .ipam
-                        .iter()
-                        .flatten()
+                    if !attached.is_empty() {
+                        let reason = if attached.len() == 1 {
+                            "One container is attached. Disconnect it before removing the network.".into()
+                        } else {
+                            format!("{} containers are attached. Disconnect them before removing the network.", attached.len())
+                        };
+                        removal_notice(ui, &reason);
+                    }
+                    let gateways = network.ipam.iter().flatten()
                         .filter_map(|entry| entry.gateway.as_deref())
                         .filter(|value| !value.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                        .collect::<Vec<_>>().join(", ");
                     ui.columns(2, |columns| {
-                        page::tile(&mut columns[0], "Driver", &network.driver);
-                        page::tile(&mut columns[1], "Scope", network.scope.as_deref().unwrap_or("—"));
+                        detail_card(&mut columns[0], |ui| {
+                            ui.colored_label(p.text_muted, "Driver");
+                            ui.strong(&network.driver);
+                        });
+                        detail_card(&mut columns[1], |ui| {
+                            ui.colored_label(p.text_muted, "Scope");
+                            ui.strong(scope);
+                        });
                     });
                     ui.columns(2, |columns| {
-                        page::tile(&mut columns[0], "Subnet", &subnet_text(network));
-                        page::tile(&mut columns[1], "Gateway", if gateways.is_empty() { "—" } else { &gateways });
+                        detail_card(&mut columns[0], |ui| {
+                            ui.colored_label(p.text_muted, "Subnet");
+                            ui.label(RichText::new(subnet_text(network)).monospace().strong());
+                        });
+                        detail_card(&mut columns[1], |ui| {
+                            ui.colored_label(p.text_muted, "Gateway");
+                            if gateways.is_empty() {
+                                ui.label("—");
+                            } else {
+                                copy_value(ui, &gateways, "Copy gateway");
+                            }
+                        });
                     });
-                    ui.label(
-                        RichText::new("Attached containers")
-                            .strong()
-                            .color(page::theme(ui).text_primary),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.strong("Attached containers");
+                        chip(ui, &attached.len().to_string(), p.text_muted);
+                    });
                     if attached.is_empty() && inventory.containers.is_ok() {
-                        ui.label("No attached containers.");
-                    } else if !attached.is_empty() {
-                        ui.colored_label(
-                            page::theme(ui).warning,
-                            "Removal is blocked while containers are attached.",
-                        );
+                        ui.colored_label(p.text_muted, "No attached containers.");
+                    }
+                    let wide = ui.available_width() >= 545.0;
+                    if wide && !attached.is_empty() {
+                        let widths = attachment_widths(ui.available_width() - 20.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(10.0);
+                            for (label, width) in ["Container", "Status", "IP address"].into_iter().zip(widths) {
+                                page::cell(ui, label, width, p.text_muted);
+                            }
+                        });
                     }
                     for row in &attached {
-                        ui.push_id(row.id, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(row.name).strong().color(page::theme(ui).text_primary));
-                                chip(
-                                    ui,
-                                    row.state,
-                                    if row.state == "running" {
-                                        page::theme(ui).success
-                                    } else {
-                                        page::theme(ui).text_muted
-                                    },
-                                );
-                                let reason = unavailable.or_else(|| {
-                                    (!editable_network_state(row.state))
-                                        .then_some("This container’s current state prevents disconnecting it.")
-                                });
-                                if ui
-                                    .add_enabled(reason.is_none(), egui::Button::new("Disconnect"))
-                                    .on_disabled_hover_text(reason.unwrap_or_default())
-                                    .clicked()
+                        let addresses = row.endpoint.map(|endpoint| {
+                            [endpoint.ipv4.as_str(), endpoint.ipv6.as_str()]
+                                .into_iter().filter(|address| !address.is_empty())
+                                .collect::<Vec<_>>().join(" · ")
+                        });
+                        let reason = unavailable.or_else(|| {
+                            (!editable_network_state(row.state))
+                                .then_some("This container’s current state prevents disconnecting it.")
+                        });
+                        let (label, color) = if row.state == "running" { ("● Running", p.success) } else { (row.state, p.text_muted) };
+                        ui.push_id(row.id, |ui| detail_card(ui, |ui| {
+                            let address = |ui: &mut Ui| {
+                                if let Some(address) = addresses.as_deref().filter(|address| !address.is_empty()) {
+                                    copy_value(ui, address, "Copy IP address");
+                                } else {
+                                    ui.colored_label(p.text_muted, if row.endpoint.is_none() { "Configured attachment" } else { "—" });
+                                }
+                            };
+                            let mut buttons = |ui: &mut Ui| {
+                                if ui.add_enabled(reason.is_none(), page::focus_button(egui::Button::new("Disconnect")))
+                                    .on_disabled_hover_text(reason.unwrap_or_default()).clicked()
                                 {
                                     action = Some(Action::Disconnect {
                                         network: network.clone(),
@@ -152,28 +198,37 @@ impl Networks {
                                     });
                                 }
                                 if super::super::valid_container_id(row.id)
-                                    && ui.add_enabled(!blocked, egui::Button::new("View container"))
+                                    && ui.add_enabled(!blocked, page::focus_button(egui::Button::new(format!("View  {}", crate::lucide::CHEVRON_RIGHT))))
                                         .on_disabled_hover_text("Wait for a verified network inventory.").clicked()
                                 {
                                     focus = Some(row.id.into());
                                 }
-                            });
-                            if let Some(endpoint) = row.endpoint {
-                                let addresses = [endpoint.ipv4.as_str(), endpoint.ipv6.as_str()]
-                                    .into_iter()
-                                    .filter(|address| !address.is_empty())
-                                    .collect::<Vec<_>>()
-                                    .join(" · ");
-                                if !addresses.is_empty() {
-                                    ui.label(RichText::new(addresses).color(page::theme(ui).text_muted));
-                                }
+                            };
+                            if wide {
+                                let [name, status, ip] = attachment_widths(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    page::table_label(ui, name, egui::Label::new(RichText::new(row.name).strong())).on_hover_text(row.name);
+                                    page::column(ui, status, 0.0, |ui| chip(ui, label, color));
+                                    page::column(ui, ip, 0.0, address);
+                                    buttons(ui);
+                                });
                             } else {
-                                ui.label(RichText::new("Configured attachment").color(page::theme(ui).text_muted));
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.strong(row.name);
+                                    chip(ui, label, color);
+                                    buttons(ui);
+                                });
+                                address(ui);
                             }
-                        });
+                        }));
                     }
                 });
         });
         (action, focus)
     }
+}
+
+fn attachment_widths(width: f32) -> [f32; 3] {
+    let remaining = (width - 255.0).max(0.0);
+    [remaining * 0.53, 80.0, remaining * 0.47]
 }

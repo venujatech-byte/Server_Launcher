@@ -241,30 +241,27 @@ impl ProjectReview {
             .frame(
                 card(page::theme_for(ctx).bg_main)
                     .rounding(20.0)
-                    .inner_margin(16.0),
+                    .inner_margin(14.0),
             )
             .show(ctx, |ui| {
                 page::match_widgets(ui);
+                ui.spacing_mut().item_spacing.y = 4.0;
                 ui.set_width(width);
                 let p = page::theme(ui);
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(width - 42.0);
                         ui.heading(RichText::new("Dockerize this project").strong());
-                        ui.colored_label(
-                            p.text_muted,
-                            "Check the detected setup before saving Docker files.",
-                        );
                     });
                     close = ui
                         .add(page::focus_button(egui::Button::new(crate::lucide::X)))
                         .on_hover_text("Close Dockerize")
                         .clicked();
                 });
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 let footer_height = if width >= 360.0 { 46.0 } else { 92.0 };
                 let body_height =
-                    (viewport.y - ui.min_rect().height() - footer_height - 56.0).max(75.0);
+                    (viewport.y - ui.min_rect().height() - footer_height - 44.0).max(75.0);
                 let recipe = egui::ScrollArea::vertical()
                     .max_height(body_height)
                     .auto_shrink([false, true])
@@ -286,7 +283,7 @@ impl ProjectReview {
                         recipe
                     })
                     .inner;
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 close |= self.footer(ui, hosts, docker, recipe);
             });
         !close && self.handoff_machine.is_none()
@@ -298,7 +295,6 @@ impl ProjectReview {
         hosts: &[SshRemoteHost],
         docker: &mut DockerPage,
     ) -> Result<Recipe, String> {
-        ui.add_space(4.0);
         if ui.available_width() < 740.0 {
             self.form(ui, hosts);
             let recipe = self.recipe();

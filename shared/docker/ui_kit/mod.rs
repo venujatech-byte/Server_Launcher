@@ -218,6 +218,32 @@ pub(in crate::docker) fn panel(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
         });
 }
 
+pub(in crate::docker) fn detail_card(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    Frame::none().fill(theme(ui).bg_subtle).rounding(12.0).inner_margin(10.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        contents(ui);
+    });
+}
+
+pub(in crate::docker) fn removal_notice(ui: &mut Ui, reason: &str) {
+    let p = theme(ui);
+    Frame::none().fill(p.bg_card.lerp_to_gamma(p.warning, 0.13)).rounding(12.0).inner_margin(10.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.colored_label(p.warning, RichText::new(format!("{}  Removal is blocked", crate::lucide::LOCK)).strong());
+        ui.label(reason);
+    });
+}
+
+pub(in crate::docker) fn copy_value(ui: &mut Ui, value: &str, hint: &str) {
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - 42.0).max(0.0);
+        table_label(ui, width, egui::Label::new(RichText::new(value).monospace())).on_hover_text(value);
+        if ui.add(focus_button(egui::Button::new(crate::lucide::COPY))).on_hover_text(hint).clicked() {
+            ui.ctx().copy_text(value.to_owned());
+        }
+    });
+}
+
 pub(in crate::docker) fn detail_header(
     ui: &mut Ui,
     title: impl FnOnce(&mut Ui),
@@ -278,6 +304,20 @@ pub(in crate::docker) fn table_label(ui: &mut Ui, width: f32, label: egui::Label
             ui.add(label.truncate())
         },
     ).inner
+}
+
+pub(in crate::docker) fn row_column(ui: &mut Ui, width: f32, height: f32, draw: impl FnOnce(&mut Ui)) {
+    column(ui, width, height, |ui| {
+        ui.set_min_height(height);
+        draw(ui);
+    });
+}
+
+pub(in crate::docker) fn primary_line(ui: &mut Ui, draw: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(ui.spacing().interact_size.y);
+        draw(ui);
+    });
 }
 
 pub(in crate::docker) fn loading_rows(ui: &mut Ui, label: &str) {

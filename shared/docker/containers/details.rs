@@ -1,7 +1,7 @@
 //! Draws the selected container header and dispatches its detail tabs.
 
 use super::{Containers, DetailTab};
-use crate::docker::{exec, jobs, lifecycle, page, Engine};
+use crate::docker::{jobs, lifecycle, page, Engine};
 use egui::{RichText, Ui};
 
 impl Containers {
@@ -21,7 +21,9 @@ impl Containers {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 let p = page::theme(ui);
-                if let Some(Ok(info)) = &self.overview {
+                let info = self.overview.as_ref().and_then(|value| value.as_ref().ok());
+                let blocked = stale || self.inventory_error.is_some();
+                if let Some(info) = info {
                     let name = info["Name"]
                         .as_str()
                         .unwrap_or_default()
@@ -52,13 +54,8 @@ impl Containers {
                             }
                         }
                     });
-                    if self.tab == DetailTab::Overview && self.detail.is_none() {
-                        lifecycle.controls(
-                            ui,
-                            engine,
-                            info,
-                            stale || self.inventory_error.is_some(),
-                        );
+                    if self.detail.is_none() {
+                        lifecycle.controls(ui, engine, info, blocked);
                     }
                 }
                 if self.selected.is_none() {
@@ -72,6 +69,14 @@ impl Containers {
                     page::detail_tab(ui, &mut self.tab, DetailTab::Exec, "Exec");
                 });
                 ui.add_space(4.0);
+                lifecycle.render(
+                    ui,
+                    engine,
+                    engine_name,
+                    info,
+                    queue,
+                    blocked || self.detail.is_some(),
+                );
                 if !matches!(self.tab, DetailTab::Overview | DetailTab::Stats) {
                     self.stats.pause();
                 }
@@ -93,25 +98,23 @@ impl Containers {
                             .rows
                             .iter()
                             .any(|row| row.id == *id && row.state == "running");
-                        self.stats.render(
-                            ui,
-                            engine,
-                            id,
-                            running,
-                            stale || self.inventory_error.is_some(),
-                        );
+                        self.stats.render(ui, engine, id, running, blocked);
                     } else {
                         ui.label("Select a running container to view its stats.");
                     }
                     return;
                 }
                 if self.tab == DetailTab::Exec {
-                    let info = self.overview.as_ref().and_then(|value| value.as_ref().ok());
-                    let blocked = stale || self.inventory_error.is_some() || self.detail.is_some();
-                    exec::render(ui, engine, engine_name, info, blocked, &mut self.exec_error);
+                    self.exec.render(
+                        ui,
+                        engine,
+                        engine_name,
+                        info,
+                        blocked || self.detail.is_some(),
+                    );
                     return;
                 }
-                self.overview(ui, engine, lifecycle, queue, engine_name, stale);
+                self.overview(ui, engine, stale);
             });
     }
 }

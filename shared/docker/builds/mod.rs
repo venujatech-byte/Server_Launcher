@@ -145,6 +145,27 @@ pub struct Builds {
 }
 
 impl Builds {
+    pub(super) fn can_rebuild(&self, id: u64, target: &super::jobs::JobTarget) -> bool {
+        self.rebuild_spec(id, target).is_some()
+    }
+
+    pub(super) fn open_rebuild(&mut self, id: u64, target: &super::jobs::JobTarget) -> bool {
+        let Some(spec) = self.rebuild_spec(id, target).cloned() else { return false };
+        self.reset_editor();
+        self.draft = spec;
+        self.open = true;
+        true
+    }
+
+    fn rebuild_spec(&self, id: u64, target: &super::jobs::JobTarget) -> Option<&BuildSpec> {
+        self.history.iter().find_map(|record| {
+            let snapshot = record.job.snapshot();
+            (snapshot.id == id && snapshot.target == *target && !record.check
+                && matches!(snapshot.state, JobState::Succeeded | JobState::Failed | JobState::Canceled))
+                .then_some(&record.spec)
+        })
+    }
+
     pub(super) fn open_existing(&mut self, directory: String, tag: String, upload: bool) {
         self.reset_editor();
         self.draft.directory = directory;

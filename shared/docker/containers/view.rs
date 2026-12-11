@@ -2,9 +2,10 @@
 
 use super::{
     backend::{port_scope, public_summary},
-    cell, chip, Containers, Filter,
+    chip, Containers, Filter,
 };
 use crate::docker::page;
+use crate::docker::ui_kit::{primary_line, row_column};
 use egui::{RichText, Ui};
 
 fn columns(available: f32, spacing: f32) -> [f32; 4] {
@@ -101,15 +102,10 @@ impl Containers {
                     ("PORTS", ports_width),
                 ];
                 page::table_header(ui, &headers[..column_count]);
-                let text_height = ui.text_style_height(&egui::TextStyle::Body)
+                // Give every cell the same height so the row centers their first lines together.
+                let content_height = (ui.spacing().interact_size.y
                     + ui.text_style_height(&egui::TextStyle::Small)
-                    + ui.spacing().item_spacing.y;
-                let port_height = ui.text_style_height(&egui::TextStyle::Monospace)
-                    + ui.text_style_height(&egui::TextStyle::Small)
-                    + ui.spacing().item_spacing.y;
-                let content_height = text_height
-                    .max(port_height)
-                    .max(ui.spacing().interact_size.y)
+                    + ui.spacing().item_spacing.y)
                     .ceil();
                 let row_height = content_height + 8.0;
                 let footer_height = if self.public_visible { 48.0 } else { 24.0 };
@@ -127,12 +123,16 @@ impl Containers {
                                 !stale,
                                 content_height,
                                 |ui| {
-                                    page::column(ui, name_width, 0.0, |ui| {
-                                        let label = egui::Label::new(
-                                            RichText::new(&row.name).strong().color(p.text_primary),
-                                        )
-                                        .truncate();
-                                        ui.add(label).on_hover_text(&row.name);
+                                    row_column(ui, name_width, content_height, |ui| {
+                                        primary_line(ui, |ui| {
+                                            let label = egui::Label::new(
+                                                RichText::new(&row.name)
+                                                    .strong()
+                                                    .color(p.text_primary),
+                                            )
+                                            .truncate();
+                                            ui.add(label).on_hover_text(&row.name);
+                                        });
                                         if !row.status.is_empty() {
                                             ui.add(
                                                 egui::Label::new(
@@ -150,7 +150,7 @@ impl Containers {
                                         _ => p.text_muted,
                                     };
                                     if status_width > 0.0 {
-                                        page::column(ui, status_width, 20.0, |ui| {
+                                        row_column(ui, status_width, content_height, |ui| {
                                             let state = match row.state.as_str() {
                                                 "running" => "Running",
                                                 "exited" | "dead" | "created" => "Stopped",
@@ -160,11 +160,24 @@ impl Containers {
                                             };
                                             let dot =
                                                 if row.state == "running" { "●" } else { "○" };
-                                            chip(ui, &format!("{dot} {state}"), color);
+                                            primary_line(ui, |ui| {
+                                                chip(ui, &format!("{dot} {state}"), color);
+                                            });
                                         });
                                     }
                                     if image_width > 0.0 {
-                                        cell(ui, &row.image, image_width, p.text_primary);
+                                        row_column(ui, image_width, content_height, |ui| {
+                                            primary_line(ui, |ui| {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(&row.image)
+                                                            .color(p.text_primary),
+                                                    )
+                                                    .truncate(),
+                                                )
+                                                .on_hover_text(&row.image);
+                                            });
+                                        });
                                     }
                                     let public = public_summary(&row.ports);
                                     if ports_width > 0.0 {
@@ -192,14 +205,18 @@ impl Containers {
                                         };
                                         let color = if public { p.warning } else { p.text_primary };
                                         let label = port_scope(&row.ports, public);
-                                        page::column(ui, ports_width, 0.0, |ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&ports).monospace().color(color),
+                                        row_column(ui, ports_width, content_height, |ui| {
+                                            primary_line(ui, |ui| {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(&ports)
+                                                            .monospace()
+                                                            .color(color),
+                                                    )
+                                                    .truncate(),
                                                 )
-                                                .truncate(),
-                                            )
-                                            .on_hover_text(&row.ports);
+                                                .on_hover_text(&row.ports);
+                                            });
                                             if let Some(label) = label {
                                                 ui.add(
                                                     egui::Label::new(
@@ -216,29 +233,36 @@ impl Containers {
                                             }
                                         });
                                     }
-                                    page::row_menu(ui, |ui| {
-                                        if status_width == 0.0 {
-                                            chip(ui, &format!("● {}", row.state), color);
-                                        }
-                                        if image_width == 0.0 {
-                                            ui.label(&row.image);
-                                        }
-                                        if ports_width == 0.0 && !row.ports.is_empty() {
-                                            if public {
-                                                chip(ui, "Public", p.warning);
-                                            }
-                                            ui.label(&row.ports);
-                                        }
-                                        if ui
-                                            .add_enabled(!stale, egui::Button::new("View overview"))
-                                            .on_disabled_hover_text(
-                                                "Wait for the engine connection.",
-                                            )
-                                            .clicked()
-                                        {
-                                            chosen = Some(row.id.clone());
-                                            ui.close_menu();
-                                        }
+                                    row_column(ui, ui.available_width(), content_height, |ui| {
+                                        primary_line(ui, |ui| {
+                                            page::row_menu(ui, |ui| {
+                                                if status_width == 0.0 {
+                                                    chip(ui, &format!("● {}", row.state), color);
+                                                }
+                                                if image_width == 0.0 {
+                                                    ui.label(&row.image);
+                                                }
+                                                if ports_width == 0.0 && !row.ports.is_empty() {
+                                                    if public {
+                                                        chip(ui, "Public", p.warning);
+                                                    }
+                                                    ui.label(&row.ports);
+                                                }
+                                                if ui
+                                                    .add_enabled(
+                                                        !stale,
+                                                        egui::Button::new("View overview"),
+                                                    )
+                                                    .on_disabled_hover_text(
+                                                        "Wait for the engine connection.",
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    chosen = Some(row.id.clone());
+                                                    ui.close_menu();
+                                                }
+                                            });
+                                        });
                                     });
                                 },
                             ) {
@@ -279,4 +303,27 @@ fn container_columns_reserve_room_for_the_menu() {
         assert!(columns.iter().sum::<f32>() + used as f32 * 8.0 + 56.0 <= available + 0.01);
         assert!(columns[0] >= 72.0);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn container_primary_lines_align_with_and_without_secondary_text() {
+    egui::__run_test_ui(|ui| {
+        page::match_widgets(ui);
+        ui.horizontal(|ui| {
+            let height = ui.spacing().interact_size.y
+                + ui.spacing().item_spacing.y
+                + ui.text_style_height(&egui::TextStyle::Small);
+            let mut centers = Vec::new();
+            for (label, secondary) in [("Container", Some("Up 3 days")), ("Image", None)] {
+                row_column(ui, 100.0, height, |ui| {
+                    primary_line(ui, |ui| centers.push(ui.label(label).rect.center().y));
+                    if let Some(secondary) = secondary {
+                        ui.small(secondary);
+                    }
+                });
+            }
+            assert_eq!(centers[0], centers[1]);
+        });
+    });
 }

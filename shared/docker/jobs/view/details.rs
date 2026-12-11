@@ -1,58 +1,134 @@
-//! Draws job output, progress and the engine reconciliation panel.
+//! Draw job status, timing, output, and reconciliation details.
 
 use super::*;
+use crate::docker::ui_kit::detail_card;
 
 impl JobsView {
-    pub(super) fn details(&mut self, ui: &mut Ui, queue: &JobQueue, connected: Option<&Engine>) {
+    pub(super) fn details(
+        &mut self,
+        ui: &mut Ui,
+        queue: &JobQueue,
+        connected: Option<&Engine>,
+        builds: &crate::docker::builds::Builds,
+    ) -> Option<u64> {
+        let mut rebuild = None;
         page::panel(ui, |ui| {
             let id = self.selected;
             let job = queue
                 .records()
                 .iter()
                 .find(|job| Some(job.snapshot().id) == id)
-                .or_else(|| {
-                    if id.is_none() {
-                        queue.records().back()
-                    } else {
-                        None
-                    }
-                });
+                .or_else(|| id.is_none().then(|| queue.records().back()).flatten());
             let Some(job) = job else {
                 self.selected = None;
                 ui.label("Select a job to see its details.");
                 return;
             };
             let snapshot = job.snapshot();
-            if snapshot.started_at.is_some() && snapshot.finished_at.is_none() {
-                ui.ctx().request_repaint_after(Duration::from_secs(1));
-            }
-            ui.label(
-                RichText::new(&snapshot.details.label)
-                    .text_style(egui::TextStyle::Heading)
-                    .strong()
-                    .color(page::theme(ui).text_primary),
+            let p = page::theme(ui);
+            let (operation, subject) = snapshot.details.label.split_once(" · ").map_or(
+                (snapshot.details.label.as_str(), None),
+                |(operation, subject)| (operation, Some(subject)),
             );
+            let (status, color) = state_badge(ui, snapshot.state);
             ui.horizontal_wrapped(|ui| {
-                let (label, color) = state_badge(ui, snapshot.state);
-                chip(ui, label, color);
+                ui.heading(RichText::new(operation).strong());
+                if let Some(subject) = subject {
+                    chip(ui, subject, p.info);
+                }
+                chip(ui, status, color);
+            });
+
+            let (_, live) = job.activity();
+            let build = job.build_output();
+            let stored = if snapshot.output.trim().is_empty() {
+                live.as_ref()
+            } else {
+                snapshot.output.as_ref()
+            };
+            let report = match build.as_deref().filter(|output| !output.trim().is_empty()) {
+                Some(output) if !stored.trim().is_empty() && output.trim() != stored.trim() => {
+                    std::borrow::Cow::Owned(format!("{output}\n{stored}"))
+                }
+                Some(output) => std::borrow::Cow::Borrowed(output),
+                None => std::borrow::Cow::Borrowed(stored),
+            };
+            ui.horizontal_wrapped(|ui| {
                 if active(snapshot.state) {
                     let requested = job.cancel_requested();
+                    let label = if requested {
+                        "Cancel requested"
+                    } else {
+                        "Cancel job"
+                    };
                     if ui
-                        .add_enabled(
-                            !requested,
-                            egui::Button::new(if requested {
-                                "Cancel requested"
-                            } else {
-                                "Cancel job"
-                            }).fill(page::theme(ui).danger_subtle),
-                        )
+                        .add_enabled(!requested, egui::Button::new(label).fill(p.danger_subtle))
                         .clicked()
                     {
                         job.cancel();
                     }
+                } else if snapshot.operation == "build" && snapshot.state != JobState::Unknown {
+                    let available = connected.is_some_and(|engine| {
+                        engine.job_target() == snapshot.target
+                            && builds.can_rebuild(snapshot.id, &snapshot.target)
+                    });
+                    let label = format!("{}  Rebuild", crate::lucide::REFRESH_CW);
+                    if ui
+                        .add_enabled(available, page::focus_button(page::primary(ui, &label)))
+                        .on_hover_text("Review the build settings before submitting a new build")
+                        .on_disabled_hover_text(
+                            "Connect to the original engine with the saved build settings.",
+                        )
+                        .clicked()
+                    {
+                        rebuild = Some(snapshot.id);
+                    }
+                }
+                let has_output = !report.trim().is_empty();
+                if ui
+                    .add_enabled(
+                        has_output,
+                        page::focus_button(egui::Button::new(format!(
+                            "{}  Copy output",
+                            crate::lucide::COPY
+                        ))),
+                    )
+                    .clicked()
+                {
+                    ui.ctx().copy_text(report.to_string());
+                }
+                if ui
+                    .add_enabled(
+                        has_output,
+                        page::focus_button(egui::Button::new(format!(
+                            "{}  Save log",
+                            crate::lucide::DOWNLOAD
+                        ))),
+                    )
+                    .clicked()
+                {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_file_name("docker-job.log")
+                        .save_file()
+                    {
+                        use std::io::Write;
+                        self.save_error = std::fs::File::create_new(path)
+                            .and_then(|mut file| file.write_all(report.as_bytes()))
+                            .err()
+                            .map(|error| (snapshot.id, format!("Could not save log: {error}")));
+                    }
                 }
             });
+            if let Some((_, error)) = self
+                .save_error
+                .as_ref()
+                .filter(|(id, _)| *id == snapshot.id)
+            {
+                ui.colored_label(p.danger, error);
+            }
+
             if active(snapshot.state) {
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
                 let (stage, _) = job.activity();
                 let text = if snapshot.state == JobState::Queued {
                     "Waiting in the engine queue".to_owned()
@@ -70,45 +146,153 @@ impl JobsView {
                     ui.label(text);
                 });
             }
+
             egui::ScrollArea::vertical()
                 .id_salt("docker-job-details")
                 .max_height(ui.available_height())
                 .show(ui, |ui| {
-                    tile(ui, "Target", &snapshot.target.label());
-                    ui.horizontal_wrapped(|ui| {
-                        tile(ui, "Queued", &stamp(Some(snapshot.queued_at)));
-                        tile(ui, "Started", &stamp(snapshot.started_at));
-                        tile(ui, "Finished", &stamp(snapshot.finished_at));
-                        tile(ui, "Elapsed", &elapsed(&snapshot));
-                    });
+                    if snapshot.state == JobState::Failed {
+                        egui::Frame::none()
+                            .fill(p.bg_card.lerp_to_gamma(p.danger, 0.12))
+                            .rounding(12.0)
+                            .inner_margin(10.0)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                let label = if snapshot.started_at.is_some() {
+                                    format!("{operation} failed after {}", elapsed(&snapshot))
+                                } else {
+                                    format!("{operation} failed")
+                                };
+                                ui.colored_label(p.danger, RichText::new(label).strong());
+                                ui.label(if report.trim().is_empty() {
+                                    "Docker returned no job output."
+                                } else {
+                                    "See the job output below."
+                                });
+                            });
+                    }
                     if snapshot.state == JobState::Unknown {
                         self.unknown(ui, connected, &snapshot);
                     }
-                    let (_, live) = job.activity();
-                    let build = job.build_output();
-                    let text = if !snapshot.output.trim().is_empty() {
-                        snapshot.output.as_ref()
-                    } else if !live.trim().is_empty() {
-                        live.as_ref()
-                    } else {
-                        build.as_deref().unwrap_or("")
-                    };
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Output").strong().color(page::theme(ui).text_primary));
-                        if ui
-                            .add_enabled(!text.trim().is_empty(), egui::Button::new("Copy"))
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(text.to_owned());
-                        }
+                    detail_card(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(p.text_muted, "Target");
+                            if snapshot.target.machine != "This PC" {
+                                chip(ui, "SSH", p.text_muted);
+                            }
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(&snapshot.target.machine).monospace().strong());
+                            ui.label(
+                                RichText::new(&snapshot.target.endpoint)
+                                    .monospace()
+                                    .color(p.text_muted),
+                            );
+                        });
                     });
-                    if text.trim().is_empty() {
-                        ui.label(RichText::new("No job output to show.").color(page::theme(ui).text_muted));
-                    } else {
-                        page::code(ui, text);
+                    let metrics = [
+                        ("Queued", stamp(Some(snapshot.queued_at))),
+                        ("Started", stamp(snapshot.started_at)),
+                        ("Finished", stamp(snapshot.finished_at)),
+                        ("Elapsed", elapsed(&snapshot)),
+                    ];
+                    let cols = if ui.available_width() >= 495.0 { 4 } else { 2 };
+                    for row in metrics.chunks(cols) {
+                        ui.columns(cols, |columns| {
+                            for (column, (label, value)) in columns.iter_mut().zip(row) {
+                                page::tile(column, label, value);
+                            }
+                        });
                     }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong("Output");
+                        if snapshot.operation == "build" {
+                            page::detail_tab(ui, &mut self.raw_output, false, "Steps");
+                            page::detail_tab(ui, &mut self.raw_output, true, "Raw");
+                        }
+                        page::detail_tab(ui, &mut self.errors_only, false, "All");
+                        page::detail_tab(ui, &mut self.errors_only, true, "Errors");
+                    });
+                    self.output(ui, &report, snapshot.operation == "build");
                 });
         });
+        rebuild
+    }
+
+    fn output(&self, ui: &mut Ui, text: &str, build: bool) {
+        let p = page::theme(ui);
+        if build && !self.raw_output {
+            let steps = build_steps(text);
+            if !steps.is_empty() {
+                egui::Frame::none()
+                    .fill(p.terminal_bg)
+                    .rounding(12.0)
+                    .inner_margin(8.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let mut shown = false;
+                        for (index, step) in steps.iter().enumerate() {
+                            if self.errors_only && step.state != "Failed" {
+                                continue;
+                            }
+                            shown = true;
+                            let color = match step.state {
+                                "Failed" => p.danger,
+                                "Done" | "Cached" => p.success,
+                                _ => p.info,
+                            };
+                            ui.push_id(index, |ui| {
+                                detail_card(ui, |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        chip(ui, step.state, color);
+                                        ui.label(RichText::new(step.name).monospace());
+                                    });
+                                    if let Some(error) = step.error {
+                                        ui.colored_label(
+                                            p.danger,
+                                            RichText::new(error).monospace(),
+                                        );
+                                    }
+                                })
+                            });
+                        }
+                        if !shown {
+                            ui.colored_label(
+                                p.text_muted,
+                                "No failed build steps in the captured output.",
+                            );
+                        }
+                    });
+                return;
+            }
+        }
+        let visible = if self.errors_only {
+            std::borrow::Cow::Owned(
+                text.lines()
+                    .filter(|line| {
+                        let line = line.trim_start().to_ascii_lowercase();
+                        line.contains("error:")
+                            || line.contains("failed")
+                            || line.starts_with("error")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        };
+        if visible.trim().is_empty() {
+            ui.colored_label(
+                p.text_muted,
+                if self.errors_only {
+                    "No error lines in the captured output."
+                } else {
+                    "No job output to show."
+                },
+            );
+        } else {
+            page::code(ui, &visible);
+        }
     }
 
     fn unknown(&mut self, ui: &mut Ui, connected: Option<&Engine>, snapshot: &JobSnapshot) {
@@ -146,4 +330,76 @@ impl JobsView {
             }
         }
     }
+}
+
+struct Step<'a> {
+    name: &'a str,
+    state: &'static str,
+    error: Option<&'a str>,
+}
+
+fn build_steps(text: &str) -> Vec<Step<'_>> {
+    let mut steps: Vec<Step<'_>> = Vec::new();
+    let mut ids = HashMap::new();
+    let mut last_failed = None;
+    for line in text.lines() {
+        if let Some((state, name)) = line.split_once(" · ") {
+            let state = match state {
+                "Running" => "Running",
+                "Done" => "Done",
+                "Cached" => "Cached",
+                "Failed" => "Failed",
+                _ => continue,
+            };
+            if let Some(step) = steps.iter_mut().find(|step| step.name == name) {
+                step.state = state;
+            } else {
+                steps.push(Step {
+                    name,
+                    state,
+                    error: None,
+                });
+            }
+            last_failed = (state == "Failed").then(|| name);
+            continue;
+        }
+        if let Some((id, rest)) = line.strip_prefix('#').and_then(|line| line.split_once(' ')) {
+            if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+                continue;
+            }
+            if let Some(&index) = ids.get(id) {
+                let step: &mut Step<'_> = &mut steps[index];
+                if rest == "CACHED" {
+                    step.state = "Cached";
+                } else if rest.starts_with("DONE") {
+                    step.state = "Done";
+                } else if rest.starts_with("ERROR:") {
+                    step.state = "Failed";
+                    step.error = Some(rest);
+                }
+            } else if rest.starts_with('[') {
+                ids.insert(id, steps.len());
+                steps.push(Step {
+                    name: rest,
+                    state: "Running",
+                    error: None,
+                });
+            }
+        } else if let Some(name) = last_failed.take() {
+            if let Some(step) = steps.iter_mut().find(|step| step.name == name) {
+                step.error = Some(line);
+            }
+        }
+    }
+    steps
+}
+
+#[cfg(test)]
+#[test]
+fn build_steps_resolve_plain_and_structured_output() {
+    let steps = build_steps("#1 [internal] load Dockerfile\n#1 DONE 0.1s\nRunning · compile\nFailed · compile\nerror from compiler");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0].state, "Done");
+    assert_eq!(steps[1].state, "Failed");
+    assert_eq!(steps[1].error, Some("error from compiler"));
 }

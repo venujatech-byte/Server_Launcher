@@ -22,6 +22,7 @@ impl JobsView {
             });
             let Some(job) = job else {
                 self.selected = None;
+                self.output_report = None;
                 ui.label("Select a job to see its details.");
                 return;
             };
@@ -45,17 +46,11 @@ impl JobsView {
             let (_, live) = job.activity();
             let build = job.build_output();
             let stored = if snapshot.output.trim().is_empty() {
-                live.as_ref()
+                live
             } else {
-                snapshot.output.as_ref()
+                std::sync::Arc::clone(&snapshot.output)
             };
-            let report = match build.as_deref().filter(|output| !output.trim().is_empty()) {
-                Some(output) if !stored.trim().is_empty() && output.trim() != stored.trim() => {
-                    std::borrow::Cow::Owned(format!("{output}\n{stored}"))
-                }
-                Some(output) => std::borrow::Cow::Borrowed(output),
-                None => std::borrow::Cow::Borrowed(stored),
-            };
+            let report = self.output_report(build, stored);
             ui.horizontal_wrapped(|ui| {
                 if active(snapshot.state) {
                     let requested = job.cancel_requested();

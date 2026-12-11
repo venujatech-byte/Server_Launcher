@@ -61,6 +61,7 @@ pub struct JobsView {
     epoch: u64,
     checks: HashMap<u64, Check>,
     raw_output: bool,
+    output_report: Option<output::OutputReport>,
     errors_only: bool,
     save_error: Option<(u64, String)>,
 }

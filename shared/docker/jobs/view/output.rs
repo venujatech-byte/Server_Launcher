@@ -3,9 +3,38 @@
 use super::{chip, page, state_badge, JobSnapshot, JobState, JobsView};
 use crate::{docker::ui_kit::detail_card, lucide};
 use egui::{Color32, RichText, Ui};
+use std::sync::Arc;
 use super::super::build_steps::{build_steps, instruction, Group, Step};
 
+pub(super) struct OutputReport {
+    build: Option<Arc<str>>,
+    stored: Arc<str>,
+    text: Arc<str>,
+}
+
 impl JobsView {
+    pub(super) fn output_report(&mut self, build: Option<Arc<str>>, stored: Arc<str>) -> Arc<str> {
+        if let Some(report) = &self.output_report {
+            let same_build = match (&report.build, &build) {
+                (Some(previous), Some(current)) => Arc::ptr_eq(previous, current),
+                (None, None) => true,
+                _ => false,
+            };
+            if same_build && Arc::ptr_eq(&report.stored, &stored) {
+                return Arc::clone(&report.text);
+            }
+        }
+        let text = match build.as_ref().filter(|text| !text.trim().is_empty()) {
+            Some(text) if !stored.trim().is_empty() && text.trim() != stored.trim() => {
+                Arc::from(format!("{text}\n{stored}"))
+            }
+            Some(text) => Arc::clone(text),
+            None => Arc::clone(&stored),
+        };
+        self.output_report = Some(OutputReport { build, stored, text: Arc::clone(&text) });
+        text
+    }
+
     pub(super) fn output(&mut self, ui: &mut Ui, text: &str, job: &JobSnapshot) {
         let build = job.operation == "build";
         let p = page::theme(ui);
@@ -338,4 +367,18 @@ fn raw(ui: &mut Ui, text: &str, errors_only: bool) {
     } else {
         page::code(ui, &visible);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn output_report_reuses_unchanged_snapshots_and_invalidates_on_change() {
+    let mut view = JobsView::default();
+    let build: Arc<str> = "build progress".into();
+    let stored: Arc<str> = "engine output".into();
+    let first = view.output_report(Some(Arc::clone(&build)), Arc::clone(&stored));
+    assert_eq!(first.as_ref(), "build progress\nengine output");
+    let unchanged = view.output_report(Some(Arc::clone(&build)), stored);
+    assert!(Arc::ptr_eq(&first, &unchanged));
+    let duplicate = view.output_report(Some(Arc::clone(&build)), Arc::clone(&build));
+    assert!(Arc::ptr_eq(&build, &duplicate));
 }

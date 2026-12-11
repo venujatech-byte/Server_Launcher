@@ -398,7 +398,7 @@ impl Create {
                         close = true;
                     }
                     if ui
-                        .add_enabled(!stale, crate::docker::page::primary(ui, "Create container"))
+                        .add_enabled(!stale, crate::docker::page::focus_button(crate::docker::page::primary(ui, "Create container")))
                         .clicked()
                     {
                         let windows_local = cfg!(windows) && matches!(engine, Engine::Local(_));

@@ -136,14 +136,14 @@ impl DockerPage {
         let p = theme(ui);
         if self.view == View::Containers
             && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add_enabled(!stale, primary(ui, &format!("{}  New Container", crate::lucide::PLUS)))
+            && ui.add_enabled(!stale, focus_button(primary(ui, &format!("{}  New Container", crate::lucide::PLUS))))
                 .on_disabled_hover_text("Wait for the engine connection.").clicked()
         {
             self.create.open = true;
         }
         if self.view == View::Images
             && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add_enabled(!stale, primary(ui, &format!("{}  Pull Image", crate::lucide::PLUS)))
+            && ui.add_enabled(!stale, focus_button(primary(ui, &format!("{}  Pull Image", crate::lucide::PLUS))))
                 .on_disabled_hover_text("Wait for the engine connection.").clicked()
         {
             self.image_actions.open_pull();
@@ -157,7 +157,7 @@ impl DockerPage {
         }
         if self.view == View::Builds
             && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add_enabled(!stale, primary(ui, &format!("{}  New Build", crate::lucide::PLUS)))
+            && ui.add_enabled(!stale, focus_button(primary(ui, &format!("{}  New Build", crate::lucide::PLUS))))
                 .on_disabled_hover_text("Wait for the engine connection.").clicked()
         {
             self.builds.open = true;
@@ -169,11 +169,11 @@ impl DockerPage {
                     if ui
                         .add_enabled(
                             ready && !stale,
-                            if create {
+                            focus_button(if create {
                                 egui::Button::new(label)
                             } else {
                                 primary(ui, label)
-                            },
+                            }),
                         )
                         .on_disabled_hover_text(
                             if stale { "Wait for the engine connection." } else {
@@ -190,7 +190,7 @@ impl DockerPage {
         if self.view == View::Volumes {
             if let Some(Connection::Online(_, engine)) = &self.connection {
                 if ui
-                    .add_enabled(!stale, primary(ui, &format!("{}  Create Volume", crate::lucide::PLUS)))
+                    .add_enabled(!stale, focus_button(primary(ui, &format!("{}  Create Volume", crate::lucide::PLUS))))
                     .on_disabled_hover_text("Wait for the engine connection.")
                     .clicked()
                 {
@@ -201,7 +201,7 @@ impl DockerPage {
         if self.view == View::Networks {
             if let Some(Connection::Online(_, engine)) = &self.connection {
                 if ui
-                    .add_enabled(!stale, primary(ui, &format!("{}  Create Network", crate::lucide::PLUS)))
+                    .add_enabled(!stale, focus_button(primary(ui, &format!("{}  Create Network", crate::lucide::PLUS))))
                     .on_disabled_hover_text("Wait for the engine connection.")
                     .clicked()
                 {
@@ -225,7 +225,7 @@ impl DockerPage {
             .stroke(egui::Stroke::NONE)
             .rounding(8.0);
         if ui
-            .add_enabled(self.pending.is_none(), button)
+            .add_enabled(self.pending.is_none(), focus_button(button))
             .on_disabled_hover_text("An engine check is already running.")
             .clicked()
         {

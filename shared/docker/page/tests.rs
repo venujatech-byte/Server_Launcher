@@ -4,6 +4,27 @@ use super::connection::{probe_access, show_failure, AccessCheck};
 use crate::docker::{sudo::Access, ProbeFailure};
 
 #[test]
+fn borderless_docker_button_draws_an_outline_only_when_focused() {
+    let context = egui::Context::default();
+    let input = || egui::RawInput { focused: true, ..Default::default() };
+    let draw = |ctx: &egui::Context, focus: bool| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let response = ui.add(focus_button(primary(ui, "Fixture")));
+            if focus {
+                response.request_focus();
+            }
+        });
+    };
+    let before = context.run(input(), |ctx| draw(ctx, true));
+    let focused = context.run(input(), |ctx| draw(ctx, false));
+    let ring = |output: egui::FullOutput| output.shapes.into_iter().any(|entry| {
+        matches!(entry.shape, egui::Shape::Rect(rect) if rect.stroke.width == 1.5)
+    });
+    assert!(!ring(before));
+    assert!(ring(focused));
+}
+
+#[test]
 fn table_matches_recompute_only_after_filter_or_snapshot_changes() {
     let mut visible = FilteredIndex::<bool>::default();
     assert!(visible.update("ABC", true, &["abc", "other"], |row, _, query| *row == query));

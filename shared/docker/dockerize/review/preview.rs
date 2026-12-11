@@ -156,7 +156,7 @@ impl ProjectReview {
                     )
                 });
                 if ui
-                    .add_enabled(!busy, page::primary(ui, "Build Image"))
+                    .add_enabled(!busy, page::focus_button(page::primary(ui, "Build Image")))
                     .on_disabled_hover_text("A Dockerize build is already active.")
                     .clicked()
                 {

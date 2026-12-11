@@ -173,7 +173,7 @@ impl ImageActions {
         }
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(id_ok && !stale, page::primary(ui, "Create Container"))
+                .add_enabled(id_ok && !stale, page::focus_button(page::primary(ui, "Create Container")))
                 .on_disabled_hover_text("A verified online image is required.")
                 .clicked()
             {
@@ -338,11 +338,11 @@ impl ImageActions {
                         close = true;
                     }
                     if ui
-                        .add_enabled(!stale, if matches!(review.action, Action::Pull) {
+                        .add_enabled(!stale, page::focus_button(if matches!(review.action, Action::Pull) {
                             page::primary(ui, review.action.label())
                         } else {
                             egui::Button::new(review.action.label())
-                        })
+                        }))
                         .clicked()
                     {
                         match submit(engine, queue, &review.action, review.input.trim(), std::mem::take(&mut review.secret)) {

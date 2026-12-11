@@ -111,7 +111,7 @@ impl Lifecycle {
                     .stroke(egui::Stroke::NONE)
                     .rounding(8.0);
                 if ui
-                    .add_enabled(!busy && !stale, button)
+                    .add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
                     .on_disabled_hover_text(if stale {
                         "Refresh the inventory before changing this container."
                     } else {

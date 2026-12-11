@@ -35,11 +35,11 @@ impl Volumes {
                         close = true;
                     }
                     if ui
-                        .add_enabled(!blocked, if matches!(form, Form::Create(_)) {
+                        .add_enabled(!blocked, page::focus_button(if matches!(form, Form::Create(_)) {
                             page::primary(ui, title)
                         } else {
                             egui::Button::new(title)
-                        })
+                        }))
                         .on_disabled_hover_text(
                             "Wait for the engine connection and any volume job to finish.",
                         )

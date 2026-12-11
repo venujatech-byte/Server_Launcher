@@ -48,11 +48,11 @@ impl Networks {
                         close = true;
                     }
                     if ui
-                        .add_enabled(ready && !blocked, if matches!(form, Action::Create { .. }) {
+                        .add_enabled(ready && !blocked, page::focus_button(if matches!(form, Action::Create { .. }) {
                             page::primary(ui, title)
                         } else {
                             egui::Button::new(title)
-                        })
+                        }))
                         .on_disabled_hover_text(
                             "Select an eligible container and wait for the engine connection.",
                         )

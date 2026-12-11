@@ -54,7 +54,7 @@ impl Networks {
                 if ui
                     .add_enabled(
                         connect_reason.is_none(),
-                        page::primary(ui, "Connect container"),
+                        page::focus_button(page::primary(ui, "Connect container")),
                     )
                     .on_disabled_hover_text(connect_reason.unwrap_or_default())
                     .clicked()

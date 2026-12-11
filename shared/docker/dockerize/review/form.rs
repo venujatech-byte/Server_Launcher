@@ -223,7 +223,7 @@ impl ProjectReview {
             }
             ui.add_space(10.0);
             let action_width = egui::vec2(ui.available_width(), 0.0);
-            if ui.add_enabled(recipe.is_ok(), page::primary(ui, "Review Dockerfile").min_size(action_width)).clicked() {
+            if ui.add_enabled(recipe.is_ok(), page::focus_button(page::primary(ui, "Review Dockerfile").min_size(action_width))).clicked() {
                 self.preview = Some(Preview::Dockerfile);
             }
             if ui.add_enabled(recipe.is_ok() && target.is_ok(), egui::Button::new("Preview build steps").min_size(action_width)).clicked() {

@@ -96,6 +96,20 @@ pub(in crate::docker) fn dialog_style(ui: &mut Ui) {
     widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, palette.accent);
 }
 
+pub(in crate::docker) fn focus_button(button: egui::Button<'_>) -> impl egui::Widget + '_ {
+    move |ui: &mut Ui| {
+        let response = ui.add(button);
+        if response.enabled() && response.has_focus() {
+            ui.painter().rect_stroke(
+                response.rect.expand(1.0),
+                6.0,
+                egui::Stroke::new(1.5_f32, theme(ui).text_primary),
+            );
+        }
+        response
+    }
+}
+
 pub(in crate::docker) fn primary<'a>(ui: &Ui, label: &'a str) -> egui::Button<'a> {
     let p = theme(ui);
     egui::Button::new(RichText::new(label).strong().color(p.accent_text))
@@ -147,11 +161,11 @@ pub(in crate::docker) fn filter<T: PartialEq>(ui: &mut Ui, value: &mut T, option
     };
     if ui
         .add(
-            egui::Button::new(RichText::new(label).color(color))
+            focus_button(egui::Button::new(RichText::new(label).color(color))
                 .fill(fill)
                 .stroke(egui::Stroke::NONE)
                 .rounding(100.0)
-                .selected(active),
+                .selected(active)),
         )
         .clicked()
     {

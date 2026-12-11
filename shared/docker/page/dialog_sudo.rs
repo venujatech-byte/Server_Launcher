@@ -1,6 +1,6 @@
 //! Draw the Docker sudo prompt and zeroize the password editor on dismissal.
 
-use super::{dialog, dialog_style, primary, Connection, DockerPage, Secret, SshRemoteHost, Ui, Zeroize};
+use super::{dialog, dialog_style, focus_button, primary, Connection, DockerPage, Secret, SshRemoteHost, Ui, Zeroize};
 
 impl DockerPage {
     pub(super) fn sudo_dialog(&mut self, ui: &Ui, selected: &str, host: Option<&SshRemoteHost>) {
@@ -29,7 +29,7 @@ impl DockerPage {
                     && !self.sudo_input.contains(['\n', '\r', '\0']);
                 ui.horizontal(|ui| {
                     cancel = ui.button("Cancel").clicked();
-                    submit = ui.add_enabled(valid, primary(ui, "Continue")).clicked()
+                    submit = ui.add_enabled(valid, focus_button(primary(ui, "Continue"))).clicked()
                         || (valid && password.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)));
                 });
             });

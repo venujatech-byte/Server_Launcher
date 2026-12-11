@@ -85,7 +85,7 @@ impl Compose {
                     if ui.add_enabled(self.pending_create.is_none(), egui::Button::new("Cancel")).clicked() { dismiss = true; }
                     let button = page::primary(ui, if editor.create { "Create file" } else { "Open project" });
                     let blocked = blocked_request(stale, self.pending_create.is_some(), "A Compose file is being created.");
-                    if ui.add_enabled(blocked.is_none(), button)
+                    if ui.add_enabled(blocked.is_none(), page::focus_button(button))
                         .on_disabled_hover_text(blocked.unwrap_or_default()).clicked() {
                         let project = Project {
                             name: editor.name.trim().into(),

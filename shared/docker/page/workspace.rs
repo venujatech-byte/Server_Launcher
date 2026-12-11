@@ -53,11 +53,11 @@ impl DockerPage {
                             let fill = if active { p.accent } else { egui::Color32::TRANSPARENT };
                             if ui
                                 .add(
-                                    egui::Button::new(text)
+                                    focus_button(egui::Button::new(text)
                                     .fill(fill)
                                     .stroke(egui::Stroke::NONE)
                                     .rounding(8.0)
-                                    .selected(active),
+                                    .selected(active)),
                                 )
                                 .clicked()
                             {

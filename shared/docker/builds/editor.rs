@@ -142,11 +142,11 @@ impl Builds {
                             _ => None,
                         };
                         if ui
-                            .add_enabled(blocked.is_none(), if check {
+                            .add_enabled(blocked.is_none(), page::focus_button(if check {
                                 egui::Button::new(caption)
                             } else {
                                 page::primary(ui, caption)
-                            })
+                            }))
                             .on_disabled_hover_text(blocked.unwrap_or_default())
                             .clicked()
                         {

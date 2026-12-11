@@ -10,7 +10,7 @@ mod tests;
 
 pub use widgets::set_theme;
 pub(super) use connection::discover_build_engine;
-pub(super) use widgets::{code, column, dialog, dialog_style, filter, loading_rows, match_widgets, panel, primary,
+pub(super) use widgets::{code, column, dialog, dialog_style, filter, focus_button, loading_rows, match_widgets, panel, primary,
     resource_panes, search, table_header, table_label, table_row, theme, theme_for, tile, FilteredIndex, Pane};
 
 use connection::{Connection, PendingProbe};

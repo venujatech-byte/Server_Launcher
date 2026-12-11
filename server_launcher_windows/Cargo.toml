@@ -6,6 +6,7 @@ authors = ["Venuka Silva"]
 description = "Cross-platform developer server launcher for Linux & Windows written in Rust"
 
 [dependencies]
+getrandom = "0.4"
 regex = "1"
 socket2 = { version = "0.6", features = ["all"] }
 ironrdp = { git = "https://github.com/Devolutions/IronRDP.git", rev = "5eb8c371baf0cd5db9943c1109efa703c6aacce4", default-features = false, features = ["cliprdr", "connector", "core", "displaycontrol", "dvc", "graphics", "pdu", "rdpdr", "rdpsnd", "session", "svc"] }
@@ -56,6 +57,3 @@ lto = "thin"
 codegen-units = 1
 strip = true
 panic = "abort"
-
-[target.'cfg(not(windows))'.dependencies]
-getrandom = "0.4"

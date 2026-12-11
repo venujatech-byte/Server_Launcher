@@ -1,6 +1,26 @@
-//! Render the resource list, details, and attachment state.
+//! Render the network list and its responsive columns.
 
 use super::*;
+
+fn columns(available: f32, spacing: f32) -> [(&'static str, f32); 5] {
+    // Reserve room for the row margins and scroll bar.
+    let width = (available - 26.0).max(0.0);
+    let (driver, subnet) = if width >= 440.0 { (65.0, 115.0) } else { (0.0, 0.0) };
+    let badge = if width >= 225.0 { 60.0 } else { 0.0 };
+    let count = 84.0_f32.min(width / 3.0);
+    let reserved = [driver, subnet, count, badge]
+        .into_iter()
+        .filter(|width| *width > 0.0)
+        .map(|width| width + spacing)
+        .sum::<f32>();
+    [
+        ("NETWORK", (width - reserved).max(0.0)),
+        ("DRIVER", driver),
+        ("SUBNET", subnet),
+        ("CONTAINERS", count),
+        ("", badge),
+    ]
+}
 
 impl Networks {
     pub(super) fn list(&mut self, ui: &mut Ui) -> Option<String> {
@@ -25,17 +45,12 @@ impl Networks {
                 ui.label("No networks on this engine.");
                 return;
             }
-            let count_width = 84.0;
-            let badge_width = 60.0;
-            let width = (ui.available_width() - count_width - badge_width - 26.0
-                - 4.0 * ui.spacing().item_spacing.x).max(0.0);
-            let widths = [width * 0.44, width * 0.21, width * 0.35];
-            page::table_header(ui, &[
-                ("NETWORK", widths[0]),
-                ("DRIVER", widths[1]),
-                ("SUBNET", widths[2]),
-                ("CONTAINERS", count_width),
-            ]);
+            let columns = columns(ui.available_width(), ui.spacing().item_spacing.x);
+            let [(_, name_width), (_, driver), (_, subnet), (_, count), (_, badge)] = columns;
+            let headers: Vec<_> = columns.into_iter()
+                .filter(|(label, width)| !label.is_empty() && *width > 0.0)
+                .collect();
+            page::table_header(ui, &headers);
             self.visible.update(&self.search, self.filter, &inventory.networks, |network, filter, query| {
                 let matches_filter = match filter {
                     Filter::All => true,
@@ -63,19 +78,23 @@ impl Networks {
                             .truncate()
                             .halign(egui::Align::Min)
                             .sense(egui::Sense::click());
-                            if page::table_label(ui, widths[0], name)
+                            if page::table_label(ui, name_width, name)
                                 .on_hover_text(&network.name)
                                 .clicked()
                             {
                                 selection = Some(network.id.clone());
                             }
-                            cell(ui, &network.driver, widths[1], page::theme(ui).text_primary);
-                            cell(ui, &subnet_text(network), widths[2], page::theme(ui).text_primary);
-                            let count = inventory.counts.get(&network.id)
+                            if driver > 0.0 {
+                                cell(ui, &network.driver, driver, page::theme(ui).text_primary);
+                            }
+                            if subnet > 0.0 {
+                                cell(ui, &subnet_text(network), subnet, page::theme(ui).text_primary);
+                            }
+                            let attachments = inventory.counts.get(&network.id)
                                 .map_or_else(|| "Unknown".to_owned(), usize::to_string);
-                            cell(ui, &count, count_width, page::theme(ui).text_primary);
-                            if network.system() {
-                                page::column(ui, badge_width, 20.0, |ui| {
+                            cell(ui, &attachments, count, page::theme(ui).text_primary);
+                            if badge > 0.0 && network.system() {
+                                page::column(ui, badge, 20.0, |ui| {
                                     chip(ui, "System", page::theme(ui).text_muted);
                                 });
                             }
@@ -84,6 +103,19 @@ impl Networks {
                 });
         });
         selection
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn narrow_columns_reserve_space_for_names_and_counts() {
+    for available in [160.0, 220.0, 251.0, 280.0, 465.0, 466.0, 600.0] {
+        let columns = columns(available, 8.0);
+        let used = columns.iter().filter(|(_, width)| *width > 0.0).count();
+        let width = columns.iter().map(|(_, width)| width).sum::<f32>();
+        assert!(width + (used - 1) as f32 * 8.0 + 26.0 <= available + 0.01);
+        assert!(columns[0].1 >= 72.0);
+        assert!(columns[3].1 >= 40.0);
     }
 }
 

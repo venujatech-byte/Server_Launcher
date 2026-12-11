@@ -43,6 +43,9 @@ impl Networks {
                 if let Some(project) = compose(network) {
                     chip(ui, &format!("Compose project: {project}"), page::theme(ui).text_muted);
                 }
+                if network.system() {
+                    chip(ui, "System", page::theme(ui).text_muted);
+                }
             });
             ui.horizontal_wrapped(|ui| {
                 let candidates = containers.iter().any(|container| {

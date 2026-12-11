@@ -179,7 +179,7 @@ impl Events {
                                     if !reachable {
                                         // An idle subscription emits no acknowledgment. A separate
                                         // Docker read verifies reachability without claiming events work.
-                                        if !engine.read_with_cancel("info", &["--format", "{{json .OSType}}"], Some(&worker_cancel))
+                                        if !engine.read_with_cancel("version", &["--format", "{{with .Server}}{{json .Os}}{{end}}"], Some(&worker_cancel))
                                             .ok().and_then(|os| serde_json::from_str::<String>(&os).ok())
                                             .is_some_and(|os| os == "linux")
                                         {
@@ -334,7 +334,7 @@ mod tests {
         let engine = Engine::Local(crate::docker::EngineTarget::new("default").unwrap());
         let canceled = AtomicBool::new(true);
         assert_eq!(
-            engine.read_with_cancel("info", &["--format", "{{json .OSType}}"], Some(&canceled)),
+            engine.read_with_cancel("version", &["--format", "{{with .Server}}{{json .Os}}{{end}}"], Some(&canceled)),
             Err("Docker read canceled.".into())
         );
     }

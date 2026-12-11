@@ -8,7 +8,7 @@ use crate::{
         sudo::{Access, Secret},
     },
 };
-use crate::docker::ssh_engine::{QuerySession, RemoteStatus, STATUS_FORMAT};
+use crate::docker::ssh_engine::{QuerySession, RemoteStatus, READ_TIMEOUT_MESSAGE, REMOTE_STATUS_FORMAT};
 
 pub(super) enum Connection {
     Online(String, Engine),
@@ -160,7 +160,7 @@ fn local_connection(access: Access, cancel: &AtomicBool) -> Connection {
 
 fn remote_connection(mut engine: SshEngine, access: Access, direct: Option<RemoteStatus>, cancel: &AtomicBool) -> Connection {
     engine.endpoint.access = access.clone();
-    let probe = direct.unwrap_or_else(|| engine.probe_with_cancel("info", &["--format", STATUS_FORMAT], Some(cancel))
+    let probe = direct.unwrap_or_else(|| engine.probe_with_cancel("version", &["--format", REMOTE_STATUS_FORMAT], Some(cancel))
         .and_then(|output| crate::docker::parse_json_output(&output).map_err(SshDockerFailure::Docker)));
     match probe {
         Ok(info) => {
@@ -168,24 +168,10 @@ fn remote_connection(mut engine: SshEngine, access: Access, direct: Option<Remot
             if let Some(reason) = engine_block_reason(os) {
                 return Connection::Blocked(reason.into());
             }
-            let root =
-                info["SecurityOptions"]
-                    .as_array()
-                    .map_or("root mode unavailable", |options| {
-                        if options
-                            .iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .any(|value| value.contains("rootless"))
-                        {
-                            "rootless"
-                        } else {
-                            "rootful"
-                        }
-                    });
             let sudo = if access == Access::Direct { "" } else { " · sudo" };
             Connection::Online(
                 format!(
-                    "Docker {} · {} · {os}/{} · {root}{sudo}",
+                    "Docker {} · {} · {os}/{}{sudo}",
                     info["ServerVersion"].as_str().unwrap_or("unknown"),
                     engine.endpoint.context(),
                     info["Architecture"].as_str().unwrap_or("unknown"),
@@ -201,6 +187,7 @@ fn remote_failure(error: SshDockerFailure, access: &Access) -> Connection {
     match error {
         SshDockerFailure::Docker(failure) => access_failure(failure, access),
         SshDockerFailure::Transport(message) => Connection::Unavailable("SSH unavailable", message),
+        SshDockerFailure::ReadTimeout => Connection::Unavailable("Docker read timed out", READ_TIMEOUT_MESSAGE.into()),
     }
 }
 

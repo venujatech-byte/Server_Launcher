@@ -29,8 +29,8 @@ pub(super) fn remote_snapshot(
 }
 
 fn snapshot_result(result: Result<Vec<u8>, SshDockerFailure>) -> Option<Result<InventoryRead, String>> {
-    // Separate reads keep the same per-command limits when the combined output is too large.
-    if matches!(result, Err(SshDockerFailure::Docker(ProbeFailure::OutputLimit))) {
+    // A combined read has one deadline and output limit for the whole batch.
+    if matches!(result, Err(SshDockerFailure::ReadTimeout | SshDockerFailure::Docker(ProbeFailure::OutputLimit))) {
         return None;
     }
     Some(result.map_err(super::engine::read_failure).and_then(|bytes| {
@@ -132,8 +132,9 @@ mod tests {
     use crate::docker::EngineTarget;
 
     #[test]
-    fn only_an_oversize_snapshot_falls_back_to_separate_reads() {
+    fn oversize_or_timed_out_snapshots_fall_back_to_separate_reads() {
         assert!(snapshot_result(Err(SshDockerFailure::Docker(ProbeFailure::OutputLimit))).is_none());
+        assert!(snapshot_result(Err(SshDockerFailure::ReadTimeout)).is_none());
         assert!(matches!(snapshot_result(Err(SshDockerFailure::Transport("disconnected".into()))), Some(Err(_))));
         assert!(matches!(snapshot_result(Ok(Vec::new())), Some(Err(_))));
     }

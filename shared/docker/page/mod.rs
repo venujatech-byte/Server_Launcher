@@ -194,7 +194,7 @@ impl DockerPage {
     fn apply_connection(&mut self, connection: Connection) {
         match (&self.connection, &connection) {
             (Some(Connection::Online(..)), Connection::Unavailable(
-                label @ ("SSH unavailable" | "Engine unavailable" | "Probe failed"), message
+                label @ ("SSH unavailable" | "Engine unavailable" | "Probe failed" | "Docker read timed out"), message
             )) => {
                 self.probe_failure = Some((*label, message.clone()));
                 return;

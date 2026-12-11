@@ -15,7 +15,7 @@ fn excessive_inventory_has_the_same_docker_error_on_local_and_ssh_targets() {
 fn docker_timeouts_distinguish_a_started_remote_read_and_allow_more_time_for_inventory() {
     let timeout = || std::io::Error::from(std::io::ErrorKind::TimedOut);
     assert!(matches!(ssh_engine::remote_capture_failure(timeout(), false), SshDockerFailure::Transport(_)));
-    assert!(matches!(ssh_engine::remote_capture_failure(timeout(), true), SshDockerFailure::Docker(ProbeFailure::CommandFailed(_))));
+    assert!(matches!(ssh_engine::remote_capture_failure(timeout(), true), SshDockerFailure::ReadTimeout));
     assert!(discovery::probe_budget("ps", &["--all"]) > discovery::probe_budget("info", &[]));
 }
 #[cfg(unix)]
@@ -215,7 +215,7 @@ fn shared_ssh_queries_keep_host_policy_and_use_the_private_socket() {
 fn combined_ssh_discovery_splits_and_pins_the_reported_socket() {
     let request = remote_context_command();
     assert!(request.contains("docker context inspect --format"));
-    assert!(request.contains(r#"docker --host "$endpoint" info --format"#));
+    assert!(request.contains(r#"docker --host "$endpoint" version --format"#));
     let output = b"unix:///run/user/1000/docker.sock\n{\"OSType\":\"linux\"}\n";
     let (target, start) = split_remote_discovery(output).unwrap();
     assert_eq!(target.context(), "unix:///run/user/1000/docker.sock");

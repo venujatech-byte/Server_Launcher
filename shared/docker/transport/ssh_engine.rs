@@ -22,6 +22,12 @@ pub(in crate::docker) fn profile_binding(host: &SshRemoteHost) -> String {
 
 pub(in crate::docker) const STATUS_FORMAT: &str = r#"{"ServerVersion":{{json .ServerVersion}},"OSType":{{json .OSType}},"Architecture":{{json .Architecture}},"SecurityOptions":{{json .SecurityOptions}}}"#;
 
+// A version check verifies the daemon without gathering the full system-info payload.
+pub(in crate::docker) const REMOTE_STATUS_FORMAT: &str =
+    r#"{{with .Server}}{"ServerVersion":{{json .Version}},"OSType":{{json .Os}},"Architecture":{{json .Arch}}}{{end}}"#;
+pub(in crate::docker) const READ_TIMEOUT_MESSAGE: &str =
+    "SSH connected, but the Docker Engine did not finish the read in time.";
+
 pub(in crate::docker) fn remote_context_command() -> String {
     format!(
         r#"unset {}
@@ -31,10 +37,10 @@ case "$endpoint" in
     *) printf '%s\n' 'Remote Docker context must point to a local Unix socket' >&2; exit 1 ;;
 esac
 printf '%s\n' "$endpoint"
-exec docker --host "$endpoint" info --format {}"#,
+exec docker --host "$endpoint" version --format {}"#,
         CLEARED_DOCKER_ENV.join(" "),
         quote_posix("{{.Endpoints.docker.Host}}"),
-        quote_posix(STATUS_FORMAT),
+        quote_posix(REMOTE_STATUS_FORMAT),
     )
 }
 
@@ -59,6 +65,7 @@ pub(in crate::docker) fn split_remote_discovery(output: &[u8]) -> Option<(Engine
 #[derive(Debug, PartialEq, Eq)]
 pub enum SshDockerFailure {
     Transport(String),
+    ReadTimeout,
     Docker(ProbeFailure),
 }
 
@@ -126,8 +133,8 @@ impl SshEngine {
         host.remote_cwd.clear();
         let socket = query.path();
         let request = probe_script(&remote_context_command());
-        let (mut output, uses_sshpass) = bounded_probe(&host, Duration::from_secs(12), Some(cancel), || {
-            ssh_query_command(&host, &request, socket.as_deref())
+        let (mut output, uses_sshpass) = bounded_probe(&host, Duration::from_secs(12), Some(cancel), true, |fresh| {
+            ssh_read_command(&host, &request, socket.as_deref(), fresh)
         })?;
         let Some((endpoint, status_start)) = split_remote_discovery(&output.stdout) else {
             checked_output(output, uses_sshpass)?;
@@ -146,16 +153,26 @@ impl SshEngine {
         &self, operation: &str, args: &[&str], cancel: Option<&AtomicBool>,
     ) -> Result<Vec<u8>, SshDockerFailure> {
         let command = DockerCommand::new(&self.endpoint, operation).args(args.iter().copied());
-        self.read_script(&remote_docker_command(&command), crate::docker::discovery::probe_budget(operation, args), cancel)
+        self.read_script(
+            &remote_docker_command(&command),
+            crate::docker::discovery::probe_budget(operation, args),
+            cancel,
+            operation == "version",
+        )
     }
 
     pub(in crate::docker) fn probe_script(&self, script: &str) -> Result<Vec<u8>, SshDockerFailure> {
-        self.read_script(script, Duration::from_secs(35), None)
+        self.read_script(script, Duration::from_secs(35), None, false)
     }
 
-    fn read_script(&self, script: &str, budget: Duration, cancel: Option<&AtomicBool>) -> Result<Vec<u8>, SshDockerFailure> {
+    fn read_script(&self, script: &str, budget: Duration, cancel: Option<&AtomicBool>, retry_timeout: bool) -> Result<Vec<u8>, SshDockerFailure> {
         let request = probe_script(script);
-        let (output, uses_sshpass) = bounded_probe(&self.host, budget, cancel, || remote_query_command(self, &request))?;
+        let socket = self.query.path();
+        let (output, uses_sshpass) = bounded_probe(&self.host, budget, cancel, retry_timeout, |fresh| {
+            sudo::ssh_command(&request, &self.endpoint.access, |request| {
+                ssh_read_command(&self.host, request, socket.as_deref(), fresh)
+            })
+        })?;
         checked_output(output, uses_sshpass)
     }
 }
@@ -165,8 +182,19 @@ pub(in crate::docker) fn ssh_query_command(
     request: &str,
     socket: Option<&std::path::Path>,
 ) -> Command {
+    ssh_read_command(host, request, socket, false)
+}
+
+fn ssh_read_command(
+    host: &SshRemoteHost,
+    request: &str,
+    socket: Option<&std::path::Path>,
+    fresh: bool,
+) -> Command {
     let mut command = crate::remote::ssh_transport(host, 5);
-    if let Some(socket) = socket {
+    if fresh {
+        command.args(["-o", "ControlMaster=no", "-S", "none"]);
+    } else if let Some(socket) = socket {
         command.args([
             "-o", "ControlMaster=auto", "-o", "ControlPersist=120s",
             "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no",
@@ -218,10 +246,18 @@ fn bounded_probe(
     host: &SshRemoteHost,
     budget: Duration,
     cancel: Option<&AtomicBool>,
-    command: impl Fn() -> Command,
+    retry_timeout: bool,
+    command: impl Fn(bool) -> Command,
 ) -> Result<(Output, bool), SshDockerFailure> {
     let hard_deadline = Instant::now() + SSH_START_BUDGET + budget;
-    let first = capture_probe(command(), host, budget, hard_deadline, cancel);
+    let first = capture_probe(command(false), host, budget, hard_deadline, cancel);
+    if retry_timeout && matches!(first, Err(SshDockerFailure::ReadTimeout))
+        && !cancel.is_some_and(|flag| flag.load(Ordering::Acquire))
+    {
+        // Retry a daemon status check once, without using the previous SSH master.
+        let budget = Duration::from_secs(18);
+        return capture_probe(command(true), host, budget, Instant::now() + SSH_START_BUDGET + budget, cancel);
+    }
     if first.as_ref().is_ok_and(|(output, _)| retryable_disconnect(output)) {
         let jitter = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().subsec_millis();
         let delay = Duration::from_millis(u64::from(35 + jitter % 65));
@@ -229,7 +265,7 @@ fn bounded_probe(
         if remaining > delay + Duration::from_secs(1) {
             std::thread::sleep(delay);
             if !cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-                return capture_probe(command(), host, budget, hard_deadline, cancel);
+                return capture_probe(command(true), host, budget, hard_deadline, cancel);
             }
         }
     }
@@ -262,8 +298,7 @@ fn has_start_marker(stderr: &[u8]) -> bool {
 pub(in crate::docker) fn remote_capture_failure(error: std::io::Error, started: bool) -> SshDockerFailure {
     match (error.kind(), started) {
         (std::io::ErrorKind::FileTooLarge, _) => SshDockerFailure::Docker(ProbeFailure::OutputLimit),
-        (std::io::ErrorKind::TimedOut, true) => SshDockerFailure::Docker(ProbeFailure::CommandFailed(
-            "The SSH host answered, but Docker exceeded the read deadline.".into())),
+        (std::io::ErrorKind::TimedOut, true) => SshDockerFailure::ReadTimeout,
         (std::io::ErrorKind::TimedOut, false) => SshDockerFailure::Transport(
             "SSH did not confirm that the remote Docker probe started before its deadline.".into()),
         _ => SshDockerFailure::Transport(error.to_string()),

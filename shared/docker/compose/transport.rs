@@ -2,6 +2,7 @@
 
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
+use zeroize::Zeroizing;
 
 const COMPOSE_ENV: &[&str] = &[
     "COMPOSE_FILE",
@@ -47,13 +48,13 @@ fn compose_transport(
 }
 
 // Compose errors can contain interpolated values, so discard stderr and hold bounded stdout in memory.
-pub(in crate::docker) fn capture(command: Command, failure: &str) -> Result<String, String> {
+pub(in crate::docker) fn capture(command: Command, failure: &str) -> Result<Zeroizing<String>, String> {
     capture_with_cancel(command, failure, None)
 }
 
 pub(super) fn capture_with_cancel(
     mut command: Command, failure: &str, cancel: Option<&AtomicBool>,
-) -> Result<String, String> {
+) -> Result<Zeroizing<String>, String> {
     let canceled = || cancel.is_some_and(|flag| flag.load(Ordering::Acquire));
     if canceled() {
         return Err("Compose read canceled.".into());
@@ -70,7 +71,7 @@ pub(super) fn capture_with_cancel(
     if std::thread::Builder::new()
         .name("compose-output".into())
         .spawn(move || {
-            let mut bytes = Vec::new();
+            let mut bytes = Zeroizing::new(Vec::new());
             let result = stdout
                 .take(CONFIG_LIMIT + 1)
                 .read_to_end(&mut bytes)
@@ -117,5 +118,25 @@ pub(super) fn capture_with_cancel(
         .or_else(|| rx.recv_timeout(Duration::from_secs(1)).ok()?.ok())
         .filter(|bytes| bytes.len() as u64 <= CONFIG_LIMIT)
         .ok_or_else(|| failure.to_owned())?;
-    String::from_utf8(bytes).map_err(|_| failure.to_owned())
+    decode_capture(bytes, failure)
+}
+
+fn decode_capture(mut bytes: Zeroizing<Vec<u8>>, failure: &str) -> Result<Zeroizing<String>, String> {
+    String::from_utf8(std::mem::take(&mut *bytes))
+        .map(Zeroizing::new)
+        .map_err(|error| {
+            let _private_bytes = Zeroizing::new(error.into_bytes());
+            failure.to_owned()
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn compose_capture_reports_invalid_text_without_echoing_the_bytes() {
+    let decoded = decode_capture(Zeroizing::new(b"fixture".to_vec()), "unreadable").unwrap();
+    assert_eq!(decoded.as_str(), "fixture");
+    assert_eq!(
+        decode_capture(Zeroizing::new(b"fixture\xff".to_vec()), "unreadable").unwrap_err(),
+        "unreadable"
+    );
 }

@@ -12,11 +12,11 @@ pub(in crate::docker) fn effective_config_digest(engine: &Engine, project: &Proj
 
 fn config_digest(engine: &Engine, project: &Project, cancel: Option<&AtomicBool>) -> Result<[u8; 32], String> {
     use sha2::{Digest, Sha256};
-    let resolved = zeroize::Zeroizing::new(capture_with_cancel(
+    let resolved = capture_with_cancel(
         compose_query(engine, project.docker(engine, "config").args(["--format", "json"])),
         "Could not verify the effective Compose config. Validate it and review again.",
         cancel,
-    )?);
+    )?;
     Ok(Sha256::digest(resolved.as_bytes()).into())
 }
 

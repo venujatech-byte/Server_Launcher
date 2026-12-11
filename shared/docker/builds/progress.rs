@@ -157,17 +157,37 @@ pub(super) fn summarize(raw: &str) -> String {
                 handled = true;
                 for vertex in vertices {
                     if let Some(name) = vertex["name"].as_str() {
-                        let status = if vertex.get("error").is_some() {
+                        let error = vertex["error"].as_str().filter(|value| !value.is_empty());
+                        let status = if error.is_some() {
                             "Failed"
                         } else if vertex["cached"].as_bool() == Some(true) {
                             "Cached"
                         } else if !vertex["completed"].is_null() {
                             "Done"
+                        } else if vertex["started"].is_null() {
+                            "Pending"
                         } else {
                             "Running"
                         };
-                        append_text(&mut out, &format!("{status} · {name}"));
-                        if let Some(error) = vertex["error"].as_str() {
+                        let timing = vertex["started"]
+                            .as_str()
+                            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                            .map(|started| {
+                                let completed = vertex["completed"]
+                                    .as_str()
+                                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok());
+                                if let Some(completed) = completed {
+                                    let millis = (completed - started).num_milliseconds().max(0);
+                                    format!("\tElapsed {:.1}s", millis as f64 / 1000.0)
+                                } else if status == "Running" {
+                                    format!("\tStarted {}", started.to_rfc3339())
+                                } else {
+                                    String::new()
+                                }
+                            })
+                            .unwrap_or_default();
+                        append_text(&mut out, &format!("{status} · {name}{timing}"));
+                        if let Some(error) = error {
                             append_text(&mut out, error);
                         }
                     }

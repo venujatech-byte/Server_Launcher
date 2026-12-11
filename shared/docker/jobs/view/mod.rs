@@ -2,6 +2,7 @@
 
 mod details;
 mod list;
+mod output;
 mod reconcile;
 #[cfg(test)]
 mod tests;

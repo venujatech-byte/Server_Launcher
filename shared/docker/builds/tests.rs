@@ -60,6 +60,10 @@ fn progress_accepts_structured_vertices_and_plain_output() {
         summarize("{\"vertexes\":[{\"name\":\"COPY . .\",\"cached\":true}]}\nplain"),
         "Cached · COPY . .\nplain\n"
     );
+    assert_eq!(
+        summarize(r#"{"vertexes":[{"name":"[1/2] RUN npm ci","started":"2026-01-01T00:00:00Z","completed":"2026-01-01T00:00:02.5Z"}]}"#),
+        "Done · [1/2] RUN npm ci\tElapsed 2.5s\n"
+    );
 }
 
 #[test]

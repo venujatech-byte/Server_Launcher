@@ -85,7 +85,14 @@ impl Lifecycle {
             .find(|job| job.target == target)
     }
 
-    pub(super) fn controls(&mut self, ui: &mut Ui, engine: &Engine, details: &Value, stale: bool) {
+    pub(super) fn controls(
+        &mut self,
+        ui: &mut Ui,
+        engine: &Engine,
+        details: &Value,
+        stale: bool,
+        captions: bool,
+    ) {
         let id = details["Id"].as_str().unwrap_or_default();
         let name = details["Name"]
             .as_str()
@@ -106,13 +113,17 @@ impl Lifecycle {
         let mut requested = None;
         // This toolbar is laid out from the trailing edge of the header.
         if available.contains(&Action::Stop) {
-            let button = egui::Button::new(
-                RichText::new(crate::lucide::STOP_FILLED).color(egui::Color32::WHITE),
-            )
-            .fill(p.danger)
-            .stroke(egui::Stroke::NONE)
-            .rounding(100.0)
-            .min_size(egui::Vec2::splat(ui.spacing().interact_size.y));
+            let icon = crate::lucide::STOP_FILLED;
+            let label = if captions {
+                format!("{icon}  Stop")
+            } else {
+                icon.into()
+            };
+            let button = egui::Button::new(RichText::new(label).color(egui::Color32::WHITE))
+                .fill(p.danger)
+                .stroke(egui::Stroke::NONE)
+                .rounding(100.0)
+                .min_size(egui::Vec2::splat(ui.spacing().interact_size.y));
             if ui
                 .add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
                 .on_hover_text("Stop container")
@@ -152,7 +163,12 @@ impl Lifecycle {
                 Action::Start => (crate::lucide::PLAY_FILLED, p.accent, p.accent_text),
                 _ => continue,
             };
-            let button = egui::Button::new(RichText::new(icon).color(text))
+            let label = if captions {
+                format!("{icon}  {}", action.label())
+            } else {
+                icon.into()
+            };
+            let button = egui::Button::new(RichText::new(label).color(text))
                 .fill(fill)
                 .rounding(100.0)
                 .min_size(egui::Vec2::splat(ui.spacing().interact_size.y));

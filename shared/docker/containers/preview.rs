@@ -114,7 +114,10 @@ impl Preview {
                 self.close();
             }
         } else if ui
-            .add_enabled(!stale, egui::Button::new("Open via tunnel"))
+            .add_enabled(
+                !stale,
+                egui::Button::new(format!("{}  Open via tunnel", crate::lucide::EXTERNAL_LINK)),
+            )
             .on_disabled_hover_text("Wait for the engine connection.")
             .clicked()
         {
@@ -152,7 +155,8 @@ fn start(ui: &Ui, engine: &SshEngine, remote: (IpAddr, u16)) -> std::io::Result<
         IpAddr::V4(ip) => format!("127.0.0.1:{local}:{ip}:{port}"),
         IpAddr::V6(ip) => format!("127.0.0.1:{local}:[{ip}]:{port}"),
     };
-    let mut command = crate::docker::ssh_engine::build_docker_forward_command(&engine.host, &forward);
+    let mut command =
+        crate::docker::ssh_engine::build_docker_forward_command(&engine.host, &forward);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())

@@ -129,13 +129,15 @@ impl Volumes {
                                 ui.colored_label(p.text_muted, "Size");
                                 ui.horizontal_wrapped(|ui| {
                                     ui.strong(published_size);
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if self.measure.is_some() {
                                         ui.spinner();
                                     } else {
-                                        measure_clicked = ui.add_enabled(!blocked && self.inspecting.is_none(), page::focus_button(egui::Button::new("Measure")))
+                                        measure_clicked = ui.add_enabled(!blocked && self.inspecting.is_none(), page::focus_button(egui::Button::new(format!("{}  Measure", crate::lucide::GAUGE))))
                                             .on_hover_text("Read the size reported by Docker")
                                             .on_disabled_hover_text("Wait for a verified volume and engine connection.").clicked();
                                     }
+                                    });
                                 });
                             });
                         });
@@ -154,7 +156,7 @@ impl Volumes {
                             detail_card(&mut columns[1], |ui| {
                                 ui.colored_label(p.text_muted, "Compose project");
                                 if let Some(project) = volume.compose.as_deref().filter(|project| !project.is_empty()) {
-                                    chip(ui, project, p.info);
+                                    ui.horizontal(|ui| chip(ui, project, p.info));
                                 } else {
                                     ui.label("—");
                                 }
@@ -162,9 +164,12 @@ impl Volumes {
                         });
                         detail_card(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
-                                ui.colored_label(p.text_muted, format!("Mountpoint on {engine_name}"));
+                                let host = engine_name.split(" · ").next().unwrap_or(engine_name);
+                                ui.colored_label(p.text_muted, format!("Mountpoint on {host}")).on_hover_text(engine_name);
                                 if matches!(engine, Engine::Remote(_)) {
-                                    chip(ui, "Over SSH", p.text_muted);
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        chip(ui, "over SSH", p.text_muted);
+                                    });
                                 }
                             });
                             if let Some(path) = volume.mountpoint.as_deref().filter(|value| !value.is_empty()) {
@@ -175,26 +180,45 @@ impl Volumes {
                         });
                         ui.horizontal(|ui| {
                             ui.strong("Attached containers");
-                            chip(ui, &inspection.attachments.len().to_string(), p.text_muted);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                chip(ui, &inspection.attachments.len().to_string(), p.text_muted);
+                            });
                         });
                         if !used {
                             ui.colored_label(p.text_muted, "No attached containers.");
                         }
                         for entry in &inspection.attachments {
                             ui.push_id((&entry.id, &entry.destination), |ui| detail_card(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.strong(&entry.name);
-                                    let (state, color) = if entry.state == "running" { ("● Running", p.success) } else { (entry.state.as_str(), p.text_muted) };
-                                    chip(ui, state, color);
+                                let mut view = |ui: &mut Ui| {
                                     if ui.add_enabled(!blocked, page::focus_button(egui::Button::new(format!("View container  {}", crate::lucide::CHEVRON_RIGHT))))
                                         .on_disabled_hover_text("Wait for the engine connection and any volume job to finish.").clicked() {
                                         focus = Some(entry.id.clone());
                                     }
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(RichText::new(&entry.destination).monospace().color(p.text_muted));
-                                    chip(ui, if entry.writable { "read-write" } else { "read-only" }, p.text_muted);
-                                });
+                                };
+                                let fields = |ui: &mut Ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.strong(&entry.name);
+                                        let (state, color) = if entry.state == "running" { ("● Running", p.success) } else { (entry.state.as_str(), p.text_muted) };
+                                        chip(ui, state, color);
+                                    });
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(RichText::new(&entry.destination).monospace().color(p.text_muted));
+                                        chip(ui, if entry.writable { "read-write" } else { "read-only" }, p.text_muted);
+                                    });
+                                };
+                                if ui.available_width() >= 370.0 {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(ui.available_width(), ui.spacing().interact_size.y * 2.0),
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            view(ui);
+                                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), fields);
+                                        },
+                                    );
+                                } else {
+                                    fields(ui);
+                                    view(ui);
+                                }
                             }));
                         }
                     }

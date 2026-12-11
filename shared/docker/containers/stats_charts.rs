@@ -102,10 +102,10 @@ pub(super) fn render(
         },
     ];
     let gap = ui.spacing().item_spacing.y;
-    let row_height = (ui.available_height() - gap) / 2.0;
+    let row_height = (ui.available_height() - 2.0 * gap - 8.0) / 2.0;
     let small = ui.text_style_height(&egui::TextStyle::Small);
     let body = ui.text_style_height(&egui::TextStyle::Body);
-    let plot_height = (row_height - 14.0 - body - 20.0 - 2.0 * small - 4.0 * gap).clamp(4.0, 110.0);
+    let plot_height = (row_height - 14.0 - body - 20.0 - 2.0 * small - 4.0 * gap).clamp(0.0, 82.0);
     for row in card.chunks(2) {
         ui.columns(2, |columns| {
             for (column, metric) in columns.iter_mut().zip(row) {
@@ -130,6 +130,7 @@ pub(super) fn render(
                         .on_hover_text(&metric.note);
                         plot(ui, &points, metric, plot_height);
                         ui.horizontal(|ui| {
+                            ui.spacing_mut().interact_size.y = small;
                             ui.label(
                                 RichText::new(format!("{} min ago", window.as_secs() / 60))
                                     .small()
@@ -227,7 +228,7 @@ fn rate(before: [u64; 2], current: [u64; 2], elapsed: Duration) -> Option<[f64; 
     ])
 }
 
-fn reported_pair(field: &FormattedValue<[u64; 2]>) -> Option<(&str, &str)> {
+pub(super) fn reported_pair(field: &FormattedValue<[u64; 2]>) -> Option<(&str, &str)> {
     field.value?;
     field.raw.split_once('/').map(|(a, b)| (a.trim(), b.trim()))
 }

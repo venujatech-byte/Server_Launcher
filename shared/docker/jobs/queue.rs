@@ -23,15 +23,17 @@ impl Worker {
         let pending = Arc::new(Mutex::new(VecDeque::<Pending>::new()));
         let queue = Arc::clone(&pending);
         let (ready, receive) = mpsc::sync_channel(1);
-        std::thread::Builder::new().name("docker-jobs".into()).spawn(move || {
-            for () in receive {
-                loop {
-                    let next = queue.lock().unwrap().pop_front();
-                    let Some(next) = next else { break };
-                    next.run();
+        std::thread::Builder::new()
+            .name("docker-jobs".into())
+            .spawn(move || {
+                for () in receive {
+                    loop {
+                        let next = queue.lock().unwrap().pop_front();
+                        let Some(next) = next else { break };
+                        next.run();
+                    }
                 }
-            }
-        })?;
+            })?;
         Ok(Self { pending, ready })
     }
 }
@@ -41,18 +43,25 @@ impl JobQueue {
         let mut queue = Self::default();
         match history::History::open(path, &queue.revision) {
             Ok((history, records)) => {
-                queue.next_id = records.iter().map(|job| job.snapshot().id).max()
+                queue.next_id = records
+                    .iter()
+                    .map(|job| job.snapshot().id)
+                    .max()
                     .map_or(0, |id| id.saturating_add(1));
                 queue.records = records;
                 queue.history = Some(Arc::new(history));
             }
-            Err(error) => queue.history_error = Some(format!("Could not open Docker job history: {error}")),
+            Err(error) => {
+                queue.history_error = Some(format!("Could not open Docker job history: {error}"))
+            }
         }
         queue
     }
 
     pub(super) fn history_error(&self) -> Option<String> {
-        self.history_error.clone().or_else(|| self.history.as_ref()?.error())
+        self.history_error
+            .clone()
+            .or_else(|| self.history.as_ref()?.error())
     }
 
     fn update_history(&self) {
@@ -61,7 +70,10 @@ impl JobQueue {
         }
     }
 
-    pub(in crate::docker) fn wake_on_change(&mut self, callback: impl Fn() + Send + Sync + 'static) {
+    pub(in crate::docker) fn wake_on_change(
+        &mut self,
+        callback: impl Fn() + Send + Sync + 'static,
+    ) {
         self.wake.get_or_insert_with(|| Arc::new(callback));
     }
 
@@ -74,7 +86,12 @@ impl JobQueue {
     }
 
     pub(super) fn clear_finished(&mut self) {
-        self.records.retain(|job| matches!(job.snapshot().state, JobState::Queued | JobState::Running | JobState::Unknown));
+        self.records.retain(|job| {
+            matches!(
+                job.snapshot().state,
+                JobState::Queued | JobState::Running | JobState::Unknown
+            )
+        });
         self.revision.fetch_add(1, Ordering::Release);
         self.update_history();
     }
@@ -99,7 +116,15 @@ impl JobQueue {
                 environment,
             })
         };
-        self.enqueue(target, "container", &argv, Duration::from_secs(90), JobOutput::Hidden, None, input)
+        self.enqueue(
+            target,
+            "container",
+            &argv,
+            Duration::from_secs(90),
+            JobOutput::Hidden,
+            None,
+            input,
+        )
     }
 
     pub fn submit(
@@ -256,7 +281,9 @@ impl JobQueue {
             return Err(io::Error::other("Docker job queue is full"));
         }
         let id = self.next_id;
-        self.next_id = id.checked_add(1).ok_or_else(|| io::Error::other("Docker job ID limit reached"))?;
+        self.next_id = id
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("Docker job ID limit reached"))?;
         let build = match &input {
             Input::Build(request) => Some(request.job_progress()),
             _ => None,
@@ -282,19 +309,21 @@ impl JobQueue {
             history: self.history.as_ref().map_or_else(Weak::new, Arc::downgrade),
         };
         // A pending wake-up covers every item in the queue.
-        if matches!(worker.ready.try_send(()), Err(mpsc::TrySendError::Disconnected(()))) {
+        if matches!(
+            worker.ready.try_send(()),
+            Err(mpsc::TrySendError::Disconnected(()))
+        ) {
             return Err(io::Error::other("Docker job queue is unavailable"));
         }
         pending.push_back(Pending {
-                job: job.clone(),
-                command,
-                timeout,
-                remote,
-                output,
-                preflight,
-                input,
+            job: job.clone(),
+            command,
+            timeout,
+            remote,
+            output,
+            preflight,
+            input,
         });
-        drop(pending);
         while self.records.len() >= history::LIMIT {
             let Some(index) = self.records.iter().position(|job| {
                 !matches!(job.snapshot().state, JobState::Queued | JobState::Running)
@@ -305,7 +334,10 @@ impl JobQueue {
         }
         self.records.push_back(job.clone());
         self.revision.fetch_add(1, Ordering::Release);
-        self.update_history();
+        if let Some(history) = &self.history {
+            history.update(&self.records);
+        }
+        drop(pending);
         job.wake();
         Ok(job)
     }

@@ -33,12 +33,12 @@ impl Networks {
             page::detail_header(
                 ui,
                 |ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(&network.name).heading().strong())
-                            .truncate(),
-                    )
-                    .on_hover_text(&network.name);
                     ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(&network.name).heading().strong())
+                                .truncate(),
+                        )
+                        .on_hover_text(&network.name);
                         chip(ui, &network.driver, p.info);
                         chip(ui, scope, p.text_muted);
                         if network.system() {
@@ -141,7 +141,22 @@ impl Networks {
                     ui.columns(2, |columns| {
                         detail_card(&mut columns[0], |ui| {
                             ui.colored_label(p.text_muted, "Subnet");
-                            ui.label(RichText::new(subnet_text(network)).monospace().strong());
+                            let subnet = subnet_text(network);
+                            ui.add(egui::Label::new(RichText::new(&subnet).monospace().strong()).truncate()).on_hover_text(&subnet);
+                            if let Some((subnet, prefix)) = subnet.split_once('/') {
+                                if let (Ok(base), Ok(prefix)) = (subnet.parse::<std::net::Ipv4Addr>(), prefix.parse::<u32>()) {
+                                    if (1..=30).contains(&prefix) {
+                                        let mask = u32::MAX << (32 - prefix);
+                                        let in_use = attached.iter().filter(|row| {
+                                            row.endpoint.and_then(|endpoint| endpoint.ipv4.split_once('/'))
+                                                .and_then(|(ip, _)| ip.parse::<std::net::Ipv4Addr>().ok())
+                                                .is_some_and(|ip| u32::from(ip) & mask == u32::from(base) & mask)
+                                        }).count();
+                                        let capacity = (1_u64 << (32 - prefix)) - 2;
+                                        ui.colored_label(p.text_muted, format!("{in_use} of {capacity} addresses in use"));
+                                    }
+                                }
+                            }
                         });
                         detail_card(&mut columns[1], |ui| {
                             ui.colored_label(p.text_muted, "Gateway");
@@ -149,12 +164,17 @@ impl Networks {
                                 ui.label("—");
                             } else {
                                 copy_value(ui, &gateways, "Copy gateway");
+                                if network.driver == "bridge" {
+                                    ui.colored_label(p.text_muted, "Docker host side of the bridge");
+                                }
                             }
                         });
                     });
                     ui.horizontal(|ui| {
                         ui.strong("Attached containers");
-                        chip(ui, &attached.len().to_string(), p.text_muted);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            chip(ui, &attached.len().to_string(), p.text_muted);
+                        });
                     });
                     if attached.is_empty() && inventory.containers.is_ok() {
                         ui.colored_label(p.text_muted, "No attached containers.");
@@ -189,7 +209,7 @@ impl Networks {
                                 }
                             };
                             let mut buttons = |ui: &mut Ui| {
-                                if ui.add_enabled(reason.is_none(), page::focus_button(egui::Button::new("Disconnect")))
+                                if ui.add_enabled(reason.is_none(), page::focus_button(egui::Button::new(format!("{}  Disconnect", crate::lucide::LINK))))
                                     .on_disabled_hover_text(reason.unwrap_or_default()).clicked()
                                 {
                                     action = Some(Action::Disconnect {
@@ -229,6 +249,6 @@ impl Networks {
 }
 
 fn attachment_widths(width: f32) -> [f32; 3] {
-    let remaining = (width - 255.0).max(0.0);
+    let remaining = (width - 274.0).max(0.0);
     [remaining * 0.53, 80.0, remaining * 0.47]
 }

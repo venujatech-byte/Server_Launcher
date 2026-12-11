@@ -250,7 +250,20 @@ impl DockerPage {
             .on_disabled_hover_text("An engine check is already running.")
             .clicked()
         {
-            self.refresh(ui, selected, host);
+            if stale || self.probe_failure.is_some() || !matches!(self.connection, Some(Connection::Online(..))) {
+                self.refresh(ui, selected, host);
+            } else {
+                match self.view {
+                    View::Containers => self.containers.invalidate(),
+                    View::Images => self.images.invalidate(),
+                    View::Compose => self.compose.invalidate(),
+                    View::Volumes => self.volumes.invalidate(),
+                    View::Networks => self.networks.invalidate(),
+                    // Builds and Jobs read the in-memory queue on every render.
+                    View::Builds | View::Jobs => {}
+                }
+                ui.ctx().request_repaint();
+            }
         }
     }
 }

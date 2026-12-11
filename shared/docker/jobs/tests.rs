@@ -123,3 +123,39 @@ fn hidden_output_stays_private_and_known_secrets_are_redacted() {
     assert!(!policy.render(b"authorization: plain").contains("plain"));
     assert!(policy.render("☃".repeat(30_000).as_bytes()).len() <= 64 * 1024);
 }
+
+#[test]
+fn json_history_restores_jobs_without_resuming_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("docker-jobs.json");
+    let (store, _) = history::History::open(&path, &Arc::default()).unwrap();
+    let failed = fixture_job(JobState::Failed);
+    {
+        let mut data = failed.data.lock().unwrap();
+        data.id = 5;
+        data.output = "Operation failed\nPassword: fixture-secret".into();
+    }
+    let running = fixture_job(JobState::Running);
+    running.data.lock().unwrap().id = 6;
+    let queued = fixture_job(JobState::Queued);
+    queued.data.lock().unwrap().id = 7;
+    store.update(&VecDeque::from([failed, running, queued]));
+    assert!(store.error().is_none());
+    assert!(history::History::open(&path, &Arc::default()).is_err());
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("fixture-secret"));
+    drop(store);
+
+    let mut queue = JobQueue::with_history(&path);
+    let records = queue.records();
+    assert_eq!(records[0].snapshot().id, 5);
+    assert!(records[0].snapshot().output.contains("Operation failed"));
+    assert_eq!(records[0].snapshot().state, JobState::Failed);
+    assert_eq!(records[1].snapshot().state, JobState::Unknown);
+    assert_eq!(records[2].snapshot().state, JobState::Canceled);
+    queue.clear_finished();
+    drop(queue);
+
+    let queue = JobQueue::with_history(&path);
+    assert_eq!(queue.records().len(), 1);
+    assert_eq!(queue.records()[0].snapshot().id, 6);
+}

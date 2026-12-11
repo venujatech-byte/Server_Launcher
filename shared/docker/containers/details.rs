@@ -34,9 +34,6 @@ impl Containers {
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
-                            if self.detail.is_none() {
-                                lifecycle.controls(ui, engine, info, blocked);
-                            }
                             let (status, color) = match state {
                                 "running" => ("● Running", p.success),
                                 "paused" => ("● Paused", p.warning),
@@ -77,13 +74,31 @@ impl Containers {
                     ui.colored_label(p.text_muted, "Select a container to see its details.");
                     return;
                 }
-                ui.horizontal_wrapped(|ui| {
+                let mut tabs = |ui: &mut Ui| {
                     page::detail_tab(ui, &mut self.tab, DetailTab::Overview, "Overview");
                     page::detail_tab(ui, &mut self.tab, DetailTab::Logs, "Logs");
                     page::detail_tab(ui, &mut self.tab, DetailTab::Stats, "Stats");
                     page::detail_tab(ui, &mut self.tab, DetailTab::Exec, "Exec");
-                });
-                ui.add_space(4.0);
+                };
+                let actions = |ui: &mut Ui, lifecycle: &mut lifecycle::Lifecycle| {
+                    if let Some(info) = info.filter(|_| self.detail.is_none()) {
+                        let captions = ui.available_width() >= 276.0;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| lifecycle.controls(ui, engine, info, blocked, captions),
+                        );
+                    }
+                };
+                if ui.available_width() >= 390.0 {
+                    ui.horizontal(|ui| {
+                        tabs(ui);
+                        actions(ui, lifecycle);
+                    });
+                } else {
+                    ui.horizontal_wrapped(tabs);
+                    actions(ui, lifecycle);
+                }
                 lifecycle.render(
                     ui,
                     engine,

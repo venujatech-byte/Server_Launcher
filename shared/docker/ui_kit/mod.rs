@@ -262,7 +262,7 @@ pub(in crate::docker) fn match_widgets(ui: &mut Ui) {
     let p = theme(ui);
     let style = ui.style_mut();
     for (text_style, size) in [
-        (egui::TextStyle::Heading, 19.0),
+        (egui::TextStyle::Heading, 17.0),
         (egui::TextStyle::Body, 12.5),
         (egui::TextStyle::Button, 12.0),
         (egui::TextStyle::Small, 11.0),
@@ -368,11 +368,20 @@ pub(in crate::docker) fn detail_card(ui: &mut Ui, contents: impl FnOnce(&mut Ui)
 
 pub(in crate::docker) fn removal_notice(ui: &mut Ui, reason: &str) {
     let p = theme(ui);
-    Frame::none().fill(p.bg_card.lerp_to_gamma(p.warning, 0.13)).rounding(12.0).inner_margin(10.0).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.colored_label(p.warning, RichText::new(format!("{}  Removal is blocked", crate::lucide::LOCK)).strong());
-        ui.label(reason);
-    });
+    Frame::none()
+        .fill(p.bg_card.lerp_to_gamma(p.warning, 0.13))
+        .rounding(12.0)
+        .inner_margin(10.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                chip(ui, crate::lucide::LOCK, p.warning);
+                ui.vertical(|ui| {
+                    ui.colored_label(p.warning, RichText::new("Removal is blocked").strong());
+                    ui.label(reason);
+                });
+            });
+        });
 }
 
 pub(in crate::docker) fn copy_value(ui: &mut Ui, value: &str, hint: &str) {

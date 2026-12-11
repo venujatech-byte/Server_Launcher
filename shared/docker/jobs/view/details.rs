@@ -36,7 +36,9 @@ impl JobsView {
                 if let Some(subject) = subject {
                     chip(ui, subject, p.info);
                 }
-                chip(ui, status, color);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    chip(ui, &job_badge_label(snapshot.state, status), color);
+                });
             });
 
             let (_, live) = job.activity();
@@ -163,11 +165,16 @@ impl JobsView {
                                 } else {
                                     format!("{operation} failed")
                                 };
-                                ui.colored_label(p.danger, RichText::new(label).strong());
-                                ui.label(if report.trim().is_empty() {
-                                    "Docker returned no job output."
-                                } else {
-                                    "See the job output below."
+                                ui.horizontal(|ui| {
+                                    chip(ui, crate::lucide::X, p.danger);
+                                    ui.vertical(|ui| {
+                                        ui.colored_label(p.danger, RichText::new(label).strong());
+                                        ui.label(if report.trim().is_empty() {
+                                            "Docker returned no job output."
+                                        } else {
+                                            "See the job output below."
+                                        });
+                                    });
                                 });
                             });
                     }
@@ -175,43 +182,130 @@ impl JobsView {
                         self.unknown(ui, connected, &snapshot);
                     }
                     detail_card(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
+                        let endpoint = &snapshot.target.endpoint;
+                        let target = |ui: &mut Ui| {
                             ui.colored_label(p.text_muted, "Target");
-                            if snapshot.target.machine != "This PC" {
-                                chip(ui, "SSH", p.text_muted);
-                            }
-                        });
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(&snapshot.target.machine).monospace().strong());
-                            ui.label(
-                                RichText::new(&snapshot.target.endpoint)
-                                    .monospace()
-                                    .color(p.text_muted),
-                            );
-                        });
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&snapshot.target.machine).monospace().strong(),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&snapshot.target.machine);
+                        };
+                        if ui.available_width() >= 400.0 {
+                            let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+                            ui.horizontal(|ui| {
+                                page::column(ui, width, 0.0, target);
+                                page::column(ui, width, 0.0, |ui| {
+                                    ui.with_layout(
+                                        egui::Layout::top_down(egui::Align::Max),
+                                        |ui| {
+                                            ui.horizontal(|ui| {
+                                                chip(
+                                                    ui,
+                                                    if snapshot.target.machine == "This PC" {
+                                                        "Local"
+                                                    } else {
+                                                        "SSH"
+                                                    },
+                                                    p.text_muted,
+                                                )
+                                            });
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(endpoint)
+                                                        .monospace()
+                                                        .color(p.text_muted),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(endpoint);
+                                        },
+                                    );
+                                });
+                            });
+                        } else {
+                            target(ui);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(endpoint).monospace().color(p.text_muted),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(endpoint);
+                        }
                     });
+                    let time_card = |label, at: Option<SystemTime>| {
+                        let at = at.map(chrono::DateTime::<chrono::Local>::from);
+                        (
+                            label,
+                            at.map_or_else(
+                                || "—".into(),
+                                |date| date.format("%H:%M:%S").to_string(),
+                            ),
+                            at.map_or_else(String::new, |date| date.format("%b %-d").to_string()),
+                        )
+                    };
                     let metrics = [
-                        ("Queued", stamp(Some(snapshot.queued_at))),
-                        ("Started", stamp(snapshot.started_at)),
-                        ("Finished", stamp(snapshot.finished_at)),
-                        ("Elapsed", elapsed(&snapshot)),
+                        time_card("Queued", Some(snapshot.queued_at)),
+                        time_card("Started", snapshot.started_at),
+                        time_card("Finished", snapshot.finished_at),
+                        (
+                            "Elapsed",
+                            elapsed(&snapshot),
+                            if snapshot.finished_at.is_some() {
+                                "total".into()
+                            } else {
+                                String::new()
+                            },
+                        ),
                     ];
-                    let cols = if ui.available_width() >= 495.0 { 4 } else { 2 };
+                    let cols = if ui.available_width() >= 440.0 { 4 } else { 2 };
                     for row in metrics.chunks(cols) {
                         ui.columns(cols, |columns| {
-                            for (column, (label, value)) in columns.iter_mut().zip(row) {
-                                page::tile(column, label, value);
+                            for (column, (label, value, note)) in columns.iter_mut().zip(row) {
+                                detail_card(column, |ui| {
+                                    ui.colored_label(p.text_muted, *label);
+                                    ui.add(
+                                        egui::Label::new(RichText::new(value).strong()).truncate(),
+                                    );
+                                    ui.label(RichText::new(note).small().color(p.text_muted));
+                                });
                             }
                         });
                     }
                     ui.horizontal_wrapped(|ui| {
                         ui.strong("Output");
-                        if snapshot.operation == "build" {
-                            page::detail_tab(ui, &mut self.raw_output, false, "Steps");
-                            page::detail_tab(ui, &mut self.raw_output, true, "Raw");
-                        }
-                        page::detail_tab(ui, &mut self.errors_only, false, "All");
-                        page::detail_tab(ui, &mut self.errors_only, true, "Errors");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            egui::Frame::none()
+                                .fill(p.bg_input)
+                                .rounding(100.0)
+                                .inner_margin(2.0)
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        page::detail_tab(ui, &mut self.errors_only, true, "Errors");
+                                        page::detail_tab(ui, &mut self.errors_only, false, "All");
+                                    });
+                                });
+                            if snapshot.operation == "build" {
+                                egui::Frame::none()
+                                    .fill(p.bg_input)
+                                    .rounding(100.0)
+                                    .inner_margin(2.0)
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            page::detail_tab(ui, &mut self.raw_output, true, "Raw");
+                                            page::detail_tab(
+                                                ui,
+                                                &mut self.raw_output,
+                                                false,
+                                                "Steps",
+                                            );
+                                        });
+                                    });
+                            }
+                        });
                     });
                     self.output(ui, &report, snapshot.operation == "build");
                 });
@@ -242,18 +336,45 @@ impl JobsView {
                                 _ => p.info,
                             };
                             ui.push_id(index, |ui| {
-                                detail_card(ui, |ui| {
-                                    ui.horizontal_wrapped(|ui| {
-                                        chip(ui, step.state, color);
-                                        ui.label(RichText::new(step.name).monospace());
-                                    });
-                                    if let Some(error) = step.error {
-                                        ui.colored_label(
-                                            p.danger,
-                                            RichText::new(error).monospace(),
-                                        );
-                                    }
-                                })
+                                egui::Frame::none()
+                                    .fill(if step.state == "Failed" {
+                                        p.bg_subtle.lerp_to_gamma(p.danger, 0.10)
+                                    } else {
+                                        p.terminal_bg
+                                    })
+                                    .rounding(8.0)
+                                    .inner_margin(6.0)
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    chip(ui, step.state, color);
+                                                    ui.with_layout(
+                                                        egui::Layout::left_to_right(
+                                                            egui::Align::Center,
+                                                        ),
+                                                        |ui| {
+                                                            ui.add(
+                                                                egui::Label::new(
+                                                                    RichText::new(step.name)
+                                                                        .monospace(),
+                                                                )
+                                                                .truncate(),
+                                                            )
+                                                            .on_hover_text(step.name);
+                                                        },
+                                                    );
+                                                },
+                                            );
+                                        });
+                                        if let Some(error) = step.error {
+                                            ui.colored_label(
+                                                p.danger,
+                                                RichText::new(error).monospace(),
+                                            );
+                                        }
+                                    })
                             });
                         }
                         if !shown {

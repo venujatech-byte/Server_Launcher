@@ -28,7 +28,9 @@ impl Entry {
         let snapshot = job.snapshot();
         let build = job.build_output();
         let output = match build.as_deref().filter(|text| !text.trim().is_empty()) {
-            Some(text) if snapshot.output.trim().is_empty() || text.trim() == snapshot.output.trim() => {
+            Some(text)
+                if snapshot.output.trim().is_empty() || text.trim() == snapshot.output.trim() =>
+            {
                 text.to_owned()
             }
             Some(text) => format!("{text}\n{}", snapshot.output),
@@ -51,9 +53,13 @@ impl Entry {
 
     fn restore(self, revision: &Arc<AtomicU64>) -> Job {
         let (state, output) = match self.state {
-            JobState::Queued => (JobState::Canceled, "Launcher closed before the job started.".into()),
+            JobState::Queued => (
+                JobState::Canceled,
+                "Launcher closed before the job started.".into(),
+            ),
             JobState::Running => {
-                let message = "Launcher closed while this job was running. The engine outcome is unknown.";
+                let message =
+                    "Launcher closed while this job was running. The engine outcome is unknown.";
                 let output = if self.output.trim().is_empty() {
                     message.to_owned()
                 } else {
@@ -95,10 +101,19 @@ pub(super) struct History {
 }
 
 impl History {
-    pub(super) fn open(path: &Path, revision: &Arc<AtomicU64>) -> io::Result<(Self, VecDeque<Job>)> {
-        let parent = path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    pub(super) fn open(
+        path: &Path,
+        revision: &Arc<AtomicU64>,
+    ) -> io::Result<(Self, VecDeque<Job>)> {
+        let parent = path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
         fs::create_dir_all(parent)?;
-        let lock = OpenOptions::new().create(true).truncate(false).write(true)
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
             .open(path.with_extension("lock"))?;
         lock.try_lock().map_err(io::Error::from)?;
 
@@ -107,7 +122,12 @@ impl History {
             Ok(file) => {
                 let entries: Vec<Entry> = serde_json::from_reader(io::BufReader::new(file))?;
                 let keep_from = entries.len().saturating_sub(LIMIT);
-                records.extend(entries.into_iter().skip(keep_from).map(|entry| entry.restore(revision)));
+                records.extend(
+                    entries
+                        .into_iter()
+                        .skip(keep_from)
+                        .map(|entry| entry.restore(revision)),
+                );
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
@@ -124,7 +144,12 @@ impl History {
     pub(super) fn update(&self, records: &VecDeque<Job>) {
         let mut tracked = self.records.lock().unwrap();
         tracked.clear();
-        tracked.extend(records.iter().skip(records.len().saturating_sub(LIMIT)).cloned());
+        tracked.extend(
+            records
+                .iter()
+                .skip(records.len().saturating_sub(LIMIT))
+                .cloned(),
+        );
         self.save(&tracked);
     }
 
@@ -138,7 +163,11 @@ impl History {
 
     fn save(&self, records: &[Job]) {
         let result = (|| -> io::Result<()> {
-            let parent = self.path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let parent = self
+                .path
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
             let mut temp = tempfile::NamedTempFile::new_in(parent)?;
             let entries = records.iter().map(Entry::capture).collect::<Vec<_>>();
             let mut output = BufWriter::new(temp.as_file_mut());
@@ -150,6 +179,8 @@ impl History {
             temp.persist(&self.path)?;
             Ok(())
         })();
-        *self.error.lock().unwrap() = result.err().map(|error| format!("Could not save Docker job history: {error}"));
+        *self.error.lock().unwrap() = result
+            .err()
+            .map(|error| format!("Could not save Docker job history: {error}"));
     }
 }

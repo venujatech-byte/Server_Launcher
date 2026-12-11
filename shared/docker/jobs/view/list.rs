@@ -126,39 +126,50 @@ impl JobsView {
                             row_content,
                             |ui| {
                                 row_column(ui, operation_width, row_content, |ui| {
-                                    primary_line(ui, |ui| {
+                                    ui.horizontal(|ui| {
                                         if operation_width >= 100.0 {
                                             let icon = if snapshot.operation == "build" {
                                                 crate::lucide::BOX
                                             } else {
                                                 crate::lucide::TERMINAL
                                             };
-                                            chip(ui, icon, p.text_secondary);
+                                            egui::Frame::none()
+                                                .fill(p.bg_button)
+                                                .rounding(8.0)
+                                                .inner_margin(8.0)
+                                                .show(ui, |ui| {
+                                                    ui.colored_label(p.text_secondary, icon);
+                                                });
                                         }
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&snapshot.details.label).strong(),
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&snapshot.details.label).strong(),
+                                                )
+                                                .truncate(),
                                             )
-                                            .truncate(),
-                                        )
-                                        .on_hover_text(&snapshot.details.label);
+                                            .on_hover_text(&snapshot.details.label);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&snapshot.target.machine)
+                                                        .small()
+                                                        .color(p.text_muted),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(snapshot.target.label());
+                                        });
                                     });
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&snapshot.target.machine)
-                                                .small()
-                                                .color(p.text_muted),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(snapshot.target.label());
                                 });
-                                row_column(ui, status_width, row_content, |ui| {
-                                    primary_line(ui, |ui| {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(status_width, row_content),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
                                         let (label, color) = state_badge(ui, snapshot.state);
-                                        chip(ui, label, color);
-                                    })
-                                });
+                                        chip(ui, &job_badge_label(snapshot.state, label), color);
+                                    },
+                                );
                                 if show_started {
                                     row_column(ui, time_width, row_content, |ui| {
                                         primary_line(ui, |ui| {
@@ -167,7 +178,10 @@ impl JobsView {
                                                     .truncate(),
                                             );
                                         });
-                                        if snapshot.started_at.is_some() {
+                                        if snapshot.started_at.is_some()
+                                            && (snapshot.finished_at.is_some()
+                                                || active(snapshot.state))
+                                        {
                                             let prefix = if snapshot.finished_at.is_some() {
                                                 "Took"
                                             } else {

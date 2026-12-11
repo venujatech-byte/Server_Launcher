@@ -2,6 +2,7 @@
 
 use super::header::target_label;
 use super::*;
+use crate::docker::ui_kit;
 
 impl DockerPage {
     pub(super) fn render_workspace(
@@ -14,60 +15,65 @@ impl DockerPage {
         let stale = !event_state.reachable;
         if let Some(Connection::Online(_, engine)) = &self.connection {
             ui.add_space(3.0);
-            let tabs = Frame::none()
-                .fill(p.bg_card)
-                .rounding(14.0)
-                .inner_margin(egui::Margin::same(3.0))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.horizontal_wrapped(|ui| {
-                        for view in VIEWS {
-                            let (label, count) = match view {
-                                View::Containers => ("Containers", self.containers.count()),
-                                View::Images => ("Images", self.images.count()),
-                                View::Builds => ("Builds", Some(self.builds.count(engine))),
-                                View::Compose => ("Compose", self.compose.count(engine)),
-                                View::Volumes => ("Volumes", self.volumes.count(engine)),
-                                View::Networks => ("Networks", self.networks.count(engine)),
-                                View::Jobs => {
-                                    ("Jobs", Some(self.jobs_view.active_count(&self.jobs)))
+            let available = ui.available_width();
+            let tab_width = if self.view == View::Containers && available >= 790.0 {
+                ((available - 14.0) * 0.5 - 2.0).min(550.0)
+            } else {
+                available.min(550.0)
+            };
+            let tabs = ui_kit::column(ui, tab_width, 0.0, |ui| {
+                Frame::none()
+                    .fill(p.bg_input)
+                    .rounding(9.0)
+                    .inner_margin(3.0)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        ui.spacing_mut().button_padding.x = 6.0;
+                        let width = (ui.available_width() - 13.0).max(0.0) / VIEWS.len() as f32;
+                        ui.horizontal_wrapped(|ui| {
+                            for view in VIEWS {
+                                let label = match view {
+                                    View::Containers => "Containers",
+                                    View::Images => "Images",
+                                    View::Builds => "Builds",
+                                    View::Compose => "Compose",
+                                    View::Volumes => "Volumes",
+                                    View::Networks => "Networks",
+                                    View::Jobs => "Jobs",
+                                };
+                                let active = self.view == *view;
+                                let color = if active {
+                                    p.accent_text
+                                } else {
+                                    p.text_secondary
+                                };
+                                let button = egui::Button::new(RichText::new(label).color(color))
+                                    .fill(if active {
+                                        p.accent
+                                    } else {
+                                        egui::Color32::TRANSPARENT
+                                    })
+                                    .stroke(egui::Stroke::NONE)
+                                    .rounding(8.0)
+                                    .selected(active)
+                                    .min_size(egui::vec2(width, ui.spacing().interact_size.y));
+                                if ui.add(focus_button(button)).clicked() {
+                                    self.view = *view;
+                                    self.containers.close_streams();
+                                    self.create = Default::default();
+                                    self.image_actions.close_review();
+                                    self.builds.reset_editor();
+                                    self.compose.close_editor();
+                                    self.volumes.close_form();
+                                    self.networks.close_form();
+                                    self.maintenance.close();
                                 }
-                            };
-                            let active = self.view == *view;
-                            let color = if active { p.accent_text } else { p.text_muted };
-                            let caption = match count {
-                                Some(count) if count > 0 => format!("{label}  {count}"),
-                                _ => label.to_owned(),
-                            };
-                            if ui
-                                .add(focus_button(
-                                    egui::Button::new(RichText::new(caption).color(color))
-                                        .fill(if active {
-                                            p.accent
-                                        } else {
-                                            egui::Color32::TRANSPARENT
-                                        })
-                                        .stroke(egui::Stroke::NONE)
-                                        .rounding(100.0)
-                                        .selected(active),
-                                ))
-                                .clicked()
-                            {
-                                self.view = *view;
-                                self.containers.close_streams();
-                                self.create = Default::default();
-                                self.image_actions.close_review();
-                                self.builds.reset_editor();
-                                self.compose.close_editor();
-                                self.volumes.close_form();
-                                self.networks.close_form();
-                                self.maintenance.close();
                             }
-                        }
-                    });
-                })
-                .response
-                .rect;
+                        });
+                    })
+                    .response
+                    .rect
+            });
             if self.view != View::Containers {
                 self.containers.pause_inventory();
             }
@@ -186,7 +192,12 @@ impl DockerPage {
                     }
                 }
                 View::Jobs => {
-                    if let Some(id) = self.jobs_view.render(ui, &mut self.jobs, (!stale).then_some(engine), &self.builds) {
+                    if let Some(id) = self.jobs_view.render(
+                        ui,
+                        &mut self.jobs,
+                        (!stale).then_some(engine),
+                        &self.builds,
+                    ) {
                         if self.builds.open_rebuild(id, &engine.job_target()) {
                             self.view = View::Builds;
                             ui.ctx().request_repaint();
@@ -205,7 +216,8 @@ impl DockerPage {
                 self.view = View::Jobs;
             }
             if self.view == View::Jobs {
-                self.jobs_view.render(ui, &mut self.jobs, None, &self.builds);
+                self.jobs_view
+                    .render(ui, &mut self.jobs, None, &self.builds);
             }
         }
     }

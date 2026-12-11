@@ -241,19 +241,7 @@ impl Stats {
     fn metrics(&self, ui: &mut Ui) {
         let p = crate::docker::page::theme(ui);
         let sample = self.history.back().map(|(_, sample)| sample);
-        let values = sample
-            .map(|sample| {
-                [
-                    display(&sample.cpu),
-                    display(&sample.memory),
-                    display(&sample.network),
-                    display(&sample.block),
-                ]
-            })
-            .unwrap_or(["Unavailable"; 4]);
-        let cpu = sample
-            .and_then(|sample| sample.cpu.value)
-            .map(|percent| (percent / 100.0) as f32);
+        let cpu = sample.and_then(|sample| sample.cpu.value);
         let memory = sample
             .and_then(|sample| sample.memory.value)
             .and_then(|[used, limit]| (limit > 0).then(|| used as f32 / limit as f32));
@@ -265,29 +253,61 @@ impl Stats {
         } else {
             1
         };
+        let (used, limit) = sample
+            .and_then(|sample| stats_charts::reported_pair(&sample.memory))
+            .unwrap_or(("Unavailable", ""));
+        let (down, up) = sample
+            .and_then(|sample| stats_charts::reported_pair(&sample.network))
+            .map_or(("Unavailable".into(), String::new()), |(down, up)| {
+                (format!("↓ {down}"), format!("↑ {up} sent"))
+            });
+        let (read, write) = sample
+            .and_then(|sample| stats_charts::reported_pair(&sample.block))
+            .map_or(("Unavailable".into(), String::new()), |(read, write)| {
+                (format!("{read} read"), format!("{write} written"))
+            });
+        let memory_note = memory.map_or_else(String::new, |fraction| {
+            format!("of {limit}, {:.1}%", fraction * 100.0)
+        });
         let metrics = [
-            ("CPU", values[0], cpu),
-            ("Memory", values[1], memory),
-            ("Network I/O", values[2], None),
-            ("Block I/O", values[3], None),
+            (
+                "CPU",
+                sample
+                    .map_or("Unavailable", |sample| display(&sample.cpu))
+                    .to_owned(),
+                if cpu == Some(0.0) {
+                    "Idle".into()
+                } else {
+                    String::new()
+                },
+                cpu.map(|percent| percent as f32 / 100.0),
+            ),
+            ("Memory", used.to_owned(), memory_note, memory),
+            ("Network I/O", down, up, None),
+            ("Block I/O", read, write, None),
         ];
         for row in metrics.chunks(columns) {
             ui.columns(row.len(), |columns| {
-                for (column, &(label, value, usage)) in columns.iter_mut().zip(row) {
+                for (column, (label, value, note, usage)) in columns.iter_mut().zip(row) {
                     egui::Frame::none()
                         .fill(p.bg_subtle)
                         .rounding(8.0)
                         .inner_margin(7.0)
                         .show(column, |ui| {
                             ui.set_min_width(ui.available_width());
-                            ui.label(RichText::new(label).small().color(p.text_muted));
+                            ui.label(RichText::new(*label).small().color(p.text_muted));
                             ui.add(egui::Label::new(RichText::new(value).strong()).truncate())
                                 .on_hover_text(value);
+                            ui.add(
+                                egui::Label::new(RichText::new(note).small().color(p.text_muted))
+                                    .truncate(),
+                            )
+                            .on_hover_text(note);
                             let (track, _) = ui.allocate_exact_size(
                                 egui::vec2(ui.available_width(), 3.0),
                                 egui::Sense::hover(),
                             );
-                            if let Some(usage) = usage {
+                            if let Some(usage) = *usage {
                                 ui.painter().rect_filled(track, 2.0, p.bg_button);
                                 let mut fill = track;
                                 fill.set_width(track.width() * usage.clamp(0.0, 1.0));

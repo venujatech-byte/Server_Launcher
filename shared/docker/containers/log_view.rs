@@ -191,7 +191,7 @@ impl LogView {
                     .size()
                     .x;
                 ui.allocate_ui_with_layout(
-                    egui::vec2(width + 43.0, 0.0),
+                    egui::vec2(width + 48.0 + 2.0 * ui.spacing().item_spacing.x, 0.0),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         crate::remote_desktop::ui_kit::switch(
@@ -213,6 +213,29 @@ impl LogView {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     page::detail_tab(ui, &mut self.raw, false, "Formatted");
                     page::detail_tab(ui, &mut self.raw, true, "Raw");
+                });
+            });
+    }
+
+    pub(super) fn preview(&self, ui: &mut Ui, container: &str, text: &str) {
+        let p = page::theme(ui);
+        egui::Frame::none()
+            .fill(p.terminal_bg)
+            .rounding(11.0)
+            .inner_margin(5.0)
+            .show(ui, |ui| {
+                ui.push_id(("recent-log-entry", container), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let mut tail = text
+                        .lines()
+                        .rev()
+                        .take(3)
+                        .map(Line::parse)
+                        .collect::<Vec<_>>();
+                    tail.reverse();
+                    for (index, line) in tail.iter().enumerate() {
+                        self.entry(ui, index, line, false);
+                    }
                 });
             });
     }
@@ -307,16 +330,26 @@ impl LogView {
                                 if line.date != date {
                                     date = line.date;
                                     if let Some(date) = date {
-                                        ui.vertical_centered(|ui| {
-                                            chip(
-                                                ui,
-                                                &date.format("%b %-d, %Y").to_string(),
+                                        let caption = date.format("%b %-d, %Y").to_string();
+                                        let width = ui
+                                            .painter()
+                                            .layout_no_wrap(
+                                                caption.clone(),
+                                                egui::TextStyle::Small.resolve(ui.style()),
                                                 p.text_muted,
                                             )
+                                            .size()
+                                            .x
+                                            + 12.0;
+                                        ui.horizontal(|ui| {
+                                            ui.add_space(
+                                                ((ui.available_width() - width) / 2.0).max(0.0),
+                                            );
+                                            chip(ui, &caption, p.text_muted);
                                         });
                                     }
                                 }
-                                self.entry(ui, index, line);
+                                self.entry(ui, index, line, true);
                             }
                         }
                     });
@@ -338,7 +371,7 @@ impl LogView {
             });
     }
 
-    fn entry(&self, ui: &mut Ui, index: usize, line: &Line) {
+    fn entry(&self, ui: &mut Ui, index: usize, line: &Line, show_context: bool) {
         let p = page::theme(ui);
         let fill = if line.level == Some(Level::Error) {
             p.bg_card.lerp_to_gamma(p.danger, 0.10)
@@ -384,7 +417,10 @@ impl LogView {
                                     _ => (line.postgres_level.as_deref().unwrap_or("LOG"), p.info),
                                 };
                                 chip(ui, label, color);
-                                if !line.context.is_empty() && ui.available_width() >= 85.0 {
+                                if show_context
+                                    && !line.context.is_empty()
+                                    && ui.available_width() >= 85.0
+                                {
                                     crate::docker::ui_kit::table_label(
                                         ui,
                                         if line.postgres_level.is_some() {

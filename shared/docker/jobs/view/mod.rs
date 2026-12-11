@@ -155,6 +155,14 @@ fn state_badge(ui: &Ui, state: JobState) -> (&'static str, egui::Color32) {
     }
 }
 
+fn job_badge_label(state: JobState, label: &str) -> String {
+    match state {
+        JobState::Failed => format!("{}  {label}", crate::lucide::X),
+        JobState::Succeeded => format!("{}  {label}", crate::lucide::CHECK),
+        _ => label.to_owned(),
+    }
+}
+
 fn stamp(time: Option<SystemTime>) -> String {
     time.map(|time| {
         let time: chrono::DateTime<chrono::Local> = time.into();
@@ -167,7 +175,9 @@ fn elapsed(snapshot: &JobSnapshot) -> String {
     let Some(start) = snapshot.started_at else {
         return "—".into();
     };
-    let finish = snapshot.finished_at.unwrap_or_else(SystemTime::now);
+    let Some(finish) = snapshot.finished_at.or_else(|| active(snapshot.state).then(SystemTime::now)) else {
+        return "—".into();
+    };
     let seconds = finish.duration_since(start).unwrap_or_default().as_secs();
     if seconds >= 60 {
         format!("{}m {}s", seconds / 60, seconds % 60)

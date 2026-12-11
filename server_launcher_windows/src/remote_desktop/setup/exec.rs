@@ -3,6 +3,7 @@ use crate::config::SshRemoteHost;
 use std::time::Duration;
 
 pub(in crate::remote_desktop) mod output;
+pub(crate) use output::run as stream_command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::{Zeroize, Zeroizing};
 

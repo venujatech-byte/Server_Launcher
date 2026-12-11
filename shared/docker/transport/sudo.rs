@@ -49,7 +49,7 @@ impl std::fmt::Debug for Secret {
 impl Access {
     pub(in crate::docker) fn local_command(&self) -> Command {
         match self {
-            Self::Direct => Command::new("docker"),
+            Self::Direct => super::command::docker_cli(),
             Self::Sudo => {
                 let mut command = Command::new("sudo");
                 command.args(["-n", "--", "docker"]);

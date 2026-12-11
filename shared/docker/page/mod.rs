@@ -3,6 +3,7 @@
 mod connection;
 mod dialog_sudo;
 mod header;
+mod install;
 mod workspace;
 use super::ui_kit as widgets;
 #[cfg(test)]
@@ -93,6 +94,7 @@ pub struct DockerPage {
     jobs: super::jobs::JobQueue,
     jobs_view: super::jobs_view::JobsView,
     maintenance: super::maintenance::Maintenance,
+    installer: install::Installer,
     create: super::create::Create,
     creation_jobs: Vec<(super::jobs::Job, super::jobs::JobState)>,
     dockerize_handoff: Option<BuiltImageHandoff>,
@@ -357,6 +359,14 @@ impl DockerPage {
             }
         }
         let next = self.render_header(ui, selected, host, hosts, event_state);
+        let install_available = self.pending.is_none()
+            && (matches!(self.connection, Some(Connection::CliMissing | Connection::Unavailable("Engine unavailable", _)))
+                || self.probe_failure.as_ref().is_some_and(|(label, _)| *label == "Engine unavailable")
+                || (host.is_some() && matches!(self.connection, Some(Connection::Unavailable("Probe failed", _)))));
+        if self.installer.render(ui, &self.target, host, install_available && next.is_none()) {
+            self.recheck = true;
+            ui.ctx().request_repaint();
+        }
         self.render_workspace(ui, host, event_state);
         next
     }
@@ -370,6 +380,7 @@ impl DockerPage {
         self.events = None;
         self.jobs_view.disconnected();
         self.maintenance.close();
+        self.installer.close_review();
         self.builds.reset_editor();
         self.compose.close_editor();
         self.volumes.close_form();

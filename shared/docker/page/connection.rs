@@ -15,6 +15,7 @@ pub(super) enum Connection {
     Blocked(String),
     Unavailable(&'static str, String),
     SocketDenied,
+    CliMissing,
     SudoPassword(String),
 }
 
@@ -113,16 +114,14 @@ pub(in crate::docker) fn discover_build_engine(
         Connection::Online(_, engine) => Ok(engine),
         Connection::Blocked(reason) | Connection::Unavailable(_, reason) => Err(reason),
         Connection::SocketDenied => Err("The account cannot access the Docker socket.".into()),
+        Connection::CliMissing => Err("Open Docker on the build machine to install the Docker CLI.".into()),
         Connection::SudoPassword(_) => Err("Open Docker on the build machine and enter its sudo password, then retry the build review.".into()),
     }
 }
 
 pub(super) fn show_failure(failure: ProbeFailure) -> Connection {
     match failure {
-        ProbeFailure::CliMissing => Connection::Unavailable(
-            "Docker CLI missing",
-            "Install the Docker CLI on the selected machine, then refresh.".into(),
-        ),
+        ProbeFailure::CliMissing => Connection::CliMissing,
         ProbeFailure::PermissionDenied(_) => Connection::Unavailable(
             "Permission denied",
             "The selected account cannot access the Docker socket.".into(),

@@ -141,13 +141,18 @@ fn is_windows_server(cancel: &AtomicBool) -> bool {
 pub(in crate::docker) fn discover_local_engine(access: sudo::Access, cancel: &AtomicBool) -> LocalEngineDiscovery {
     #[cfg(windows)]
     if is_windows_server(cancel) {
+        let mut version = command::docker_cli();
+        version.arg("--version");
+        if matches!(run_probe(version, cancel), Err(ProbeFailure::CliMissing)) {
+            return LocalEngineDiscovery::Unavailable(ProbeFailure::CliMissing);
+        }
         return LocalEngineDiscovery::Blocked(
             "Docker Desktop is unsupported on Windows Server. Select a saved Linux SSH host."
                 .into(),
         );
     }
 
-    let mut inspect = Command::new("docker");
+    let mut inspect = command::docker_cli();
     inspect.args(["context", "inspect", "--format", "{{json .}}"]);
     for name in CLEARED_DOCKER_ENV {
         inspect.env_remove(name);

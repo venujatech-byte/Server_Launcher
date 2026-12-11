@@ -3,6 +3,30 @@
 use crate::docker::sudo;
 use std::process::Command;
 
+pub(in crate::docker) fn docker_cli() -> Command {
+    #[cfg(windows)]
+    {
+        // Installers can add Docker to PATH after the launcher has already started.
+        let on_path = std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|dir| dir.join("docker.exe").is_file())
+        });
+        if !on_path {
+            let candidates = [
+                ("LOCALAPPDATA", r"Programs\DockerDesktop\resources\bin\docker.exe"),
+                ("ProgramFiles", r"Docker\Docker\resources\bin\docker.exe"),
+                ("LOCALAPPDATA", r"Microsoft\WinGet\Links\docker.exe"),
+            ];
+            if let Some(path) = candidates.into_iter().find_map(|(folder, relative)| {
+                let path = std::path::PathBuf::from(std::env::var_os(folder)?).join(relative);
+                path.is_file().then_some(path)
+            }) {
+                return Command::new(path);
+            }
+        }
+    }
+    Command::new("docker")
+}
+
 pub(in crate::docker) const CLEARED_DOCKER_ENV: [&str; 5] = [
     "DOCKER_HOST",
     "DOCKER_CONTEXT",

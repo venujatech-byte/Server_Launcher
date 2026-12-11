@@ -38,6 +38,7 @@ impl DockerPage {
                     Some(Connection::Online(..)) => ("Engine online", p.success),
                     Some(Connection::Blocked(_)) => ("Blocked", p.warning),
                     Some(Connection::SocketDenied) => ("Permission denied", p.danger),
+                    Some(Connection::CliMissing) => ("Docker CLI missing", p.warning),
                     Some(Connection::SudoPassword(_)) => ("Sudo required", p.warning),
                     Some(Connection::Unavailable(label, _)) => (*label, p.danger),
                     None => ("Checking engine", p.text_muted),
@@ -113,6 +114,7 @@ impl DockerPage {
                     Some(Connection::SocketDenied) => {
                         ui.label("The selected account cannot access the Docker socket.");
                     }
+                    Some(Connection::CliMissing) => {}
                     Some(Connection::SudoPassword(_)) => {
                         if ui.button("Enter sudo password").clicked() {
                             self.sudo_prompt = true;

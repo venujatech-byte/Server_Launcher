@@ -10,7 +10,7 @@ use zeroize::{Zeroize, Zeroizing};
 const MAX_LINE: usize = 8 * 1024;
 const MAX_EVENTS: usize = 512;
 
-pub(in crate::remote_desktop) fn run(
+pub(crate) fn run(
     mut command: Command,
     timeout: Duration,
     input: &[u8],

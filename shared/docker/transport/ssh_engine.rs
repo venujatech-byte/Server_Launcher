@@ -251,27 +251,32 @@ fn bounded_probe(
     retry_timeout: bool,
     command: impl Fn(bool) -> Command,
 ) -> Result<(Output, bool), SshDockerFailure> {
-    let hard_deadline = Instant::now() + SSH_START_BUDGET + budget;
-    let first = capture_probe(command(false), host, budget, hard_deadline, cancel);
-    if retry_timeout && matches!(first, Err(SshDockerFailure::ReadTimeout))
-        && !cancel.is_some_and(|flag| flag.load(Ordering::Acquire))
-    {
-        // Retry a daemon status check once, without using the previous SSH master.
-        let budget = Duration::from_secs(18);
-        return capture_probe(command(true), host, budget, Instant::now() + SSH_START_BUDGET + budget, cancel);
-    }
-    if first.as_ref().is_ok_and(|(output, _)| retryable_disconnect(output)) {
+    let first_deadline = Instant::now() + SSH_START_BUDGET + budget;
+    let first = capture_probe(command(false), host, budget, first_deadline, cancel);
+    let canceled = || cancel.is_some_and(|flag| flag.load(Ordering::Acquire));
+    if let Some(deadline) = retry_deadline(&first, first_deadline, retry_timeout).filter(|_| !canceled()) {
         let jitter = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().subsec_millis();
         let delay = Duration::from_millis(u64::from(35 + jitter % 65));
-        let remaining = hard_deadline.saturating_duration_since(Instant::now());
+        let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining > delay + Duration::from_secs(1) {
             std::thread::sleep(delay);
-            if !cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-                return capture_probe(command(true), host, budget, hard_deadline, cancel);
+            if !canceled() && Instant::now() < deadline {
+                return capture_probe(command(true), host, budget, deadline, cancel);
             }
         }
     }
     first
+}
+
+fn retry_deadline(
+    first: &Result<(Output, bool), SshDockerFailure>, first_deadline: Instant, retry_timeout: bool,
+) -> Option<Instant> {
+    match first {
+        // Reserve time for a fresh connection without restarting the clock after a timeout.
+        Err(SshDockerFailure::ReadTimeout) if retry_timeout => Some(first_deadline + Duration::from_secs(12)),
+        Ok((output, _)) if retryable_disconnect(output) => Some(first_deadline),
+        _ => None,
+    }
 }
 
 fn retryable_disconnect(output: &Output) -> bool {
@@ -321,4 +326,15 @@ fn checked_output(output: Output, uses_sshpass: bool) -> Result<Vec<u8>, SshDock
             &output_text(&output),
         ))),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn only_status_read_timeouts_extend_the_original_retry_budget() {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let timeout = Err(SshDockerFailure::ReadTimeout);
+    assert_eq!(retry_deadline(&timeout, deadline, true), Some(deadline + Duration::from_secs(12)));
+    assert_eq!(retry_deadline(&timeout, deadline, false), None);
+    let unreachable = Err(SshDockerFailure::Transport("fixture".into()));
+    assert_eq!(retry_deadline(&unreachable, deadline, true), None);
 }

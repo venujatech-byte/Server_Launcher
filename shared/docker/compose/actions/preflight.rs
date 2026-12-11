@@ -1,6 +1,7 @@
 //! Recheck project identity, resource ownership, and logs against the selected engine.
 
 use super::*;
+use crate::docker::compose::config_model::ConfigModel;
 use crate::docker::parsers::{json_rows, resource_ids, verified_rows};
 use std::sync::atomic::AtomicBool;
 
@@ -174,8 +175,8 @@ pub(super) fn verify_managed_assets(
         compose_command(engine, command),
         "Could not verify the project’s named resource scope.",
     )?;
-    let config: serde_json::Value = serde_json::from_str(&bytes)
-        .map_err(|_| "Could not read the project’s named resource scope.".to_owned())?;
+    let config = ConfigModel::parse(&bytes, "Could not read the project’s named resource scope.")?;
+    drop(bytes);
     for (kind, field, owned) in [
         ("network", "networks", &seen.networks),
         ("volume", "volumes", &seen.volumes),
@@ -183,7 +184,7 @@ pub(super) fn verify_managed_assets(
         if kind == "volume" && !check_volumes {
             continue;
         }
-        let Some(definitions) = config[field].as_object() else {
+        let Some(definitions) = config.0[field].as_object() else {
             continue;
         };
         let existing = resource_names(engine, kind, None, None)?;

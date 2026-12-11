@@ -1,6 +1,6 @@
 //! Read the Compose model and project status, then project only safe fields for the UI.
 
-use super::{compose_query, rows, transport::capture_with_cancel, valid_name, Project};
+use super::{compose_query, config_model::ConfigModel, rows, transport::capture_with_cancel, valid_name, Project};
 use crate::docker::{image_actions::valid_reference, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -45,10 +45,9 @@ pub(super) fn review(engine: Engine, project: &Project, cancel: &AtomicBool) -> 
             return Err(error);
         }
     };
-    let model: Value = serde_json::from_str(&output)
-        .map_err(|_| "Compose returned an unreadable config.".to_owned())?;
+    let model = ConfigModel::parse(&output, "Compose returned an unreadable config.")?;
     drop(output);
-    let mut review = Review::from_model(&model);
+    let mut review = Review::from_model(&model.0);
     drop(model);
     if let Some(digest) = digest_before {
         if config_digest(&engine, project, cancel)? != digest {

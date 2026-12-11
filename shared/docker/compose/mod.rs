@@ -1,6 +1,7 @@
 //! Wire Compose inventory, review, actions, and logs into the resource page.
 
 pub(super) mod actions;
+mod config_model;
 mod details;
 mod editor;
 mod tab_config;

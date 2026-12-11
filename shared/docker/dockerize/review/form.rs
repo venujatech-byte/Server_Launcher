@@ -3,27 +3,54 @@
 use super::*;
 
 impl ProjectReview {
+    pub(super) fn mode_tabs(&mut self, ui: &mut Ui) {
+        let was_production = self.production;
+        ui.horizontal_wrapped(|ui| {
+            card(page::theme(ui).bg_input)
+                .inner_margin(3.0)
+                .rounding(100.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        page::filter(ui, &mut self.production, true, "Production static");
+                        page::filter(ui, &mut self.production, false, "Development");
+                    });
+                });
+            let description = if self.production {
+                "Builds your app and serves the finished files with Nginx."
+            } else {
+                "Runs the development server inside the container."
+            };
+            field_label(ui, description);
+        });
+        if was_production != self.production {
+            self.clear_preview();
+        }
+    }
+
     pub(super) fn form(&mut self, ui: &mut Ui, hosts: &[SshRemoteHost]) {
-        card(page::theme(ui).bg_subtle).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let mut changed = ui
-                .horizontal_wrapped(|ui| {
-                    let mut updated = ui
-                        .selectable_value(&mut self.production, true, "Production static")
-                        .changed();
-                    updated |= ui
-                        .selectable_value(&mut self.production, false, "Development")
-                        .changed();
-                    updated
-                })
-                .inner;
-            ui.add_space(8.0);
+        let p = page::theme(ui);
+        section(ui, p.bg_card, |ui| self.project_folder(ui, hosts));
+        let mut changed = section(ui, p.bg_card, |ui| self.detected_setup(ui));
+        changed |= section(ui, p.bg_card, |ui| self.image_and_port(ui));
+        if changed {
+            self.clear_preview();
+        }
+    }
+
+    fn project_folder(&mut self, ui: &mut Ui, hosts: &[SshRemoteHost]) {
+        field_label(ui, "Project folder");
+        let width = ui.available_width();
+        let wide = width >= 530.0;
+        let folder_fields = |ui: &mut Ui| {
             let source_changed = machine_picker(ui, "Source", &mut self.source, hosts);
+            let reserve = if wide { 196.0 } else { 0.0 };
+            let path_width = ui.available_width() - reserve;
             let directory_changed = ui
-                .add(
+                .add_sized(
+                    [path_width, ui.spacing().interact_size.y],
                     egui::TextEdit::singleline(&mut self.directory)
-                        .hint_text("Project folder")
-                        .desired_width(f32::INFINITY),
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text("Absolute project path"),
                 )
                 .changed();
             if source_changed || directory_changed {
@@ -33,176 +60,318 @@ impl ProjectReview {
                     .map(crate::docker::ssh_engine::profile_binding);
                 self.clear_detection();
             }
-            ui.horizontal_wrapped(|ui| {
-                if self.detecting.is_some() {
-                    ui.spinner();
-                    ui.label("Reading project metadata");
-                } else if ui.button("Detect Project").clicked() {
-                    self.clear_detection();
-                    self.error = self.detect(ui.ctx(), hosts).err();
-                }
-            });
-            ui.add_space(6.0);
+            if wide {
+                self.detect_controls(ui, hosts);
+            }
+        };
+        if width >= 300.0 {
+            ui.horizontal_top(folder_fields);
+        } else {
+            ui.vertical(folder_fields);
+        }
+        if !wide {
+            ui.horizontal_wrapped(|ui| self.detect_controls(ui, hosts));
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            field_label(ui, "Build on");
             if machine_picker(ui, "Build on", &mut self.target, hosts) {
                 self.target_binding = hosts
                     .iter()
                     .find(|host| host.id == self.target)
                     .map(crate::docker::ssh_engine::profile_binding);
-                changed = true;
-            }
-            egui::Grid::new("dockerize-review-facts")
-                .spacing([12.0, 4.0])
-                .striped(true)
-                .max_col_width((ui.available_width() * 0.64).max(85.0))
-                .show(ui, |ui| {
-                    ui.colored_label(page::theme(ui).text_muted, "Framework");
-                    ui.label(self.facts.as_ref().map_or("Awaiting detection", |facts| {
-                        facts.framework.unwrap_or("Unrecognized")
-                    }));
-                    ui.end_row();
-                    ui.colored_label(page::theme(ui).text_muted, "Lock file");
-                    ui.label(
-                        self.facts.as_ref().map_or(
-                            "Awaiting detection".into(),
-                            |facts| match facts.lock {
-                                LockStatus::Locked {
-                                    manager: dockerize::PackageManager::Npm,
-                                    file,
-                                } => format!("{file} · npm ci"),
-                                LockStatus::Locked { file, .. } => file.into(),
-                                LockStatus::Unlocked => "No lockfile".into(),
-                                LockStatus::Conflicting => "Conflicting lockfiles".into(),
-                            },
-                        ),
-                    );
-                    ui.end_row();
-                    ui.colored_label(page::theme(ui).text_muted, "Node");
-                    changed |= ui
-                        .add(egui::TextEdit::singleline(&mut self.node).desired_width(95.0))
-                        .changed();
-                    ui.end_row();
-                    if let Some(declared) =
-                        self.facts.as_ref().and_then(|facts| facts.node.as_deref())
-                    {
-                        ui.colored_label(page::theme(ui).text_muted, "engines.node");
-                        ui.label(declared);
-                        ui.end_row();
-                    }
-                    if self.production {
-                        ui.colored_label(page::theme(ui).text_muted, "Build command");
-                        let command = self
-                            .facts
-                            .as_ref()
-                            .and_then(|facts| facts.build_script.as_deref());
-                        let label = ui.monospace(if command.is_some() {
-                            "npm run build"
-                        } else {
-                            "—"
-                        });
-                        if let Some(command) = command {
-                            label.on_hover_text(command);
-                        }
-                        ui.end_row();
-                        ui.colored_label(page::theme(ui).text_muted, "Output folder");
-                        changed |= ui
-                            .add(egui::TextEdit::singleline(&mut self.output).desired_width(130.0))
-                            .changed();
-                        ui.end_row();
-                    } else {
-                        ui.colored_label(page::theme(ui).text_muted, "Vite port");
-                        if ui
-                            .add(egui::DragValue::new(&mut self.container_port).range(1..=u16::MAX))
-                            .changed()
-                        {
-                            self.startup = dev_command_json(self.container_port);
-                            changed = true;
-                        }
-                        ui.end_row();
-                    }
-                    ui.colored_label(page::theme(ui).text_muted, "Image tag");
-                    changed |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut self.image)
-                                .desired_width(160.0)
-                                .hint_text("my-app:dev"),
-                        )
-                        .changed();
-                    ui.end_row();
-                    ui.colored_label(page::theme(ui).text_muted, "Published port");
-                    changed |= ui
-                        .add(egui::DragValue::new(&mut self.published_port).range(1..=u16::MAX))
-                        .changed();
-                    ui.end_row();
-                });
-            if self.production {
-                changed |= ui.checkbox(&mut self.spa, "Use SPA fallback").changed();
-            } else {
-                ui.colored_label(page::theme(ui).text_muted, "Startup command (JSON array)");
-                changed |= ui
-                    .add(
-                        egui::TextEdit::multiline(&mut self.startup)
-                            .code_editor()
-                            .desired_rows(2)
-                            .desired_width(f32::INFINITY),
-                    )
-                    .changed();
-            }
-            changed |= ui
-                .checkbox(&mut self.exposed, "Expose on network")
-                .changed();
-            if self.exposed {
-                ui.colored_label(
-                    page::theme(ui).warning,
-                    "Public · Docker port publishing can bypass host firewall rules.",
-                );
-            }
-            changed |= ui
-                .checkbox(&mut self.compose, "Include compose.yaml")
-                .changed();
-            if self.facts.as_ref().is_some_and(|facts| {
-                facts.lock == LockStatus::Unlocked && facts.manual_reason.is_none()
-            }) {
-                changed |= ui
-                    .checkbox(
-                        &mut self.allow_unlocked,
-                        "Allow npm install without a lockfile",
-                    )
-                    .changed();
-                ui.colored_label(page::theme(ui).warning, templates::INSTALL_WARNING);
-            }
-            if changed {
                 self.clear_preview();
             }
+            let engine = if self.target == "local" {
+                "Local engine"
+            } else {
+                "SSH engine"
+            };
+            crate::docker::ui_kit::chip(ui, engine, page::theme(ui).text_muted);
         });
     }
 
-    pub(super) fn summary(&mut self, ui: &mut Ui, hosts: &[SshRemoteHost], docker: &mut DockerPage) -> bool {
-        card(page::theme(ui).bg_subtle).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.heading("What will happen");
-            ui.add_space(4.0);
-            ui.label("Generate a Dockerfile and .dockerignore for this project.");
-            if self.production {
-                ui.label("Build the static app and serve the reviewed output with Nginx.");
-            } else {
-                ui.label("Use the reviewed development command when a container starts.");
+    fn detect_controls(&mut self, ui: &mut Ui, hosts: &[SshRemoteHost]) {
+        if self.detecting.is_some() {
+            ui.spinner();
+            ui.label("Reading project metadata");
+            return;
+        }
+        let detected = self.facts.is_some();
+        if detected {
+            let label = format!("{}  Detected", crate::lucide::CHECK);
+            crate::docker::ui_kit::chip(ui, &label, page::theme(ui).success);
+        }
+        let label = if detected {
+            "Detect again"
+        } else {
+            "Detect project"
+        };
+        if ui
+            .add(page::focus_button(egui::Button::new(label)))
+            .clicked()
+        {
+            self.clear_detection();
+            self.error = self.detect(ui.ctx(), hosts).err();
+        }
+    }
+
+    fn detected_setup(&mut self, ui: &mut Ui) -> bool {
+        let p = page::theme(ui);
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Detected setup");
+            if self.facts.is_some() {
+                crate::docker::ui_kit::chip(ui, "Read from package.json", p.text_muted);
             }
-            let container_port = if self.production { 80 } else { self.container_port };
-            let address = if self.exposed { "0.0.0.0" } else { "127.0.0.1" };
-            ui.monospace(format!("{address}:{} → {container_port}", self.published_port));
-            if self.needs_upload() {
-                ui.label("Upload the reviewed snapshot with common credential files and .git excluded.");
-                if let Some(BuildPlan { context: ReviewedContext::Snapshot(upload), .. }) = &self.plan {
-                    ui.label(format!("{} files · {} bytes to upload · {} entries excluded", upload.files.len(), upload.archive_bytes, upload.excluded));
+        });
+        ui.add_space(3.0);
+        let mut changed = false;
+        let facts = self.facts.as_ref();
+        // Keep the first three fields aligned as a group, with a stacked layout at narrow widths.
+        field_row(ui, 3, 410.0, |index, ui| match index {
+            0 => {
+                field_label(ui, "Framework");
+                ui.label(facts.map_or("Awaiting detection", |f| {
+                    f.framework.unwrap_or("Unrecognized")
+                }));
+            }
+            1 => {
+                field_label(ui, "Lock file");
+                match facts.map(|f| &f.lock) {
+                    Some(LockStatus::Locked { manager, file }) => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(*file);
+                            if *manager == dockerize::PackageManager::Npm {
+                                crate::docker::ui_kit::chip(ui, "npm ci", p.success);
+                            }
+                        });
+                    }
+                    Some(LockStatus::Unlocked) => {
+                        ui.label("No lockfile");
+                    }
+                    Some(LockStatus::Conflicting) => {
+                        ui.label("Conflicting lockfiles");
+                    }
+                    None => {
+                        ui.label("Awaiting detection");
+                    }
                 }
             }
-            let recipe = self.recipe();
-            if let Err(reason) = &recipe {
-                ui.colored_label(page::theme(ui).warning, reason);
+            _ => {
+                field_label(ui, "Node version");
+                changed |= text_field(ui, &mut self.node, "");
+                if let Some(range) = facts.and_then(|f| f.node.as_deref()) {
+                    field_label(ui, &format!("engines.node  {range}"));
+                }
+            }
+        });
+        ui.add_space(4.0);
+        if self.production {
+            field_row(ui, 3, 410.0, |index, ui| match index {
+                0 => {
+                    field_label(ui, "Build command");
+                    if let Some(command) = facts.and_then(|f| f.build_script.as_deref()) {
+                        ui.monospace("npm run build").on_hover_text(command);
+                    } else {
+                        ui.label("—");
+                    }
+                }
+                1 => {
+                    field_label(ui, "Output folder");
+                    changed |= text_field(ui, &mut self.output, "Detected output folder");
+                }
+                _ => {
+                    field_label(ui, "Container port");
+                    ui.label("80");
+                }
+            });
+        } else {
+            let width = ui.available_width().min(175.0);
+            page::column(ui, width, 0.0, |ui| {
+                field_label(ui, "Vite port");
+                if port_field(ui, &mut self.container_port) {
+                    self.startup = dev_command_json(self.container_port);
+                    changed = true;
+                }
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                field_label(ui, "Startup command (JSON array)");
+                let (status, color) = if serde_json::from_str::<Vec<String>>(&self.startup).is_ok()
+                {
+                    ("Valid JSON", p.success)
+                } else {
+                    ("Invalid JSON array", p.warning)
+                };
+                crate::docker::ui_kit::chip(ui, status, color);
+            });
+            changed |= ui
+                .add(
+                    egui::TextEdit::multiline(&mut self.startup)
+                        .code_editor()
+                        .margin(egui::Margin::symmetric(9.0, 6.0))
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                )
+                .changed();
+        }
+        if facts.is_some_and(|f| f.lock == LockStatus::Unlocked && f.manual_reason.is_none()) {
+            ui.add_space(4.0);
+            changed |= ui
+                .checkbox(
+                    &mut self.allow_unlocked,
+                    "Allow npm install without a lockfile",
+                )
+                .changed();
+            ui.colored_label(p.warning, templates::INSTALL_WARNING);
+        }
+        changed
+    }
+
+    fn image_and_port(&mut self, ui: &mut Ui) -> bool {
+        let p = page::theme(ui);
+        ui.strong("Image and port");
+        ui.add_space(3.0);
+        let mut changed = false;
+        field_row(ui, 2, 310.0, |index, ui| {
+            if index == 0 {
+                field_label(ui, "Image tag");
+                changed |= text_field(ui, &mut self.image, "my-app:dev");
+            } else {
+                field_label(ui, "Published port");
+                changed |= port_field(ui, &mut self.published_port);
+            }
+        });
+        ui.add_space(4.0);
+        let mut options = Vec::new();
+        if self.production {
+            options.push((
+                &mut self.spa,
+                "SPA fallback",
+                "Serve index.html for unknown routes.",
+            ));
+        }
+        options.push((
+            &mut self.exposed,
+            "Expose on network",
+            "Off keeps the host binding on 127.0.0.1.",
+        ));
+        options.push((
+            &mut self.compose,
+            "Include compose.yaml",
+            "Adds a ready-to-run Compose file.",
+        ));
+        let count = options.len();
+        field_row(ui, count, count as f32 * 165.0, |index, ui| {
+            let (value, title, detail) = &mut options[index];
+            section(ui, p.bg_subtle, |ui| {
+                changed |=
+                    crate::remote_desktop::ui_kit::switch(ui, value, title, None, &p).changed();
+                field_label(ui, detail);
+            });
+        });
+        if self.exposed {
+            ui.colored_label(
+                p.warning,
+                "Public · Docker port publishing can bypass host firewall rules.",
+            );
+        }
+        changed
+    }
+
+    pub(super) fn summary(
+        &mut self,
+        ui: &mut Ui,
+        hosts: &[SshRemoteHost],
+        docker: &mut DockerPage,
+        recipe: &Result<Recipe, String>,
+    ) {
+        let p = page::theme(ui);
+        section(ui, p.bg_card, |ui| {
+            ui.heading("What will happen");
+            ui.add_space(4.0);
+            summary_step(
+                ui,
+                "1",
+                "Review",
+                "Preview the Dockerfile and .dockerignore.",
+            );
+            summary_step(
+                ui,
+                "2",
+                "Save",
+                "Review any changes to existing files before saving.",
+            );
+            summary_step(
+                ui,
+                "3",
+                "Build",
+                &format!(
+                    "Build {} on {}. The container starts separately.",
+                    if self.image.trim().is_empty() {
+                        "the image"
+                    } else {
+                        &self.image
+                    },
+                    machine_name(&self.target, hosts),
+                ),
+            );
+            ui.add_space(4.0);
+            section(ui, p.bg_subtle, |ui| {
+                field_label(ui, "Port mapping");
+                let port = if self.production {
+                    80
+                } else {
+                    self.container_port
+                };
+                let address = if self.exposed { "0.0.0.0" } else { "127.0.0.1" };
+                ui.horizontal_wrapped(|ui| {
+                    ui.monospace(format!("{address}:{} → {port}", self.published_port));
+                    let (label, color) = if self.exposed {
+                        ("Public", p.warning)
+                    } else {
+                        ("Local only", p.success)
+                    };
+                    crate::docker::ui_kit::chip(ui, label, color);
+                });
+                field_label(
+                    ui,
+                    if self.compose {
+                        "The generated Compose file uses this mapping."
+                    } else {
+                        "Apply this mapping when you create a container."
+                    },
+                );
+            });
+            if self.needs_upload() {
+                ui.label("The build uploads a reviewed snapshot with common credential files and .git excluded.");
+                if let Some(BuildPlan {
+                    context: ReviewedContext::Snapshot(upload),
+                    ..
+                }) = &self.plan
+                {
+                    ui.label(format!(
+                        "{} files · {} bytes to upload · {} entries excluded",
+                        upload.files.len(),
+                        upload.archive_bytes,
+                        upload.excluded
+                    ));
+                }
+            }
+            if let Err(reason) = recipe {
+                ui.colored_label(p.warning, reason);
             }
             let target = self.target_allowed(hosts);
-            if let Some(facts) = self.facts.as_ref().filter(|facts| facts.manual_reason.is_some() || facts.existing_dockerfile) {
-                let label = if facts.existing_dockerfile { "Use existing Dockerfile in Builds" } else { "Open Builds for a manual Dockerfile" };
+            if let Some(facts) = self
+                .facts
+                .as_ref()
+                .filter(|f| f.manual_reason.is_some() || f.existing_dockerfile)
+            {
+                let label = if facts.existing_dockerfile {
+                    "Use existing Dockerfile in Builds"
+                } else {
+                    "Open Builds for a manual Dockerfile"
+                };
                 if ui
                     .add_enabled(target.is_ok(), egui::Button::new(label))
                     .on_disabled_hover_text(target.as_ref().err().copied().unwrap_or_default())
@@ -218,23 +387,54 @@ impl ProjectReview {
                     self.handoff_machine = Some(self.target.clone());
                 }
             }
-            if let Err(reason) = &target {
-                ui.colored_label(page::theme(ui).warning, *reason);
+            if let Err(reason) = target {
+                ui.colored_label(p.warning, reason);
             }
-            ui.add_space(10.0);
-            let action_width = egui::vec2(ui.available_width(), 0.0);
-            if ui.add_enabled(recipe.is_ok(), page::focus_button(page::primary(ui, "Review Dockerfile").min_size(action_width))).clicked() {
-                self.preview = Some(Preview::Dockerfile);
-            }
-            if ui.add_enabled(recipe.is_ok() && target.is_ok(), egui::Button::new("Preview build steps").min_size(action_width)).clicked() {
-                self.preview = Some(Preview::Steps);
-                if self.plan.is_none() && self.preparing.is_none() {
-                    self.error = recipe.and_then(|recipe| self.prepare_build(ui.ctx(), hosts, recipe, docker)).err();
+        });
+    }
+
+    pub(super) fn footer(
+        &mut self,
+        ui: &mut Ui,
+        hosts: &[SshRemoteHost],
+        docker: &mut DockerPage,
+        recipe: Result<Recipe, String>,
+    ) -> bool {
+        let mut cancel = false;
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+            |ui| {
+                if ui
+                    .add_enabled(
+                        recipe.is_ok(),
+                        page::focus_button(page::primary(ui, "Review Dockerfile")),
+                    )
+                    .clicked()
+                {
+                    self.preview = Some(Preview::Dockerfile);
+                    self.reveal_preview = true;
                 }
-            }
-            ui.colored_label(page::theme(ui).text_muted, "Saving files and building the image are separate steps. Building never starts the app.");
-            ui.button("Cancel").clicked()
-        }).inner
+                if ui
+                    .add_enabled(
+                        recipe.is_ok() && self.target_allowed(hosts).is_ok(),
+                        page::focus_button(egui::Button::new("Preview build steps")),
+                    )
+                    .clicked()
+                {
+                    self.preview = Some(Preview::Steps);
+                    self.reveal_preview = true;
+                    if self.plan.is_none() && self.preparing.is_none() {
+                        self.error = recipe
+                            .and_then(|recipe| self.prepare_build(ui.ctx(), hosts, recipe, docker))
+                            .err();
+                    }
+                }
+                cancel = ui
+                    .add(page::focus_button(egui::Button::new("Cancel")))
+                    .clicked();
+            },
+        );
+        cancel
     }
 
     pub(super) fn needs_upload(&self) -> bool {
@@ -310,9 +510,62 @@ impl ProjectReview {
         })?);
         Ok(())
     }
-
 }
 
 pub(super) fn dev_command_json(port: u16) -> String {
     serde_json::to_string(&templates::development_startup(port)).unwrap()
+}
+
+fn field_label(ui: &mut Ui, title: &str) {
+    ui.colored_label(page::theme(ui).text_muted, title);
+}
+
+fn text_field(ui: &mut Ui, value: &mut String, hint: &str) -> bool {
+    ui.add_sized(
+        [ui.available_width(), ui.spacing().interact_size.y],
+        egui::TextEdit::singleline(value).hint_text(hint),
+    )
+    .changed()
+}
+
+fn port_field(ui: &mut Ui, port: &mut u16) -> bool {
+    ui.add_sized(
+        [ui.available_width(), ui.spacing().interact_size.y],
+        egui::DragValue::new(port).range(1..=u16::MAX),
+    )
+    .changed()
+}
+
+fn field_row(ui: &mut Ui, count: usize, min_width: f32, mut field: impl FnMut(usize, &mut Ui)) {
+    if ui.available_width() >= min_width {
+        ui.columns(count, |columns| {
+            for (index, column) in columns.iter_mut().enumerate() {
+                field(index, column);
+            }
+        });
+    } else {
+        for index in 0..count {
+            field(index, ui);
+        }
+    }
+}
+
+fn section<R>(ui: &mut Ui, fill: Color32, content: impl FnOnce(&mut Ui) -> R) -> R {
+    card(fill)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            content(ui)
+        })
+        .inner
+}
+
+fn summary_step(ui: &mut Ui, number: &str, title: &str, detail: &str) {
+    let p = page::theme(ui);
+    ui.horizontal_top(|ui| {
+        crate::docker::ui_kit::chip(ui, number, p.info);
+        ui.vertical(|ui| {
+            ui.strong(title);
+            field_label(ui, detail);
+        });
+    });
 }

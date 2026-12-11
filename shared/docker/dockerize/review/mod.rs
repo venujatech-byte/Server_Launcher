@@ -8,9 +8,9 @@ mod ssh_project;
 #[cfg(test)]
 mod tests;
 
-pub use ssh_project::SshProject;
 use files::{FileReview, SaveFile};
 use form::dev_command_json;
+pub use ssh_project::SshProject;
 
 use crate::docker::{
     builds::{self, ReviewedContext},
@@ -24,8 +24,8 @@ use crate::docker::{
     Engine,
 };
 
-pub use crate::docker::builds::ServerConsole;
 use crate::config::SshRemoteHost;
+pub use crate::docker::builds::ServerConsole;
 use egui::{Color32, Context, RichText, Ui};
 use std::{
     collections::VecDeque,
@@ -119,6 +119,7 @@ pub struct ProjectReview {
     compose: bool,
     allow_unlocked: bool,
     preview: Option<Preview>,
+    reveal_preview: bool,
     error: Option<String>,
     console: ServerConsole,
     last_build: Option<BuildResult>,
@@ -160,6 +161,7 @@ impl ProjectReview {
             compose: false,
             allow_unlocked: false,
             preview: None,
+            reveal_preview: false,
             error: None,
             console,
             last_build: None,
@@ -188,7 +190,8 @@ impl ProjectReview {
                     self.output = facts.output.clone().unwrap_or_default();
                     self.image = facts.name.as_ref().map_or_else(String::new, |name| {
                         let tag = format!("{}:dev", name.trim_start_matches('@'));
-                        crate::docker::registry::Destination::parse(&tag).map_or(String::new(), |_| tag)
+                        crate::docker::registry::Destination::parse(&tag)
+                            .map_or(String::new(), |_| tag)
                     });
                     self.facts = Some(facts);
                 }
@@ -223,69 +226,99 @@ impl ProjectReview {
                 }
             }
         }
-        let mut open = true;
-        let mut cancel = false;
+        let mut close = false;
         let viewport = ctx.screen_rect().size();
-        egui::Window::new("Review project for Dockerize")
-            .id(egui::Id::new("dockerize-project-review"))
-            .open(&mut open)
-            .collapsible(false)
+        let width = (viewport.x - 56.0).clamp(200.0, 1040.0);
+        let id = egui::Id::new("dockerize-project-review");
+        crate::modals::modal_backdrop(ctx, id);
+        egui::Window::new("Dockerize this project")
+            .id(id)
+            .title_bar(false)
+            .resizable(false)
+            .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .fixed_size(egui::vec2(
-                (viewport.x - 44.0).clamp(250.0, 850.0),
-                (viewport.y - 76.0).clamp(180.0, 565.0),
-            ))
-            .frame(card(page::theme_for(ctx).bg_card))
+            .default_width(width)
+            .frame(
+                card(page::theme_for(ctx).bg_main)
+                    .rounding(20.0)
+                    .inner_margin(16.0),
+            )
             .show(ctx, |ui| {
                 page::match_widgets(ui);
-                egui::ScrollArea::vertical()
-                    .max_height((viewport.y - 128.0).clamp(140.0, 525.0))
-                    .auto_shrink([false, false])
+                ui.set_width(width);
+                let p = page::theme(ui);
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(width - 42.0);
+                        ui.heading(RichText::new("Dockerize this project").strong());
+                        ui.colored_label(
+                            p.text_muted,
+                            "Check the detected setup before saving Docker files.",
+                        );
+                    });
+                    close = ui
+                        .add(page::focus_button(egui::Button::new(crate::lucide::X)))
+                        .on_hover_text("Close Dockerize")
+                        .clicked();
+                });
+                ui.add_space(6.0);
+                let footer_height = if width >= 360.0 { 46.0 } else { 92.0 };
+                let body_height =
+                    (viewport.y - ui.min_rect().height() - footer_height - 56.0).max(75.0);
+                let recipe = egui::ScrollArea::vertical()
+                    .max_height(body_height)
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(
-                            RichText::new(
-                                "Confirm the detected setup before creating Docker files.",
-                            )
-                            .color(page::theme(ui).text_muted),
-                        );
-                        ui.add_space(8.0);
-                        if ui.available_width() >= 610.0 {
-                            let available = ui.available_width() - ui.spacing().item_spacing.x;
-                            let left = available * 0.64;
-                            ui.horizontal_top(|ui| {
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(left, 0.0),
-                                    egui::Layout::top_down(egui::Align::Min),
-                                    |ui| {
-                                        ui.set_max_width(left);
-                                        self.form(ui, hosts);
-                                    },
-                                );
-                                cancel = ui
-                                    .allocate_ui_with_layout(
-                                        egui::vec2(available - left, 0.0),
-                                        egui::Layout::top_down(egui::Align::Min),
-                                        |ui| {
-                                            ui.set_max_width(available - left);
-                                            self.summary(ui, hosts, docker)
-                                        },
-                                    )
-                                    .inner;
-                            });
-                        } else {
-                            self.form(ui, hosts);
-                            ui.add_space(8.0);
-                            cancel = self.summary(ui, hosts, docker);
-                        }
+                        self.mode_tabs(ui);
+                        let recipe = self.review_body(ui, hosts, docker);
                         if let Some(error) = &self.error {
-                            ui.colored_label(page::theme(ui).danger, error);
+                            ui.colored_label(p.danger, error);
+                        }
+                        if self.preview.is_some() {
+                            let divider = ui.separator();
+                            if std::mem::take(&mut self.reveal_preview) {
+                                divider.scroll_to_me(Some(egui::Align::Min));
+                            }
                         }
                         self.show_preview(ui, hosts, docker);
                         self.show_result(ui, hosts, docker);
-                    });
+                        recipe
+                    })
+                    .inner;
+                ui.add_space(6.0);
+                close |= self.footer(ui, hosts, docker, recipe);
             });
-        open && !cancel && self.handoff_machine.is_none()
+        !close && self.handoff_machine.is_none()
+    }
+
+    fn review_body(
+        &mut self,
+        ui: &mut Ui,
+        hosts: &[SshRemoteHost],
+        docker: &mut DockerPage,
+    ) -> Result<Recipe, String> {
+        ui.add_space(4.0);
+        if ui.available_width() < 740.0 {
+            self.form(ui, hosts);
+            let recipe = self.recipe();
+            self.summary(ui, hosts, docker, &recipe);
+            return recipe;
+        }
+
+        let width = ui.available_width() - ui.spacing().item_spacing.x;
+        let summary_width = (width * 0.30).max(240.0);
+        ui.horizontal_top(|ui| {
+            let recipe = page::column(ui, width - summary_width, 0.0, |ui| {
+                self.form(ui, hosts);
+                self.recipe()
+            });
+            page::column(ui, summary_width, 0.0, |ui| {
+                self.summary(ui, hosts, docker, &recipe);
+            });
+            recipe
+        })
+        .inner
     }
 
     pub fn take_handoff_machine(&mut self) -> Option<String> {
@@ -320,6 +353,7 @@ impl ProjectReview {
 
     fn clear_preview(&mut self) {
         self.preview = None;
+        self.reveal_preview = false;
         self.preparing = None;
         self.plan = None;
         self.save.clear();
@@ -327,7 +361,6 @@ impl ProjectReview {
         self.save_destination = None;
         self.error = None;
     }
-
 }
 
 fn card(fill: Color32) -> egui::Frame {
@@ -360,18 +393,15 @@ fn machine_name(id: &str, hosts: &[SshRemoteHost]) -> String {
 
 fn machine_picker(ui: &mut Ui, caption: &str, id: &mut String, hosts: &[SshRemoteHost]) -> bool {
     let previous = id.clone();
-    ui.horizontal_wrapped(|ui| {
-        ui.colored_label(page::theme(ui).text_muted, caption);
-        egui::ComboBox::from_id_salt(caption)
-            .width(122.0)
-            .truncate()
-            .selected_text(machine_name(id, hosts))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(id, "local".into(), "This PC");
-                for host in hosts {
-                    ui.selectable_value(id, host.id.clone(), format!("{} · SSH", host.name));
-                }
-            });
-    });
+    egui::ComboBox::from_id_salt(caption)
+        .width(122.0)
+        .truncate()
+        .selected_text(machine_name(id, hosts))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(id, "local".into(), "This PC");
+            for host in hosts {
+                ui.selectable_value(id, host.id.clone(), format!("{} · SSH", host.name));
+            }
+        });
     *id != previous
 }

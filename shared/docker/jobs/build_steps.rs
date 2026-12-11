@@ -80,34 +80,29 @@ pub(super) fn instruction(text: &str) -> Option<(&str, &str)> {
 }
 
 pub(super) fn build_steps(text: &str) -> Vec<Step<'_>> {
+    const STATES: [&str; 5] = ["Pending", "Running", "Done", "Cached", "Failed"];
     let mut steps: Vec<Step<'_>> = Vec::new();
     let mut ids = HashMap::new();
+    let mut names: HashMap<&str, usize> = HashMap::new();
     let mut last_failed = None;
     for line in text.lines() {
-        if let Some((state, name)) = line.split_once(" · ").filter(|(state, _)| {
-            matches!(*state, "Pending" | "Running" | "Done" | "Cached" | "Failed")
+        if let Some((state, name)) = line.split_once(" · ").and_then(|(state, name)| {
+            STATES.into_iter().find(|known| *known == state).map(|state| (state, name))
         }) {
-            let state = match state {
-                "Pending" => "Pending",
-                "Running" => "Running",
-                "Done" => "Done",
-                "Cached" => "Cached",
-                "Failed" => "Failed",
-                _ => unreachable!(),
-            };
             let (name, timing) = name
                 .rsplit_once('\t')
                 .filter(|(_, value)| value.starts_with("Elapsed ") || value.starts_with("Started "))
                 .unwrap_or((name, ""));
             let time = timing.strip_prefix("Elapsed ");
             let started = timing.strip_prefix("Started ");
-            let index = if let Some(index) = steps.iter().position(|step| step.name == name) {
+            let index = if let Some(&index) = names.get(name) {
                 steps[index].state = state;
                 steps[index].time = time.or(steps[index].time);
                 steps[index].started = started.or(steps[index].started);
                 index
             } else {
                 let index = steps.len();
+                names.insert(name, index);
                 steps.push(Step {
                     name,
                     state,
@@ -137,6 +132,7 @@ pub(super) fn build_steps(text: &str) -> Vec<Step<'_>> {
                 }
             } else if rest.starts_with('[') {
                 ids.insert(id, steps.len());
+                names.entry(rest).or_insert(steps.len());
                 steps.push(Step {
                     name: rest,
                     state: "Running",
@@ -165,4 +161,13 @@ fn build_steps_group_plain_and_structured_output_with_elapsed_times() {
     assert_eq!(steps[1].state, "Failed");
     assert_eq!(steps[1].time, Some("2.0s"));
     assert_eq!(steps[1].error, Some("error from compiler"));
+}
+
+#[cfg(test)]
+#[test]
+fn structured_update_keeps_distinct_plain_steps_with_the_same_caption() {
+    let steps = build_steps("#1 [internal] load config\n#2 [internal] load config\nDone · [internal] load config");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0].state, "Done");
+    assert_eq!(steps[1].state, "Running");
 }

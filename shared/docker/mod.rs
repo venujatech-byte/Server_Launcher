@@ -29,6 +29,7 @@ use discovery::{discover_local_engine, engine_block_reason, parse_json_output};
 use engine::{stop_stream, Engine};
 use parsers::valid_container_id;
 use ssh_engine::{remote_binary_command, remote_query_command};
+pub(crate) use transport::capture::SshReadDeadline;
 use transport::command;
 use transport::discovery;
 use transport::engine;

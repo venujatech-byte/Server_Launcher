@@ -4,7 +4,7 @@ use crate::docker::{command::CLEARED_DOCKER_ENV, discovery::output_text, *};
 use crate::config::SshRemoteHost;
 use std::{process::{Command, Output}, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant, SystemTime}};
 
-const PROBE_STARTED: &str = "__SL_DOCKER_PROBE_STARTED__\n";
+use crate::docker::transport::capture::{SshReadDeadline, PROBE_STARTED, SSH_START_BUDGET};
 
 pub(in crate::docker) fn profile_binding(host: &SshRemoteHost) -> String {
     use sha2::{Digest, Sha256};
@@ -223,16 +223,16 @@ fn bounded_probe(
     cancel: Option<&AtomicBool>,
     command: impl Fn() -> Command,
 ) -> Result<(Output, bool), SshDockerFailure> {
-    let started = Instant::now();
-    let first = capture_probe(command(), host, budget, cancel);
+    let hard_deadline = Instant::now() + SSH_START_BUDGET + budget;
+    let first = capture_probe(command(), host, budget, hard_deadline, cancel);
     if first.as_ref().is_ok_and(|(output, _)| retryable_disconnect(output)) {
         let jitter = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().subsec_millis();
         let delay = Duration::from_millis(u64::from(35 + jitter % 65));
-        let remaining = budget.saturating_sub(started.elapsed());
+        let remaining = hard_deadline.saturating_duration_since(Instant::now());
         if remaining > delay + Duration::from_secs(1) {
             std::thread::sleep(delay);
             if !cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-                return capture_probe(command(), host, budget.saturating_sub(started.elapsed()), cancel);
+                return capture_probe(command(), host, budget, hard_deadline, cancel);
             }
         }
     }
@@ -246,11 +246,12 @@ fn retryable_disconnect(output: &Output) -> bool {
     }
 }
 
-fn capture_probe(command: Command, host: &SshRemoteHost, budget: Duration, cancel: Option<&AtomicBool>) -> Result<(Output, bool), SshDockerFailure> {
+fn capture_probe(command: Command, host: &SshRemoteHost, budget: Duration, hard_deadline: Instant, cancel: Option<&AtomicBool>) -> Result<(Output, bool), SshDockerFailure> {
     let uses_sshpass = command.get_program() == "sshpass" || command.get_args().nth(1).is_some_and(|arg| arg == "sshpass");
     let mut partial = (Vec::new(), Vec::new());
-    let mut output = crate::docker::transport::capture::ssh_output(host, command, budget, cancel, &mut partial)
-        .map_err(|error| remote_capture_failure(error, has_start_marker(&partial.1)))?;
+    let mut phase = SshReadDeadline::new(Instant::now(), budget, hard_deadline);
+    let mut output = crate::docker::transport::capture::ssh_output(host, command, &mut phase, cancel, &mut partial)
+        .map_err(|error| remote_capture_failure(error, phase.started || has_start_marker(&partial.1)))?;
     if let Some(marker) = output.stderr.windows(PROBE_STARTED.len()).position(|part| part == PROBE_STARTED.as_bytes()) {
         output.stderr.drain(marker..marker + PROBE_STARTED.len());
     }

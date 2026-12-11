@@ -196,7 +196,7 @@ pub(crate) fn ssh_probe_output_with_limit(
         }
         None => Run::new(&command, Source::System, None),
     };
-    ssh_probe_output_inner(command, timeout, cancel, None, None, max_output, false, false, Some(run))
+    ssh_probe_output_inner(command, timeout, cancel, None, None, max_output, false, false, Some(run), None)
 }
 
 pub(crate) fn ssh_probe_output_with_diagnostics(
@@ -208,7 +208,7 @@ pub(crate) fn ssh_probe_output_with_diagnostics(
 ) -> std::io::Result<std::process::Output> {
     let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
     run.redact_secret(&host.password);
-    ssh_probe_output_inner(command, timeout, None, input, Some(partial), 4 * 1024 * 1024, false, false, Some(run))
+    ssh_probe_output_inner(command, timeout, None, input, Some(partial), 4 * 1024 * 1024, false, false, Some(run), None)
 }
 
 pub(crate) fn ssh_clipboard_output(
@@ -219,7 +219,7 @@ pub(crate) fn ssh_clipboard_output(
     max_output: usize,
 ) -> std::io::Result<std::process::Output> {
     // The probe transports clipboard payloads, including bytes and private paths.
-    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false, false, None)
+    ssh_probe_output_inner(command, timeout, Some(cancel), input, None, max_output as u64, false, false, None, None)
 }
 
 pub(crate) fn docker_capture(
@@ -230,8 +230,9 @@ pub(crate) fn docker_capture(
     partial: Option<&mut (Vec<u8>, Vec<u8>)>,
     max_output: u64,
     run: Option<Run>,
+    phase: Option<&mut crate::docker::SshReadDeadline>,
 ) -> std::io::Result<std::process::Output> {
-    ssh_probe_output_inner(command, timeout, cancel, input, partial, max_output, true, false, run)
+    ssh_probe_output_inner(command, timeout, cancel, input, partial, max_output, true, false, run, phase)
 }
 
 fn ssh_probe_output_inner(
@@ -244,6 +245,7 @@ fn ssh_probe_output_inner(
     enforce_live_output_limit: bool,
     open_ssh_auth_prompt: bool,
     run: Option<Run>,
+    phase: Option<&mut crate::docker::SshReadDeadline>,
 ) -> std::io::Result<std::process::Output> {
     use std::io::{Read, Seek, SeekFrom, Write};
     use std::process::Stdio;
@@ -251,13 +253,17 @@ fn ssh_probe_output_inner(
 
     // Files avoid pipe backpressure and can be read even if a descendant inherited a handle.
     let mut stdout = tempfile::tempfile()?;
-    let (mut stderr, mut auth_prompt) = if open_ssh_auth_prompt {
+    let (mut stderr, mut auth_prompt, mut phase_reader) = if let Some(phase) = phase {
+        let capture = tempfile::NamedTempFile::new()?;
+        let reader = capture.reopen()?;
+        (capture.into_file(), None, Some((phase, reader)))
+    } else if open_ssh_auth_prompt {
         // The monitor needs a separate cursor while the SSH process appends to stderr.
         let capture = tempfile::NamedTempFile::new()?;
         let monitor = tailscale_ssh_check::TailscaleCheck::new(capture.reopen()?);
-        (capture.into_file(), Some(monitor))
+        (capture.into_file(), Some(monitor), None)
     } else {
-        (tempfile::tempfile()?, None)
+        (tempfile::tempfile()?, None, None)
     };
     let stdin = if let Some(input) = input {
         // A file lets SSH read the script without blocking the probe timeout on pipe writes.
@@ -302,6 +308,12 @@ fn ssh_probe_output_inner(
             && [&stdout, &stderr].into_iter().any(|file| {
                 file.metadata().is_ok_and(|metadata| metadata.len() > max_output)
             });
+        if !too_large {
+            if let Some((phase, reader)) = &mut phase_reader {
+                phase.observe(reader, Instant::now());
+                deadline = phase.deadline;
+            }
+        }
         match child.try_wait() {
             Ok(Some(status)) => {
                 if let Some(run) = &run {
@@ -404,6 +416,7 @@ pub fn test_ssh_connection(host: &SshRemoteHost, timeout_seconds: u32) -> Result
         false,
         true,
         Some(run),
+        None,
     ) {
         Ok(out) => {
             if out.status.success() {
@@ -551,7 +564,7 @@ printf '%s\n' "$metrics"
     let cmd = build_ssh_command(host, remote_script);
     let timeout = std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120)));
     let run = Run::remote(&cmd, Source::System, &host.id, Some(&host.name));
-    let out = ssh_probe_output_inner(cmd, timeout, None, None, None, 4 * 1024 * 1024, false, false, Some(run))
+    let out = ssh_probe_output_inner(cmd, timeout, None, None, None, 4 * 1024 * 1024, false, false, Some(run), None)
         .map_err(|error| format!("SSH error: {error}"))?;
 
     if !out.status.success() {
@@ -894,7 +907,7 @@ mod tests {
         let mut partial = (Vec::new(), Vec::new());
         let error = ssh_probe_output_inner(
             command, std::time::Duration::from_millis(250), None, None, Some(&mut partial),
-            4 * 1024 * 1024, true, false, None,
+            4 * 1024 * 1024, true, false, None, None,
         ).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
         assert_eq!(partial, (b"partial".to_vec(), b"warning".to_vec()));

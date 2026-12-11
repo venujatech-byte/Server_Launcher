@@ -117,7 +117,7 @@ pub(super) fn render(
                         ui.set_width(ui.available_width());
                         ui.label(RichText::new(metric.label).color(p.text_muted));
                         ui.add(
-                            egui::Label::new(RichText::new(&metric.value).size(17.0).strong())
+                            egui::Label::new(RichText::new(&metric.value).heading().strong())
                                 .truncate(),
                         )
                         .on_hover_text(&metric.value);

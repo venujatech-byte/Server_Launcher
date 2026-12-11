@@ -372,7 +372,7 @@ impl DockerPage {
             self.recheck = true;
             ui.ctx().request_repaint();
         }
-        self.render_workspace(ui, host, event_state);
+        self.render_workspace(ui, selected, host, event_state);
         next
     }
 

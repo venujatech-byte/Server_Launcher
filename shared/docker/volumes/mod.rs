@@ -106,6 +106,7 @@ impl Volumes {
         revision: u64,
         queue: &mut JobQueue,
         stale: bool,
+        tabs: Option<egui::Rect>,
     ) -> Option<String> {
         let target = engine.job_target();
         self.switch_target(target.clone());
@@ -204,7 +205,7 @@ impl Volumes {
         }
 
         let (mut selection, mut focus) = (None, None);
-        page::resource_panes(ui, |ui, pane| match pane {
+        page::resource_panes(ui, tabs, |ui, pane| match pane {
             page::Pane::List => selection = self.list(ui, stale),
             page::Pane::Detail => focus = self.details(ui, engine, engine_name, stale || busy),
         });

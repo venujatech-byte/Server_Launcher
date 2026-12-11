@@ -4,8 +4,8 @@ mod dialog_confirm;
 mod dialog_down;
 mod dialog_up;
 mod preflight;
-pub(in crate::docker) use preflight::{logs_command, verified_container_ids};
 use preflight::{footprint, verify_managed_assets, Footprint};
+pub(in crate::docker) use preflight::{logs_command, verified_container_ids};
 
 use crate::docker::{
     compose::{capture, compose_command, effective_config_digest, Project},
@@ -137,29 +137,32 @@ impl Actions {
         } else {
             None
         };
-        ui.horizontal_wrapped(|ui| {
-            for action in [
-                Action::Build,
-                Action::Pull,
-                Action::Up,
-                Action::Stop,
-                Action::Restart,
-                Action::Down,
-            ] {
-                let mut button = if matches!(action, Action::Stop) {
-                    egui::Button::new(format!("{}  Stop", crate::lucide::STOP_FILLED))
-                } else {
-                    egui::Button::new(action.label())
-                };
-                if matches!(action, Action::Stop | Action::Down) {
-                    button = button.fill(page::theme(ui).danger_subtle);
-                }
-                if ui
-                    .add_enabled(reason.is_none(), button)
-                    .on_disabled_hover_text(reason.unwrap_or_default())
-                    .clicked()
-                {
-                    let Some(effective_digest) = reviewed else { continue };
+        let p = page::theme(ui);
+        let mut action_button = |ui: &mut Ui, action: Action| {
+            let (icon, fill, color) = match action {
+                Action::Up => (crate::lucide::PLAY, p.accent, p.accent_text),
+                Action::Stop => (
+                    crate::lucide::STOP,
+                    p.bg_button.lerp_to_gamma(p.warning, 0.14),
+                    p.warning,
+                ),
+                Action::Restart => (crate::lucide::REFRESH_CW, p.bg_button, p.text_primary),
+                Action::Down => (crate::lucide::POWER, p.danger_subtle, p.danger),
+                Action::Build => (crate::lucide::BOX, p.bg_button, p.text_primary),
+                Action::Pull => (crate::lucide::DOWNLOAD, p.bg_button, p.text_primary),
+            };
+            let button = egui::Button::new(
+                RichText::new(format!("{icon}  {}", action.label())).color(color),
+            )
+            .fill(fill)
+            .stroke(egui::Stroke::NONE)
+            .rounding(100.0);
+            if ui
+                .add_enabled(reason.is_none(), page::focus_button(button))
+                .on_disabled_hover_text(reason.unwrap_or_default())
+                .clicked()
+            {
+                if let Some(effective_digest) = reviewed {
                     let probe = project.clone();
                     self.confirm = Some(Confirm {
                         action,
@@ -171,6 +174,21 @@ impl Actions {
                         error: None,
                     });
                 }
+            }
+        };
+        let wide = ui.available_width() >= 470.0;
+        ui.horizontal_wrapped(|ui| {
+            for action in [Action::Up, Action::Stop, Action::Restart, Action::Down] {
+                action_button(ui, action);
+            }
+            if wide {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    action_button(ui, Action::Pull);
+                    action_button(ui, Action::Build);
+                });
+            } else {
+                action_button(ui, Action::Build);
+                action_button(ui, Action::Pull);
             }
         });
     }
@@ -256,7 +274,10 @@ fn enqueue(engine: &Engine, queue: &mut JobQueue, confirm: &Confirm) -> Result<J
             _ => {}
         }
         if effective_config_digest(&target, &project)? != effective_digest {
-            return Err("The effective Compose config changed. Review it again before running this action.".into());
+            return Err(
+                "The effective Compose config changed. Review it again before running this action."
+                    .into(),
+            );
         }
         Ok(())
     });
@@ -280,8 +301,8 @@ fn enqueue(engine: &Engine, queue: &mut JobQueue, confirm: &Confirm) -> Result<J
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::preflight::{same_project, valid_resource_name};
+    use super::*;
 
     fn project() -> (Engine, Project) {
         (

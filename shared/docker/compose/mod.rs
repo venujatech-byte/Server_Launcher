@@ -135,6 +135,7 @@ impl Compose {
         revision: u64,
         queue: &mut super::jobs::JobQueue,
         stale: bool,
+        tabs: Option<egui::Rect>,
     ) {
         let target = engine.job_target();
         if self.target.as_ref() != Some(&target) {
@@ -215,7 +216,7 @@ impl Compose {
             self.render_editor(ui, engine, engine_name, stale);
         }
         let mut chosen = None;
-        page::resource_panes(ui, |ui, pane| match pane {
+        page::resource_panes(ui, tabs, |ui, pane| match pane {
             page::Pane::List => chosen = self.projects(ui, &target, stale),
             page::Pane::Detail => self.details(ui, engine, engine_name, stale),
         });

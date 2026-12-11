@@ -5,7 +5,6 @@ use super::{
     chip, Containers, Filter,
 };
 use crate::docker::page;
-use crate::docker::ui_kit::{primary_line, row_column};
 use egui::{RichText, Ui};
 
 fn columns(available: f32, spacing: f32) -> [f32; 4] {
@@ -113,11 +112,10 @@ impl Containers {
                     ("PORTS", ports_width),
                 ];
                 page::table_header(ui, &headers[..column_count]);
-                // Give every cell the same height so the row centers their first lines together.
-                let content_height = (ui.spacing().interact_size.y
-                    + ui.text_style_height(&egui::TextStyle::Small)
-                    + ui.spacing().item_spacing.y)
-                    .ceil();
+                let label_height = ui.text_style_height(&egui::TextStyle::Body);
+                let small_height = ui.text_style_height(&egui::TextStyle::Small);
+                let two_lines = (label_height + small_height + 2.0).ceil();
+                let content_height = (two_lines + 6.0).max(ui.spacing().interact_size.y);
                 let row_height = content_height + 8.0;
                 let footer_height = if self.public_visible { 48.0 } else { 24.0 };
                 egui::ScrollArea::vertical()
@@ -134,16 +132,22 @@ impl Containers {
                                 !stale,
                                 content_height,
                                 |ui| {
-                                    row_column(ui, name_width, content_height, |ui| {
-                                        primary_line(ui, |ui| {
-                                            let label = egui::Label::new(
+                                    let name_height = if row.status.is_empty() {
+                                        label_height
+                                    } else {
+                                        two_lines
+                                    };
+                                    page::column(ui, name_width, name_height, |ui| {
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        ui.add(
+                                            egui::Label::new(
                                                 RichText::new(&row.name)
                                                     .strong()
                                                     .color(p.text_primary),
                                             )
-                                            .truncate();
-                                            ui.add(label).on_hover_text(&row.name);
-                                        });
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(&row.name);
                                         if !row.status.is_empty() {
                                             ui.add(
                                                 egui::Label::new(
@@ -161,7 +165,7 @@ impl Containers {
                                         _ => p.text_muted,
                                     };
                                     if status_width > 0.0 {
-                                        row_column(ui, status_width, content_height, |ui| {
+                                        page::column(ui, status_width, small_height + 4.0, |ui| {
                                             let state = match row.state.as_str() {
                                                 "running" => "Running",
                                                 "exited" | "dead" | "created" => "Stopped",
@@ -171,24 +175,11 @@ impl Containers {
                                             };
                                             let dot =
                                                 if row.state == "running" { "●" } else { "○" };
-                                            primary_line(ui, |ui| {
-                                                chip(ui, &format!("{dot} {state}"), color);
-                                            });
+                                            chip(ui, &format!("{dot} {state}"), color);
                                         });
                                     }
                                     if image_width > 0.0 {
-                                        row_column(ui, image_width, content_height, |ui| {
-                                            primary_line(ui, |ui| {
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(&row.image)
-                                                            .color(p.text_primary),
-                                                    )
-                                                    .truncate(),
-                                                )
-                                                .on_hover_text(&row.image);
-                                            });
-                                        });
+                                        page::cell(ui, &row.image, image_width, p.text_primary);
                                     }
                                     let public = public_summary(&row.ports);
                                     if ports_width > 0.0 {
@@ -216,18 +207,20 @@ impl Containers {
                                         };
                                         let color = if public { p.warning } else { p.text_primary };
                                         let label = port_scope(&row.ports, public);
-                                        row_column(ui, ports_width, content_height, |ui| {
-                                            primary_line(ui, |ui| {
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(&ports)
-                                                            .monospace()
-                                                            .color(color),
-                                                    )
-                                                    .truncate(),
+                                        let ports_height = if label.is_some() {
+                                            two_lines
+                                        } else {
+                                            label_height
+                                        };
+                                        page::column(ui, ports_width, ports_height, |ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&ports).monospace().color(color),
                                                 )
-                                                .on_hover_text(&row.ports);
-                                            });
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(&row.ports);
                                             if let Some(label) = label {
                                                 ui.add(
                                                     egui::Label::new(
@@ -244,8 +237,13 @@ impl Containers {
                                             }
                                         });
                                     }
-                                    row_column(ui, ui.available_width(), content_height, |ui| {
-                                        primary_line(ui, |ui| {
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(
+                                            ui.available_width(),
+                                            ui.spacing().interact_size.y,
+                                        ),
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
                                             page::row_menu(ui, |ui| {
                                                 if status_width == 0.0 {
                                                     chip(ui, &format!("● {}", row.state), color);
@@ -273,8 +271,8 @@ impl Containers {
                                                     ui.close_menu();
                                                 }
                                             });
-                                        });
-                                    });
+                                        },
+                                    );
                                 },
                             ) {
                                 chosen = Some(row.id.clone());
@@ -318,23 +316,32 @@ fn container_columns_reserve_room_for_the_menu() {
 
 #[cfg(test)]
 #[test]
-fn container_primary_lines_align_with_and_without_secondary_text() {
+fn container_cells_center_single_and_two_line_values() {
     egui::__run_test_ui(|ui| {
         page::match_widgets(ui);
-        ui.horizontal(|ui| {
-            let height = ui.spacing().interact_size.y
-                + ui.spacing().item_spacing.y
-                + ui.text_style_height(&egui::TextStyle::Small);
-            let mut centers = Vec::new();
-            for (label, secondary) in [("Container", Some("Up 3 days")), ("Image", None)] {
-                row_column(ui, 100.0, height, |ui| {
-                    primary_line(ui, |ui| centers.push(ui.label(label).rect.center().y));
-                    if let Some(secondary) = secondary {
-                        ui.small(secondary);
-                    }
+        let body = ui.text_style_height(&egui::TextStyle::Body);
+        let small = ui.text_style_height(&egui::TextStyle::Small);
+        let two_lines = (body + small + 2.0).ceil();
+        page::table_row(
+            ui,
+            "test",
+            "Container",
+            0,
+            false,
+            true,
+            two_lines + 6.0,
+            |ui| {
+                let middle = ui.available_rect_before_wrap().center().y;
+                let text = page::column(ui, 100.0, two_lines, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let name = ui.label("Container").rect;
+                    let uptime = ui.small("Up 3 days").rect;
+                    name.union(uptime)
                 });
-            }
-            assert_eq!(centers[0], centers[1]);
-        });
+                let image = page::table_label(ui, 100.0, egui::Label::new("Image"));
+                assert!((text.center().y - middle).abs() <= 1.0);
+                assert!((image.rect.center().y - middle).abs() <= 1.0);
+            },
+        );
     });
 }

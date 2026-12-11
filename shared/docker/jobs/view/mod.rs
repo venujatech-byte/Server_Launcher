@@ -129,12 +129,24 @@ impl JobsView {
         ui: &mut Ui,
         queue: &mut JobQueue,
         connected: Option<&Engine>,
+        machine: Option<&str>,
         builds: &crate::docker::builds::Builds,
+        tabs: Option<egui::Rect>,
     ) -> Option<u64> {
         let mut rebuild = None;
-        page::resource_panes(ui, |ui, pane| match pane {
-            page::Pane::List => self.list(ui, queue),
-            page::Pane::Detail => rebuild = self.details(ui, queue, connected, builds),
+        page::resource_panes(ui, tabs, |ui, pane| {
+            let Some(machine) = machine else {
+                if pane == page::Pane::List {
+                    page::panel(ui, |ui| {
+                        ui.label("Select a PC to see its Docker jobs.");
+                    });
+                }
+                return;
+            };
+            match pane {
+                page::Pane::List => self.list(ui, queue, machine),
+                page::Pane::Detail => rebuild = self.details(ui, queue, connected, builds, machine),
+            }
         });
         rebuild
     }
@@ -175,7 +187,10 @@ fn elapsed(snapshot: &JobSnapshot) -> String {
     let Some(start) = snapshot.started_at else {
         return "—".into();
     };
-    let Some(finish) = snapshot.finished_at.or_else(|| active(snapshot.state).then(SystemTime::now)) else {
+    let Some(finish) = snapshot
+        .finished_at
+        .or_else(|| active(snapshot.state).then(SystemTime::now))
+    else {
         return "—".into();
     };
     let seconds = finish.duration_since(start).unwrap_or_default().as_secs();

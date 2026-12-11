@@ -262,11 +262,11 @@ pub(in crate::docker) fn match_widgets(ui: &mut Ui) {
     let p = theme(ui);
     let style = ui.style_mut();
     for (text_style, size) in [
-        (egui::TextStyle::Heading, 17.0),
-        (egui::TextStyle::Body, 12.5),
-        (egui::TextStyle::Button, 12.0),
-        (egui::TextStyle::Small, 11.0),
-        (egui::TextStyle::Monospace, 11.5),
+        (egui::TextStyle::Heading, 16.0),
+        (egui::TextStyle::Body, 12.0),
+        (egui::TextStyle::Button, 11.5),
+        (egui::TextStyle::Small, 10.5),
+        (egui::TextStyle::Monospace, 11.0),
     ] {
         if let Some(font) = style.text_styles.get_mut(&text_style) {
             font.size = size;
@@ -362,6 +362,27 @@ pub(in crate::docker) fn panel(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
 pub(in crate::docker) fn detail_card(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
     Frame::none().fill(theme(ui).bg_subtle).rounding(12.0).inner_margin(10.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
+        contents(ui);
+    });
+}
+
+pub(in crate::docker) fn detail_fact(
+    ui: &mut Ui,
+    label: &str,
+    extra_line: bool,
+    contents: impl FnOnce(&mut Ui),
+) {
+    let extra_height = if extra_line {
+        ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y
+    } else {
+        0.0
+    };
+    let height = ui.text_style_height(&egui::TextStyle::Body)
+        + ui.spacing().item_spacing.y + ui.spacing().interact_size.y + extra_height;
+    detail_card(ui, |ui| {
+        ui.set_min_height(height);
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        form_label(ui, label);
         contents(ui);
     });
 }
@@ -534,7 +555,7 @@ pub(in crate::docker) fn table_row(
         Frame::none()
             .fill(fill)
             .rounding(8.0)
-            .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+            .inner_margin(egui::Margin { left: 10.0, right: 6.0, top: 4.0, bottom: 4.0 })
             .show(ui, |ui| {
                 ui.style_mut().interaction.selectable_labels = false;
                 ui.set_min_width(ui.available_width());
@@ -600,7 +621,7 @@ pub(in crate::docker) fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
         ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
         let p = theme(ui);
         ui.horizontal(|ui| {
-            ui.add_space(6.0);
+            ui.add_space(10.0);
             for &(label, width) in columns {
                 let mut title = label.to_ascii_lowercase();
                 if let Some(first) = title.get_mut(..1) {
@@ -635,11 +656,7 @@ pub(in crate::docker) enum Pane {
     Detail,
 }
 
-pub(in crate::docker) fn resource_panes(ui: &mut Ui, show: impl FnMut(&mut Ui, Pane)) {
-    resource_panes_with_tabs(ui, None, show);
-}
-
-pub(in crate::docker) fn resource_panes_with_tabs(
+pub(in crate::docker) fn resource_panes(
     ui: &mut Ui,
     tabs: Option<egui::Rect>,
     mut show: impl FnMut(&mut Ui, Pane),

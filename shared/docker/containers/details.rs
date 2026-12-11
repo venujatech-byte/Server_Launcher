@@ -29,46 +29,57 @@ impl Containers {
                         .unwrap_or_default()
                         .trim_start_matches('/');
                     let state = info["State"]["Status"].as_str().unwrap_or("Unavailable");
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.spacing_mut().item_spacing.x = 5.0;
-                            let (status, color) = match state {
-                                "running" => ("● Running", p.success),
-                                "paused" => ("● Paused", p.warning),
-                                "restarting" => ("● Restarting", p.warning),
-                                "exited" | "dead" | "created" => ("○ Stopped", p.text_muted),
-                                _ => (state, p.text_muted),
-                            };
-                            if let Some(id) = info["Id"].as_str().filter(|id| !id.is_empty()) {
-                                let short = id.get(..12).unwrap_or(id);
-                                let caption = if ui.available_width() >= 280.0 {
-                                    format!("{short}  {}", crate::lucide::COPY)
-                                } else {
-                                    crate::lucide::COPY.to_owned()
-                                };
-                                if ui
-                                    .button(RichText::new(caption).monospace())
-                                    .on_hover_text(format!("Copy container ID: {id}"))
-                                    .clicked()
-                                {
-                                    ui.ctx().copy_text(id.to_owned());
-                                }
+                    ui.horizontal(|ui| {
+                        let (status, color) = match state {
+                            "running" => ("● Running", p.success),
+                            "paused" => ("● Paused", p.warning),
+                            "restarting" => ("● Restarting", p.warning),
+                            "exited" | "dead" | "created" => ("○ Stopped", p.text_muted),
+                            _ => (state, p.text_muted),
+                        };
+                        let id = info["Id"].as_str().filter(|id| !id.is_empty());
+                        let caption = id.map(|id| {
+                            if ui.available_width() >= 280.0 {
+                                format!("{}  {}", id.get(..12).unwrap_or(id), crate::lucide::COPY)
+                            } else {
+                                crate::lucide::COPY.to_owned()
                             }
-                            super::chip(ui, status, color);
-                            ui.with_layout(
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    ui.add(
-                                        egui::Label::new(RichText::new(name).heading().strong())
-                                            .truncate(),
-                                    )
-                                    .on_hover_text(name);
-                                },
-                            );
-                        },
-                    );
+                        });
+                        let measure = |text: &str, style: egui::TextStyle| {
+                            ui.painter()
+                                .layout_no_wrap(
+                                    text.to_owned(),
+                                    style.resolve(ui.style()),
+                                    p.text_primary,
+                                )
+                                .size()
+                                .x
+                        };
+                        let reserve = measure(status, egui::TextStyle::Small)
+                            + 12.0
+                            + caption.as_deref().map_or(0.0, |caption| {
+                                measure(caption, egui::TextStyle::Monospace)
+                                    + 2.0 * ui.spacing().button_padding.x
+                            })
+                            + 2.0 * ui.spacing().item_spacing.x;
+                        let heading = RichText::new(name).heading().strong();
+                        let width = measure(name, egui::TextStyle::Heading)
+                            .min((ui.available_width() - reserve - 3.0).max(0.0));
+                        page::table_label(ui, width, egui::Label::new(heading)).on_hover_text(name);
+                        super::chip(ui, status, color);
+                        if let Some((id, caption)) = id.zip(caption) {
+                            if ui
+                                .add(page::focus_button(egui::Button::new(
+                                    RichText::new(caption).monospace(),
+                                )))
+                                .on_hover_text("Copy container ID")
+                                .clicked()
+                            {
+                                ui.ctx().copy_text(id.to_owned());
+                            }
+                        }
+                    });
+                    ui.add_space(3.0);
                 }
                 if self.selected.is_none() {
                     ui.colored_label(p.text_muted, "Select a container to see its details.");
@@ -99,6 +110,7 @@ impl Containers {
                     ui.horizontal_wrapped(tabs);
                     actions(ui, lifecycle);
                 }
+                ui.add_space(3.0);
                 lifecycle.render(
                     ui,
                     engine,

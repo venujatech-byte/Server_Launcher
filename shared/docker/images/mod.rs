@@ -90,6 +90,7 @@ impl Images {
         revision: u64,
         actions: &mut super::image_actions::ImageActions,
         stale: bool,
+        tabs: Option<egui::Rect>,
     ) {
         if let Some(result) = poll(&mut self.pending) {
             match result {
@@ -149,7 +150,7 @@ impl Images {
         }
 
         let mut chosen = None;
-        page::resource_panes(ui, |ui, pane| match pane {
+        page::resource_panes(ui, tabs, |ui, pane| match pane {
             page::Pane::List => chosen = self.list(ui, stale),
             page::Pane::Detail => self.details(ui, engine, actions, stale),
         });

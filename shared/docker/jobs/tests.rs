@@ -139,7 +139,13 @@ fn json_history_restores_jobs_without_resuming_them() {
     running.data.lock().unwrap().id = 6;
     let queued = fixture_job(JobState::Queued);
     queued.data.lock().unwrap().id = 7;
-    store.update(&VecDeque::from([failed, running, queued]));
+    let other_pc = fixture_job(JobState::Succeeded);
+    {
+        let mut data = other_pc.data.lock().unwrap();
+        data.id = 8;
+        data.target.machine = "fixture@host:22".into();
+    }
+    store.update(&VecDeque::from([failed, running, queued, other_pc]));
     assert!(store.error().is_none());
     assert!(history::History::open(&path, &Arc::default()).is_err());
     assert!(!std::fs::read_to_string(&path).unwrap().contains("fixture-secret"));
@@ -152,10 +158,11 @@ fn json_history_restores_jobs_without_resuming_them() {
     assert_eq!(records[0].snapshot().state, JobState::Failed);
     assert_eq!(records[1].snapshot().state, JobState::Unknown);
     assert_eq!(records[2].snapshot().state, JobState::Canceled);
-    queue.clear_finished();
+    queue.clear_finished("This PC");
     drop(queue);
 
     let queue = JobQueue::with_history(&path);
-    assert_eq!(queue.records().len(), 1);
+    assert_eq!(queue.records().len(), 2);
     assert_eq!(queue.records()[0].snapshot().id, 6);
+    assert_eq!(queue.records()[1].snapshot().id, 8);
 }

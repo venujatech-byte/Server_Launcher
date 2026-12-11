@@ -85,12 +85,14 @@ impl JobQueue {
         self.revision.load(Ordering::Acquire)
     }
 
-    pub(super) fn clear_finished(&mut self) {
+    pub(super) fn clear_finished(&mut self, machine: &str) {
         self.records.retain(|job| {
-            matches!(
-                job.snapshot().state,
-                JobState::Queued | JobState::Running | JobState::Unknown
-            )
+            let snapshot = job.snapshot();
+            snapshot.target.machine != machine
+                || matches!(
+                    snapshot.state,
+                    JobState::Queued | JobState::Running | JobState::Unknown
+                )
         });
         self.revision.fetch_add(1, Ordering::Release);
         self.update_history();

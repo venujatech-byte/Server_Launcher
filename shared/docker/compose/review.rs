@@ -121,7 +121,7 @@ pub(super) struct Service {
     pub(super) name: String,
     pub(super) source: String,
     pub(super) ports: Vec<Port>,
-    pub(super) status: Option<String>,
+    pub(super) status: Option<(usize, usize)>,
 }
 
 pub(super) struct Port {
@@ -138,6 +138,15 @@ pub(super) struct Review {
 }
 
 impl Review {
+    pub(super) fn container_counts(&self) -> Option<(usize, usize)> {
+        self.services
+            .iter()
+            .try_fold((0, 0), |(running, total), service| {
+                let (service_running, service_total) = service.status?;
+                Some((running + service_running, total + service_total))
+            })
+    }
+
     pub(super) fn set_service_status(&mut self, status: &[ServiceStatus]) {
         for service in &mut self.services {
             let count = status
@@ -148,11 +157,7 @@ impl Review {
                 .iter()
                 .filter(|row| row.service == service.name && row.state == "running")
                 .count();
-            service.status = Some(if count == 0 {
-                "Not created".into()
-            } else {
-                format!("Running {running}/{count}")
-            });
+            service.status = Some((running, count));
         }
     }
 

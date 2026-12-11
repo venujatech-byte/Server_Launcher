@@ -8,6 +8,7 @@ impl DockerPage {
     pub(super) fn render_workspace(
         &mut self,
         ui: &mut Ui,
+        selected: &str,
         host: Option<&SshRemoteHost>,
         event_state: EventState,
     ) {
@@ -16,7 +17,7 @@ impl DockerPage {
         if let Some(Connection::Online(_, engine)) = &self.connection {
             ui.add_space(3.0);
             let available = ui.available_width();
-            let tab_width = if self.view == View::Containers && available >= 790.0 {
+            let tab_width = if available >= 790.0 {
                 ((available - 14.0) * 0.5 - 2.0).min(550.0)
             } else {
                 available.min(550.0)
@@ -140,6 +141,7 @@ impl DockerPage {
                         event_state.revision(Inventory::Images),
                         &mut self.image_actions,
                         stale,
+                        Some(tabs),
                     );
                     if let Some((id, label)) = self.image_actions.take_create_request() {
                         self.image_actions.close_review();
@@ -148,9 +150,10 @@ impl DockerPage {
                         ui.ctx().request_repaint();
                     }
                 }
-                View::Builds => self
-                    .builds
-                    .render(ui, engine, &engine_name, &mut self.jobs, stale),
+                View::Builds => {
+                    self.builds
+                        .render(ui, engine, &engine_name, &mut self.jobs, stale, Some(tabs))
+                }
                 View::Compose => self.compose.render(
                     ui,
                     engine,
@@ -158,6 +161,7 @@ impl DockerPage {
                     event_state.revision(Inventory::Compose),
                     &mut self.jobs,
                     stale,
+                    Some(tabs),
                 ),
                 View::Volumes => {
                     if let Some(id) = self.volumes.render(
@@ -167,6 +171,7 @@ impl DockerPage {
                         event_state.revision(Inventory::Volumes),
                         &mut self.jobs,
                         stale,
+                        Some(tabs),
                     ) {
                         self.volumes.close_form();
                         self.view = View::Containers;
@@ -183,6 +188,7 @@ impl DockerPage {
                         event_state.revision(Inventory::Networks),
                         &mut self.jobs,
                         stale,
+                        Some(tabs),
                     ) {
                         self.networks.close_form();
                         self.view = View::Containers;
@@ -192,11 +198,14 @@ impl DockerPage {
                     }
                 }
                 View::Jobs => {
+                    let machine = super::super::jobs::JobTarget::machine_name(host);
                     if let Some(id) = self.jobs_view.render(
                         ui,
                         &mut self.jobs,
                         (!stale).then_some(engine),
+                        Some(&machine),
                         &self.builds,
+                        Some(tabs),
                     ) {
                         if self.builds.open_rebuild(id, &engine.job_target()) {
                             self.view = View::Builds;
@@ -216,8 +225,16 @@ impl DockerPage {
                 self.view = View::Jobs;
             }
             if self.view == View::Jobs {
-                self.jobs_view
-                    .render(ui, &mut self.jobs, None, &self.builds);
+                let machine = (host.is_some() || selected == "local")
+                    .then(|| super::super::jobs::JobTarget::machine_name(host));
+                self.jobs_view.render(
+                    ui,
+                    &mut self.jobs,
+                    None,
+                    machine.as_deref(),
+                    &self.builds,
+                    None,
+                );
             }
         }
     }

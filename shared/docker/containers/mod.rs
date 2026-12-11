@@ -164,7 +164,7 @@ impl Containers {
         }
 
         let mut chosen = None;
-        super::ui_kit::resource_panes_with_tabs(ui, tabs, |ui, pane| match pane {
+        super::page::resource_panes(ui, tabs, |ui, pane| match pane {
             super::page::Pane::List => chosen = self.list(ui, stale),
             super::page::Pane::Detail => {
                 self.details(ui, engine, lifecycle, queue, engine_name, stale);

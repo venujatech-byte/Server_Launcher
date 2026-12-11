@@ -117,81 +117,94 @@ impl Logs {
         }
         let p = crate::docker::page::theme(ui);
         let compact = container && ui.available_width() < 480.0;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            if container {
-                ui.spacing_mut().button_padding.x = 7.0;
-            }
-            let reload = if compact {
-                crate::lucide::REFRESH_CW.into()
-            } else if container {
-                format!("{}  Reload", crate::lucide::REFRESH_CW)
-            } else {
-                "Reload recent".into()
-            };
-            if ui
-                .add_enabled(
-                    !stale,
-                    crate::docker::page::focus_button(egui::Button::new(reload)),
-                )
-                .on_hover_text("Reload recent logs")
-                .on_disabled_hover_text(STALE_MESSAGE)
-                .clicked()
-            {
-                restart = Some(false);
-            }
-            if ui
-                .add_enabled(
-                    !stale,
-                    crate::docker::page::focus_button(egui::Button::new(
-                        if following && container {
-                            RichText::new("●  Following").color(p.success)
-                        } else if following {
-                            RichText::new("Stop following")
-                        } else {
-                            RichText::new("Follow")
-                        },
-                    )),
-                )
-                .on_hover_text(if following {
-                    "Stop following"
-                } else {
-                    "Follow live logs"
-                })
-                .on_disabled_hover_text(STALE_MESSAGE)
-                .clicked()
-            {
-                if following {
-                    session.cancel.store(true, Ordering::Release);
-                } else {
-                    restart = Some(true);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+            egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                if container {
+                    ui.spacing_mut().button_padding = egui::vec2(7.0, 2.0);
+                    if let Some(font) = ui.style_mut().text_styles.get_mut(&egui::TextStyle::Button)
+                    {
+                        font.size = 11.0;
+                    }
                 }
-            }
-            if container {
-                self.view.options(ui);
-            } else {
-                ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
-            }
-            if ui
-                .add_enabled(
-                    !text.is_empty(),
-                    crate::docker::page::focus_button(egui::Button::new(if compact {
-                        crate::lucide::COPY.into()
-                    } else if container {
-                        format!("{}  Copy", crate::lucide::COPY)
+                let reload = if compact {
+                    crate::lucide::REFRESH_CW.into()
+                } else if container {
+                    format!("{}  Reload", crate::lucide::REFRESH_CW)
+                } else {
+                    "Reload recent".into()
+                };
+                if ui
+                    .add_enabled(
+                        !stale,
+                        crate::docker::page::focus_button(egui::Button::new(reload)),
+                    )
+                    .on_hover_text("Reload recent logs")
+                    .on_disabled_hover_text(STALE_MESSAGE)
+                    .clicked()
+                {
+                    restart = Some(false);
+                }
+                if ui
+                    .add_enabled(
+                        !stale,
+                        crate::docker::page::focus_button(egui::Button::new(
+                            if following && container {
+                                RichText::new(if compact {
+                                    "●  Following"
+                                } else {
+                                    "●  Stop following"
+                                })
+                                .color(p.success)
+                            } else if following {
+                                RichText::new("Stop following")
+                            } else {
+                                RichText::new("Follow")
+                            },
+                        )),
+                    )
+                    .on_hover_text(if following {
+                        "Stop following"
                     } else {
-                        "Copy logs".into()
-                    })),
-                )
-                .on_hover_text("Copy all captured logs")
-                .clicked()
-            {
-                ui.ctx().copy_text(text.to_string());
-            }
-            if container {
-                self.view.download(ui, &text);
-            }
-        });
+                        "Follow live logs"
+                    })
+                    .on_disabled_hover_text(STALE_MESSAGE)
+                    .clicked()
+                {
+                    if following {
+                        session.cancel.store(true, Ordering::Release);
+                    } else {
+                        restart = Some(true);
+                    }
+                }
+                if container {
+                    self.view.options(ui);
+                } else {
+                    ui.checkbox(&mut self.auto_scroll, "Auto-scroll");
+                }
+                if ui
+                    .add_enabled(
+                        !text.is_empty(),
+                        crate::docker::page::focus_button(egui::Button::new(if compact {
+                            crate::lucide::COPY.into()
+                        } else if container {
+                            format!("{}  Copy", crate::lucide::COPY)
+                        } else {
+                            "Copy logs".into()
+                        })),
+                    )
+                    .on_hover_text("Copy all captured logs")
+                    .clicked()
+                {
+                    ui.ctx().copy_text(text.to_string());
+                }
+                if container {
+                    self.view.download(ui, &text);
+                }
+            },
+        );
         if let Some(follow) = restart {
             self.session = Some(Session::start(repaint(ui), make_command, follow));
         }

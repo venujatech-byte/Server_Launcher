@@ -216,67 +216,125 @@ impl Lifecycle {
         };
         let label = review.action.label();
         let mut close = false;
-        page::dialog(
-            ui.ctx(),
-            "docker-container-lifecycle-confirm",
-            &format!("{label} container"),
-        )
-        .show(ui.ctx(), |ui| {
-            page::dialog_style(ui);
-            ui.label(RichText::new(&review.name).strong());
-            ui.colored_label(page::theme(ui).text_muted, engine_name);
-            for dependency in &review.dependencies {
-                ui.label(dependency);
-            }
-            let valid = match review.action {
-                Action::Remove => {
-                    dialog_remove::render(ui);
-                    true
+        let title = format!("{label} container");
+        let p = page::theme(ui);
+        let destructive = matches!(review.action, Action::Stop | Action::Remove);
+        let icon = match review.action {
+            Action::Start | Action::Unpause => crate::lucide::PLAY,
+            Action::Stop => crate::lucide::STOP_FILLED,
+            Action::Restart => crate::lucide::REFRESH_CW,
+            Action::Pause => crate::lucide::PAUSE,
+            Action::Rename => crate::lucide::PENCIL,
+            Action::Remove => crate::lucide::TRASH,
+        };
+        let width = crate::docker::ui_kit::form_width(ui.ctx(), 304.0);
+        page::dialog(ui.ctx(), "docker-container-lifecycle-confirm", &title)
+            .title_bar(false)
+            .default_width(width)
+            .default_height(0.0)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .frame(
+                egui::Frame::window(&ui.ctx().style())
+                    .fill(p.bg_card)
+                    .rounding(12.0)
+                    .inner_margin(12.0),
+            )
+            .show(ui.ctx(), |ui| {
+                page::match_widgets(ui);
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    ui.colored_label(if destructive { p.danger } else { p.info }, icon);
+                    ui.label(RichText::new(&title).heading().strong());
+                });
+                ui.add(egui::Label::new(RichText::new(engine_name).color(p.text_muted)).truncate())
+                    .on_hover_text(engine_name);
+                egui::Frame::none()
+                    .fill(p.bg_input)
+                    .rounding(6.0)
+                    .inner_margin(6.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(RichText::new(&review.name).monospace()).truncate(),
+                        )
+                        .on_hover_text(&review.name);
+                    });
+                for dependency in &review.dependencies {
+                    ui.add(
+                        egui::Label::new(RichText::new(dependency).small().color(p.text_muted))
+                            .truncate(),
+                    )
+                    .on_hover_text(dependency);
                 }
-                Action::Rename => dialog_rename::render(ui, &mut review.rename_to, &review.name),
-                _ => true,
-            };
-            if let Err(error) = &verification {
-                ui.colored_label(page::theme(ui).warning, error);
-            }
-            if let Some(error) = &self.error {
-                ui.colored_label(page::theme(ui).danger, error);
-            }
-            ui.horizontal(|ui| {
-                close = ui.button("Cancel").clicked();
-                let button = if matches!(review.action, Action::Stop | Action::Remove) {
-                    egui::Button::new(label).fill(page::theme(ui).danger_subtle)
-                } else {
-                    page::primary(ui, label)
-                };
-                if ui
-                    .add_enabled(
-                        valid && !busy && verification.is_ok(),
-                        page::focus_button(button),
-                    )
-                    .on_disabled_hover_text(
-                        verification
-                            .as_ref()
-                            .err()
-                            .map(String::as_str)
-                            .unwrap_or("Wait for the current job or enter a valid new name."),
-                    )
-                    .clicked()
-                {
-                    match submit(engine, queue, review) {
-                        Ok(job) => {
-                            self.jobs.push(Record {
-                                job,
-                                previous: JobState::Queued,
-                                notification: Some(format!("{label} {}", review.name)),
-                            });
-                            close = true;
-                        }
-                        Err(error) => self.error = Some(error),
+                let valid = match review.action {
+                    Action::Remove => {
+                        dialog_remove::render(ui);
+                        true
                     }
+                    Action::Rename => {
+                        dialog_rename::render(ui, &mut review.rename_to, &review.name)
+                    }
+                    _ => true,
+                };
+                if let Err(error) = &verification {
+                    ui.colored_label(page::theme(ui).warning, error);
                 }
+                if let Some(error) = &self.error {
+                    ui.colored_label(page::theme(ui).danger, error);
+                }
+                ui.add_space(4.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 26.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        let button = egui::Button::new(RichText::new(label).strong().color(
+                            if destructive {
+                                egui::Color32::WHITE
+                            } else {
+                                p.accent_text
+                            },
+                        ))
+                        .fill(if destructive { p.danger } else { p.accent })
+                        .stroke(egui::Stroke::NONE)
+                        .rounding(6.0)
+                        .min_size(egui::vec2(66.0, 26.0));
+                        if ui
+                            .add_enabled(
+                                valid && !busy && verification.is_ok(),
+                                page::focus_button(button),
+                            )
+                            .on_disabled_hover_text(
+                                verification.as_ref().err().map(String::as_str).unwrap_or(
+                                    "Wait for the current job or enter a valid new name.",
+                                ),
+                            )
+                            .clicked()
+                        {
+                            match submit(engine, queue, review) {
+                                Ok(job) => {
+                                    self.jobs.push(Record {
+                                        job,
+                                        previous: JobState::Queued,
+                                        notification: Some(format!("{label} {}", review.name)),
+                                    });
+                                    close = true;
+                                }
+                                Err(error) => self.error = Some(error),
+                            }
+                        }
+                        close |= ui
+                            .add(page::focus_button(
+                                egui::Button::new("Cancel")
+                                    .fill(p.bg_button)
+                                    .stroke(egui::Stroke::NONE)
+                                    .rounding(6.0)
+                                    .min_size(egui::vec2(66.0, 26.0)),
+                            ))
+                            .clicked()
+                            || ui.input(|input| input.key_pressed(egui::Key::Escape));
+                    },
+                );
             });
-        });
         if close {
             self.clear_review();
         }

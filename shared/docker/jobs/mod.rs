@@ -32,6 +32,10 @@ pub struct JobTarget {
 }
 
 impl JobTarget {
+    pub(super) fn machine_name(host: Option<&crate::config::SshRemoteHost>) -> String {
+        host.map_or_else(|| "This PC".into(), |host| format!("{}@{}:{}", host.user.trim(), host.host.trim(), host.port))
+    }
+
     pub(super) fn label(&self) -> String {
         format!("{} · {}", self.machine, self.endpoint)
     }
@@ -41,7 +45,7 @@ impl super::Engine {
     pub(super) fn job_target(&self) -> JobTarget {
         match self {
             Self::Local(target) => JobTarget {
-                machine: "This PC".into(),
+                machine: JobTarget::machine_name(None),
                 endpoint: target.context().into(),
             },
             Self::Remote(engine) => remote_target(engine),
@@ -50,9 +54,8 @@ impl super::Engine {
 }
 
 fn remote_target(engine: &SshEngine) -> JobTarget {
-    let host = &engine.host;
     JobTarget {
-        machine: format!("{}@{}:{}", host.user.trim(), host.host.trim(), host.port),
+        machine: JobTarget::machine_name(Some(&engine.host)),
         endpoint: engine.endpoint.context().into(),
     }
 }
@@ -67,7 +70,7 @@ impl JobEngine<'_> {
         match self {
             Self::Local(target) => (
                 JobTarget {
-                    machine: "This PC".into(),
+                    machine: JobTarget::machine_name(None),
                     endpoint: target.context().into(),
                 },
                 DockerCommand::new(target, operation)

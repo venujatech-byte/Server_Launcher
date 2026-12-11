@@ -95,7 +95,8 @@ fn compose_review_uses_only_identity_checked_service_status() {
     assert!(review.services[0].status.is_none());
     verify_status_ids(&rows, [id].into()).unwrap();
     review.set_service_status(&rows);
-    assert_eq!(review.services[0].status.as_deref(), Some("Running 1/1"));
+    assert_eq!(review.services[0].status, Some((1, 1)));
+    assert_eq!(review.container_counts(), Some((1, 1)));
 }
 
 #[test]

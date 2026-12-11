@@ -10,15 +10,16 @@ impl JobsView {
         queue: &JobQueue,
         connected: Option<&Engine>,
         builds: &crate::docker::builds::Builds,
+        machine: &str,
     ) -> Option<u64> {
         let mut rebuild = None;
         page::panel(ui, |ui| {
-            let id = self.selected;
-            let job = queue
-                .records()
-                .iter()
-                .find(|job| Some(job.snapshot().id) == id)
-                .or_else(|| id.is_none().then(|| queue.records().back()).flatten());
+            let job = self.selected.and_then(|id| {
+                queue.records().iter().find(|job| {
+                    let snapshot = job.snapshot();
+                    snapshot.id == id && snapshot.target.machine == machine
+                })
+            });
             let Some(job) = job else {
                 self.selected = None;
                 ui.label("Select a job to see its details.");
@@ -181,61 +182,60 @@ impl JobsView {
                     if snapshot.state == JobState::Unknown {
                         self.unknown(ui, connected, &snapshot);
                     }
-                    detail_card(ui, |ui| {
-                        let endpoint = &snapshot.target.endpoint;
-                        let target = |ui: &mut Ui| {
-                            ui.colored_label(p.text_muted, "Target");
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(&snapshot.target.machine).monospace().strong(),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(&snapshot.target.machine);
-                        };
-                        if ui.available_width() >= 400.0 {
-                            let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-                            ui.horizontal(|ui| {
-                                page::column(ui, width, 0.0, target);
-                                page::column(ui, width, 0.0, |ui| {
+                    egui::Frame::none()
+                        .fill(p.bg_subtle)
+                        .rounding(10.0)
+                        .inner_margin(egui::Margin::symmetric(9.0, 6.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let transport = if snapshot.target.machine == "This PC" {
+                                "Local"
+                            } else {
+                                "SSH"
+                            };
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(
+                                    ui.available_width(),
+                                    ui.text_style_height(&egui::TextStyle::Small) + 4.0,
+                                ),
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    chip(ui, transport, p.text_muted);
                                     ui.with_layout(
-                                        egui::Layout::top_down(egui::Align::Max),
+                                        egui::Layout::left_to_right(egui::Align::Center),
                                         |ui| {
-                                            ui.horizontal(|ui| {
-                                                chip(
-                                                    ui,
-                                                    if snapshot.target.machine == "This PC" {
-                                                        "Local"
-                                                    } else {
-                                                        "SSH"
-                                                    },
-                                                    p.text_muted,
-                                                )
-                                            });
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(endpoint)
-                                                        .monospace()
-                                                        .color(p.text_muted),
-                                                )
-                                                .truncate(),
-                                            )
-                                            .on_hover_text(endpoint);
+                                            ui.label(
+                                                RichText::new("Target").small().color(p.text_muted),
+                                            );
                                         },
                                     );
-                                });
-                            });
-                        } else {
-                            target(ui);
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(endpoint).monospace().color(p.text_muted),
-                                )
-                                .truncate(),
+                                },
+                            );
+                            let endpoint = &snapshot.target.endpoint;
+                            let machine_label = egui::Label::new(
+                                RichText::new(&snapshot.target.machine).monospace().strong(),
                             )
-                            .on_hover_text(endpoint);
-                        }
-                    });
+                            .truncate();
+                            let endpoint_label = egui::Label::new(
+                                RichText::new(endpoint).monospace().color(p.text_muted),
+                            )
+                            .truncate();
+                            if ui.available_width() >= 380.0 {
+                                ui.columns(2, |columns| {
+                                    columns[0]
+                                        .add(machine_label)
+                                        .on_hover_text(&snapshot.target.machine);
+                                    columns[1]
+                                        .add(endpoint_label.halign(egui::Align::Max))
+                                        .on_hover_text(endpoint);
+                                });
+                            } else {
+                                ui.add(machine_label)
+                                    .on_hover_text(&snapshot.target.machine);
+                                ui.add(endpoint_label).on_hover_text(endpoint);
+                            }
+                        });
                     let time_card = |label, at: Option<SystemTime>| {
                         let at = at.map(chrono::DateTime::<chrono::Local>::from);
                         (

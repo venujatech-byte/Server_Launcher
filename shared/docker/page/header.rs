@@ -43,7 +43,7 @@ impl DockerPage {
                     Some(Connection::Unavailable(label, _)) => (*label, p.danger),
                     None => ("Checking engine", p.text_muted),
                 };
-                let inline_container_metadata = self.view == View::Containers && ui.available_width() >= 620.0;
+                let inline_metadata = ui.available_width() >= 620.0;
                 let mut identity = |ui: &mut Ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
@@ -73,7 +73,7 @@ impl DockerPage {
                                 });
                         });
                         if let Some(meta) = &metadata {
-                            if inline_container_metadata {
+                            if inline_metadata {
                                 let caption = if event_state.live && !stale {
                                     format!("{meta} · Live updates on")
                                 } else {

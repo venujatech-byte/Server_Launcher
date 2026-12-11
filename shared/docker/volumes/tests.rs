@@ -67,7 +67,7 @@ fn a_volume_list_completed_while_stale_does_not_launch_inspection() {
     let context = egui::Context::default();
     let _ = context.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
-            volumes.render(ui, &engine, "Fixture", 0, &mut queue, true);
+            volumes.render(ui, &engine, "Fixture", 0, &mut queue, true, None);
         });
     });
     assert_eq!(volumes.current.as_ref().unwrap().rows.len(), 1);

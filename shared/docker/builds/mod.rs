@@ -202,6 +202,7 @@ impl Builds {
         engine_name: &str,
         queue: &mut JobQueue,
         stale: bool,
+        tabs: Option<egui::Rect>,
     ) {
         if self.open {
             self.editor(ui, engine, engine_name, queue, stale);
@@ -213,7 +214,7 @@ impl Builds {
         {
             self.selected = None;
         }
-        page::resource_panes(ui, |ui, pane| match pane {
+        page::resource_panes(ui, tabs, |ui, pane| match pane {
             page::Pane::List => self.history_panel(ui, &target),
             page::Pane::Detail => {
                 if self.selected.is_some() {

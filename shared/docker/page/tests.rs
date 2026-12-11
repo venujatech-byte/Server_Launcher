@@ -244,8 +244,10 @@ fn resource_panes_stay_inside_the_workspace_and_stack_when_narrow() {
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let bounds = ui.available_rect_before_wrap();
+                let tabs = egui::Rect::from_min_size(bounds.min, egui::vec2(300.0, 31.0));
+                ui.add_space(tabs.height());
                 let mut list_rect = egui::Rect::NOTHING;
-                resource_panes(ui, |pane_ui, pane| {
+                resource_panes(ui, Some(tabs), |pane_ui, pane| {
                     let clip = pane_ui.clip_rect();
                     assert!(bounds.contains_rect(clip));
                     assert!(!pane_ui.layout().is_horizontal());
@@ -254,7 +256,11 @@ fn resource_panes_stay_inside_the_workspace_and_stack_when_narrow() {
                     assert!(pane_ui.available_height() < initial_height);
                     match pane {
                         Pane::List => list_rect = clip,
-                        Pane::Detail if wide => assert!(list_rect.right() < clip.left()),
+                        Pane::Detail if wide => {
+                            assert!(list_rect.right() < clip.left());
+                            assert_eq!(clip.top(), tabs.top());
+                            assert_eq!(clip.bottom(), list_rect.bottom());
+                        }
                         Pane::Detail => assert!(list_rect.bottom() < clip.top()),
                     }
                 });

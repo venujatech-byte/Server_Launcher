@@ -137,6 +137,7 @@ impl Networks {
         revision: u64,
         queue: &mut JobQueue,
         stale: bool,
+        tabs: Option<egui::Rect>,
     ) -> Option<String> {
         let target = engine.job_target();
         self.switch_target(target.clone());
@@ -206,7 +207,7 @@ impl Networks {
 
         let blocked = stale || busy || self.error.is_some();
         let (mut selection, mut action, mut focus) = (None, None, None);
-        page::resource_panes(ui, |ui, pane| match pane {
+        page::resource_panes(ui, tabs, |ui, pane| match pane {
             page::Pane::List => selection = self.list(ui),
             page::Pane::Detail => (action, focus) = self.details(ui, blocked),
         });

@@ -13,7 +13,7 @@ The paths below are relative to `shared/docker/`.
 | Container Logs | `containers/tab_logs.rs` | `containers/logs_backend.rs`, `transport/engine.rs` |
 | Container Stats | `containers/tab_stats.rs` | `containers/stats_backend.rs`, `transport/engine.rs` |
 | Container Exec | `containers/tab_exec.rs` | `containers/exec_backend.rs`, `transport/command.rs` |
-| New Container | `containers/dialog_create_container.rs` | `containers/dialog_create_container.rs`, `jobs/queue.rs` |
+| New Container | `containers/dialog_create_container.rs` | `containers/create_backend.rs`, `jobs/queue.rs` |
 | Container lifecycle review | `containers/dialog_lifecycle.rs` | `containers/lifecycle_backend.rs`, `jobs/queue.rs` |
 | Rename container | `containers/dialog_rename.rs` | `containers/lifecycle_backend.rs` |
 | Remove container | `containers/dialog_remove.rs` | `containers/lifecycle_backend.rs` |

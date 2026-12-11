@@ -37,7 +37,7 @@ use transport::events;
 use transport::parsers;
 use transport::ssh_engine;
 pub(crate) use transport::sudo;
-use containers::dialog_create_container as create;
+use containers::create_backend as create;
 use containers::dialog_lifecycle as lifecycle;
 use containers::tab_logs as logs;
 use containers::tab_stats as stats;

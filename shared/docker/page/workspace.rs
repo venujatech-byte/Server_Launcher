@@ -97,7 +97,7 @@ impl DockerPage {
                 .rev()
                 .find(|(job, _)| job.snapshot().target == engine.job_target())
             {
-                ui.label(super::super::create::job_message(job.snapshot().state));
+                ui.label(super::super::containers::dialog_create_container::job_message(job.snapshot().state));
             }
             if let Some(job) = self
                 .create

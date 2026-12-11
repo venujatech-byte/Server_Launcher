@@ -1,7 +1,7 @@
 //! Regression tests for build commands, output, and SSH staging.
 
 use super::*;
-use super::progress::{summarize, update_progress};
+use super::progress::{parse_progress, update_progress};
 #[cfg(unix)]
 use super::runner::remote_recipe_setup;
 use super::spec::{normalize_dockerfile, valid_dockerfile};
@@ -57,11 +57,11 @@ fn windows_project_paths_use_the_same_relative_name_in_the_manifest_and_build() 
 #[test]
 fn progress_accepts_structured_vertices_and_plain_output() {
     assert_eq!(
-        summarize("{\"vertexes\":[{\"name\":\"COPY . .\",\"cached\":true}]}\nplain"),
+        parse_progress("{\"vertexes\":[{\"name\":\"COPY . .\",\"cached\":true}]}\nplain", true).0,
         "Cached · COPY . .\nplain\n"
     );
     assert_eq!(
-        summarize(r#"{"vertexes":[{"name":"[1/2] RUN npm ci","started":"2026-01-01T00:00:00Z","completed":"2026-01-01T00:00:02.5Z"}]}"#),
+        parse_progress(r#"{"vertexes":[{"name":"[1/2] RUN npm ci","started":"2026-01-01T00:00:00Z","completed":"2026-01-01T00:00:02.5Z"}]}"#, true).0,
         "Done · [1/2] RUN npm ci\tElapsed 2.5s\n"
     );
 }
@@ -168,4 +168,18 @@ fn ssh_recipe_uses_a_private_stage_and_preserves_project_files() {
     );
     assert!(!Path::new(stage).exists());
     assert_eq!(std::fs::read_to_string(existing).unwrap(), "original\n");
+}
+
+#[test]
+fn hidden_build_output_counts_each_vertex_without_retaining_log_text() {
+    let (log, counts) = parse_progress(
+        concat!(
+            r#"{"vertexes":[{"digest":"one","name":"fixture-secret"}]}"#, "\n",
+            r#"{"vertexes":[{"digest":"one","cached":true},{"digest":"two"}]}"#, "\n",
+            "fixture-secret",
+        ),
+        false,
+    );
+    assert_eq!(counts, Some((1, 2)));
+    assert!(log.is_empty());
 }

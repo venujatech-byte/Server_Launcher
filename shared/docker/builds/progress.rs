@@ -99,70 +99,55 @@ pub(super) fn run_progress(
 }
 
 pub(super) fn update_progress(progress: &Arc<Mutex<Progress>>, text: &str) {
+    let show_output = progress.lock().unwrap().show_job_output;
+    let (text, counts) = parse_progress(text, show_output);
+    let log = show_output.then(|| super::super::jobs::redact(text.as_bytes(), &[]));
+    let summary = if let Some((complete, total)) = counts {
+        Some(format!("{complete} of {total} reported build steps completed"))
+    } else {
+        log.as_deref()
+            .and_then(|log| log.lines().rfind(|line| !line.trim().is_empty() && *line != "[redacted]"))
+            .map(|line| line.chars().take(240).collect())
+    };
+
     let mut progress = progress.lock().unwrap();
-    if progress.show_job_output {
-        progress.log = super::super::jobs::redact(summarize(text).as_bytes(), &[]);
-        progress.job_output = Some(progress.log.as_str().into());
+    if let Some(log) = log {
+        progress.job_output = Some(log.as_str().into());
+        progress.log = log;
     }
-    let mut steps = std::collections::HashMap::<String, bool>::new();
-    for line in text.lines() {
-        let Ok(record) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        for vertex in record["vertexes"].as_array().into_iter().flatten() {
-            let Some(id) = vertex["digest"].as_str() else {
-                continue;
-            };
-            let complete =
-                !vertex["completed"].is_null() || vertex["cached"].as_bool() == Some(true);
-            steps
-                .entry(id.to_owned())
-                .and_modify(|prior| *prior |= complete)
-                .or_insert(complete);
-        }
-    }
-    if !steps.is_empty() {
-        let complete = steps.values().filter(|complete| **complete).count();
-        let summary = format!(
-            "{complete} of {} reported build steps completed",
-            steps.len()
-        );
-        if progress.summary.as_deref() != Some(&summary) {
-            progress.mirror(&summary);
-            progress.summary = Some(summary);
-        }
-    } else if let Some(last) = progress
-        .job_output
-        .as_deref()
-        .and_then(|log| {
-            log.lines()
-                .rfind(|line| !line.trim().is_empty() && *line != "[redacted]")
-        })
-    {
-        let last: String = last.chars().take(240).collect();
-        if progress.summary.as_ref() != Some(&last) {
-            progress.mirror(&last);
-            progress.summary = Some(last);
-        }
+    if let Some(summary) = summary.filter(|summary| progress.summary.as_ref() != Some(summary)) {
+        progress.mirror(&summary);
+        progress.summary = Some(summary);
     }
 }
 
-pub(super) fn summarize(raw: &str) -> String {
+pub(super) fn parse_progress(raw: &str, show_output: bool) -> (String, Option<(usize, usize)>) {
     use base64::Engine as _;
     let mut out = String::new();
+    let mut steps = std::collections::HashMap::<String, bool>::new();
     for line in raw.lines() {
         if let Ok(value) = serde_json::from_str::<Value>(line) {
             let mut handled = false;
             if let Some(vertices) = value["vertexes"].as_array() {
                 handled = true;
                 for vertex in vertices {
+                    let cached = vertex["cached"].as_bool() == Some(true);
+                    let finished = !vertex["completed"].is_null();
+                    if let Some(id) = vertex["digest"].as_str() {
+                        steps.entry(id.to_owned())
+                            .and_modify(|complete| *complete |= cached || finished)
+                            .or_insert(cached || finished);
+                    }
+                    if !show_output {
+                        continue;
+                    }
                     if let Some(name) = vertex["name"].as_str() {
                         let error = vertex["error"].as_str().filter(|value| !value.is_empty());
                         let status = if error.is_some() {
                             "Failed"
-                        } else if vertex["cached"].as_bool() == Some(true) {
+                        } else if cached {
                             "Cached"
-                        } else if !vertex["completed"].is_null() {
+                        } else if finished {
                             "Done"
                         } else if vertex["started"].is_null() {
                             "Pending"
@@ -193,7 +178,7 @@ pub(super) fn summarize(raw: &str) -> String {
                     }
                 }
             }
-            if let Some(logs) = value["logs"].as_array() {
+            if let Some(logs) = value["logs"].as_array().filter(|_| show_output) {
                 handled = true;
                 for log in logs {
                     if let Some(encoded) = log.get("data").and_then(Value::as_str) {
@@ -209,9 +194,14 @@ pub(super) fn summarize(raw: &str) -> String {
                 continue;
             }
         }
-        append_text(&mut out, line);
+        if show_output {
+            append_text(&mut out, line);
+        }
     }
-    out
+    let counts = (!steps.is_empty()).then(|| {
+        (steps.values().filter(|&&complete| complete).count(), steps.len())
+    });
+    (out, counts)
 }
 
 fn append_text(out: &mut String, value: &str) {

@@ -4,6 +4,7 @@ use crate::docker::{parsers::json_rows, valid_container_id, Engine};
 use serde::Deserialize;
 use serde_json::Value;
 use std::net::IpAddr;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Deserialize)]
 pub(super) struct Container {
@@ -26,9 +27,10 @@ const LIST_FORMAT: &str = concat!(
     r#""State":{{json .State}},"Status":{{json .Status}},"Ports":{{json .Ports}}}"#,
 );
 
-pub(super) fn inventory(engine: Engine) -> Result<Vec<Container>, String> {
-    let output =
-        engine.read("ps", &["--all", "--no-trunc", "--format", LIST_FORMAT])?;
+pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Vec<Container>, String> {
+    let output = engine.read_with_cancel(
+        "ps", &["--all", "--no-trunc", "--format", LIST_FORMAT], Some(cancel),
+    )?;
     json_rows(&output).collect()
 }
 

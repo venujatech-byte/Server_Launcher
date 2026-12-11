@@ -29,7 +29,7 @@ fn mount_details_show_engine_paths_and_access() {
 
 #[test]
 fn a_container_list_completed_while_stale_does_not_launch_inspection() {
-    use super::{Containers, Engine};
+    use super::{Containers, Engine, Read};
     use crate::docker::{jobs::JobQueue, lifecycle::Lifecycle, EngineTarget};
     let engine = Engine::Local(EngineTarget::new("fixture").unwrap());
     let id = "a".repeat(64);
@@ -40,7 +40,7 @@ fn a_container_list_completed_while_stale_does_not_launch_inspection() {
     send.send(Ok(vec![row])).unwrap();
     let mut containers = Containers {
         selected: Some(id),
-        inventory: Some(inventory),
+        inventory: Some(Read::from_receiver(inventory)),
         ..Default::default()
     };
     let mut lifecycle = Lifecycle::default();

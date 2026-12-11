@@ -372,6 +372,7 @@ impl DockerPage {
         self.networks.close_form();
         self.image_actions.close_review();
         self.containers.close_streams();
+        self.containers.pause_inventory();
         self.create = Default::default();
     }
 }

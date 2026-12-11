@@ -25,6 +25,7 @@ pub(super) use super::ui_kit::requests::{poll, spawn};
 pub(super) use super::ui_kit::{cell, chip};
 use backend::Container;
 use super::Engine;
+use super::ui_kit::requests::Read;
 use egui::Ui;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -53,7 +54,7 @@ pub struct Containers {
     rows: Vec<Container>,
     visible: super::page::FilteredIndex<Filter>,
     public_visible: bool,
-    inventory: Option<Receiver<Result<Vec<Container>, String>>>,
+    inventory: Option<Read<Vec<Container>>>,
     inventory_error: Option<String>,
     selected: Option<String>,
     overview: Option<Result<serde_json::Value, String>>,
@@ -88,6 +89,12 @@ impl Containers {
         self.last_refresh = None;
     }
 
+    pub(super) fn pause_inventory(&mut self) {
+        if self.inventory.take().is_some() {
+            self.invalidate();
+        }
+    }
+
     pub fn render(
         &mut self,
         ui: &mut Ui,
@@ -104,7 +111,7 @@ impl Containers {
         if lifecycle.take_completed(engine) {
             self.invalidate();
         }
-        if let Some(result) = poll(&mut self.inventory) {
+        if let Some(result) = Read::poll(&mut self.inventory) {
             match result {
                 Ok(rows) => {
                     self.rows = rows;
@@ -139,7 +146,7 @@ impl Containers {
             if delay.is_zero() {
                 self.revision = revision;
                 self.last_refresh = Some(Instant::now());
-                self.inventory = Some(spawn(ui, engine, backend::inventory));
+                self.inventory = Some(Read::start(ui, engine, backend::inventory));
             } else {
                 ui.ctx().request_repaint_after(delay);
             }

@@ -74,6 +74,9 @@ impl DockerPage {
                         }
                     });
                 });
+            if self.view != View::Containers {
+                self.containers.pause_inventory();
+            }
             ui.add_space(6.0);
             use super::super::events::Inventory;
             let name = host.map(target_label).unwrap_or_else(|| "This PC".into());

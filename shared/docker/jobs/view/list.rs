@@ -29,82 +29,68 @@ impl JobsView {
             }
             page::table_header(ui, &columns);
             let query = self.search.trim().to_lowercase();
+            let rows: Vec<_> = queue.records().iter().rev().filter(|job| {
+                let data = job.data.lock().unwrap();
+                self.filter.matches(data.state)
+                    && (query.is_empty()
+                        || data.details.label.to_lowercase().contains(&query)
+                        || data.target.label().to_lowercase().contains(&query))
+            }).collect();
+            if rows.is_empty() {
+                ui.label(if queue.records().is_empty() {
+                    "No jobs yet."
+                } else {
+                    "No jobs match these filters."
+                });
+                return;
+            }
+            let small = ui.text_style_height(&egui::TextStyle::Small);
+            let first_line = ui.text_style_height(&egui::TextStyle::Body)
+                .max(ui.spacing().interact_size.y)
+                .max(small + 4.0)
+                .max(20.0);
+            let row_content = first_line + ui.spacing().item_spacing.y + small;
             egui::ScrollArea::vertical()
                 .id_salt("docker-jobs-list")
                 .max_height(ui.available_height())
-                .show(ui, |ui| {
-                    let mut index = 0;
-                    for job in queue.records().iter().rev() {
-                        let snapshot = job.snapshot();
-                        let target = snapshot.target.label();
-                        if !self.filter.matches(snapshot.state)
-                            || !(snapshot.details.label.to_lowercase().contains(&query)
-                                || target.to_lowercase().contains(&query))
-                        {
-                            continue;
-                        }
+                .show_rows(ui, row_content + 8.0, rows.len(), |ui, range| {
+                    for index in range {
+                        let snapshot = rows[index].snapshot();
                         let selected = self.selected == Some(snapshot.id);
-                        let fill = if selected {
-                            page::theme(ui).bg_card_active
-                        } else if index % 2 == 0 {
-                            page::theme(ui).bg_subtle
-                        } else {
-                            page::theme(ui).bg_card
-                        };
-                        index += 1;
-                        ui.push_id(snapshot.id, |ui| {
-                            egui::Frame::none()
-                                .fill(fill)
-                                .rounding(7.0)
-                                .inner_margin(6.0)
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    ui.horizontal(|ui| {
-                                        let title = egui::Label::new(
-                                            RichText::new(&snapshot.details.label).strong(),
-                                        )
-                                        .sense(egui::Sense::click())
-                                        .truncate()
-                                        .halign(egui::Align::Min);
-                                        if page::table_label(ui, operation_width, title)
-                                            .on_hover_text(&snapshot.details.label)
-                                            .clicked()
-                                        {
-                                            self.selected = Some(snapshot.id);
-                                        }
-                                        let (label, color) = state_badge(ui, snapshot.state);
-                                        page::column(ui, status_width, 20.0,
-                                            |ui| {
-                                                chip(ui, label, color);
-                                            },
-                                        );
-                                        if show_started {
-                                            cell(
-                                                ui,
-                                                &stamp(
-                                                    snapshot
-                                                        .started_at
-                                                        .or(Some(snapshot.queued_at)),
-                                                ),
-                                                time_width,
-                                                p.text_muted,
-                                            );
-                                        }
+                        page::table_row(ui, snapshot.id, index, selected, row_content, |ui| {
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    let title = egui::Label::new(
+                                        RichText::new(&snapshot.details.label).strong(),
+                                    )
+                                    .sense(egui::Sense::click())
+                                    .halign(egui::Align::Min);
+                                    if page::table_label(ui, operation_width, title)
+                                        .on_hover_text(&snapshot.details.label)
+                                        .clicked()
+                                    {
+                                        self.selected = Some(snapshot.id);
+                                    }
+                                    let (label, color) = state_badge(ui, snapshot.state);
+                                    page::column(ui, status_width, first_line, |ui| {
+                                        chip(ui, label, color);
                                     });
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(target).small().color(page::theme(ui).text_muted),
-                                        )
-                                        .truncate(),
-                                    );
+                                    if show_started {
+                                        cell(
+                                            ui,
+                                            &stamp(snapshot.started_at.or(Some(snapshot.queued_at))),
+                                            time_width,
+                                            p.text_muted,
+                                        );
+                                    }
                                 });
-                        });
-                    }
-                    if index == 0 {
-                        ui.label(if queue.records().is_empty() {
-                            "No jobs yet."
-                        } else {
-                            "No jobs match these filters."
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(snapshot.target.label()).small().color(p.text_muted),
+                                    )
+                                    .truncate(),
+                                );
+                            });
                         });
                     }
                 });

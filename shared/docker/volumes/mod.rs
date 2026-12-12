@@ -116,9 +116,6 @@ impl Volumes {
         self.switch_target(target.clone());
         let update = self.records.poll(&target);
         let busy = update.busy;
-        if update.changed {
-            self.invalidate();
-        }
         if let Some(job) = update.latest {
             let state = match job.state {
                 JobState::Queued => "Queued",
@@ -134,6 +131,9 @@ impl Volumes {
                     "Docker refused the volume operation. Refresh and check the volume and its attachments."
                 } else { job.output.trim() });
             }
+        }
+        if update.changed {
+            self.invalidate();
         }
         if let Some(result) = Read::poll(&mut self.pending) {
             match result {

@@ -218,3 +218,31 @@ fn completed_engine_restarts_are_saved_with_their_machine() {
     assert_eq!(records[1].snapshot().state, JobState::Failed);
     assert!(records[1].snapshot().output.contains("Service unavailable."));
 }
+
+#[test]
+fn resource_actions_release_finished_jobs_once_per_target() {
+    let mut actions = Mutations::default();
+    let older = fixture_job(JobState::Running);
+    let target = older.snapshot().target;
+    let latest = fixture_job(JobState::Canceled);
+    latest.data.lock().unwrap().id = 1;
+    let released = Arc::downgrade(&latest.data);
+    let other = fixture_job(JobState::Succeeded);
+    other.data.lock().unwrap().target.endpoint = "other".into();
+    let second = other.snapshot().target;
+    actions.push(older.clone());
+    actions.push(latest);
+    actions.push(other);
+
+    let update = actions.poll(&target);
+    assert!(update.busy && update.changed);
+    assert_eq!(update.latest.unwrap().state, JobState::Canceled);
+    assert!(released.upgrade().is_none());
+    assert!(!actions.poll(&target).changed);
+    older.data.lock().unwrap().state = JobState::Succeeded;
+    let update = actions.poll(&target);
+    assert!(update.changed && !update.busy);
+    assert_eq!(update.latest.unwrap().state, JobState::Canceled);
+    assert!(actions.poll(&second).changed);
+    assert!(!actions.poll(&second).changed);
+}

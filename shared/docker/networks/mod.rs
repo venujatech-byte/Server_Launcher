@@ -144,9 +144,6 @@ impl Networks {
         self.switch_target(target.clone());
         let update = self.records.poll(&target);
         let busy = update.busy;
-        if update.changed {
-            self.invalidate();
-        }
         if let Some(job) = update.latest {
             let state = match job.state {
                 JobState::Queued => "Queued",
@@ -162,6 +159,9 @@ impl Networks {
                     "Docker refused the network operation. Refresh and check the selected network and container."
                 } else { job.output.trim() });
             }
+        }
+        if update.changed {
+            self.invalidate();
         }
         if let Some(result) = Read::poll(&mut self.pending) {
             match result {

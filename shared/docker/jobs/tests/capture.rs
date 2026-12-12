@@ -83,7 +83,7 @@ fn registry_cancel_after_dispatch_is_an_interruption() {
     let mut command = Command::new("sleep");
     command.arg("30");
     let error = crate::docker::registry::login_process(
-        command, zeroize::Zeroizing::new("fixture".into()), &job, Duration::from_secs(2),
+        command, &crate::docker::sudo::Access::Direct, zeroize::Zeroizing::new("fixture".into()), &job, Duration::from_secs(2),
     ).unwrap_err();
     assert!(job.live.lock().unwrap().dispatched);
     assert_eq!(error.kind(), io::ErrorKind::Interrupted);
@@ -97,7 +97,7 @@ fn archive_stdout_bypasses_the_redacted_diagnostic_pipe() {
     let mut command = Command::new("sh");
     command.args(["-c", "printf 'archive'; printf 'token=fixture\\ndone\\n' >&2"]);
     let output = capture_job(
-        command, Duration::from_secs(2), &job, JobOutput::Redact(Vec::new()), Stdio::null(),
+        command, Duration::from_secs(2), &job, JobOutput::Redact(Vec::new()), None,
         Some(archive.as_file().try_clone().unwrap().into()),
     ).unwrap();
     assert!(output.status.success());

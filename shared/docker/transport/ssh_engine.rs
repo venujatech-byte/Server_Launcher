@@ -124,6 +124,7 @@ impl Drop for QuerySocket {
             command.args(["-F", "/dev/null", "-S"]).arg(path)
                 .args(["-O", "exit", "--", "docker-control"]);
             let _ = std::thread::Builder::new().name("docker-ssh-close".into()).spawn(move || {
+                command.stdin(std::process::Stdio::null());
                 let _ = crate::docker::transport::capture::output(command, Duration::from_secs(2), None, None);
                 drop(directory);
             });
@@ -210,7 +211,7 @@ fn ssh_read_command(
             "-o", "ForwardX11=no", "-S",
         ]).arg(socket);
     }
-    command.args(["-T", "--"]).arg(destination(host)).arg(request);
+    command.stdin(std::process::Stdio::null()).args(["-T", "--"]).arg(destination(host)).arg(request);
     #[cfg(windows)]
     crate::commands::hide_console(&mut command);
     command

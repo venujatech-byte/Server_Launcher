@@ -93,7 +93,7 @@ fn import(engine: &Engine, path: &Path, job: &Job, timeout: Duration, policy: Jo
             crate::docker::remote_binary_command(ssh, &script)
         }
     };
-    capture_job(command, timeout, job, policy, Stdio::from(file), None)
+    capture_job(command, timeout, job, policy, Some(engine.target().access.input(Some(file))?), None)
 }
 
 fn open_archive(path: &Path) -> io::Result<File> {
@@ -147,7 +147,7 @@ fn export(
     let archive = tempfile::NamedTempFile::new_in(parent)?;
     let docker = DockerCommand::new(engine.target(), "image").args(["save", "--", id]);
     let output = capture_job(
-        engine.command(docker), timeout, job, policy, Stdio::null(),
+        engine.command(docker), timeout, job, policy, None,
         Some(Stdio::from(archive.as_file().try_clone()?)),
     )?;
     if output.status.success() {

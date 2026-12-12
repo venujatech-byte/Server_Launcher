@@ -40,8 +40,8 @@ impl Pending {
         let recorded_in_runner = matches!(&self.input, Input::None | Input::Create(_) | Input::Archive(_));
         let mut output_policy = self.output;
         let result = match self.input {
-            Input::Login(secret) => {
-                crate::docker::registry::login_process(self.command, secret, &self.job, self.timeout)
+            Input::Login(secret, access) => {
+                crate::docker::registry::login_process(self.command, &access, secret, &self.job, self.timeout)
             }
             Input::Archive(archive) => archive.run(
                 &self.job, self.timeout, std::mem::replace(&mut output_policy, JobOutput::Hidden),
@@ -50,7 +50,7 @@ impl Pending {
             Input::Create(request) => request.run(&self.job, self.timeout),
             Input::None => {
                 let output = std::mem::replace(&mut output_policy, JobOutput::Hidden);
-                capture_job(self.command, self.timeout, &self.job, output, Stdio::null(), None)
+                capture_job(self.command, self.timeout, &self.job, output, None, None)
             }
         };
         let dispatched = self.job.live.lock().unwrap().dispatched;

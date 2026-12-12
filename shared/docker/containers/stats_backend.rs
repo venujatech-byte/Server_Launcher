@@ -75,7 +75,6 @@ pub(super) fn start_stream(
     let mut command = engine
         .command(DockerCommand::new(engine.target(), "stats").args(["--format", "json", "--", id]));
     command
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(unix)]

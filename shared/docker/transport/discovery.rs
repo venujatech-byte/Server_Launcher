@@ -123,7 +123,7 @@ pub(in crate::docker) fn engine_block_reason(os_type: &str) -> Option<&'static s
 #[cfg(windows)]
 fn is_windows_server(cancel: &AtomicBool) -> bool {
     let mut command = Command::new("reg.exe");
-    command.args([
+    command.stdin(std::process::Stdio::null()).args([
         "query",
         r"HKLM\SYSTEM\CurrentControlSet\Control\ProductOptions",
         "/v",
@@ -142,7 +142,7 @@ pub(in crate::docker) fn discover_local_engine(access: sudo::Access, cancel: &At
     #[cfg(windows)]
     if is_windows_server(cancel) {
         let mut version = command::docker_cli();
-        version.arg("--version");
+        version.stdin(std::process::Stdio::null()).arg("--version");
         if matches!(run_probe(version, cancel), Err(ProbeFailure::CliMissing)) {
             return LocalEngineDiscovery::Unavailable(ProbeFailure::CliMissing);
         }
@@ -153,7 +153,7 @@ pub(in crate::docker) fn discover_local_engine(access: sudo::Access, cancel: &At
     }
 
     let mut inspect = command::docker_cli();
-    inspect.args(["context", "inspect", "--format", "{{json .}}"]);
+    inspect.stdin(std::process::Stdio::null()).args(["context", "inspect", "--format", "{{json .}}"]);
     for name in CLEARED_DOCKER_ENV {
         inspect.env_remove(name);
     }

@@ -284,7 +284,7 @@ pub(super) type Preflight = Box<dyn FnOnce() -> Result<(), String> + Send>;
 enum Input {
     None,
     Create(super::create::EnvironmentCreate),
-    Login(zeroize::Zeroizing<String>),
+    Login(zeroize::Zeroizing<String>, super::sudo::Access),
     Archive(super::archives::Archive),
     Build(super::builds::Request),
 }

@@ -64,7 +64,7 @@ fn retryable_disconnect(output: &Output) -> bool {
 }
 
 fn capture_probe(command: Command, host: &SshRemoteHost, budget: Duration, hard_deadline: Instant, cancel: Option<&AtomicBool>) -> Result<(Output, bool), SshDockerFailure> {
-    let uses_sshpass = command.get_program() == "sshpass" || command.get_args().nth(1).is_some_and(|arg| arg == "sshpass");
+    let uses_sshpass = command.get_program() == "sshpass";
     let mut partial = (Vec::new(), Vec::new());
     let mut phase = SshReadDeadline::new(Instant::now(), budget, hard_deadline);
     let mut output = crate::docker::transport::capture::ssh_output(host, command, &mut phase, cancel, &mut partial)

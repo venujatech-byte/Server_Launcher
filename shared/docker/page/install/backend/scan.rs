@@ -116,8 +116,10 @@ fn read(
     script: &str,
     cancel: &AtomicBool,
 ) -> Result<Output, String> {
+    let mut command = target.command(windows, script, Privilege::Direct, false);
+    command.stdin(std::process::Stdio::null());
     crate::docker::transport::capture::output(
-        target.command(windows, script, Privilege::Direct, false),
+        command,
         Duration::from_secs(15),
         Some(cancel),
         None,

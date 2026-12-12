@@ -7,7 +7,7 @@ use crate::docker::{
 };
 use std::{
     io::{self, Write},
-    process::{Command, Output, Stdio},
+    process::{Command, Output},
     time::Duration,
 };
 use zeroize::Zeroizing;
@@ -139,6 +139,7 @@ fn valid_secret(secret: &str) -> bool {
 
 pub fn login_process(
     command: Command,
+    access: &crate::docker::sudo::Access,
     secret: Zeroizing<String>,
     job: &Job,
     timeout: Duration,
@@ -161,7 +162,7 @@ pub fn login_process(
     writer.write_all(b"\n")?;
     drop(writer);
     drop(secret);
-    capture_job(command, timeout, job, JobOutput::Hidden, Stdio::from(reader), None)
+    capture_job(command, timeout, job, JobOutput::Hidden, Some(access.input(Some(reader))?), None)
 }
 
 #[cfg(test)]

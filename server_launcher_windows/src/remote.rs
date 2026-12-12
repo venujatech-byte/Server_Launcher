@@ -270,7 +270,7 @@ fn ssh_probe_output_inner(
     input: Option<&[u8]>,
     partial: Option<&mut (Vec<u8>, Vec<u8>)>,
     max_output: u64,
-    enforce_live_output_limit: bool,
+    docker_capture_mode: bool,
     open_ssh_auth_prompt: bool,
     run: Option<Run>,
     progress: Option<&dyn Fn(u64)>,
@@ -294,17 +294,17 @@ fn ssh_probe_output_inner(
     } else {
         (tempfile::tempfile()?, None, None)
     };
-    let stdin = if let Some(input) = input {
+    if let Some(input) = input {
         // A file lets SSH read the script without blocking the probe timeout on pipe writes.
         let mut file = tempfile::tempfile()?;
         file.write_all(input)?;
         file.seek(SeekFrom::Start(0))?;
-        Stdio::from(file)
-    } else {
-        Stdio::null()
-    };
-    command.stdin(stdin)
-        .stdout(stdout.try_clone()?)
+        command.stdin(Stdio::from(file));
+    } else if !docker_capture_mode {
+        // Docker commands already own their stdin, including the sudo credential pipe.
+        command.stdin(Stdio::null());
+    }
+    command.stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
     #[cfg(unix)]
     {
@@ -338,7 +338,7 @@ fn ssh_probe_output_inner(
                 }
             }
         }
-        let too_large = enforce_live_output_limit
+        let too_large = docker_capture_mode
             && [&stdout, &stderr].into_iter().any(|file| {
                 file.metadata().is_ok_and(|metadata| metadata.len() > max_output)
             });
@@ -385,7 +385,7 @@ fn ssh_probe_output_inner(
         let mut bytes = Vec::new();
         file.take(max_output + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > max_output {
-            return Err(if enforce_live_output_limit {
+            return Err(if docker_capture_mode {
                 std::io::Error::new(std::io::ErrorKind::FileTooLarge, "Docker command output exceeded the configured limit")
             } else {
                 std::io::Error::new(std::io::ErrorKind::InvalidData, "SSH command output exceeded the configured limit")

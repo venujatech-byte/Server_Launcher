@@ -142,10 +142,12 @@ pub(in crate::docker) fn capture_job(
     timeout: Duration,
     job: &Job,
     policy: JobOutput,
-    input: Stdio,
+    input: Option<Stdio>,
     archive: Option<Stdio>,
 ) -> io::Result<Output> {
-    command.stdin(input);
+    if let Some(input) = input {
+        command.stdin(input);
+    }
     let reader = if matches!(policy, JobOutput::Hidden) {
         command.stdout(Stdio::null()).stderr(Stdio::null());
         None

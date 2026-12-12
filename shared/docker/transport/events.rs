@@ -134,7 +134,6 @@ impl Events {
                         }
                     };
                     command
-                        .stdin(Stdio::null())
                         .stdout(Stdio::piped())
                         .stderr(Stdio::null());
                     #[cfg(unix)]

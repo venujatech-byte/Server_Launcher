@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 
 pub(super) fn run_progress(
     mut command: Command,
-    input: Option<File>,
+    input: Option<Stdio>,
     structured_stdout: bool,
     progress: &Arc<Mutex<Progress>>,
     job: &Job,
@@ -14,9 +14,10 @@ pub(super) fn run_progress(
     let capture = tempfile::NamedTempFile::new()?;
     let mut progress_reader = capture.reopen()?;
     let result = tempfile::tempfile()?;
-    command
-        .stdin(input.map_or_else(Stdio::null, Stdio::from))
-        .stdout(Stdio::from(if structured_stdout {
+    if let Some(input) = input {
+        command.stdin(input);
+    }
+    command.stdout(Stdio::from(if structured_stdout {
             result.try_clone()?
         } else {
             capture.as_file().try_clone()?

@@ -60,7 +60,6 @@ pub(super) fn capture_with_cancel(
         return Err("Compose read canceled.".into());
     }
     command
-        .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped());
     #[cfg(unix)]

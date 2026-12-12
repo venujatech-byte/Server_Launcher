@@ -1,13 +1,9 @@
 //! Keep elevated Docker access separate from direct access and handle its password input.
 
-use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use zeroize::{Zeroize, Zeroizing};
-
-const PASSWORD_ENV: &str = "SERVER_LAUNCHER_DOCKER_SUDO_PASSWORD";
-const PIPE_ARG: &str = "--docker-sudo-ssh";
+use zeroize::Zeroizing;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::docker) enum Access {
@@ -48,23 +44,65 @@ impl std::fmt::Debug for Secret {
 
 impl Access {
     pub(in crate::docker) fn local_command(&self) -> Command {
-        match self {
+        let mut command = match self {
             Self::Direct => super::command::docker_cli(),
             Self::Sudo => {
                 let mut command = Command::new("sudo");
                 command.args(["-n", "--", "docker"]);
                 command
             }
-            Self::Password(secret) => {
+            Self::Password(_) => {
                 let mut command = Command::new("sh");
                 command
                     .arg("-c")
-                    .arg(askpass_script(r#"sudo -A -k -- docker "$@""#))
-                    .arg("server-launcher-docker-sudo")
-                    .env(PASSWORD_ENV, secret.value());
+                    .arg(password_script(r#"sudo -A -k -- docker "$@""#))
+                    .arg("server-launcher-docker-sudo");
                 command
             }
+        };
+        self.attach(&mut command);
+        command
+    }
+
+    fn attach(&self, command: &mut Command) {
+        // EOF fails closed at the shell read if the credential pipe cannot be created.
+        command.stdin(self.input(None::<std::fs::File>).unwrap_or_else(|_| Stdio::null()));
+    }
+
+    pub(in crate::docker) fn input<T>(&self, payload: Option<T>) -> io::Result<Stdio>
+    where
+        T: io::Read + Into<Stdio> + Send + 'static,
+    {
+        let Self::Password(secret) = self else {
+            return Ok(payload.map_or_else(Stdio::null, Into::into));
+        };
+        let (reader, mut writer) = io::pipe()?;
+        // A short credential fits even the POSIX minimum PIPE_BUF before spawn.
+        if payload.is_none() && secret.value().len() < 512 {
+            writeln!(writer, "{}", secret.value())?;
+        } else {
+            let secret = secret.clone();
+            std::thread::Builder::new().name("docker-input".into()).spawn(move || {
+                writeln!(writer, "{}", secret.value())?;
+                drop(secret);
+                if let Some(mut payload) = payload {
+                    // The payload may contain a registry token or environment values.
+                    let mut buffer = Zeroizing::new([0u8; 16384]);
+                    loop {
+                        let n = match payload.read(&mut *buffer) {
+                            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                            result => result?,
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        writer.write_all(&buffer[..n])?;
+                    }
+                }
+                Ok::<_, io::Error>(())
+            })?;
         }
+        Ok(reader.into())
     }
 
     pub(in crate::docker) fn shell_prefix(&self, interactive: bool) -> &'static str {
@@ -90,44 +128,20 @@ pub(in crate::docker) fn ssh_command(
     access: &Access,
     connect: impl FnOnce(&str) -> Command,
 ) -> Command {
-    let Access::Password(secret) = access else {
-        return connect(script);
+    let mut command = match access {
+        Access::Password(_) => connect(&password_script(script)),
+        _ => connect(script),
     };
-    let remote = password_script(script);
-    let ssh = connect(&remote);
-    let mut command = Command::new(std::env::current_exe().unwrap_or_default());
-    command
-        .arg(PIPE_ARG)
-        .arg(ssh.get_program())
-        .args(ssh.get_args());
-    for (name, value) in ssh.get_envs() {
-        if let Some(value) = value {
-            command.env(name, value);
-        } else {
-            command.env_remove(name);
-        }
-    }
-    command.env(PASSWORD_ENV, secret.value());
-    #[cfg(windows)]
-    crate::commands::hide_console(&mut command);
+    access.attach(&mut command);
     command
 }
 
 fn password_script(script: &str) -> String {
-    // Consume the credential before sudo starts so Docker receives only its payload.
-    format!(
-        "set +x\nIFS= read -r {PASSWORD_ENV} || exit 1\n{}",
-        askpass_script(script)
-    )
-}
-
-fn askpass_script(script: &str) -> String {
     format!(
         r#"set +x
 set +a
 unset sl_password
-sl_password="${{{PASSWORD_ENV}}}"
-unset {PASSWORD_ENV}
+IFS= read -r sl_password || {{ echo 'Missing sudo credential input' >&2; exit 1; }}
 umask 077
 askpass_dir=$(mktemp -d "${{TMPDIR:-/tmp}}/server-launcher-askpass.XXXXXXXX") || exit 1
 trap 'rm -f -- "$askpass_dir/askpass" "$askpass_dir/askpass.used" "$askpass_dir/password"; rmdir -- "$askpass_dir"' 0
@@ -151,69 +165,10 @@ export SUDO_ASKPASS="$askpass"
     )
 }
 
-// This runs before launcher initialization, with the password outside the SSH arguments.
-pub(crate) fn dispatch() {
-    if std::env::args_os().nth(1).as_deref() != Some(OsStr::new(PIPE_ARG)) {
-        return;
-    }
-    let Some(secret) = std::env::var_os(PASSWORD_ENV) else {
-        std::process::exit(1);
-    };
-    let secret = Zeroizing::new(secret.into_encoded_bytes());
-    std::process::exit(proxy_ssh(secret).unwrap_or(1));
-}
-
-fn write_password(mut output: impl Write, password: &mut [u8]) -> io::Result<()> {
-    let sent = output.write_all(password);
-    password.zeroize();
-    sent?;
-    output.write_all(b"\n")?;
-    output.flush()
-}
-
-fn proxy_ssh(mut password: Zeroizing<Vec<u8>>) -> io::Result<i32> {
-    let mut argv = std::env::args_os().skip(2);
-    let program = argv
-        .next()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Missing SSH command"))?;
-    let mut command = Command::new(program);
-    command
-        .args(argv)
-        .env_remove(PASSWORD_ENV)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit());
-    #[cfg(windows)]
-    crate::commands::hide_console(&mut command);
-    let mut child = command.spawn()?;
-    #[cfg(windows)]
-    let _job = crate::remote_desktop::tunnel::kill_on_close_job(&child).inspect_err(|_| {
-        let _ = child.kill();
-        let _ = child.wait();
-    })?;
-    start_proxy_input(&mut child, &mut password)?;
-    Ok(child.wait()?.code().unwrap_or(255))
-}
-
-fn start_proxy_input(child: &mut std::process::Child, password: &mut [u8]) -> io::Result<()> {
-    child.stdin.take()
-        .ok_or_else(|| io::Error::other("SSH input pipe is missing"))
-        .and_then(|mut input| {
-            write_password(&mut input, password)?;
-            std::thread::Builder::new().spawn(move || {
-                let _ = io::copy(&mut io::stdin().lock(), &mut input);
-            })?;
-            Ok(())
-        })
-        .inspect_err(|_| {
-            let _ = child.kill();
-            let _ = child.wait();
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
 
     #[test]
     fn elevated_command_preserves_the_explicit_socket() {
@@ -250,31 +205,42 @@ mod tests {
     }
 
     #[test]
-    fn password_buffer_is_wiped_even_if_the_pipe_rejects_the_write() {
-        let mut password = *b"test";
-        let mut sent = Vec::new();
-        write_password(&mut sent, &mut password).unwrap();
-        assert_eq!(sent, b"test\n");
-        assert_eq!(password, [0; 4]);
-
-        let mut password = *b"test";
-        assert!(write_password(&mut [0u8; 1][..], &mut password).is_err());
-        assert_eq!(password, [0; 4]);
+    fn credentials_are_absent_from_command_arguments_and_environment() {
+        let access = Access::Password(Secret::new(Zeroizing::new("test-fixture".into())).unwrap());
+        let remote = ssh_command("docker", &access, |script| {
+            let mut ssh = Command::new("ssh");
+            ssh.arg(script);
+            ssh
+        });
+        for command in [access.local_command(), remote] {
+            assert!(!command.get_args().any(|arg| arg.to_string_lossy().contains("test-fixture")));
+            assert!(command.get_envs().all(|(_, value)| value.is_none()));
+        }
     }
 
     #[cfg(unix)]
     #[test]
-    fn failed_proxy_input_setup_reaps_the_ssh_child() {
-        let mut child = Command::new("sleep").arg("30").stdin(Stdio::null()).spawn().unwrap();
-        assert!(start_proxy_input(&mut child, &mut [1]).is_err());
-        assert!(child.try_wait().unwrap().is_some());
+    fn password_only_commands_close_stdin_after_the_first_line() {
+        let access = Access::Password(Secret::new(Zeroizing::new("fixture".into())).unwrap());
+        let output = ssh_command("cat", &access, |script| {
+            let mut shell = Command::new("sh");
+            shell.args(["-c", script]);
+            shell
+        }).output().unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.is_empty());
     }
 
     #[cfg(unix)]
     #[test]
     fn the_remote_askpass_and_docker_input_use_separate_channels() {
         let stage = tempfile::tempdir().unwrap();
-        let mut child = Command::new("sh")
+        let access = Access::Password(Secret::new(Zeroizing::new("p $ & !".into())).unwrap());
+        let archive = [0, 1, 255, 10, 3];
+        let (reader, mut writer) = io::pipe().unwrap();
+        writer.write_all(&archive).unwrap();
+        drop(writer);
+        let output = Command::new("sh")
             .arg("-c")
             .arg(password_script(
                 r#"test -z "$SERVER_LAUNCHER_DOCKER_SUDO_PASSWORD" || exit 8
@@ -284,17 +250,10 @@ if "$SUDO_ASKPASS"; then exit 10; fi
 cat"#,
             ))
             .env("TMPDIR", stage.path())
-            .stdin(Stdio::piped())
+            .stdin(access.input(Some(reader)).unwrap())
             .stdout(Stdio::piped())
-            .spawn()
+            .output()
             .unwrap();
-        let mut input = child.stdin.take().unwrap();
-        let mut password = *b"p $ & !";
-        write_password(&mut input, &mut password).unwrap();
-        let archive = [0, 1, 255, 10, 3];
-        input.write_all(&archive).unwrap();
-        drop(input);
-        let output = child.wait_with_output().unwrap();
         assert!(output.status.success());
         assert_eq!(output.stdout, archive);
         assert_eq!(stage.path().read_dir().unwrap().count(), 0);

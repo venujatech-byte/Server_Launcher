@@ -112,7 +112,6 @@ fn collect(
     let open = |error: io::Error| format!("Could not read Docker logs: {error}");
     let (mut reader, writer) = io::pipe().map_err(open)?;
     command
-        .stdin(Stdio::null())
         .stdout(Stdio::from(writer.try_clone().map_err(open)?))
         .stderr(Stdio::from(writer));
     #[cfg(unix)]

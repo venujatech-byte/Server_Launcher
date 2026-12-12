@@ -75,6 +75,7 @@ impl Request {
         if let Some(root) = root {
             command.current_dir(root);
         }
+        let input = input.map(|file| self.engine.target().access.input(Some(file))).transpose()?;
         let output = run_progress(command, input, false, &self.progress, job, timeout)?;
         if output.status.success() && !self.check {
             let iid = read_preview(File::open(iid)?, 256)?;
@@ -163,7 +164,7 @@ cat -- "$stage/metadata.json"
         );
         let output = run_progress(
             super::super::remote_binary_command(ssh, &script),
-            input,
+            input.map(|file| ssh.endpoint.access.input(Some(file))).transpose()?,
             true,
             &self.progress,
             job,

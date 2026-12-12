@@ -7,7 +7,7 @@ use crate::docker::{
 use std::{
     io::{self, Seek, Write},
     net::IpAddr,
-    process::{Output, Stdio},
+    process::Output,
     time::Duration,
 };
 use zeroize::Zeroizing;
@@ -177,12 +177,12 @@ impl EnvironmentCreate {
             temporary.write_all(environment.as_bytes())?;
             file = temporary;
             let path = file.path().to_str().ok_or(io::ErrorKind::InvalidInput)?;
-            (path, Stdio::null())
+            (path, None)
         } else {
             let mut temporary = tempfile::tempfile()?;
             temporary.write_all(environment.as_bytes())?;
             temporary.rewind()?;
-            ("/dev/stdin", Stdio::from(temporary))
+            ("/dev/stdin", Some(engine.target().access.input(Some(temporary))?))
         };
         drop(environment);
         args.splice(delimiter..delimiter, ["--env-file".into(), path.into()]);

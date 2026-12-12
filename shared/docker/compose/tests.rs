@@ -2,7 +2,7 @@
 
 use super::*;
 use super::projects::{missing_compose, Listed};
-use super::review::{port, verify_status_ids, ServiceStatus};
+use super::{ports::port, review::{verify_status_ids, ServiceStatus}};
 
 #[test]
 fn compose_file_and_config_requests_require_a_reachable_engine() {

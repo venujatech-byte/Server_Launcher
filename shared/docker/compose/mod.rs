@@ -8,6 +8,7 @@ mod tab_config;
 mod tab_logs;
 mod tab_services;
 mod view;
+mod ports;
 mod projects;
 mod review;
 mod transport;

@@ -37,8 +37,8 @@ The paths below are relative to `shared/docker/`.
 | Build Context | `builds/tab_context.rs` | `builds/spec.rs`, `context_upload/mod.rs` |
 | Build log | `builds/tab_log.rs` | `builds/progress.rs`, `jobs/output.rs` |
 | Compose projects | `compose/view.rs` | `compose/projects.rs`, `compose/transport.rs` |
-| Compose Services | `compose/tab_services.rs` | `compose/review.rs`, `compose/projects.rs` |
-| Compose Config | `compose/tab_config.rs` | `compose/review.rs`, `compose/config_model.rs` |
+| Compose Services | `compose/tab_services.rs` | `compose/review.rs`, `compose/ports.rs`, `compose/projects.rs` |
+| Compose Config | `compose/tab_config.rs` | `compose/review.rs`, `compose/ports.rs`, `compose/config_model.rs` |
 | Compose Logs | `compose/tab_logs.rs`, `containers/tab_logs.rs` | `compose/actions/preflight.rs`, `containers/logs_backend.rs` |
 | Open or create Compose project | `compose/dialog_project.rs` | `compose/projects.rs`, `compose/transport.rs` |
 | Compose actions and confirmation | `compose/actions/view.rs`, `compose/actions/dialog_confirm.rs` | `compose/actions/backend.rs`, `compose/actions/preflight.rs`, `jobs/queue.rs` |

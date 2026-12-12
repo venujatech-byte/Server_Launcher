@@ -1,6 +1,6 @@
 //! Draw Compose service totals, status, and published ports.
 
-use super::review::{Port, Review, Service};
+use super::{ports::Port, review::{Review, Service}};
 use crate::docker::{
     page,
     ui_kit::{chip, detail_card},

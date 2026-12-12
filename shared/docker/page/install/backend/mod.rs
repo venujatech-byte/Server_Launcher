@@ -12,7 +12,6 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-#[path = "engine.rs"]
 mod engine;
 
 const LINUX_SCAN: &str = r#"

@@ -10,7 +10,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | --- | --- | --- | --- | --- | --- |
 | H1. Refresh drops the reusable SSH session. | `page/connection.rs::refresh` clears the connection and starts `check_access`. `ssh_engine.rs::SshEngine::discover` creates a private socket directory for every discovery. Context inspect and `remote_connection`'s full info read are serial. A sudo fallback adds a second info read and reuses the same endpoint. | High | Cache SSH transport by profile fingerprint. Resolve the context and read narrow status in one bounded request while preserving pinned endpoints and sudo fallback. | Avoid renegotiation on repeated connection to the same profile and reduce discovery round trips. Timing not measured. | Socket reuse and a combined status probe implemented. Before and after not measured. |
 | H2. Idle master expires in 30 seconds. | Both `remote.rs::build_docker_ssh_command` used `ControlPersist=30s`. An open Docker event channel shares the master and keeps it busy. The idle timeout applies once the last channel ends. | Medium | Manage master lifetime with the cached host; stop and reap removed entries. | Fewer cold handshakes after idle periods. Timing not measured. | Idle grace raised to 120 seconds. Before and after not measured. |
-| H3. Windows cache is disabled. | `ssh_engine.rs::SshEngine::discover` and `remote_query_command` use no ControlPath on non-Unix. Separate reads launch separate SSH commands. A multi-command script can share a connection even without multiplexing. | High | Batch dependent inventory reads over one connection. Evaluate any persistent protocol using measurements before adopting it. | Fewer Windows SSH connections per inventory refresh. Timing not measured. | Confirmed |
+| H3. Windows cache is disabled. | `ssh_engine.rs::SshEngine::discover` and `remote_query_command` use no ControlPath on non-Unix. Separate reads launch separate SSH commands. A multi-command script can share a connection even without multiplexing. | High | Batch dependent inventory reads over one connection. Evaluate any persistent protocol using measurements before adopting it. | Fewer Windows SSH connections per inventory refresh. Timing not measured. | Confirmed. Dependent reads now share one SSH invocation on Windows too. No persistent protocol was added without timing data. |
 | H4. Inventory reads multiply with container and network counts. | `images.rs::inventory/dependents`, `volumes/inventory.rs::read_inventory/read_attachments`, `networks/inventory.rs::inventory`, `containers.rs::render`, and `compose/projects.rs::list`. Static counts are below. The page dispatches the selected resource view rather than eagerly loading every view. | High | Batch read-only commands, keep validation at mutation time, and preserve partial results only for display. | Fewer serial remote processes and a smaller per-refresh latency floor. Timing not measured. | Confirmed. Images and Volumes now use one request on SSH with direct or noninteractive sudo access. Networks batch the list, network details and container attachments in one SSH request. Standalone attachment reads and Compose identity checks share Engine::inspect_containers. All three decode inventory sections from the original SSH buffer. Before and after not measured. |
 | H5. Discovery and inventory share a total deadline and timeout diagnosis. | `ssh_engine.rs::docker_probe` and `discovery.rs::run_probe` use 15 seconds; `remote.rs::ssh_transport` uses a 5-second connect timeout in both editions. Outer SSH probe timeout maps to a transport error regardless of the stage that stalled. No source evidence identifies DNS, GSSAPI, or login scripts as the cause on an actual host. | High | Separate handshake and command budgets; retry only bounded idempotent reads. Record SSH timing from the approved host before tuning OpenSSH options. | More accurate failure messages and fewer timeouts on large healthy engines. Timing not measured. | SSH startup and Docker execution use separate deadlines. The marker starts the Docker budget. A reset retry shares the first deadline. A daemon-status timeout can retry once with a 12-second reserve anchored to that deadline. Both retries use bounded jitter and a fresh connection. If the fresh retry never confirms startup, the earlier daemon timeout remains visible. Explicit SSH errors still surface. Before and after not measured. |
 | H6. Oversize reads fail before parsing, with a misleading error label. | Both `remote.rs::ssh_probe_output_inner` read at most cap + 1 and return `InvalidData`, so the parser never receives truncated JSON. Local Docker reads cap at 1 MiB, regular SSH probes at 4 MiB. The temp file can grow until the child exits or times out, and `docker_probe` classifies limit errors as SSH failures. | High | Enforce output budgets during capture and return a specific limit error. Prefer narrow formats and bounded batches. | Predictable memory and temporary disk use; clearer failures. Timing not measured. | Docker-only capture checked during execution; oversize batches fall back to individual bounded reads. An oversize individual read keeps the explicit limit error. Local discovery and container, image and volume lists request only the fields their consumers use. Compose preflight consumes resource names without retaining a second JSON list. Container rows deserialize directly into their inventory type. Regression compiled, not executed. Local timing not measured. |
@@ -58,20 +58,23 @@ Counts below are for a successful fresh inventory, excluding event startup,
 follow streams, selection-triggered detail reads and explicit job checks.
 `N` is the number of containers, `M` the number of networks.
 
-| View | Docker commands | Remote SSH commands before batching |
+| View | Local or unbatched Docker commands | Docker commands inside a successful SSH batch |
 | --- | --- | --- |
-| Containers | 1 list; +1 for a selected detail inspection | Same |
-| Images | 1 if empty; otherwise 2 + ceil(N/64) | Baseline same; now 1 with direct or noninteractive sudo SSH access |
-| Volumes | 1 if empty; otherwise 2 + ceil(N/64) | Baseline same; now 1 with direct or noninteractive sudo SSH access |
-| Networks | 1 if empty; otherwise 2 + ceil(M/16) + ceil(N/48) | Baseline same; now 1 with direct or noninteractive sudo SSH access |
-| Compose | 1 successful list; +1 version on list failure | Same |
+| Containers | 1 list plus 1 for a selected detail inspection | No batch |
+| Images | 1 if empty, otherwise 2 + ceil(N/64) | 2 + ceil(N/64) even when empty |
+| Volumes | 1 if empty, otherwise 2 + ceil(N/64) | 2 + ceil(N/64) even when empty |
+| Networks | 1 if empty, otherwise 2 + ceil(M/16) + ceil(N/48) | 1 if empty, otherwise 2 + ceil(M/16) + ceil(N/64) |
+| Compose | 1 successful list plus a version check on failure | No batch |
 
-An empty batched Networks refresh skips the container listing and all
-attachment inspection commands. Wall-clock impact was not measured. Network
-attachment counts index configured memberships once per inventory.
+Local reads use zero SSH invocations. Before batching, each remote command
+used one SSH invocation. A successful direct or passwordless sudo batch uses
+one invocation for the selected view. Password-backed sudo still uses separate
+commands. A batch timeout or output limit adds the failed attempt before
+fallback. Images and Volumes stream their rows directly to SSH, so the remote
+script also reads attachments for an empty list. Networks checks its ID list
+first. Network attachment counts index configured memberships once per inventory.
 
-On **This PC**, the same CLI counts apply with zero SSH invocations. Connecting
-or refreshing adds two local Docker discovery calls, plus a Windows registry
+Connecting or refreshing adds two local Docker discovery calls, plus a Windows registry
 check. The baseline used two SSH calls for discovery, plus one on sudo fallback. The combined discovery now uses one SSH call, plus one on sudo fallback.
 Reopening an already loaded tab can reuse its inventory if its revision has
 not advanced. Unix multiplexing reuses the connection but does not eliminate

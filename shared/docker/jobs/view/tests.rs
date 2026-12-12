@@ -43,7 +43,7 @@ fn reconciliation_checks_id_shaped_network_names_by_name() {
 fn disconnect_discards_pending_outcome_checks_without_losing_prior_observations() {
     let engine = Engine::Local(crate::docker::EngineTarget::new("fixture").unwrap());
     let (sender, receiver) = std::sync::mpsc::channel();
-    let mut view = JobsView::default();
+    let mut view = JobsView { check_revision: Some(0), ..Default::default() };
     view.connection = Some((engine.job_target(), 1));
     let check = view.checks.entry(1).or_default();
     check.pending = Some(Read::from_receiver(receiver));
@@ -70,7 +70,7 @@ fn engine_recheck_requires_a_json_version() {
 
 #[test]
 fn hiding_jobs_only_reschedules_interrupted_checks() {
-    let mut view = JobsView::default();
+    let mut view = JobsView { check_revision: Some(0), ..Default::default() };
     let (sender, receiver) = std::sync::mpsc::channel();
     view.checks.entry(1).or_default().epoch = 7;
     let pending = view.checks.entry(2).or_default();
@@ -80,4 +80,5 @@ fn hiding_jobs_only_reschedules_interrupted_checks() {
     assert!(sender.send(Ok("late".into())).is_err());
     assert_eq!(view.checks[&1].epoch, 7);
     assert_eq!(view.checks[&2].epoch, 0);
+    assert!(view.check_revision.is_none());
 }

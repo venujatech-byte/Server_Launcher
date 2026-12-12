@@ -59,6 +59,7 @@ pub struct JobsView {
     connection: Option<(JobTarget, u64)>,
     epoch: u64,
     checks: HashMap<u64, Check>,
+    check_revision: Option<u64>,
     raw_output: bool,
     output_report: Option<output::OutputReport>,
     errors_only: bool,
@@ -67,6 +68,9 @@ pub struct JobsView {
 
 impl JobsView {
     pub fn pause_reads(&mut self) {
+        if self.check_revision.take().is_none() {
+            return;
+        }
         for check in self.checks.values_mut() {
             if check.pending.take().is_some() {
                 check.epoch = 0;
@@ -87,9 +91,6 @@ impl JobsView {
         engine: &Engine,
         connections: u64,
     ) {
-        let records = jobs.records();
-        self.checks
-            .retain(|id, _| records.iter().any(|job| job.snapshot().id == *id));
         let target = engine.job_target();
         let identity = (target.clone(), connections);
         if self.connection.as_ref() != Some(&identity) {
@@ -97,12 +98,26 @@ impl JobsView {
             self.epoch = self.epoch.saturating_add(1);
             self.connection = Some(identity);
         }
+        let revision = jobs.revision();
+        let mut rescan = self.check_revision != Some(revision);
         for check in self.checks.values_mut() {
             if let Some(result) = Read::poll(&mut check.pending) {
+                rescan = true; // A free slot can start another queued check.
                 let message = result.unwrap_or_else(|error| error);
                 check.result = Some((SystemTime::now(), message));
             }
         }
+        if !rescan {
+            return;
+        }
+        let records = jobs.records();
+        if self.check_revision != Some(revision) && !self.checks.is_empty() {
+            let ids: std::collections::HashSet<_> = records.iter()
+                .map(|job| job.data.lock().unwrap().id)
+                .collect();
+            self.checks.retain(|id, _| ids.contains(id));
+        }
+        self.check_revision = Some(revision);
         let mut slots = 3_usize.saturating_sub(
             self.checks
                 .values()
@@ -113,13 +128,15 @@ impl JobsView {
             if slots == 0 {
                 break;
             }
-            let snapshot = job.snapshot();
+            let snapshot = job.data.lock().unwrap();
             if snapshot.target != target || snapshot.state != JobState::Unknown {
                 continue;
             }
             let check = self.checks.entry(snapshot.id).or_default();
             if check.epoch != self.epoch && check.pending.is_none() {
-                start_check(ui, engine, snapshot.details.probe, check, self.epoch);
+                let probe = snapshot.details.probe.clone();
+                drop(snapshot);
+                start_check(ui, engine, probe, check, self.epoch);
                 slots -= 1;
             }
         }

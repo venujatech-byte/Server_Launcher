@@ -1,4 +1,4 @@
-//! Collect project options, detect metadata, and generate reviewed recipes.
+//! Collect project options and start project detection.
 
 use super::*;
 
@@ -288,216 +288,6 @@ impl ProjectReview {
         changed
     }
 
-    pub(super) fn summary(
-        &mut self,
-        ui: &mut Ui,
-        hosts: &[SshRemoteHost],
-        docker: &mut DockerPage,
-        recipe: &Result<Recipe, String>,
-    ) {
-        let p = page::theme(ui);
-        section(ui, p.bg_card, |ui| {
-            ui.heading("What will happen");
-            ui.add_space(4.0);
-            summary_step(
-                ui,
-                "1",
-                "Review",
-                "Preview the Dockerfile and .dockerignore.",
-            );
-            summary_step(
-                ui,
-                "2",
-                "Save",
-                "Review any changes to existing files before saving.",
-            );
-            summary_step(
-                ui,
-                "3",
-                "Build",
-                &format!(
-                    "Build {} on {}. The container starts separately.",
-                    if self.image.trim().is_empty() {
-                        "the image"
-                    } else {
-                        &self.image
-                    },
-                    machine_name(&self.target, hosts),
-                ),
-            );
-            ui.add_space(4.0);
-            section(ui, p.bg_subtle, |ui| {
-                field_label(ui, "Port mapping");
-                let port = if self.production {
-                    80
-                } else {
-                    self.container_port
-                };
-                let address = if self.exposed { "0.0.0.0" } else { "127.0.0.1" };
-                ui.horizontal_wrapped(|ui| {
-                    ui.monospace(format!("{address}:{} → {port}", self.published_port));
-                    let (label, color) = if self.exposed {
-                        ("Public", p.warning)
-                    } else {
-                        ("Local only", p.success)
-                    };
-                    crate::docker::ui_kit::chip(ui, label, color);
-                });
-                field_label(
-                    ui,
-                    if self.compose {
-                        "The generated Compose file uses this mapping."
-                    } else {
-                        "Apply this mapping when you create a container."
-                    },
-                );
-            });
-            if self.needs_upload() {
-                ui.label("The build uploads a reviewed snapshot with common credential files and .git excluded.");
-                if let Some(BuildPlan {
-                    context: ReviewedContext::Snapshot(upload),
-                    ..
-                }) = &self.plan
-                {
-                    ui.label(format!(
-                        "{} files · {} bytes to upload · {} entries excluded",
-                        upload.files.len(),
-                        upload.archive_bytes,
-                        upload.excluded
-                    ));
-                }
-            }
-            if let Err(reason) = recipe {
-                ui.colored_label(p.warning, reason);
-            }
-            let target = self.target_allowed(hosts);
-            if let Some(facts) = self
-                .facts
-                .as_ref()
-                .filter(|f| f.manual_reason.is_some() || f.existing_dockerfile)
-            {
-                let label = if facts.existing_dockerfile {
-                    "Use existing Dockerfile in Builds"
-                } else {
-                    "Open Builds for a manual Dockerfile"
-                };
-                if ui
-                    .add_enabled(target.is_ok(), egui::Button::new(label))
-                    .on_disabled_hover_text(target.as_ref().err().copied().unwrap_or_default())
-                    .clicked()
-                {
-                    docker.queue_existing_build(ExistingBuildHandoff {
-                        machine: self.target.clone(),
-                        binding: self.target_binding.clone(),
-                        directory: self.directory.clone(),
-                        image: self.image.clone(),
-                        upload: self.needs_upload(),
-                    });
-                    self.handoff_machine = Some(self.target.clone());
-                }
-            }
-            if let Err(reason) = target {
-                ui.colored_label(p.warning, reason);
-            }
-        });
-    }
-
-    pub(super) fn footer(
-        &mut self,
-        ui: &mut Ui,
-        hosts: &[SshRemoteHost],
-        docker: &mut DockerPage,
-        recipe: Result<Recipe, String>,
-    ) -> bool {
-        let mut cancel = false;
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-            egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
-            |ui| {
-                if ui
-                    .add_enabled(
-                        recipe.is_ok(),
-                        page::focus_button(page::primary(ui, "Review Dockerfile")),
-                    )
-                    .clicked()
-                {
-                    self.preview = Some(Preview::Dockerfile);
-                    self.reveal_preview = true;
-                }
-                if ui
-                    .add_enabled(
-                        recipe.is_ok() && self.target_allowed(hosts).is_ok(),
-                        page::focus_button(egui::Button::new("Preview build steps")),
-                    )
-                    .clicked()
-                {
-                    self.preview = Some(Preview::Steps);
-                    self.reveal_preview = true;
-                    if self.plan.is_none() && self.preparing.is_none() {
-                        self.error = recipe
-                            .and_then(|recipe| self.prepare_build(ui.ctx(), hosts, recipe, docker))
-                            .err();
-                    }
-                }
-                cancel = ui
-                    .add(page::focus_button(egui::Button::new("Cancel")))
-                    .clicked();
-            },
-        );
-        cancel
-    }
-
-    pub(super) fn needs_upload(&self) -> bool {
-        self.source == "local" && self.target != "local"
-    }
-
-    pub(super) fn target_allowed(&self, hosts: &[SshRemoteHost]) -> Result<(), &'static str> {
-        if self.target != "local" && !hosts.iter().any(|host| host.id == self.target) {
-            return Err("Choose an available build machine.");
-        }
-        if self.source != "local" && self.target != self.source {
-            return Err(
-                "Build SSH sources on their source machine, or choose a local project to upload.",
-            );
-        }
-        Ok(())
-    }
-
-    pub(super) fn recipe(&self) -> Result<Recipe, String> {
-        let facts = self.facts.as_ref().ok_or("Detect the project first.")?;
-        if let Some(reason) = facts.manual_reason {
-            return Err(reason.into());
-        }
-        if crate::docker::registry::Destination::parse(&self.image).is_none() {
-            return Err("Enter an image tag such as my-app:dev.".into());
-        }
-        let startup: Vec<String>;
-        let mode = if self.production {
-            Mode::Production {
-                output: &self.output,
-                spa: self.spa,
-            }
-        } else {
-            startup = serde_json::from_str(&self.startup)
-                .map_err(|_| "Enter the startup command as a JSON string array.")?;
-            Mode::Development {
-                startup: &startup,
-                port: self.container_port,
-            }
-        };
-        templates::generate(
-            facts,
-            mode,
-            &self.node,
-            self.allow_unlocked,
-            self.compose.then_some(Compose {
-                image: &self.image,
-                published_port: self.published_port,
-                expose_on_network: self.exposed,
-            }),
-        )
-    }
-
     fn detect(&mut self, ctx: &Context, hosts: &[SshRemoteHost]) -> Result<(), String> {
         let directory = self.directory.clone();
         let host = if self.source == "local" {
@@ -522,11 +312,7 @@ impl ProjectReview {
     }
 }
 
-pub(super) fn dev_command_json(port: u16) -> String {
-    serde_json::to_string(&templates::development_startup(port)).unwrap()
-}
-
-fn field_label(ui: &mut Ui, title: &str) {
+pub(super) fn field_label(ui: &mut Ui, title: &str) {
     ui.colored_label(page::theme(ui).text_muted, title);
 }
 
@@ -560,7 +346,7 @@ fn field_row(ui: &mut Ui, count: usize, min_width: f32, mut field: impl FnMut(us
     }
 }
 
-fn section<R>(ui: &mut Ui, fill: Color32, content: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn section<R>(ui: &mut Ui, fill: Color32, content: impl FnOnce(&mut Ui) -> R) -> R {
     card(fill)
         .inner_margin(egui::Margin::symmetric(10.0, 8.0))
         .show(ui, |ui| {
@@ -568,15 +354,4 @@ fn section<R>(ui: &mut Ui, fill: Color32, content: impl FnOnce(&mut Ui) -> R) ->
             content(ui)
         })
         .inner
-}
-
-fn summary_step(ui: &mut Ui, number: &str, title: &str, detail: &str) {
-    let p = page::theme(ui);
-    ui.horizontal_top(|ui| {
-        crate::docker::ui_kit::chip(ui, number, p.info);
-        ui.vertical(|ui| {
-            ui.strong(title);
-            field_label(ui, detail);
-        });
-    });
 }

@@ -4,12 +4,14 @@ mod build;
 mod files;
 mod form;
 mod preview;
+mod recipe;
+mod summary;
 mod ssh_project;
 #[cfg(test)]
 mod tests;
 
 use files::{FileReview, SaveFile};
-use form::dev_command_json;
+use recipe::dev_command_json;
 pub use ssh_project::SshProject;
 
 use crate::docker::{

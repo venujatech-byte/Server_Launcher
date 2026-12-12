@@ -155,18 +155,18 @@ pub(super) struct Review {
 impl Review {
     pub(super) fn set_service_status(&mut self, status: &[ServiceStatus]) {
         // Verified project containers can outlive a service removed from the config.
-        let running = status.iter().filter(|row| row.state == "running").count();
+        let mut counts = std::collections::HashMap::new();
+        let mut running = 0;
+        for row in status {
+            let active = usize::from(row.state == "running");
+            running += active;
+            let count = counts.entry(row.service.as_str()).or_insert((0, 0));
+            count.0 += active;
+            count.1 += 1;
+        }
         self.container_counts = Some((running, status.len()));
         for service in &mut self.services {
-            let count = status
-                .iter()
-                .filter(|row| row.service == service.name)
-                .count();
-            let running = status
-                .iter()
-                .filter(|row| row.service == service.name && row.state == "running")
-                .count();
-            service.status = Some((running, count));
+            service.status = Some(counts.get(service.name.as_str()).copied().unwrap_or_default());
         }
     }
 

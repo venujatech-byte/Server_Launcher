@@ -72,6 +72,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A52. Raw job output remained in released buffers. | jobs/output.rs capture_job and redact retained unprotected input and temporary strings. | High | Wipe the read block, bounded tail and redaction scratch buffers on drop. | Reduce lifetime of unredacted output. | Invalid UTF-8 regression compiled, not executed. |
 | A53. Evicting a private key header exposed later output. | jobs/output.rs Tail dropped bytes before redact could see the opening marker. | High | Filter complete key blocks as they arrive and discard oversized lines. | Keep key bodies out of live and saved job output. | Split header and unfinished body regression compiled, not executed. |
 | A54. Compose could show an empty project without verified status. | review.rs container_counts folded configured services only, missing containers from older definitions. | Medium | Derive project totals from all verified status rows and leave them unavailable before verification. | Distinguish unavailable, empty and still-running projects. | Regression compiled, not executed. |
+| A55. Service counts repeatedly scanned Compose status. | review.rs set_service_status filtered every container twice per service. | Medium | Index borrowed service names and count replicas in the project pass. | One traversal of status plus one lookup per configured service. | Mixed replicas regression compiled, not executed. Before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

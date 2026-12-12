@@ -97,6 +97,12 @@ fn compose_review_uses_only_identity_checked_service_status() {
     review.set_service_status(&rows);
     assert_eq!(review.services[0].status, Some((1, 1)));
     assert_eq!(review.container_counts, Some((1, 1)));
+    let mut rows = rows;
+    rows.push(ServiceStatus { id: "b".repeat(64), service: "app".into(), state: "exited".into() });
+    review.set_service_status(&rows);
+    assert_eq!(review.services[0].status, Some((1, 2)));
+    review.set_service_status(&[]);
+    assert_eq!(review.services[0].status, Some((0, 0)));
 }
 
 #[test]

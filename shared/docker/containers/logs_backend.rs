@@ -66,7 +66,7 @@ impl Drop for Session {
 impl Session {
     pub(super) fn start(
         wake: impl Fn() + Clone + Send + 'static,
-        make_command: impl FnOnce(bool) -> Result<std::process::Command, String> + Send + 'static,
+        make_command: impl FnOnce(bool, &AtomicBool) -> Result<std::process::Command, String> + Send + 'static,
         follow: bool,
     ) -> Self {
         let output = Arc::new(Mutex::new(Output::default()));
@@ -76,7 +76,7 @@ impl Session {
         let worker = std::thread::Builder::new()
             .name("docker-logs".into())
             .spawn(move || {
-                let result = make_command(follow).and_then(|command| {
+                let result = make_command(follow, &worker_cancel).and_then(|command| {
                     if worker_cancel.load(Ordering::Acquire) {
                         return Err("Log request canceled.".into());
                     }

@@ -4,7 +4,7 @@ use super::log_view::LogView;
 use super::logs_backend::{container_logs, Session};
 use crate::docker::Engine;
 use egui::{RichText, Ui};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Default)]
 pub struct Logs {
@@ -28,7 +28,7 @@ impl Logs {
         }
         let engine = engine.clone();
         let id = id.to_owned();
-        self.render_session(ui, stale, true, move |follow| {
+        self.render_session(ui, stale, true, move |follow, _| {
             Ok(container_logs(&engine, &id, "200", follow))
         });
     }
@@ -50,7 +50,7 @@ impl Logs {
             let id = id.to_owned();
             Session::start(
                 repaint(ui),
-                move |_| Ok(container_logs(&engine, &id, "3", false)),
+                move |_, _| Ok(container_logs(&engine, &id, "3", false)),
                 false,
             )
         });
@@ -75,7 +75,7 @@ impl Logs {
         &mut self,
         ui: &mut Ui,
         stale: bool,
-        make_command: impl Fn(bool) -> Result<std::process::Command, String> + Send + Clone + 'static,
+        make_command: impl Fn(bool, &AtomicBool) -> Result<std::process::Command, String> + Send + Clone + 'static,
     ) {
         self.render_session(ui, stale, false, make_command);
     }
@@ -85,7 +85,7 @@ impl Logs {
         ui: &mut Ui,
         stale: bool,
         container: bool,
-        make_command: impl Fn(bool) -> Result<std::process::Command, String> + Send + Clone + 'static,
+        make_command: impl Fn(bool, &AtomicBool) -> Result<std::process::Command, String> + Send + Clone + 'static,
     ) {
         const STALE_MESSAGE: &str = "Waiting for the engine connection before reading logs.";
         if stale {
@@ -265,8 +265,8 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                logs.render_with(ui, true, |_| unreachable!("stale logs cannot start"));
-                empty.render_with(ui, true, |_| unreachable!("stale logs cannot start"));
+                logs.render_with(ui, true, |_, _| unreachable!("stale logs cannot start"));
+                empty.render_with(ui, true, |_, _| unreachable!("stale logs cannot start"));
             });
         });
         assert!(cancel.load(Ordering::Acquire));

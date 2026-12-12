@@ -121,3 +121,10 @@ fn managed_names_must_be_absent_or_uniquely_owned() {
     assert!(check(&duplicates, &one).is_err());
     assert!(check(&["app".into(), "other".into(), "other".into()], &one).is_ok());
 }
+
+#[test]
+fn closed_logs_skip_project_identity_reads() {
+    let (engine, project) = project();
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    assert_eq!(logs_command(&engine, &project, true, &cancel).unwrap_err(), "Log request canceled.");
+}

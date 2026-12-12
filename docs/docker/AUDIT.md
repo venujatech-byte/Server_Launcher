@@ -60,6 +60,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A40. Review accepted inconsistent original file data. | dockerize/remote_files.rs prepare checked digest syntax only. | High | Check decoded bytes against the supplied digest and require an existing file stamp. | Prevents displaying a diff for bytes inconsistent with the save guard. | Content mismatch regression compiled, not executed. |
 | A41. SSH project reads checked output size only after exit. | Dockerize detect_remote and remote_files::prepare used the generic capture path. | Medium | Route both through live Docker capture limits with the original budgets and cancellation. | Stops oversized writers while running. | Capture regression compiled, not executed. |
 | A42. Three controls still drew divider lines. | Container row menu, maintenance age selector and Dockerize preview used ui.separator. | Low | Use spacing and retain scroll-to-preview via the cursor. | Consistent borderless surfaces. | Compiled. UI verification deferred. |
+| A43. Closing Compose logs left project lookups running. | logs_command passed no cancellation to containers during project identity verification. | Medium | Propagate the session flag through listing and all inspect batches. | Stop obsolete SSH work on log close or target change. | Canceled log regression compiled, not executed. |
 
 ## Static CLI and SSH invocation counts
 

@@ -241,8 +241,12 @@ pub(in crate::docker) fn logs_command(
     engine: &Engine,
     project: &Project,
     follow: bool,
+    cancel: &AtomicBool,
 ) -> Result<Command, String> {
-    if containers(engine, project, None)?.is_empty() {
+    if cancel.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("Log request canceled.".into());
+    }
+    if containers(engine, project, Some(cancel))?.is_empty() {
         return Err("This Compose project has no containers with logs yet.".into());
     }
     let mut docker =

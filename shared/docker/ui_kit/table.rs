@@ -20,7 +20,7 @@ impl<F: Copy + PartialEq> FilteredIndex<F> {
         query: &str,
         filter: F,
         rows: impl IntoIterator<Item = T>,
-        matches: impl Fn(T, F, &str) -> bool,
+        mut matches: impl FnMut(T, F, &str) -> bool,
     ) -> bool {
         if self.query == query && self.filter == Some(filter) {
             return false;

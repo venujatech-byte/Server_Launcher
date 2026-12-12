@@ -124,6 +124,9 @@ pub struct Builds {
     pub open: bool,
     draft: BuildSpec,
     history: Vec<Record>,
+    visible: page::FilteredIndex<(Option<JobState>, u64)>,
+    history_target: Option<super::jobs::JobTarget>,
+    has_builds: bool,
     selected: Option<usize>,
     filter: Option<JobState>,
     tab: Tab,
@@ -164,13 +167,6 @@ impl Builds {
         self.open = true;
     }
 
-    fn count_for(&self, target: &super::jobs::JobTarget) -> usize {
-        self.history
-            .iter()
-            .filter(|record| record.job.state_on(target).is_some())
-            .count()
-    }
-
     pub fn reset_editor(&mut self) {
         self.open = false;
         self.draft = BuildSpec::default();
@@ -201,7 +197,7 @@ impl Builds {
             self.selected = None;
         }
         page::resource_panes(ui, tabs, |ui, pane| match pane {
-            page::Pane::List => self.history_panel(ui, &target),
+            page::Pane::List => self.history_panel(ui, &target, queue.revision()),
             page::Pane::Detail => {
                 if self.selected.is_some() {
                     self.build_details(ui);

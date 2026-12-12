@@ -129,7 +129,7 @@ impl JobQueue {
         });
     }
 
-    pub(super) fn revision(&self) -> u64 {
+    pub(in crate::docker) fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
 

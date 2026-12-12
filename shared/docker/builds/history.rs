@@ -3,7 +3,7 @@
 use super::*;
 
 impl Builds {
-    pub(super) fn history_panel(&mut self, ui: &mut Ui, target: &super::super::jobs::JobTarget) {
+    pub(super) fn history_panel(&mut self, ui: &mut Ui, target: &super::super::jobs::JobTarget, revision: u64) {
         let p = page::theme(ui);
         egui::Frame::none().inner_margin(12.0).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -28,20 +28,34 @@ impl Builds {
                 ui,
                 &columns.map(|(fraction, heading)| (heading, width * fraction)),
             );
+            if self.history_target.as_ref() != Some(target) {
+                self.history_target = Some(target.clone());
+                self.visible.invalidate();
+            }
+            let mut has_builds = false;
+            if self.visible.update("", (self.filter, revision), &self.history, |record, (filter, _), _| {
+                let Some(state) = record.job.state_on(target) else { return false };
+                has_builds = true;
+                filter.is_none_or(|wanted| wanted == state)
+            }) {
+                self.has_builds = has_builds;
+                self.visible.rows.reverse();
+            }
+            if self.visible.rows.is_empty() {
+                ui.colored_label(p.text_muted, if self.has_builds {
+                    "No builds match this filter."
+                } else {
+                    "No builds on this engine yet."
+                });
+                return;
+            }
             egui::ScrollArea::vertical()
                 .id_salt("docker-build-history")
                 .max_height(ui.available_height())
-                .show(ui, |ui| {
-                    let mut displayed = false;
-                    for (index, record) in self.history.iter().enumerate().rev() {
+                .show_rows(ui, 32.0, self.visible.rows.len(), |ui, range| {
+                    for &index in &self.visible.rows[range] {
+                        let record = &self.history[index];
                         let job = record.job.snapshot();
-                        if job.target != *target {
-                            continue;
-                        }
-                        if self.filter.is_some_and(|state| job.state != state) {
-                            continue;
-                        }
-                        displayed = true;
                         let project = Path::new(&record.spec.directory)
                             .file_name()
                             .and_then(|name| name.to_str())
@@ -88,14 +102,6 @@ impl Builds {
                         }) {
                             self.selected = Some(index);
                         }
-                    }
-                    if !displayed {
-                        let message = if self.count_for(target) == 0 {
-                            "No builds on this engine yet."
-                        } else {
-                            "No builds match this filter."
-                        };
-                        ui.colored_label(p.text_muted, message);
                     }
                 });
         });

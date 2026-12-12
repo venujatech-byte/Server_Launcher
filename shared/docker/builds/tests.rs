@@ -211,3 +211,18 @@ fn hidden_build_output_counts_each_vertex_without_retaining_log_text() {
     assert_eq!(counts, Some((1, 2)));
     assert!(log.is_empty());
 }
+
+#[test]
+fn history_index_reuses_unchanged_filters_and_observes_job_revisions() {
+    let mut visible = page::FilteredIndex::<(Option<JobState>, u64)>::default();
+    let running = Some(JobState::Running);
+    let rows = [JobState::Queued, JobState::Running];
+    assert!(visible.update("", (running, 1), rows, |state, (filter, _), _| Some(state) == filter));
+    assert_eq!(visible.rows, [1]);
+    assert!(!visible.update("", (running, 1), rows, |_, _, _| unreachable!()));
+    assert!(visible.update("", (running, 2), rows, |_, _, _| false));
+    assert!(visible.rows.is_empty());
+    visible.invalidate();
+    assert!(visible.update("", (running, 2), rows, |_, _, _| true));
+    assert_eq!(visible.rows, [0, 1]);
+}

@@ -1,0 +1,221 @@
+//! Filtered row indexes, table layout, and resource status indicators.
+
+use super::theme;
+use egui::{Frame, RichText, Ui};
+
+#[derive(Default)]
+pub(in crate::docker) struct FilteredIndex<F> {
+    query: String,
+    filter: Option<F>,
+    pub(in crate::docker) rows: Vec<usize>,
+}
+
+impl<F: Copy + PartialEq> FilteredIndex<F> {
+    pub(in crate::docker) fn invalidate(&mut self) {
+        self.filter = None;
+    }
+
+    pub(in crate::docker) fn update<T>(
+        &mut self,
+        query: &str,
+        filter: F,
+        rows: impl IntoIterator<Item = T>,
+        matches: impl Fn(T, F, &str) -> bool,
+    ) -> bool {
+        if self.query == query && self.filter == Some(filter) {
+            return false;
+        }
+        self.query = query.into();
+        self.filter = Some(filter);
+        let query = query.trim().to_lowercase();
+        self.rows.clear();
+        self.rows.extend(rows.into_iter().enumerate().filter_map(|(index, row)| {
+            matches(row, filter, &query).then_some(index)
+        }));
+        true
+    }
+}
+
+pub(in crate::docker) fn column<R>(
+    ui: &mut Ui,
+    width: f32,
+    height: f32,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(width);
+            contents(ui)
+        },
+    ).inner
+}
+
+pub(in crate::docker) fn table_label(ui: &mut Ui, width: f32, label: egui::Label) -> egui::Response {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 20.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_width(width);
+            ui.add(label.truncate())
+        },
+    ).inner
+}
+
+pub(in crate::docker) fn row_column(ui: &mut Ui, width: f32, height: f32, draw: impl FnOnce(&mut Ui)) {
+    column(ui, width, height, |ui| {
+        ui.set_min_height(height);
+        draw(ui);
+    });
+}
+
+pub(in crate::docker) fn primary_line(ui: &mut Ui, draw: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(ui.spacing().interact_size.y);
+        draw(ui);
+    });
+}
+
+pub(in crate::docker) fn loading_rows(ui: &mut Ui, label: &str) {
+    let palette = theme(ui);
+    ui.colored_label(palette.text_muted, label);
+    let height = ui.spacing().interact_size.y;
+    let width = ui.available_width();
+    for fraction in [0.70, 0.48, 0.59] {
+        let (row, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+        ui.painter().rect_filled(row, 6.0, palette.bg_subtle);
+        let placeholder = egui::Rect::from_min_size(
+            row.left_center() + egui::vec2(6.0, -2.0),
+            egui::vec2((width - 12.0).max(0.0) * fraction, 4.0),
+        );
+        ui.painter().rect_filled(placeholder, 2.0, palette.bg_button);
+    }
+}
+
+pub(in crate::docker) fn table_row(
+    ui: &mut Ui,
+    id: impl std::hash::Hash,
+    label: &str,
+    index: usize,
+    selected: bool,
+    enabled: bool,
+    content_height: f32,
+    draw: impl FnOnce(&mut Ui),
+) -> bool {
+    let palette = theme(ui);
+    ui.push_id(id, |ui| {
+        let rect = egui::Rect::from_min_size(
+            ui.available_rect_before_wrap().min,
+            egui::vec2(ui.available_width(), content_height + 8.0),
+        );
+        let sense = if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        };
+        // Register the row before its children so the menu keeps its own click target.
+        let mut response = ui.interact(rect, ui.id().with("select-row"), sense);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::Button,
+                ui.is_enabled() && enabled,
+                selected,
+                label,
+            )
+        });
+        response = if enabled {
+            response.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            response.on_hover_text("Wait for the engine connection.")
+        };
+        let fill = if selected {
+            palette.bg_card_active
+        } else if enabled && response.hovered() {
+            palette.bg_card_hover
+        } else if index % 2 == 0 {
+            palette.bg_subtle
+        } else {
+            palette.bg_card
+        };
+        Frame::none()
+            .fill(fill)
+            .rounding(8.0)
+            .inner_margin(egui::Margin { left: 10.0, right: 6.0, top: 4.0, bottom: 4.0 })
+            .show(ui, |ui| {
+                ui.style_mut().interaction.selectable_labels = false;
+                ui.set_min_width(ui.available_width());
+                ui.set_min_height(content_height);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), content_height),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    draw,
+                );
+            });
+        if selected {
+            let marker = egui::Rect::from_center_size(
+                rect.left_center() + egui::vec2(1.5, 0.0),
+                egui::vec2(3.0, rect.height() * 0.54),
+            );
+            ui.painter().rect_filled(marker, 2.0, palette.accent);
+        }
+        if response.has_focus() {
+            ui.painter()
+                .rect_stroke(rect, 8.0, egui::Stroke::new(1.0_f32, palette.accent));
+        }
+        enabled && response.clicked()
+    })
+    .inner
+}
+
+pub(in crate::docker) fn row_menu(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+        ui.menu_button("⋯", contents)
+            .response
+            .on_hover_text("Row options");
+    });
+}
+
+pub(in crate::docker) fn status_dot(ui: &mut Ui, text: &str, color: egui::Color32, filled: bool) {
+    let dot = if filled { "●" } else { "○" };
+    ui.label(
+        RichText::new(format!("{dot}  {text}"))
+            .small()
+            .strong()
+            .color(color),
+    );
+}
+
+pub(in crate::docker) fn cell(ui: &mut Ui, text: &str, width: f32, color: egui::Color32) {
+    table_label(ui, width, egui::Label::new(RichText::new(text).color(color)))
+        .on_hover_text(text);
+}
+
+pub(in crate::docker) fn chip(ui: &mut Ui, text: &str, color: egui::Color32) {
+    egui::Frame::none()
+        .fill(color.gamma_multiply(0.16))
+        .rounding(100.0)
+        .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).small().color(color));
+        });
+}
+
+pub(in crate::docker) fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
+    ui.scope(|ui| {
+        ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+        let p = theme(ui);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            for &(label, width) in columns {
+                let mut title = label.to_ascii_lowercase();
+                if let Some(first) = title.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                cell(ui, &title, width, p.text_muted);
+            }
+        });
+    });
+    ui.add_space(2.0);
+}

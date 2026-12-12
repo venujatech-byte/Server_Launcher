@@ -58,6 +58,8 @@ The paths below are relative to `shared/docker/`.
 | Dockerize file review and save | `dockerize/review/files.rs` | `dockerize/files.rs`, `dockerize/remote_files.rs` |
 | Dockerize build review | `dockerize/review/build.rs` | `builds/runner.rs`, `jobs/queue.rs` |
 
-Shared Docker styling and layout live in `ui_kit/mod.rs`. Docker command
+Shared theme and navigation controls live in `ui_kit/mod.rs`. Dialog and form
+controls live in `ui_kit/forms.rs`, tables and status indicators in
+`ui_kit/table.rs`, and resource panes and cards in `ui_kit/details.rs`. Docker command
 construction, SSH transport, local discovery, sudo and events live in
 `transport/`. For ownership and timing findings, see [AUDIT.md](AUDIT.md).

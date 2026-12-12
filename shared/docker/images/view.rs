@@ -1,6 +1,6 @@
 //! Draws the searchable image list and shared image panels.
 
-use super::{matches_key, Filter, Images, Tab};
+use super::{matches_key, Images, Tab};
 use crate::docker::{
     containers::{cell, chip},
     page,
@@ -11,12 +11,7 @@ impl Images {
     pub(super) fn list(&mut self, ui: &mut Ui, stale: bool) -> Option<(String, String, String)> {
         let mut chosen = None;
         page::panel(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                page::search(ui, &mut self.query, "Search images");
-                page::filter(ui, &mut self.filter, Filter::All, "All");
-                page::filter(ui, &mut self.filter, Filter::InUse, "In use");
-                page::filter(ui, &mut self.filter, Filter::Unused, "Unused");
-            });
+            self.filter.show(ui, &mut self.query, "Search images");
             if let Some(error) = &self.error {
                 ui.colored_label(page::theme(ui).danger, error);
             }
@@ -64,8 +59,7 @@ impl Images {
                         .dependents
                         .as_ref()
                         .map(|deps| deps.contains_key(&image.id));
-                    (filter != Filter::InUse || used == Some(true))
-                        && (filter != Filter::Unused || used == Some(false))
+                    filter.matches(used)
                         && (search.is_empty()
                             || format!("{}:{} {}", image.repository, image.tag, image.id)
                                 .to_lowercase()

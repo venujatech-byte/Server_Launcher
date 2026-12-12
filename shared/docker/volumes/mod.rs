@@ -14,7 +14,7 @@ use backend::*;
 
 use super::{
     containers::{cell, chip},
-    ui_kit::requests::{refresh_due, Read},
+    ui_kit::{requests::{refresh_due, Read}, UsageFilter},
     jobs::{Job, JobQueue, JobState, JobTarget, Mutations, Preflight},
     page, Engine, FormattedValue,
 };
@@ -24,14 +24,6 @@ use std::{
     collections::HashMap,
     time::{Duration, Instant},
 };
-
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Filter {
-    #[default]
-    All,
-    InUse,
-    Unused,
-}
 
 enum Form {
     Create(String),
@@ -46,8 +38,8 @@ pub struct Volumes {
     list_error: Option<String>,
     refreshed: Option<(Instant, u64)>,
     search: String,
-    filter: Filter,
-    visible: page::FilteredIndex<Filter>,
+    filter: UsageFilter,
+    visible: page::FilteredIndex<UsageFilter>,
     selected: Option<String>,
     inspected: Option<Result<Inspection, String>>,
     inspecting: Option<Read<Inspection>>,

@@ -6,12 +6,7 @@ impl Volumes {
     pub(super) fn list(&mut self, ui: &mut Ui, stale: bool) -> Option<String> {
         let mut chosen = None;
         page::panel(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                page::search(ui, &mut self.search, "Search volumes");
-                page::filter(ui, &mut self.filter, Filter::All, "All");
-                page::filter(ui, &mut self.filter, Filter::InUse, "In use");
-                page::filter(ui, &mut self.filter, Filter::Unused, "Unused");
-            });
+            self.filter.show(ui, &mut self.search, "Search volumes");
             if let Some(error) = &self.list_error {
                 ui.colored_label(page::theme(ui).danger, error);
             }
@@ -46,14 +41,8 @@ impl Volumes {
                 self.filter,
                 &inventory.rows,
                 |row, filter, query| {
-                    let attached = attachments
-                        .map(|index| index.get(&row.name).map_or(&[][..], Vec::as_slice));
-                    let matches_filter = match filter {
-                        Filter::All => true,
-                        Filter::InUse => attached.is_some_and(|items| !items.is_empty()),
-                        Filter::Unused => attached.is_some_and(<[_]>::is_empty),
-                    };
-                    matches_filter && row.name.to_lowercase().contains(query)
+                    let used = attachments.map(|index| index.get(&row.name).is_some_and(|items| !items.is_empty()));
+                    filter.matches(used) && row.name.to_lowercase().contains(query)
                 },
             );
             if self.visible.rows.is_empty() {

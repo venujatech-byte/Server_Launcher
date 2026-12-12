@@ -3,6 +3,29 @@
 use super::theme;
 use egui::{Frame, RichText, Ui};
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(in crate::docker) enum UsageFilter {
+    #[default]
+    All,
+    InUse,
+    Unused,
+}
+
+impl UsageFilter {
+    pub(in crate::docker) fn show(&mut self, ui: &mut Ui, query: &mut String, hint: &str) {
+        ui.horizontal_wrapped(|ui| {
+            super::search(ui, query, hint);
+            super::filter(ui, self, Self::All, "All");
+            super::filter(ui, self, Self::InUse, "In use");
+            super::filter(ui, self, Self::Unused, "Unused");
+        });
+    }
+
+    pub(in crate::docker) fn matches(self, used: Option<bool>) -> bool {
+        matches!((self, used), (Self::All, _) | (Self::InUse, Some(true)) | (Self::Unused, Some(false)))
+    }
+}
+
 #[derive(Default)]
 pub(in crate::docker) struct FilteredIndex<F> {
     query: String,

@@ -121,6 +121,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A101. Image dialogs repeated the resource button layout. | images/dialog_actions.rs ImageActions::render duplicated ui_kit/forms.rs resource_footer. | Low | Use the existing footer with the image-specific label and disabled explanation. | Maintain one implementation of button order, focus and state. | Consolidated, compile checked. |
 | A102. Five lists repeated virtual scrolling and row lookup. | Images, Networks, Volumes and Compose view.rs and builds/history.rs each indexed filtered rows manually. | Low | Let FilteredIndex::show_rows supply both visible position and source index. | Share row spacing and mapping while preserving each list ID. | Consolidated, compile checked. |
 | A103. Resource names duplicated table styling. | volumes/view.rs and networks/view.rs list constructed identical name labels and tooltips. | Low | Centralize the strong label and full hover text in ui_kit/table.rs name_cell. | Preserve truncation and readability in one place. | Consolidated, compile checked. |
+| A104. Images and Volumes duplicated usage filters. | images/view.rs and volumes/view.rs list used separate enums and predicates for the same three choices. | Low | Share UsageFilter and keep unknown usage visible only in All. | Maintain one predicate for unverified attachments. | Consolidated, compile checked. |
 
 ## Static CLI and SSH invocation counts
 

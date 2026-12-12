@@ -25,19 +25,11 @@ mod tests;
 
 pub(super) use backend::{dependents, inspect_image, validate_id};
 use super::{page, Engine};
-use super::ui_kit::requests::{refresh_due, Read};
+use super::ui_kit::{requests::{refresh_due, Read}, UsageFilter};
 use backend::{inventory, matches_key, Inventory};
 use egui::Ui;
 use serde_json::Value;
 use std::time::{Duration, Instant};
-
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Filter {
-    #[default]
-    All,
-    InUse,
-    Unused,
-}
 
 #[derive(Default, PartialEq)]
 enum Tab {
@@ -49,11 +41,11 @@ enum Tab {
 
 #[derive(Default)]
 pub struct Images {
-    filter: Filter,
+    filter: UsageFilter,
     tab: Tab,
     query: String,
     current: Option<Inventory>,
-    visible: page::FilteredIndex<Filter>,
+    visible: page::FilteredIndex<UsageFilter>,
     pending: Option<Read<Inventory>>,
     error: Option<String>,
     selected: Option<(String, String, String)>,
@@ -68,7 +60,7 @@ pub struct Images {
 
 impl Images {
     pub(super) fn focus(&mut self, id: String, tag: String) {
-        self.filter = Filter::All;
+        self.filter = UsageFilter::All;
         self.tab = Tab::default();
         self.query.clear();
         self.focus = Some((id, tag));

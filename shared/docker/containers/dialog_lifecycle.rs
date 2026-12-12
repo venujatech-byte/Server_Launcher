@@ -196,58 +196,25 @@ impl Lifecycle {
                 if let Some(error) = &self.error {
                     ui.colored_label(page::theme(ui).danger, error);
                 }
-                ui.add_space(4.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), 26.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        let button = egui::Button::new(RichText::new(label).strong().color(
-                            if destructive {
-                                egui::Color32::WHITE
-                            } else {
-                                p.accent_text
-                            },
-                        ))
-                        .fill(if destructive { p.danger } else { p.accent })
-                        .stroke(egui::Stroke::NONE)
-                        .rounding(6.0)
-                        .min_size(egui::vec2(66.0, 26.0));
-                        if ui
-                            .add_enabled(
-                                valid && !busy && verification.is_ok(),
-                                page::focus_button(button),
-                            )
-                            .on_disabled_hover_text(
-                                verification.as_ref().err().map(String::as_str).unwrap_or(
-                                    "Wait for the current job or enter a valid new name.",
-                                ),
-                            )
-                            .clicked()
-                        {
-                            match submit(engine, queue, review) {
-                                Ok(job) => {
-                                    self.jobs.push(Record {
-                                        job,
-                                        previous: JobState::Queued,
-                                        notification: Some(format!("{label} {}", review.name)),
-                                    });
-                                    close = true;
-                                }
-                                Err(error) => self.error = Some(error),
-                            }
+                if crate::docker::ui_kit::action_footer(
+                    ui, label, destructive,
+                    valid && !busy && verification.is_ok(), &mut close, "Cancel",
+                    verification.as_ref().err().map(String::as_str).unwrap_or(
+                        "Wait for the current job or enter a valid new name.",
+                    ),
+                ) {
+                    match submit(engine, queue, review) {
+                        Ok(job) => {
+                            self.jobs.push(Record {
+                                job,
+                                previous: JobState::Queued,
+                                notification: Some(format!("{label} {}", review.name)),
+                            });
+                            close = true;
                         }
-                        close |= ui
-                            .add(page::focus_button(
-                                egui::Button::new("Cancel")
-                                    .fill(p.bg_button)
-                                    .stroke(egui::Stroke::NONE)
-                                    .rounding(6.0)
-                                    .min_size(egui::vec2(66.0, 26.0)),
-                            ))
-                            .clicked()
-                            || ui.input(|input| input.key_pressed(egui::Key::Escape));
-                    },
-                );
+                        Err(error) => self.error = Some(error),
+                    }
+                }
             });
         if close {
             self.clear_review();

@@ -132,49 +132,19 @@ impl Actions {
                     })
                     .inner;
 
-                ui.add_space(4.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), 26.0),
-                    egui::Layout::right_to_left(egui::Align::Center),
-                    |ui| {
-                        let button = egui::Button::new(RichText::new(label).strong().color(
-                            if destructive {
-                                egui::Color32::WHITE
-                            } else {
-                                p.accent_text
-                            },
-                        ))
-                        .fill(if destructive { p.danger } else { p.accent })
-                        .stroke(egui::Stroke::NONE)
-                        .rounding(6.0)
-                        .min_size(egui::vec2(66.0, 26.0));
-                        if ui
-                            .add_enabled(allowed && !stale, page::focus_button(button))
-                            .on_disabled_hover_text(
-                                "Confirm the project identity and wait for the engine connection.",
-                            )
-                            .clicked()
-                        {
-                            match enqueue(engine, queue, confirm) {
-                                Ok(job) => {
-                                    queued = Some(job);
-                                    dismiss = true;
-                                }
-                                Err(error) => confirm.error = Some(error),
-                            }
+                if crate::docker::ui_kit::action_footer(
+                    ui, label, destructive,
+                    allowed && !stale, &mut dismiss, RichText::new("Cancel").color(p.text_secondary),
+                    "Confirm the project identity and wait for the engine connection.",
+                ) {
+                    match enqueue(engine, queue, confirm) {
+                        Ok(job) => {
+                            queued = Some(job);
+                            dismiss = true;
                         }
-                        dismiss |= ui
-                            .add(page::focus_button(
-                                egui::Button::new(RichText::new("Cancel").color(p.text_secondary))
-                                    .fill(p.bg_button)
-                                    .stroke(egui::Stroke::NONE)
-                                    .rounding(6.0)
-                                    .min_size(egui::vec2(66.0, 26.0)),
-                            ))
-                            .clicked()
-                            || ui.input(|input| input.key_pressed(egui::Key::Escape));
-                    },
-                );
+                        Err(error) => confirm.error = Some(error),
+                    }
+                }
             });
         if let Some(job) = queued {
             self.records.entry(engine.job_target()).or_default()

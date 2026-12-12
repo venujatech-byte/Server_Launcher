@@ -221,3 +221,33 @@ pub(in crate::docker) fn resource_fields(ui: &mut Ui, name: &mut String, hint: &
         chip(ui, driver, theme(ui).text_secondary);
     });
 }
+
+pub(in crate::docker) fn action_footer(
+    ui: &mut Ui, label: &str, destructive: bool, enabled: bool,
+    close: &mut bool, cancel: impl Into<egui::WidgetText>, reason: &str,
+) -> bool {
+    let p = theme(ui);
+    ui.add_space(4.0);
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), 26.0),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            let (fill, color) = if destructive {
+                (p.danger, egui::Color32::WHITE)
+            } else {
+                (p.accent, p.accent_text)
+            };
+            let button = |text: egui::WidgetText, fill| {
+                focus_button(egui::Button::new(text).fill(fill)
+                    .stroke(egui::Stroke::NONE).rounding(6.0)
+                    .min_size(egui::vec2(66.0, 26.0)))
+            };
+            let title = RichText::new(label).strong().color(color);
+            let submit = ui.add_enabled(enabled, button(title.into(), fill))
+                .on_disabled_hover_text(reason).clicked();
+            *close |= ui.add(button(cancel.into(), p.bg_button)).clicked()
+                || ui.input(|input| input.key_pressed(egui::Key::Escape));
+            submit
+        },
+    ).inner
+}

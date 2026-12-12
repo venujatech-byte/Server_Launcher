@@ -15,7 +15,7 @@ mod tests;
 pub use output::JobOutput;
 pub(super) use {backend::unused_name, mutations::Mutations};
 pub use queue::JobQueue;
-pub(super) use output::{capture_job, redact};
+pub(super) use output::{capture_job, redact, sensitive};
 use output::OUTPUT_LIMIT;
 
 use super::{DockerCommand, EngineTarget, SshEngine};

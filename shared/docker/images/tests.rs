@@ -109,3 +109,14 @@ fn image_inventory_keeps_docker_size_text_and_typed_bytes() {
     assert_eq!(known.value, Some(1_572_864));
     assert_eq!(size("N/A").value, None);
 }
+
+#[test]
+fn history_masks_the_whole_sensitive_instruction() {
+    let rows = super::backend::history_rows(
+        r#"{"CreatedSince":"today","CreatedBy":"RUN echo hello"}
+{"CreatedSince":"yesterday","CreatedBy":"ENV PASSWORD=\nfixture"}"#.into()
+    ).unwrap();
+    assert_eq!(rows[0]["CreatedBy"], "RUN echo hello");
+    assert_eq!(rows[1]["CreatedSince"], "yesterday");
+    assert_eq!(rows[1]["CreatedBy"], "[redacted]");
+}

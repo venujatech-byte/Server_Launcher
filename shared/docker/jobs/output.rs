@@ -57,6 +57,23 @@ pub(super) fn combined_output(build: Option<&Arc<str>>, stored: &Arc<str>) -> Ar
 
 pub(super) const OUTPUT_LIMIT: usize = 64 * 1024;
 
+pub(in crate::docker) fn sensitive(lower: &str) -> bool {
+    let markers = [
+        "password",
+        "passwd",
+        "passphrase",
+        "token",
+        "authorization",
+        "credential",
+        "secret",
+        "private key",
+        "api_key",
+        "api-key",
+        "://",
+    ];
+    markers.iter().any(|marker| lower.contains(marker))
+}
+
 pub(in crate::docker) fn redact(output: &[u8], secrets: &[Zeroizing<String>]) -> String {
     let mut text = Zeroizing::new(String::from_utf8_lossy(output).into_owned());
     for secret in secrets.iter().filter(|value| !value.is_empty()) {
@@ -81,20 +98,7 @@ pub(in crate::docker) fn redact(output: &[u8], secrets: &[Zeroizing<String>]) ->
             }
             continue;
         }
-        let markers = [
-            "password",
-            "passwd",
-            "passphrase",
-            "token",
-            "authorization",
-            "credential",
-            "secret",
-            "private key",
-            "api_key",
-            "api-key",
-            "://",
-        ];
-        if markers.iter().any(|marker| lower.contains(marker)) {
+        if sensitive(&lower) {
             safe.push_str("[redacted]\n");
         } else {
             safe.push_str(&line);

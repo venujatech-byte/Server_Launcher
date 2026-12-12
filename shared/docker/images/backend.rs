@@ -125,9 +125,27 @@ pub(in crate::docker) fn validate_id(id: &str) -> Result<(), String> {
 pub(super) fn history(engine: &Engine, id: &str, cancel: &AtomicBool) -> Result<Vec<Value>, String> {
     validate_id(id)?;
     const FORMAT: &str = r#"{"CreatedSince":{{json .CreatedSince}},"CreatedBy":{{json .CreatedBy}}}"#;
-    parse_json_lines(&engine.read_with_cancel(
+    history_rows(engine.read_with_cancel(
         "image",
         &["history", "--no-trunc", "--format", FORMAT, "--", id],
         Some(cancel),
     )?)
+}
+
+pub(super) fn history_rows(output: String) -> Result<Vec<Value>, String> {
+    use zeroize::{Zeroize, Zeroizing};
+    let output = Zeroizing::new(output);
+    let mut rows = parse_json_lines(&output)?;
+    for row in &mut rows {
+        if let Some(Value::String(command)) = row.get_mut("CreatedBy") {
+            // One Dockerfile instruction can span lines, including a credential on the next line.
+            let mut lower = Zeroizing::new(command.to_ascii_lowercase());
+            lower.retain(|ch| !ch.is_control());
+            if crate::docker::jobs::sensitive(&lower) {
+                command.zeroize();
+                command.push_str("[redacted]");
+            }
+        }
+    }
+    Ok(rows)
 }

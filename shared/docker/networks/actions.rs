@@ -21,23 +21,9 @@ pub(super) fn submit(engine: &Engine, queue: &mut JobQueue, form: &Action) -> Re
             ) {
                 return Err("Choose a name that does not identify a Docker system network.".into());
             }
-            let requested = name.to_owned();
-            preflight = Box::new(move || {
-                let filter = format!("name={requested}");
-                let output = target.read(
-                    "network",
-                    &["ls", "--filter", &filter, "--format", "{{json .Name}}"],
-                )?;
-                if parse_json_lines(&output)?
-                    .iter()
-                    .any(|name| name.as_str() == Some(&requested))
-                {
-                    return Err(
-                        "A network with this name already exists on the selected engine.".into(),
-                    );
-                }
-                Ok(())
-            });
+            preflight = crate::docker::jobs::unused_name(
+                target, "network", name, "A network with this name already exists on the selected engine.",
+            );
             vec!["create", "--driver", "bridge", "--", name]
         }
         _ => {

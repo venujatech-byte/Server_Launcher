@@ -13,7 +13,7 @@ mod queue;
 mod tests;
 
 pub use output::JobOutput;
-pub(super) use mutations::Mutations;
+pub(super) use {backend::unused_name, mutations::Mutations};
 pub use queue::JobQueue;
 pub(super) use output::{capture_job, redact};
 use output::OUTPUT_LIMIT;

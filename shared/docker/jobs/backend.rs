@@ -2,6 +2,20 @@
 
 use super::*;
 
+pub(in crate::docker) fn unused_name(
+    engine: crate::docker::Engine, kind: &'static str, name: &str, conflict: &'static str,
+) -> Preflight {
+    let expected = name.to_owned();
+    Box::new(move || {
+        let filter = format!("name={expected}");
+        let output = engine.read(kind, &["ls", "--filter", &filter, "--format", "{{json .Name}}"])?;
+        if crate::docker::parse_json_lines(&output)?.iter().any(|row| row.as_str() == Some(&expected)) {
+            return Err(conflict.into());
+        }
+        Ok(())
+    })
+}
+
 impl JobQueue {
     pub(in crate::docker) fn submit_create(
         &mut self,

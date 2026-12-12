@@ -11,24 +11,9 @@ pub(super) fn submit(engine: &Engine, queue: &mut JobQueue, form: &Form) -> Resu
             if !valid_name(name) {
                 return Err("Use at least two letters, numbers, dots, underscores, or hyphens. Start with a letter or number.".into());
             }
-            let expected = name.to_owned();
-            preflight = Box::new(move || {
-                let filter = format!("name={expected}");
-                let output = target.read(
-                    "volume",
-                    &["ls", "--filter", &filter, "--format", "{{json .Name}}"],
-                )?;
-                if parse_json_lines(&output)?
-                    .iter()
-                    .any(|value| value.as_str() == Some(&expected))
-                {
-                    return Err(
-                        "A volume with this exact name already exists on the selected engine."
-                            .into(),
-                    );
-                }
-                Ok(())
-            });
+            preflight = crate::docker::jobs::unused_name(
+                target, "volume", name, "A volume with this exact name already exists on the selected engine.",
+            );
             vec!["create", "--driver", "local", "--", name]
         }
         Form::Remove(volume) => {

@@ -16,7 +16,7 @@ use super::{
     containers::{cell, chip},
     ui_kit::requests::{refresh_due, Read},
     jobs::{Job, JobQueue, JobState, JobTarget, Mutations, Preflight},
-    page, parse_json_lines, Engine, FormattedValue,
+    page, Engine, FormattedValue,
 };
 use egui::{RichText, Ui};
 use serde::Deserialize;

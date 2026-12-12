@@ -23,6 +23,28 @@ struct Existing {
     text: String,
 }
 
+impl Existing {
+    fn decode(stamp: &str, digest: &str, data: &str) -> Result<Option<Self>, String> {
+        if stamp == "-" && digest == "-" && data.is_empty() {
+            return Ok(None);
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|_| "Invalid SSH file review response.")?;
+        if bytes.len() as u64 > FILE_LIMIT {
+            return Err("The existing Dockerize file exceeds 256 KiB.".into());
+        }
+        if stamp == "-" || stamp.is_empty() || digest != format!("{:x}", Sha256::digest(&bytes)) {
+            return Err("The SSH file does not match its review metadata. Review it again.".into());
+        }
+        Ok(Some(Self {
+            stamp: stamp.into(),
+            digest: digest.into(),
+            text: String::from_utf8(bytes).map_err(|_| "The SSH project file must be UTF-8.")?,
+        }))
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::docker) struct RemoteWriteReview {
     host: Arc<SshRemoteHost>,
@@ -167,25 +189,7 @@ pub(in crate::docker) fn prepare(
                 return Err("The proposed Dockerize file exceeds 256 KiB.".into());
             }
             let (stamp, digest, data) = record(asset.name())?;
-            let original = if stamp == "-" && digest == "-" && data.is_empty() {
-                None
-            } else {
-                if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                    return Err("Invalid SSH file digest.".into());
-                }
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(data)
-                    .map_err(|_| "Invalid SSH file review response.")?;
-                if bytes.len() as u64 > FILE_LIMIT {
-                    return Err("The existing Dockerize file exceeds 256 KiB.".into());
-                }
-                Some(Existing {
-                    stamp: stamp.into(),
-                    digest: digest.into(),
-                    text: String::from_utf8(bytes)
-                        .map_err(|_| "The SSH project file must be UTF-8.")?,
-                })
-            };
+            let original = Existing::decode(stamp, digest, data)?;
             Ok((
                 asset,
                 RemoteWriteReview {
@@ -344,4 +348,13 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "FROM alpine\n");
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     }
+}
+
+#[test]
+fn ssh_review_checks_the_original_file_content_before_diffing() {
+    let digest = format!("{:x}", Sha256::digest(b"abc"));
+    assert_eq!(Existing::decode("stamp", &digest, "YWJj").unwrap().unwrap().text, "abc");
+    assert!(Existing::decode("stamp", &digest, "YWJk").is_err());
+    assert!(Existing::decode("-", &digest, "YWJj").is_err());
+    assert!(Existing::decode("-", "-", "").unwrap().is_none());
 }

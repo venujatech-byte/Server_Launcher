@@ -57,6 +57,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A37. Removed active profile retained the last inventory. | page/mod.rs retain_ssh_profiles dropped only the active connection until Docker reopened. | Medium | Discard the entire active snapshot after closing reads. | Releases old resource details and verification time even while hidden. | Profile removal regression compiled, not executed. |
 | A38. Relative SSH project detection could inspect the wrong folder. | dockerize/backend/remote.rs detect_remote ignored a failed change to the saved directory. | High | Require the saved base for relative projects and ignore CDPATH. Absolute and home paths use their own base. | Prevents silent fallback to the login folder. | Path regression compiled, not executed. |
 | A39. An interrupted SSH save could publish a partial file. | dockerize/remote_files.rs write_script checked only an upper bound on staged bytes. | High | Verify the staged SHA-256 against the reviewed proposal before publishing. | A short transfer cannot become the approved replacement. | Truncated stdin regression compiled, not executed. |
+| A40. Review accepted inconsistent original file data. | dockerize/remote_files.rs prepare checked digest syntax only. | High | Check decoded bytes against the supplied digest and require an existing file stamp. | Prevents displaying a diff for bytes inconsistent with the save guard. | Content mismatch regression compiled, not executed. |
 
 ## Static CLI and SSH invocation counts
 

@@ -201,14 +201,27 @@ pub(super) fn verify_managed_assets(
                     "A concrete, non-interpolated {kind} name is needed to verify this action."
                 ));
             }
-            let all_count = existing.iter().filter(|item| **item == name).count();
-            let owned_count = owned.iter().filter(|item| **item == name).count();
-            if all_count > owned_count {
-                return Err(format!("This action is blocked because {kind} {name} is not owned by the selected Compose project."));
-            }
+            verify_ownership(kind, &name, &existing, owned)?;
         }
     }
     Ok(())
+}
+
+pub(super) fn verify_ownership(
+    kind: &str,
+    name: &str,
+    existing: &[String],
+    owned: &[String],
+) -> Result<(), String> {
+    // Both lists are sorted by resource_names. Only the selected name matters.
+    let count = |names: &[String]| {
+        names.partition_point(|n| n.as_str() <= name) - names.partition_point(|n| n.as_str() < name)
+    };
+    match (count(existing), count(owned)) {
+        (0, 0) | (1, 1) => Ok(()),
+        (1, 0) => Err(format!("This action is blocked because {kind} {name} is not owned by the selected Compose project.")),
+        _ => Err(format!("The {kind} {name} changed or is ambiguous. Refresh and verify ownership before retrying.")),
+    }
 }
 
 pub(super) fn valid_resource_name(name: &str) -> bool {

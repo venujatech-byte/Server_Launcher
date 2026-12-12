@@ -105,3 +105,19 @@ fn compose_name_match_alone_does_not_allow_mutation() {
     ));
     assert!(!same_project(&engine, &project, "/srv/fixture", ""));
 }
+
+#[test]
+fn managed_names_must_be_absent_or_uniquely_owned() {
+    let check = |all: &[String], owned: &[String]| {
+        preflight::verify_ownership("network", "app", all, owned)
+    };
+    let one = ["app".into()];
+    let duplicates = ["app".into(), "app".into()];
+    assert!(check(&[], &[]).is_ok());
+    assert!(check(&one, &one).is_ok());
+    assert!(check(&one, &[]).is_err());
+    assert!(check(&[], &one).is_err());
+    assert!(check(&duplicates, &duplicates).is_err());
+    assert!(check(&duplicates, &one).is_err());
+    assert!(check(&["app".into(), "other".into(), "other".into()], &one).is_ok());
+}

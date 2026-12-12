@@ -75,6 +75,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A55. Service counts repeatedly scanned Compose status. | review.rs set_service_status filtered every container twice per service. | Medium | Index borrowed service names and count replicas in the project pass. | One traversal of status plus one lookup per configured service. | Mixed replicas regression compiled, not executed. Before and after not measured. |
 | A56. Compose summaries allocated and scanned all services each frame. | tab_services.rs summary and service_rows rebuilt names and exposure. | Medium | Compute names, port count and public or unknown scope during review. | Reuse summary values on repaint. | Mixed exposure fixtures compiled, not executed. Before and after not measured. |
 | A57. The first event invalidated every view. | transport/events.rs Events::start invalidated all inventories after the page already did so. | Medium | Use a 30-second initial replay and targeted bursts. Reconnects and gaps still invalidate all. | Avoid a second blanket refresh on the first action. | First burst, cursor and reconnect regression compiled, not executed. Before and after not measured. |
+| A58. Registry cancellation returned a timeout after dispatch. | images/registry.rs login_process used one timeout error for both paths. | Medium | Use capture_job with hidden output and the existing credential pipe. | Preserve interrupted versus timed-out errors and uncertain remote outcome. | Post-dispatch cancellation fixture compiled, not executed. |
 
 ## Static CLI and SSH invocation counts
 

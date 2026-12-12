@@ -2,13 +2,13 @@
 
 use crate::docker::{
     image_actions::valid_reference,
-    jobs::{Job, JobEngine, JobOutput, JobQueue},
+    jobs::{capture_job, Job, JobEngine, JobOutput, JobQueue},
     Engine,
 };
 use std::{
     io::{self, Write},
     process::{Command, Output, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use zeroize::Zeroizing;
 
@@ -145,7 +145,7 @@ fn valid_secret(secret: &str) -> bool {
 }
 
 pub fn login_process(
-    mut command: Command,
+    command: Command,
     secret: Zeroizing<String>,
     job: &Job,
     timeout: Duration,
@@ -168,38 +168,7 @@ pub fn login_process(
     writer.write_all(b"\n")?;
     drop(writer);
     drop(secret);
-    command
-        .stdin(Stdio::from(reader))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
-
-    let mut child = job.spawn_engine(&mut command)?;
-    drop(command);
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                return Ok(Output {
-                    status,
-                    stdout: Vec::new(),
-                    stderr: Vec::new(),
-                })
-            }
-            Ok(None) if !job.cancel_requested() && start.elapsed() < timeout => {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            state => {
-                crate::docker::stop_stream(&mut child);
-                return Err(state.err().unwrap_or_else(|| {
-                    io::Error::new(io::ErrorKind::TimedOut, "Registry login did not finish.")
-                }));
-            }
-        }
-    }
+    capture_job(command, timeout, job, JobOutput::Hidden, Stdio::from(reader))
 }
 
 #[cfg(test)]

@@ -288,3 +288,18 @@ fn job_tail_evicts_whole_lines_before_growing() {
     tail.append(b"hidden suffix\nnext\n");
     assert!(tail.complete(true).ends_with(b"latest\nnext\n"));
 }
+
+#[cfg(unix)]
+#[test]
+fn registry_cancel_after_dispatch_is_an_interruption() {
+    let mut job = fixture_job(JobState::Running);
+    let cancel = Arc::clone(&job.cancel);
+    job.wake = Some(Arc::new(move || cancel.store(true, Ordering::Release)));
+    let mut command = Command::new("sleep");
+    command.arg("30");
+    let error = crate::docker::registry::login_process(
+        command, zeroize::Zeroizing::new("fixture".into()), &job, Duration::from_secs(2),
+    ).unwrap_err();
+    assert!(job.live.lock().unwrap().dispatched);
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+}

@@ -75,12 +75,6 @@ impl Images {
         self.focus = Some((id, tag));
         self.invalidate();
     }
-    pub fn count(&self) -> Option<usize> {
-        self.current
-            .as_ref()
-            .map(|inventory| inventory.images.len())
-    }
-
     pub fn invalidate(&mut self) {
         self.updated = None;
     }

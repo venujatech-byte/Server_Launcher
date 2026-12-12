@@ -82,16 +82,6 @@ pub struct Networks {
 }
 
 impl Networks {
-    pub fn count(&self, engine: &Engine) -> Option<usize> {
-        (self.target.as_ref() == Some(&engine.job_target()))
-            .then(|| {
-                self.inventory
-                    .as_ref()
-                    .map(|inventory| inventory.networks.len())
-            })
-            .flatten()
-    }
-
     pub fn invalidate(&mut self) {
         self.refreshed = None;
     }

@@ -102,11 +102,6 @@ pub struct Compose {
 }
 
 impl Compose {
-    pub fn count(&self, engine: &Engine) -> Option<usize> {
-        (self.target.as_ref() == Some(&engine.job_target()) && self.list_loaded)
-            .then_some(self.rows.len())
-    }
-
     pub fn invalidate(&mut self) {
         self.list_at = None;
     }

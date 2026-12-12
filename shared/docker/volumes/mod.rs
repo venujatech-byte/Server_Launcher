@@ -61,13 +61,6 @@ pub struct Volumes {
 }
 
 impl Volumes {
-    pub fn count(&self, engine: &Engine) -> Option<usize> {
-        if self.target.as_ref() != Some(&engine.job_target()) {
-            return None;
-        }
-        self.current.as_ref().map(|inventory| inventory.rows.len())
-    }
-
     pub fn invalidate(&mut self) {
         self.refreshed = None;
     }

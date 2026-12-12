@@ -164,10 +164,6 @@ impl Builds {
         self.open = true;
     }
 
-    pub fn count(&self, engine: &Engine) -> usize {
-        self.count_for(&engine.job_target())
-    }
-
     fn count_for(&self, target: &super::jobs::JobTarget) -> usize {
         self.history
             .iter()

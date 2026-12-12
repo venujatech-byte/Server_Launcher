@@ -123,6 +123,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A103. Resource names duplicated table styling. | volumes/view.rs and networks/view.rs list constructed identical name labels and tooltips. | Low | Centralize the strong label and full hover text in ui_kit/table.rs name_cell. | Preserve truncation and readability in one place. | Consolidated, compile checked. |
 | A104. Images and Volumes duplicated usage filters. | images/view.rs and volumes/view.rs list used separate enums and predicates for the same three choices. | Low | Share UsageFilter and keep unknown usage visible only in All. | Maintain one predicate for unverified attachments. | Consolidated, compile checked. |
 | A105. Volume sizes could survive a failed identity check. | volumes/mod.rs render invalidated measurements only when both inspections succeeded and three fields differed. | Medium | Retain completed and pending measurements only across successful checks of the same volume identity. | Avoid showing a previous volume size after a failed inspection and name reuse. | Implemented, regression compiled only. |
+| A106. Invalid mount names could hide volume use. | volumes/backend.rs add_attachments accepted any nonempty name and indexed it verbatim. | High | Apply the existing volume name validator before considering a mount list verified. | Reject damaged names instead of presenting a volume as unused. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

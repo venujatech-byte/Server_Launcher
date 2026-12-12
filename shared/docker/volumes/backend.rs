@@ -144,8 +144,8 @@ pub(super) fn add_attachments(index: &mut AttachmentIndex, container: Container)
         }
         let name = mount
             .name
-            .filter(|name| !name.is_empty())
-            .ok_or("Docker returned a volume attachment without a name.")?;
+            .filter(|name| valid_name(name))
+            .ok_or("Docker returned a volume attachment without a valid name.")?;
         index.entry(name).or_default().push(Attachment {
             id: container.id.clone(),
             name: container.name.trim_start_matches('/').into(),

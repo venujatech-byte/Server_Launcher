@@ -199,3 +199,25 @@ pub(in crate::docker) fn resource_footer(
         },
     ).inner
 }
+
+pub(in crate::docker) fn resource_fields(ui: &mut Ui, name: &mut String, hint: &str, driver: &str) {
+    form_label(ui, "Name");
+    ui.add_sized(
+        [ui.available_width(), ui.spacing().interact_size.y],
+        text_input(
+            ui,
+            egui::TextEdit::singleline(name).font(egui::TextStyle::Monospace),
+            hint,
+        )
+        .desired_width(f32::INFINITY)
+        .char_limit(255),
+    );
+    form_label(
+        ui,
+        "Use letters, numbers, underscores, dots, or dashes. Start with a letter or number.",
+    );
+    ui.horizontal(|ui| {
+        form_label(ui, "Driver");
+        chip(ui, driver, theme(ui).text_secondary);
+    });
+}

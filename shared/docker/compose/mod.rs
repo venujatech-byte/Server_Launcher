@@ -3,7 +3,7 @@
 pub(super) mod actions;
 mod config_model;
 mod details;
-mod editor;
+mod dialog_project;
 mod tab_config;
 mod tab_logs;
 mod tab_services;

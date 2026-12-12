@@ -6,7 +6,7 @@ use super::review::{port, verify_status_ids, ServiceStatus};
 
 #[test]
 fn compose_file_and_config_requests_require_a_reachable_engine() {
-    use super::editor::blocked_request;
+    use super::dialog_project::blocked_request;
     let busy = "A request is running.";
     assert!(blocked_request(false, false, busy).is_none());
     assert_eq!(blocked_request(false, true, busy), Some(busy));

@@ -1,6 +1,6 @@
 //! Draws the selected Compose project header and dispatches detail tabs.
 
-use super::{editor::blocked_request, transport::capture_with_cancel, *};
+use super::{dialog_project::blocked_request, transport::capture_with_cancel, *};
 
 impl Compose {
     pub(super) fn details(&mut self, ui: &mut Ui, engine: &Engine, engine_name: &str, stale: bool) {

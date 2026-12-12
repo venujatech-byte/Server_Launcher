@@ -15,26 +15,10 @@ impl Compose {
                     egui::Label::new(RichText::new(&project.name).heading().strong()).truncate(),
                 )
                 .on_hover_text(&project.name);
-                if let Some((running, total)) = self
-                    .review
-                    .as_ref()
-                    .and_then(|review| review.as_ref().ok()?.container_counts)
-                {
-                    let (caption, color) = if total == 0 {
-                        ("Not created".into(), p.text_muted)
-                    } else if running == 0 {
-                        (format!("○ Stopped 0/{total}"), p.text_muted)
-                    } else {
-                        (
-                            format!("● Running {running}/{total}"),
-                            if running == total {
-                                p.success
-                            } else {
-                                p.warning
-                            },
-                        )
-                    };
-                    chip(ui, &caption, color);
+                if let Some(review) = self.review.as_ref().and_then(|result| result.as_ref().ok()) {
+                    if review.container_counts.is_some() {
+                        tab_services::status_chip(ui, review.container_counts, &p);
+                    }
                 }
                 let host = engine_name
                     .rsplit_once(" · ")

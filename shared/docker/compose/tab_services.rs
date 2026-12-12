@@ -94,6 +94,18 @@ fn summary(ui: &mut Ui, review: &Review) {
     }
 }
 
+pub(super) fn status_chip(ui: &mut Ui, counts: Option<(usize, usize)>, p: &crate::theme::ThemePalette) {
+    match counts {
+        None => chip(ui, "Unavailable", p.text_muted),
+        Some((0, 0)) => chip(ui, "Not created", p.text_muted),
+        Some((0, total)) => chip(ui, &format!("○ Stopped 0/{total}"), p.text_muted),
+        Some((running, total)) => {
+            let color = if running == total { p.success } else { p.warning };
+            chip(ui, &format!("● Running {running}/{total}"), color);
+        }
+    }
+}
+
 fn service_rows(ui: &mut Ui, services: &[Service]) {
     let p = page::theme(ui);
     let table_width = ui.available_width().max(430.0);
@@ -148,25 +160,12 @@ fn service_table(ui: &mut Ui, services: &[Service], table_width: f32) {
                             )
                             .on_hover_text(&service.name);
                             page::cell(ui, &service.source, widths[1], p.text_primary);
-                            let (status, color) = match service.status {
-                                None => ("Unavailable".into(), p.text_muted),
-                                Some((0, 0)) => ("Not created".into(), p.text_muted),
-                                Some((0, total)) => (format!("○ Stopped 0/{total}"), p.text_muted),
-                                Some((running, total)) => (
-                                    format!("● Running {running}/{total}"),
-                                    if running == total {
-                                        p.success
-                                    } else {
-                                        p.warning
-                                    },
-                                ),
-                            };
                             ui.allocate_ui_with_layout(
                                 egui::vec2(widths[2], badge_height),
                                 centered,
                                 |ui| {
                                     ui.set_min_width(widths[2]);
-                                    chip(ui, &status, color);
+                                    status_chip(ui, service.status, &p);
                                 },
                             );
                             let ports = service.ports.iter().map(port_caption).collect::<Vec<_>>();

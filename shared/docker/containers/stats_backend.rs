@@ -46,6 +46,15 @@ impl Sample {
     }
 }
 
+pub(super) fn snapshot(engine: Engine, id: &str, cancel: &AtomicBool) -> Result<Sample, String> {
+    let output = engine.read_with_cancel(
+        "stats", &["--no-stream", "--format", "json", "--", id], Some(cancel),
+    )?;
+    read_sample(&mut output.as_bytes())
+        .map_err(|err| err.to_string())?
+        .ok_or_else(|| "Docker did not return a stats sample.".into())
+}
+
 pub(super) struct Pending {
     pub(super) latest: Arc<Mutex<Option<(Instant, Sample)>>>,
     pub(super) done: Receiver<String>,

@@ -1,10 +1,10 @@
 //! Draws the selected container's statistics and tracks the visible subscription.
 
 use super::{
-    stats_backend::{start_stream, Pending, Sample},
+    stats_backend::{self, start_stream, Pending, Sample},
     stats_charts,
 };
-use crate::docker::{Engine, FormattedValue};
+use crate::docker::{ui_kit::requests::Read, Engine, FormattedValue};
 use egui::{RichText, Ui};
 use std::{
     collections::VecDeque,
@@ -24,6 +24,7 @@ fn display<T>(field: &FormattedValue<T>) -> &str {
 
 pub struct Stats {
     pending: Option<Pending>,
+    overview: Option<Read<Sample>>,
     error: Option<String>,
     retry_at: Option<Instant>,
     history: VecDeque<(Instant, Sample)>,
@@ -35,6 +36,7 @@ impl Default for Stats {
     fn default() -> Self {
         Self {
             pending: None,
+            overview: None,
             error: None,
             retry_at: None,
             history: VecDeque::new(),
@@ -50,20 +52,32 @@ impl Stats {
     }
 
     pub(super) fn pause(&mut self) {
+        self.overview = None;
         self.pending = None;
         self.retry_at = None;
     }
 
     pub(super) fn snapshot(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool) {
-        if !self.history.is_empty() || self.error.is_some() {
-            self.pause();
-        } else if !self.paused && crate::docker::valid_container_id(id) {
-            self.sample(ui, engine, id, stale, false);
+        self.pending = None;
+        self.retry_at = None;
+        if stale || self.paused || !crate::docker::valid_container_id(id) {
+            self.overview = None;
+        } else if let Some(result) = Read::poll(&mut self.overview) {
+            match result {
+                Ok(sample) => self.history.push_back((Instant::now(), sample)),
+                Err(error) => self.error = Some(error),
+            }
+        } else if self.overview.is_none() && self.history.is_empty() && self.error.is_none() {
+            let id = id.to_owned();
+            self.overview = Some(Read::start(ui, engine, move |engine, cancel| {
+                stats_backend::snapshot(engine, &id, cancel)
+            }));
         }
         self.metrics(ui);
     }
 
     pub fn render(&mut self, ui: &mut Ui, engine: &Engine, id: &str, running: bool, stale: bool) {
+        self.overview = None;
         if !crate::docker::valid_container_id(id) || !running {
             self.close();
             ui.label("Stats are available for running containers.");
@@ -153,7 +167,7 @@ impl Stats {
             controls(ui, self);
         }
         if !self.paused {
-            self.sample(ui, engine, id, stale, true);
+            self.sample(ui, engine, id, stale);
         }
         stats_charts::render(
             ui,
@@ -163,7 +177,7 @@ impl Stats {
         );
     }
 
-    fn sample(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool, live: bool) {
+    fn sample(&mut self, ui: &mut Ui, engine: &Engine, id: &str, stale: bool) {
         if stale {
             self.pause();
         } else {
@@ -193,10 +207,6 @@ impl Stats {
                     self.retry_at = Some(Instant::now() + RETRY_DELAY);
                 }
             }
-            if !live && (!self.history.is_empty() || self.error.is_some()) {
-                self.pause();
-                return;
-            }
             if self.pending.is_none() {
                 let wait = self.retry_at.map_or(Duration::ZERO, |deadline| {
                     deadline.saturating_duration_since(Instant::now())
@@ -217,9 +227,6 @@ impl Stats {
             }
         }
 
-        if !live {
-            return;
-        }
         let p = crate::docker::page::theme(ui);
         if stale {
             ui.colored_label(p.warning, "Waiting for the Docker connection.");

@@ -7,6 +7,7 @@ use crate::docker::{
 };
 use crate::{config::SshRemoteHost, remote};
 use base64::Engine as _;
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     sync::{atomic::AtomicBool, Arc},
@@ -258,8 +259,10 @@ stage=$(mktemp -d ./.server-launcher-dockerize.XXXXXXXX) || exit 1
 scratch="$stage/original"
 trap 'rm -f -- "$scratch" "$stage/new"; rmdir -- "$stage"' 0
 trap 'exit 125' HUP INT TERM
-cat > "$stage/new"
+head -c "$((limit + 1))" > "$stage/new"
 [ "$(wc -c < "$stage/new")" -le "$limit" ] || exit 1
+actual=$(sha256sum < "$stage/new") || exit 1
+[ "${{actual%% *}}" = '{:x}' ] || exit 1
 chmod -- {} "$stage/new"
 sync -- "$stage/new"
 for alternate in{alternates}; do
@@ -272,6 +275,7 @@ read_file "$file" || exit 3
 "#,
                 quote_posix(self.asset.name()),
                 quote_posix(&self.directory_id),
+                Sha256::digest(self.proposed.as_bytes()),
                 quote_posix(mode),
                 quote_posix(stamp),
                 quote_posix(digest),
@@ -317,7 +321,7 @@ mod tests {
             original: None,
             proposed: "FROM scratch\n".into(),
         };
-        let save = || {
+        let save = |payload: &[u8]| {
             let mut child = Command::new("sh")
                 .args(["-c", &review.write_script(false)])
                 .stdin(Stdio::piped())
@@ -327,14 +331,16 @@ mod tests {
                 .stdin
                 .take()
                 .unwrap()
-                .write_all(review.proposed.as_bytes())
+                .write_all(payload)
                 .unwrap();
             child.wait().unwrap()
         };
-        assert!(save().success());
+        assert!(!save(b"FROM").success());
+        assert!(!path.exists());
+        assert!(save(review.proposed.as_bytes()).success());
         assert_eq!(fs::read_to_string(&path).unwrap(), review.proposed);
         fs::write(&path, "FROM alpine\n").unwrap();
-        assert_eq!(save().code(), Some(3));
+        assert_eq!(save(review.proposed.as_bytes()).code(), Some(3));
         assert_eq!(fs::read_to_string(&path).unwrap(), "FROM alpine\n");
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     }

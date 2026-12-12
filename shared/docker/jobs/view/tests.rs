@@ -91,3 +91,23 @@ fn ambiguous_container_records_do_not_confirm_an_outcome() {
         Err(unavailable())
     );
 }
+
+#[test]
+fn job_rows_follow_machine_and_history_changes() {
+    let mut queue = JobQueue::default();
+    queue.record_engine_restart("first".into(), SystemTime::now(), Ok("ready"));
+    queue.record_engine_restart("second".into(), SystemTime::now(), Err("failed"));
+    let mut history = list::History::default();
+    history.refresh(&queue, "first");
+    assert_eq!(history.rows[Filter::Done as usize], [0]);
+    history.refresh(&queue, "second");
+    assert!(history.rows[Filter::Done as usize].is_empty());
+    assert_eq!(history.rows[Filter::Failed as usize], [0]);
+    assert_eq!(history.entries[0].0, 1);
+    queue.clear_finished("first");
+    history.refresh(&queue, "second");
+    assert_eq!(history.entries[0].0, 0);
+    queue.clear_finished("second");
+    history.refresh(&queue, "second");
+    assert!(history.entries.is_empty() && history.rows.iter().all(Vec::is_empty));
+}

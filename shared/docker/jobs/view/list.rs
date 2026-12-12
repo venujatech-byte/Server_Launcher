@@ -2,18 +2,52 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct History {
+    machine: String,
+    revision: Option<u64>,
+    pub(super) entries: Vec<(usize, JobSnapshot)>,
+    pub(super) rows: [Vec<usize>; 5],
+}
+
+impl History {
+    pub(super) fn refresh(&mut self, queue: &JobQueue, machine: &str) {
+        let revision = queue.revision();
+        if self.revision == Some(revision) && self.machine == machine {
+            return;
+        }
+        self.revision = Some(revision);
+        machine.clone_into(&mut self.machine);
+        self.entries.clear();
+        for rows in &mut self.rows {
+            rows.clear();
+        }
+        for (index, job) in queue.records().iter().enumerate().rev() {
+            let data = job.data.lock().unwrap();
+            if data.target.machine != machine {
+                continue;
+            }
+            let group = match data.state {
+                JobState::Running | JobState::Queued => Filter::Active,
+                JobState::Failed => Filter::Failed,
+                JobState::Succeeded | JobState::Canceled => Filter::Done,
+                JobState::Unknown => Filter::Unknown,
+            };
+            self.rows[Filter::All as usize].push(self.entries.len());
+            self.rows[group as usize].push(self.entries.len());
+            self.entries.push((index, data.clone()));
+        }
+    }
+}
+
 impl JobsView {
     pub(super) fn list(&mut self, ui: &mut Ui, queue: &mut JobQueue, machine: &str) {
         page::panel(ui, |ui| {
             if let Some(error) = queue.history_error() {
                 ui.colored_label(page::theme(ui).warning, error);
             }
-            let states = queue
-                .records()
-                .iter()
-                .map(|job| job.snapshot())
-                .filter_map(|job| (job.target.machine == machine).then_some(job.state))
-                .collect::<Vec<_>>();
+            self.history.refresh(queue, machine);
+            let count = |filter: Filter| self.history.rows[filter as usize].len();
             let mut clear = false;
             ui.horizontal_wrapped(|ui| {
                 egui::Frame::none()
@@ -29,10 +63,7 @@ impl JobsView {
                                 (Filter::Done, "Done"),
                                 (Filter::Unknown, "Unknown"),
                             ] {
-                                let count = states
-                                    .iter()
-                                    .filter(|&&state| filter.matches(state))
-                                    .count();
+                                let count = count(filter);
                                 if filter != Filter::Unknown
                                     || count > 0
                                     || self.filter == Filter::Unknown
@@ -48,12 +79,7 @@ impl JobsView {
                         })
                     });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let can_clear = states.iter().any(|&state| {
-                        matches!(
-                            state,
-                            JobState::Succeeded | JobState::Failed | JobState::Canceled
-                        )
-                    });
+                    let can_clear = count(Filter::Done) + count(Filter::Failed) > 0;
                     clear = ui
                         .add_enabled(
                             can_clear,
@@ -65,6 +91,7 @@ impl JobsView {
             });
             if clear {
                 queue.clear_finished(machine);
+                self.history.refresh(queue, machine);
                 ui.ctx().request_repaint();
             }
             let p = page::theme(ui);
@@ -80,23 +107,9 @@ impl JobsView {
             ];
             page::table_header(ui, &columns[..if show_started { 3 } else { 2 }]);
 
-            let records = queue.records();
-            let revision = queue.revision();
-            if self.list_revision != revision {
-                self.list_revision = revision;
-                self.visible.invalidate();
-            }
-            self.visible.update(
-                machine,
-                self.filter,
-                records.iter().rev(),
-                |job, filter, _| {
-                    let snapshot = job.snapshot();
-                    snapshot.target.machine == machine && filter.matches(snapshot.state)
-                },
-            );
-            let rows = &self.visible.rows;
-            let row_id = |offset: usize| records[records.len() - 1 - offset].snapshot().id;
+            let rows = &self.history.rows[self.filter as usize];
+            let entries = &self.history.entries;
+            let row_id = |index: usize| entries[index].1.id;
             if !rows
                 .iter()
                 .any(|&offset| self.selected == Some(row_id(offset)))
@@ -104,7 +117,7 @@ impl JobsView {
                 self.selected = rows.first().map(|&offset| row_id(offset));
             }
             if rows.is_empty() {
-                ui.label(if states.is_empty() {
+                ui.label(if entries.is_empty() {
                     "No jobs for this PC yet."
                 } else {
                     "No jobs match this filter."
@@ -120,11 +133,8 @@ impl JobsView {
                 .max_height(ui.available_height())
                 .show_rows(ui, row_content + 8.0, rows.len(), |ui, range| {
                     for index in range {
-                        let snapshot = records[records.len() - 1 - rows[index]].snapshot();
-                        let selected = self.selected == Some(snapshot.id)
-                            || (self.selected.is_none()
-                                && index == 0
-                                && self.filter == Filter::All);
+                        let snapshot = &entries[rows[index]].1;
+                        let selected = self.selected == Some(snapshot.id);
                         if page::table_row(
                             ui,
                             snapshot.id,
@@ -206,7 +216,7 @@ impl JobsView {
                                                     egui::Label::new(
                                                         RichText::new(format!(
                                                             "{prefix} {}",
-                                                            elapsed(&snapshot)
+                                                            elapsed(snapshot)
                                                         ))
                                                         .small()
                                                         .color(p.text_muted),

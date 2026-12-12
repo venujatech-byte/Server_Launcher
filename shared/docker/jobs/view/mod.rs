@@ -30,18 +30,6 @@ enum Filter {
     Unknown,
 }
 
-impl Filter {
-    fn matches(&self, state: JobState) -> bool {
-        match self {
-            Self::All => true,
-            Self::Active => active(state),
-            Self::Done => matches!(state, JobState::Succeeded | JobState::Canceled),
-            Self::Failed => state == JobState::Failed,
-            Self::Unknown => state == JobState::Unknown,
-        }
-    }
-}
-
 #[derive(Default)]
 struct Check {
     epoch: u64,
@@ -52,8 +40,7 @@ struct Check {
 #[derive(Default)]
 pub struct JobsView {
     filter: Filter,
-    visible: page::FilteredIndex<Filter>,
-    list_revision: u64,
+    history: list::History,
     selected: Option<u64>,
     connection: Option<(JobTarget, u64)>,
     epoch: u64,

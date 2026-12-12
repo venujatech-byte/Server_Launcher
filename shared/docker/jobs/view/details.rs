@@ -14,12 +14,9 @@ impl JobsView {
     ) -> Option<u64> {
         let mut rebuild = None;
         page::panel(ui, |ui| {
-            let job = self.selected.and_then(|id| {
-                queue.records().iter().find(|job| {
-                    let snapshot = job.snapshot();
-                    snapshot.id == id && snapshot.target.machine == machine
-                })
-            });
+            let job = self.history.entries.iter()
+                .find(|(_, row)| self.selected == Some(row.id) && row.target.machine == machine)
+                .and_then(|(index, _)| queue.records().get(*index));
             let Some(job) = job else {
                 self.selected = None;
                 self.output_report = None;

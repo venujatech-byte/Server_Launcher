@@ -51,13 +51,10 @@ impl JobsView {
             ui.horizontal_wrapped(|ui| {
                 if active(snapshot.state) {
                     let requested = job.cancel_requested();
-                    let label = if requested {
-                        "Cancel requested"
-                    } else {
-                        "Cancel job"
-                    };
+                    let label = if requested { "Cancel requested" } else { "Cancel job" };
                     if ui
                         .add_enabled(!requested, egui::Button::new(label).fill(p.danger_subtle))
+                        .on_disabled_hover_text("Cancellation has already been requested.")
                         .clicked()
                     {
                         job.cancel();
@@ -88,6 +85,7 @@ impl JobsView {
                             crate::lucide::DOWNLOAD
                         ))),
                     )
+                    .on_disabled_hover_text("No job output is available to save.")
                     .clicked()
                 {
                     if let Some(path) = rfd::FileDialog::new()

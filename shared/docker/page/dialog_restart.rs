@@ -30,7 +30,9 @@ impl DockerPage {
                 code(ui, &format!("{target}\nsystemctl restart docker.service"));
                 ui.add_space(4.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    restart = ui.add_enabled(supports_service, focus_button(primary(ui, "Restart Docker").rounding(6.0))).clicked();
+                    restart = ui.add_enabled(supports_service, focus_button(primary(ui, "Restart Docker").rounding(6.0)))
+                        .on_disabled_hover_text("Requires the system Docker service on a Linux host.")
+                        .clicked();
                     cancel = ui.button("Cancel").clicked();
                 });
                 cancel |= ui.input(|input| input.key_pressed(egui::Key::Escape));

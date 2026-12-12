@@ -86,6 +86,7 @@ impl JobsView {
                             page::focus_button(egui::Button::new("Clear finished")),
                         )
                         .on_hover_text("Clear successful, failed, and canceled jobs from this list")
+                        .on_disabled_hover_text("No finished jobs can be cleared.")
                         .clicked();
                 });
             });

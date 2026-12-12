@@ -47,6 +47,7 @@ impl SshProject {
                     review.is_none(),
                     button(crate::lucide::PACKAGE, "Dockerize"),
                 )
+                .on_disabled_hover_text("Close the current Dockerize review first.")
                 .clicked()
             {
                 *review = Some(ProjectReview::new(

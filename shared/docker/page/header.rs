@@ -70,7 +70,9 @@ impl DockerPage {
                                 ui.close_menu();
                             }
                             if let Some(Connection::Online(_, engine)) = &page.connection {
-                                if ui.add_enabled(!stale, egui::Button::new("Disk Usage & Maintenance")).clicked() {
+                                if ui.add_enabled(!stale, egui::Button::new("Disk Usage & Maintenance"))
+                                    .on_disabled_hover_text("Wait for the engine connection.")
+                                    .clicked() {
                                     page.maintenance.open(ui, engine);
                                     ui.close_menu();
                                 }

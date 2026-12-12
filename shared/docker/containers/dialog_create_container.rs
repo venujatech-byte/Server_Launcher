@@ -86,6 +86,7 @@ impl Create {
                                 !stale,
                                 page::focus_button(page::primary(ui, "Create container")),
                             )
+                            .on_disabled_hover_text("Wait for the engine connection.")
                             .clicked()
                         {
                             let windows_local = cfg!(windows) && matches!(engine, Engine::Local(_));

@@ -137,7 +137,9 @@ impl Compose {
                             dismiss = true;
                         }
                     }
-                    dismiss |= ui.add_enabled(self.pending_create.is_none(), egui::Button::new("Cancel")).clicked();
+                    dismiss |= ui.add_enabled(self.pending_create.is_none(), egui::Button::new("Cancel"))
+                        .on_disabled_hover_text("Wait for Compose file creation to finish.")
+                        .clicked();
                 });
             });
         if dismiss {

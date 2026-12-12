@@ -244,6 +244,7 @@ impl ImageActions {
                                 egui::Button::new(review.action.label())
                             }),
                         )
+                        .on_disabled_hover_text("Wait for the engine connection.")
                         .clicked()
                     {
                         match submit(

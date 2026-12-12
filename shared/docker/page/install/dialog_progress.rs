@@ -62,6 +62,7 @@ impl Run {
                                 "Stop after current step"
                             }),
                         )
+                        .on_disabled_hover_text("The installer will stop after the current step.")
                         .clicked()
                     {
                         self.cancel.store(true, Ordering::Release);

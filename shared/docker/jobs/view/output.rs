@@ -72,6 +72,7 @@ impl JobsView {
                     if ui
                         .add_enabled(!text.trim().is_empty(), page::focus_button(copy))
                         .on_hover_text("Copy full job output")
+                        .on_disabled_hover_text("No output is available to copy.")
                         .clicked()
                     {
                         ui.ctx().copy_text(text.to_owned());

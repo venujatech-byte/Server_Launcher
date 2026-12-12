@@ -130,11 +130,14 @@ impl ProjectReview {
             egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
             egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
             |ui| {
+                let recipe_error = recipe.as_ref().err().map(String::as_str);
+                let blocked = recipe_error.or_else(|| self.target_allowed(hosts).err());
                 if ui
                     .add_enabled(
                         recipe.is_ok(),
                         page::focus_button(page::primary(ui, "Review Dockerfile")),
                     )
+                    .on_disabled_hover_text(recipe_error.unwrap_or_default())
                     .clicked()
                 {
                     self.preview = Some(Preview::Dockerfile);
@@ -142,9 +145,10 @@ impl ProjectReview {
                 }
                 if ui
                     .add_enabled(
-                        recipe.is_ok() && self.target_allowed(hosts).is_ok(),
+                        blocked.is_none(),
                         page::focus_button(egui::Button::new("Preview build steps")),
                     )
+                    .on_disabled_hover_text(blocked.unwrap_or_default())
                     .clicked()
                 {
                     self.preview = Some(Preview::Steps);

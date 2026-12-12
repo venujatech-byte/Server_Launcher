@@ -15,6 +15,7 @@ impl ProjectReview {
                     }
                     let busy = self.preparing_save.is_some()
                         || self.save.iter().any(|file| file.pending.is_some());
+                    let waiting = "Wait for the current file operation to finish.";
                     let caption = if self.source == "local" {
                         "Review files to save"
                     } else {
@@ -24,6 +25,7 @@ impl ProjectReview {
                         if let Some(host) = hosts.iter().find(|host| host.id == self.source) {
                             if ui
                                 .add_enabled(!busy, egui::Button::new("Review files to save on SSH"))
+                                .on_disabled_hover_text(waiting)
                                 .clicked()
                             {
                                 let directory = self.directory.clone();
@@ -41,7 +43,7 @@ impl ProjectReview {
                             }
                         }
                     }
-                    if ui.add_enabled(!busy, egui::Button::new(caption)).clicked() {
+                    if ui.add_enabled(!busy, egui::Button::new(caption)).on_disabled_hover_text(waiting).clicked() {
                         let root = if self.source == "local" {
                             Some(std::path::PathBuf::from(&self.directory))
                         } else {
@@ -92,6 +94,7 @@ impl ProjectReview {
                                     !busy && (diff.is_none() || file.approved),
                                     egui::Button::new("Save file"),
                                 )
+                                .on_disabled_hover_text(if busy { waiting } else { "Approve the file changes first." })
                                 .clicked()
                             {
                                 self.error = None;

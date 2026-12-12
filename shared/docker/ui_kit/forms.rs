@@ -89,6 +89,7 @@ pub(in crate::docker) fn form_header(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_enabled(closable, focus_button(egui::Button::new(crate::lucide::X)))
                     .on_hover_text("Close dialog")
+                    .on_disabled_hover_text("Wait for the current operation to finish.")
                     .clicked()
             })
             .inner

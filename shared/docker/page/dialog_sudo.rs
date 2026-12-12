@@ -27,7 +27,9 @@ impl DockerPage {
                     && !self.sudo_input.contains(['\n', '\r', '\0']);
                 ui.horizontal(|ui| {
                     cancel = ui.button("Cancel").clicked();
-                    submit = ui.add_enabled(valid, focus_button(primary(ui, "Continue"))).clicked()
+                    submit = ui.add_enabled(valid, focus_button(primary(ui, "Continue")))
+                        .on_disabled_hover_text("Enter a single-line sudo password.")
+                        .clicked()
                         || (valid && password.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)));
                 });
             });

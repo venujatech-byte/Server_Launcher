@@ -55,6 +55,7 @@ impl Catalog {
                                 .fill(p.info_subtle),
                         ),
                     )
+                    .on_disabled_hover_text("Enter a repository name and wait for any search to finish.")
                     .clicked();
                 submit
                     || (edit.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)))
@@ -196,6 +197,7 @@ impl Catalog {
                             self.pending_tags.is_none() && tag_name(self.exact_tag.trim()),
                             egui::Button::new("Find tag"),
                         )
+                        .on_disabled_hover_text("Enter a valid tag and wait for the current lookup to finish.")
                         .clicked();
                     find || (edit.lost_focus()
                         && ui.input(|input| input.key_pressed(egui::Key::Enter)))

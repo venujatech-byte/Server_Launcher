@@ -201,10 +201,10 @@ pub(in crate::docker) fn resource_dialog(
     (close, submit)
 }
 
-fn resource_footer(
-    ui: &mut Ui, title: &str, create: bool, enabled: bool, close: &mut bool, disabled_reason: &str,
+pub(in crate::docker) fn resource_footer(
+    ui: &mut Ui, title: &str, themed: bool, enabled: bool, close: &mut bool, disabled_reason: &str,
 ) -> bool {
-    let layout = if create {
+    let layout = if themed {
         egui::Layout::right_to_left(egui::Align::Center)
     } else {
         egui::Layout::left_to_right(egui::Align::Center)
@@ -213,14 +213,14 @@ fn resource_footer(
         egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
         layout,
         |ui| {
-            if !create && ui.button("Cancel").clicked() {
+            if !themed && ui.button("Cancel").clicked() {
                 *close = true;
             }
-            let button = if create { super::primary(ui, title) } else { egui::Button::new(title) };
+            let button = if themed { super::primary(ui, title) } else { egui::Button::new(title) };
             let submit = ui.add_enabled(enabled, focus_button(button))
                 .on_disabled_hover_text(disabled_reason)
                 .clicked();
-            if create && ui.button("Cancel").clicked() {
+            if themed && ui.button("Cancel").clicked() {
                 *close = true;
             }
             submit

@@ -12,7 +12,7 @@ use super::{
 use crate::docker::{
     jobs::{JobQueue, JobState, Mutations},
     page,
-    ui_kit::{form_dialog, form_header},
+    ui_kit::{form_dialog, form_header, resource_footer},
     Engine,
 };
 use egui::{RichText, Ui};
@@ -219,47 +219,19 @@ impl ImageActions {
             if compact_form.is_some() {
                 ui.add_space(5.0);
             }
-            let layout = if themed_form {
-                egui::Layout::right_to_left(egui::Align::Center)
+            let pull_label;
+            let title = if pull {
+                pull_label = format!("{}  Pull image", crate::lucide::DOWNLOAD);
+                &pull_label
             } else {
-                egui::Layout::left_to_right(egui::Align::Center)
+                review.action.label()
             };
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-                layout,
-                |ui| {
-                    if !themed_form && ui.button("Cancel").clicked() {
-                        close = true;
-                    }
-                    let pull_label = format!("{}  Pull image", crate::lucide::DOWNLOAD);
-                    if ui
-                        .add_enabled(
-                            !stale,
-                            page::focus_button(if pull {
-                                page::primary(ui, &pull_label)
-                            } else if themed_form {
-                                page::primary(ui, review.action.label())
-                            } else {
-                                egui::Button::new(review.action.label())
-                            }),
-                        )
-                        .on_disabled_hover_text("Wait for the engine connection.")
-                        .clicked()
-                    {
-                        let result = submit(
-                            engine,
-                            queue,
-                            &review.action,
-                            review.input.trim(),
-                            std::mem::take(&mut review.secret),
-                        );
-                        close |= self.jobs.record(result, &mut review.error);
-                    }
-                    if themed_form && ui.button("Cancel").clicked() {
-                        close = true;
-                    }
-                },
-            );
+            if resource_footer(ui, title, themed_form, !stale, &mut close, "Wait for the engine connection.") {
+                let result = submit(
+                    engine, queue, &review.action, review.input.trim(), std::mem::take(&mut review.secret),
+                );
+                close |= self.jobs.record(result, &mut review.error);
+            }
         });
         if close {
             self.review = None;

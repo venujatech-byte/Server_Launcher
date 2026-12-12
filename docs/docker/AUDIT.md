@@ -118,6 +118,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A98. Image history fetched unused layer metadata. | images/backend.rs history requested every field but tab_history.rs render consumes two. | Low | Request only CreatedSince and CreatedBy as JSON. | Omit unused IDs, sizes and comments from the response. | Implemented, before and after not measured. |
 | A99. Image history retained unfiltered Dockerfile instructions. | images/backend.rs history returned CreatedBy verbatim to tab_history.rs. | High | Wipe raw input and mask the entire instruction when job redaction detects a sensitive line. | Limit credential exposure in cached history. | Implemented, regression compiled only. |
 | A100. Three review dialogs duplicated submission handling. | images/dialog_actions.rs render and both resource dialog_confirm.rs confirm methods. | Low | Use Mutations::record for successful submission and backend rejection. | Keep errors on the open review without repeating queue handling. | Consolidated, compile checked. |
+| A101. Image dialogs repeated the resource button layout. | images/dialog_actions.rs ImageActions::render duplicated ui_kit/forms.rs resource_footer. | Low | Use the existing footer with the image-specific label and disabled explanation. | Maintain one implementation of button order, focus and state. | Consolidated, compile checked. |
 
 ## Static CLI and SSH invocation counts
 

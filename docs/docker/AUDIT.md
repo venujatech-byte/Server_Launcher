@@ -89,6 +89,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A69. Duplicate upload checksums. | images/archives.rs hash_archive and context_upload/archive.rs digest both streamed SHA-256. | Low | Share the cancellable digest loop. | One checksum implementation. | Consolidated, compile checked. |
 | A70. Environment values were staged on disk for Linux Docker. | containers/create_backend.rs EnvironmentCreate::run created a temporary file even for stdin. | High | Send zeroizing strings directly through the credential pipe, including registry login. | Avoid plaintext staging except on the local Windows CLI. | Implemented, payload regression compiled only. |
 | A71. Dropped key headers could expose later lines. | jobs/output.rs Tail::append skipped oversized records and only recognized contiguous dashes. | High | Track split BEGIN markers across discarded chunks and normalize controls before matching. | Keep key material out of displayed and saved output. | Implemented, regression compiled only. |
+| A72. Volume and network confirmation dialogs duplicated window handling. | Both dialog_confirm.rs confirm methods managed headers, errors and footer state. | Low | Share the window in ui_kit/forms.rs and retain separate resource controls and submissions. | Remove duplicated presentation code. | Consolidated, compile checked. |
 
 ## Static CLI and SSH invocation counts
 

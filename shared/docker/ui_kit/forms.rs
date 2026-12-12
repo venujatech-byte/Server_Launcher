@@ -174,7 +174,34 @@ pub(in crate::docker) fn form_segments<T: Copy + PartialEq>(
         });
 }
 
-pub(in crate::docker) fn resource_footer(
+pub(in crate::docker) fn resource_dialog(
+    ui: &Ui, id: &'static str, title: &str, engine_name: &str, create: bool,
+    error: Option<&str>, disabled_reason: &str, fields: impl FnOnce(&mut Ui) -> bool,
+) -> (bool, bool) {
+    let window = if create {
+        form_dialog(ui.ctx(), id, title, 500.0)
+    } else {
+        dialog(ui.ctx(), id, title)
+    };
+    let mut close = false;
+    let mut submit = false;
+    window.show(ui.ctx(), |ui| {
+        if create {
+            close = form_header(ui, title, engine_name, true);
+        } else {
+            dialog_style(ui);
+            ui.label(engine_name);
+        }
+        let ready = fields(ui);
+        if let Some(error) = error {
+            ui.colored_label(theme(ui).danger, error);
+        }
+        submit = resource_footer(ui, title, create, ready, &mut close, disabled_reason);
+    });
+    (close, submit)
+}
+
+fn resource_footer(
     ui: &mut Ui, title: &str, create: bool, enabled: bool, close: &mut bool, disabled_reason: &str,
 ) -> bool {
     let layout = if create {

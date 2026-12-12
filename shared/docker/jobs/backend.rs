@@ -9,10 +9,6 @@ impl JobQueue {
         args: Vec<String>,
         environment: zeroize::Zeroizing<String>,
     ) -> io::Result<Job> {
-        let target = match engine {
-            super::super::Engine::Local(target) => JobEngine::Local(target),
-            super::super::Engine::Remote(engine) => JobEngine::Ssh(engine),
-        };
         let argv = args.iter().map(String::as_str).collect::<Vec<_>>();
         let input = if environment.is_empty() {
             Input::None
@@ -24,7 +20,7 @@ impl JobQueue {
             })
         };
         self.enqueue(
-            target,
+            engine.job_engine(),
             "container",
             &argv,
             Duration::from_secs(90),

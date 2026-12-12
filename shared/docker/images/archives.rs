@@ -2,7 +2,7 @@
 
 use crate::docker::{
     image_actions::valid_reference,
-    jobs::{capture_job, Job, JobEngine, JobOutput, JobQueue},
+    jobs::{capture_job, Job, JobOutput, JobQueue},
     DockerCommand, Engine,
 };
 use sha2::{Digest, Sha256};
@@ -64,13 +64,7 @@ impl Archive {
             Self::Import { engine, .. } | Self::Export { engine, .. } => engine.clone(),
         };
         queue
-            .submit_archive(
-                match &engine {
-                    Engine::Local(target) => JobEngine::Local(target),
-                    Engine::Remote(engine) => JobEngine::Ssh(engine),
-                },
-                self,
-            )
+            .submit_archive(engine.job_engine(), self)
             .map_err(|error| error.to_string())
     }
 

@@ -15,7 +15,7 @@ mod tests;
 
 use super::{
     image_actions::valid_reference,
-    jobs::{Job, JobEngine, JobQueue, JobState},
+    jobs::{Job, JobQueue, JobState},
     ui_kit::requests::Read as EditorTask,
     page, DockerCommand, Engine,
 };
@@ -279,13 +279,9 @@ impl Builds {
             .as_ref()
             .map(|manifest| (manifest.files.len(), manifest.bytes));
         let engine = engine.clone();
-        let adapter = match &engine {
-            Engine::Local(target) => JobEngine::Local(target),
-            Engine::Remote(engine) => JobEngine::Ssh(engine),
-        };
         let (spec, progress, check) = (spec.clone(), progress.clone(), *check);
         let job = queue
-            .submit_build(adapter, request, check)
+            .submit_build(engine.job_engine(), request, check)
             .map_err(|error| error.to_string())?;
         self.selected = Some(self.history.len());
         self.history.push(Record {

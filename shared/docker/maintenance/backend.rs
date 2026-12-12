@@ -1,6 +1,6 @@
 //! Reads disk usage and submits a scoped build-cache cleanup to the queue.
 
-use crate::docker::{jobs::{Job, JobEngine, JobOutput, JobQueue}, parsers::{json_rows, parse_bytes_value}, Engine, FormattedValue};
+use crate::docker::{jobs::{Job, JobOutput, JobQueue}, parsers::{json_rows, parse_bytes_value}, Engine, FormattedValue};
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::atomic::AtomicBool;
@@ -83,10 +83,7 @@ pub(super) fn submit(queue: &mut JobQueue, engine: &Engine, days: u16) -> Result
     let check = Box::new(move || require_filtered_prune(&target, None));
     queue
         .submit_checked(
-            match engine {
-                Engine::Local(target) => JobEngine::Local(target),
-                Engine::Remote(engine) => JobEngine::Ssh(engine),
-            },
+            engine.job_engine(),
             "buildx",
             &prune_args(&filter),
             Duration::from_secs(300),

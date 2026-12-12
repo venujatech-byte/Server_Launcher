@@ -2,7 +2,7 @@
 
 use crate::docker::{
     image_actions::valid_reference,
-    jobs::{capture_job, Job, JobEngine, JobOutput, JobQueue},
+    jobs::{capture_job, Job, JobOutput, JobQueue},
     Engine,
 };
 use std::{
@@ -71,13 +71,6 @@ impl Destination {
     }
 }
 
-fn job_engine(engine: &Engine) -> JobEngine<'_> {
-    match engine {
-        Engine::Local(target) => JobEngine::Local(target),
-        Engine::Remote(engine) => JobEngine::Ssh(engine),
-    }
-}
-
 pub fn push(
     engine: &Engine,
     queue: &mut JobQueue,
@@ -90,7 +83,7 @@ pub fn push(
     let reference = destination.reference.clone();
     queue
         .submit_checked(
-            job_engine(engine),
+            engine.job_engine(),
             "image",
             &["push", "--", &destination.reference],
             Duration::from_secs(900),
@@ -136,7 +129,7 @@ pub fn login(
         &destination.registry,
     ];
     queue
-        .submit_login(job_engine(engine), &args, secret)
+        .submit_login(engine.job_engine(), &args, secret)
         .map_err(|error| error.to_string())
 }
 

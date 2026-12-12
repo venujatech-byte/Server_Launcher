@@ -1,7 +1,7 @@
 //! Recheck reviewed container identity and queue lifecycle actions.
 
 use crate::docker::{
-    jobs::{Job, JobEngine, JobOutput, JobQueue},
+    jobs::{Job, JobOutput, JobQueue},
     Engine,
 };
 use serde_json::Value;
@@ -70,10 +70,6 @@ pub(super) fn submit(
     if review.action == Action::Rename {
         args.push(&review.rename_to);
     }
-    let job_engine = match engine {
-        Engine::Local(target) => JobEngine::Local(target),
-        Engine::Remote(engine) => JobEngine::Ssh(engine),
-    };
     let target = engine.clone();
     let expected = review.clone();
     let check = Box::new(move || {
@@ -86,7 +82,7 @@ pub(super) fn submit(
     });
     queue
         .submit_checked(
-            job_engine,
+            engine.job_engine(),
             "container",
             &args,
             Duration::from_secs(120),

@@ -49,13 +49,9 @@ pub(super) fn submit(engine: &Engine, queue: &mut JobQueue, form: &Form) -> Resu
             vec!["rm", "--", &volume.name]
         }
     };
-    let engine = match engine {
-        Engine::Local(target) => JobEngine::Local(target),
-        Engine::Remote(engine) => JobEngine::Ssh(engine),
-    };
     queue
         .submit_checked(
-            engine,
+            engine.job_engine(),
             "volume",
             &arguments,
             Duration::from_secs(90),

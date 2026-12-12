@@ -48,6 +48,13 @@ impl JobTarget {
 }
 
 impl super::Engine {
+    pub(super) fn job_engine(&self) -> JobEngine<'_> {
+        match self {
+            Self::Local(target) => JobEngine::Local(target),
+            Self::Remote(engine) => JobEngine::Ssh(engine),
+        }
+    }
+
     pub(super) fn job_target(&self) -> JobTarget {
         match self {
             Self::Local(target) => JobTarget {

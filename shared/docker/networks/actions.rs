@@ -79,10 +79,7 @@ pub(super) fn submit(engine: &Engine, queue: &mut JobQueue, form: &Action) -> Re
     };
     queue
         .submit_checked(
-            match engine {
-                Engine::Local(target) => JobEngine::Local(target),
-                Engine::Remote(engine) => JobEngine::Ssh(engine),
-            },
+            engine.job_engine(),
             "network",
             &args,
             Duration::from_secs(90),

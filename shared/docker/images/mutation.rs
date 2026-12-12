@@ -2,7 +2,7 @@
 
 use crate::docker::{
     images::{dependents, inspect_image, validate_id},
-    jobs::{Job, JobEngine, JobOutput, JobQueue, Preflight},
+    jobs::{Job, JobOutput, JobQueue, Preflight},
     Engine,
 };
 use super::dialog_actions::Action;
@@ -83,10 +83,7 @@ pub(super) fn submit(
     };
     queue
         .submit_checked(
-            match engine {
-                Engine::Local(target) => JobEngine::Local(target),
-                Engine::Remote(engine) => JobEngine::Ssh(engine),
-            },
+            engine.job_engine(),
             "image",
             &args,
             Duration::from_secs(300),

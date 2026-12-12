@@ -15,7 +15,7 @@ use backend::*;
 use super::{
     containers::{cell, chip},
     ui_kit::requests::Read,
-    jobs::{Job, JobEngine, JobQueue, JobState, JobTarget, Mutations, Preflight},
+    jobs::{Job, JobQueue, JobState, JobTarget, Mutations, Preflight},
     page, parse_json_lines, Engine, FormattedValue,
 };
 use egui::{RichText, Ui};

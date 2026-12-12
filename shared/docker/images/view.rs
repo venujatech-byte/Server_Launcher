@@ -124,13 +124,7 @@ impl Images {
                                             cell(ui, &image.tag, tag_width, p.text_secondary);
                                         }
                                     });
-                                    let size =
-                                        crate::docker::parse_formatted_bytes(image.size.as_str());
-                                    let size = if size.value.is_some() {
-                                        &size.raw
-                                    } else {
-                                        "Unavailable"
-                                    };
+                                    let size = image.size.value.map_or("Unavailable", |_| image.size.raw.as_str());
                                     if show_size {
                                         cell(ui, size, size_width, page::theme(ui).text_primary);
                                     }

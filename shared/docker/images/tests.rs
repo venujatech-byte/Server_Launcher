@@ -72,7 +72,7 @@ fn adding_a_tag_invalidates_inspection_but_keeps_image_history() {
             id: "id".into(),
             repository: "app".into(),
             tag: (*tag).into(),
-            size: "1 MB".into(),
+            size: crate::docker::parse_formatted_bytes("1 MB"),
         }).collect(),
         dependents: None,
     };
@@ -93,4 +93,15 @@ fn adding_a_tag_invalidates_inspection_but_keeps_image_history() {
     assert!(images.inspect.is_none() && images.tag_review.is_none());
     assert!(sender.send(Ok(info)).is_err());
     assert!(images.history.is_some() && images.selected.is_some());
+}
+
+#[test]
+fn image_inventory_keeps_docker_size_text_and_typed_bytes() {
+    let size = |size: &str| serde_json::from_value::<super::backend::Image>(serde_json::json!({
+        "ID":"fixture", "Repository":"app", "Tag":"v1", "Size":size
+    })).unwrap().size;
+    let known = size("1.5 MiB");
+    assert_eq!(known.raw, "1.5 MiB");
+    assert_eq!(known.value, Some(1_572_864));
+    assert_eq!(size("N/A").value, None);
 }

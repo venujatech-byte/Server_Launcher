@@ -1,6 +1,6 @@
 //! Reads image inventory, dependencies, inspection and history.
 
-use crate::docker::{parse_json_lines, parsers::{json_rows, resource_ids, verified_rows}, DockerCommand, Engine};
+use crate::docker::{parse_json_lines, parsers::{json_rows, resource_ids, verified_rows}, DockerCommand, Engine, FormattedValue};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -14,8 +14,12 @@ pub(super) struct Image {
     pub(super) repository: String,
     #[serde(rename = "Tag")]
     pub(super) tag: String,
-    #[serde(rename = "Size")]
-    pub(super) size: String,
+    #[serde(rename = "Size", deserialize_with = "image_size")]
+    pub(super) size: FormattedValue<u64>,
+}
+
+fn image_size<'de, D: serde::Deserializer<'de>>(input: D) -> Result<FormattedValue<u64>, D::Error> {
+    String::deserialize(input).map(crate::docker::parse_formatted_bytes)
 }
 
 pub(super) struct Inventory {

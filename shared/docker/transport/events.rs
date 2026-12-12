@@ -59,7 +59,7 @@ impl EventState {
         changed
     }
 
-    fn publish(&mut self, burst: Vec<Event>, cursor: &mut Option<u64>) -> bool {
+    fn publish(&mut self, burst: impl IntoIterator<Item = Event>, cursor: &mut Option<u64>) -> bool {
         let mut changed = !self.live;
         self.mark_reachable();
         self.live = true;
@@ -150,9 +150,11 @@ impl Events {
                                     let deadline = Instant::now() + Duration::from_millis(75);
                                     let burst = std::iter::once(event).chain((0..32).map_while(|_| {
                                         receive.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()
-                                    })).collect::<Vec<_>>();
-                                    let changed = worker_state.lock().unwrap().publish(burst, &mut cursor);
-                                    if changed {
+                                    }));
+                                    // Only this worker publishes. Never hold the UI lock while receiving.
+                                    let mut next = *worker_state.lock().unwrap();
+                                    if next.publish(burst, &mut cursor) {
+                                        *worker_state.lock().unwrap() = next;
                                         wake();
                                     }
                                 }

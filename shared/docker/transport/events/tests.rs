@@ -95,16 +95,20 @@ fn first_burst_is_targeted_but_reconnect_refreshes_every_inventory() {
     assert!(event_command(&engine, None).argv().ends_with(&["--since".into(), "30s".into()]));
     let mut state = EventState { reachable: true, connections: 1, ..Default::default() };
     let mut cursor = None;
-    assert!(state.publish(vec![Event::Timed(4, Resource::Image)], &mut cursor));
+    assert!(state.publish([Event::Timed(4, Resource::Image)], &mut cursor));
     assert_eq!(state.revision(Inventory::Images), 1);
     assert_eq!(state.revision(Inventory::Containers), 0);
-    assert!(!state.publish(vec![Event::Timed(3, Resource::Ignored)], &mut cursor));
+    assert!(!state.publish([Event::Timed(3, Resource::Ignored)], &mut cursor));
     assert_eq!(cursor, Some(4));
     state.mark_unreachable();
-    assert!(state.publish(vec![Event::Timed(5, Resource::Ignored)], &mut cursor));
+    assert!(state.publish([Event::Timed(5, Resource::Ignored)], &mut cursor));
     assert_eq!(state.revision(Inventory::Containers), 1);
     assert_eq!(state.revision(Inventory::Images), 2);
-    assert!(state.publish(vec![Event::Gap], &mut cursor));
+    assert!(state.publish([Event::Gap], &mut cursor));
     assert_eq!(cursor, None);
+    assert_eq!(state.revision(Inventory::Images), 3);
+    let burst = [7, 9, 8].into_iter().map(|time| Event::Timed(time, Resource::Volume));
+    assert!(state.publish(burst, &mut cursor));
+    assert_eq!(cursor, Some(9));
     assert_eq!(state.revision(Inventory::Images), 3);
 }

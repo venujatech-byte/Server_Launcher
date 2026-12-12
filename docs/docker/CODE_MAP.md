@@ -45,10 +45,12 @@ The paths below are relative to `shared/docker/`.
 | Compose Up resource reuse | `compose/actions/dialog_up.rs` | `compose/actions/preflight.rs` |
 | Compose Down removal options | `compose/actions/dialog_down.rs` | `compose/actions/preflight.rs` |
 | Volumes list | `volumes/view.rs` | `volumes/backend.rs`, `inventory.rs` |
+| Volume action confirmation | `volumes/dialog_confirm.rs`, `ui_kit/forms.rs` | `volumes/actions.rs` |
 | Volume overview | `volumes/tab_overview.rs` | `volumes/backend.rs`, `inventory.rs` |
 | Create volume | `volumes/dialog_create.rs` | `volumes/actions.rs` |
 | Remove volume | `volumes/dialog_remove.rs` | `volumes/actions.rs` |
 | Networks list | `networks/view.rs` | `networks/backend.rs`, `inventory.rs` |
+| Network action confirmation | `networks/dialog_confirm.rs`, `ui_kit/forms.rs` | `networks/actions.rs` |
 | Network overview | `networks/tab_overview.rs` | `networks/backend.rs`, `inventory.rs` |
 | Create network | `networks/dialog_create.rs` | `networks/actions.rs` |
 | Remove network | `networks/dialog_remove.rs` | `networks/actions.rs` |

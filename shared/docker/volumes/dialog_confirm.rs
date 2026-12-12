@@ -1,7 +1,7 @@
 //! Draws the selected volume action and its confirmation controls.
 
 use super::*;
-use crate::docker::ui_kit::{form_dialog, form_header};
+use crate::docker::ui_kit::{form_dialog, form_header, resource_footer};
 
 impl Volumes {
     pub(super) fn confirm(
@@ -40,45 +40,18 @@ impl Volumes {
             if let Some(error) = &self.form_error {
                 ui.colored_label(page::theme(ui).danger, error);
             }
-            let layout = if create {
-                egui::Layout::right_to_left(egui::Align::Center)
-            } else {
-                egui::Layout::left_to_right(egui::Align::Center)
-            };
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
-                layout,
-                |ui| {
-                    if !create && ui.button("Cancel").clicked() {
+            if resource_footer(
+                ui, title, create, !blocked, &mut close,
+                "Wait for the engine connection and any volume job to finish.",
+            ) {
+                match super::actions::submit(engine, queue, form) {
+                    Ok(job) => {
+                        submitted = Some(job);
                         close = true;
                     }
-                    if ui
-                        .add_enabled(
-                            !blocked,
-                            page::focus_button(if create {
-                                page::primary(ui, title)
-                            } else {
-                                egui::Button::new(title)
-                            }),
-                        )
-                        .on_disabled_hover_text(
-                            "Wait for the engine connection and any volume job to finish.",
-                        )
-                        .clicked()
-                    {
-                        match super::actions::submit(engine, queue, form) {
-                            Ok(job) => {
-                                submitted = Some(job);
-                                close = true;
-                            }
-                            Err(error) => self.form_error = Some(error),
-                        }
-                    }
-                    if create && ui.button("Cancel").clicked() {
-                        close = true;
-                    }
-                },
-            );
+                    Err(error) => self.form_error = Some(error),
+                }
+            }
         });
         if let Some(job) = submitted {
             self.records.push(job);

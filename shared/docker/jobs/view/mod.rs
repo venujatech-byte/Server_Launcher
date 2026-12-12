@@ -141,14 +141,6 @@ impl JobsView {
         }
     }
 
-    pub fn active_count(&self, queue: &JobQueue) -> usize {
-        queue
-            .records()
-            .iter()
-            .filter(|job| active(job.snapshot().state))
-            .count()
-    }
-
     pub fn render(
         &mut self,
         ui: &mut Ui,

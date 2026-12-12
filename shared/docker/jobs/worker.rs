@@ -2,6 +2,11 @@
 
 use super::*;
 
+fn diagnostic(message: String) -> String {
+    let message = zeroize::Zeroizing::new(message);
+    redact(message.as_bytes(), &[])
+}
+
 impl Pending {
     pub(super) fn run(self) {
         {
@@ -27,7 +32,7 @@ impl Pending {
                 self.job.change_state(&mut data, JobState::Canceled);
             } else if let Err(error) = check {
                 self.job.change_state(&mut data, JobState::Failed);
-                data.output = redact(error.as_bytes(), &[]).into();
+                data.output = diagnostic(error).into();
             }
             let state = data.state;
             drop(data);
@@ -100,7 +105,7 @@ impl Pending {
                     io::ErrorKind::AlreadyExists | io::ErrorKind::InvalidInput
                 ) =>
             {
-                (JobState::Failed, error.to_string())
+                (JobState::Failed, diagnostic(error.to_string()))
             }
             Err(_) if !dispatched => (
                 JobState::Failed,
@@ -130,4 +135,10 @@ impl Pending {
         self.job.persist_history();
         self.job.wake();
     }
+}
+
+#[test]
+fn job_diagnostics_keep_context_without_exposing_credentials() {
+    let error = io::Error::new(io::ErrorKind::InvalidInput, "Buildx failed\nAuthorization: Bearer fixture");
+    assert_eq!(diagnostic(error.to_string()), "Buildx failed\n[redacted]\n");
 }

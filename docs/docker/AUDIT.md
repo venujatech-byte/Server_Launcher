@@ -108,6 +108,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A88. A malformed image digest could hide an in-use image. | images/backend.rs verified_uses checked container IDs but indexed unchecked image keys for removal preflight. | High | Require full canonical SHA-256 image IDs before accepting dependency records. | Unknown dependencies block removal. | Implemented, regression compiled only. |
 | A89. Compose accepted duplicate identity fields in JSON Lines. | compose/projects.rs rows parsed each line into a generic value first, keeping the last duplicate. | High | Deserialize directly to the same typed rows as array output. | Reject ambiguous projects and service records without retaining a second list. | Implemented, regression compiled only. |
 | A90. Job history and display combined build output separately. | jobs/history.rs Entry::capture and jobs/view/output.rs output_report performed the same duplicate suppression. | Low | Reuse one output merger and the existing redaction limit. | Avoid redundant copies when only one output exists. | Consolidated, compile checked. |
+| A91. Job preparation errors bypassed output redaction. | jobs/worker.rs Pending::run copied InvalidInput and AlreadyExists messages directly into job snapshots. | High | Wipe the temporary diagnostic and use the same bounded redaction as preflight errors. | Keep sensitive lines out of job details. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

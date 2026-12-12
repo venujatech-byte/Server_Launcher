@@ -5,7 +5,7 @@ use crate::docker::{
     dockerize_templates::Recipe,
     quote_posix,
 };
-use crate::{config::SshRemoteHost, remote};
+use crate::config::SshRemoteHost;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 use std::{
@@ -123,14 +123,8 @@ pub(in crate::docker) fn prepare(
     cancel: &AtomicBool,
 ) -> Result<Vec<(Asset, RemoteWriteReview)>, String> {
     let script = prepare_script(&directory, recipe.compose.is_some());
-    let output = remote::ssh_probe_output_with_limit(
-        Some(&host),
-        crate::docker::ssh_engine::build_docker_binary_ssh_command(&host, &script),
-        IO_TIMEOUT,
-        Some(cancel),
-        4 * 1024 * 1024,
-    )
-    .map_err(|error| format!("Could not review the SSH project files: {error}"))?;
+    let output = crate::docker::transport::capture::project_output(&host, &script, cancel, 4 * 1024 * 1024)
+        .map_err(|error| format!("Could not review the SSH project files: {error}"))?;
     if output.status.code() == Some(4) {
         return Err("The SSH project already has a Compose file under another name.".into());
     }

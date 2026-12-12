@@ -8,8 +8,6 @@ pub(in crate::docker) fn detect_remote(
     directory: &str,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(String, Facts), String> {
-    use crate::docker::ssh_engine::build_docker_binary_ssh_command;
-    use crate::remote::ssh_probe_output_with_limit;
     use base64::Engine as _;
 
     let mut script = project_script(&host.remote_cwd, directory)?;
@@ -58,14 +56,8 @@ pub(in crate::docker) fn detect_remote(
         writeln!(script, "record {} {limit}", shell_quote(file)).unwrap();
         max_output += file.len() as u64 + 2 + (limit + 1).div_ceil(3) * 4;
     }
-    let output = ssh_probe_output_with_limit(
-        Some(host),
-        build_docker_binary_ssh_command(host, &script),
-        std::time::Duration::from_secs(15),
-        Some(cancel),
-        max_output,
-    )
-    .map_err(|error| format!("Could not inspect the SSH project: {error}"))?;
+    let output = crate::docker::transport::capture::project_output(host, &script, cancel, max_output)
+        .map_err(|error| format!("Could not inspect the SSH project: {error}"))?;
     if !output.status.success() {
         return Err("Could not read project metadata on the selected SSH host. Check the folder, permissions and SSH connection.".into());
     }

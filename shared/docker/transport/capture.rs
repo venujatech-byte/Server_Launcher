@@ -56,6 +56,15 @@ impl SshReadDeadline {
     }
 }
 
+pub(in crate::docker) fn project_output(
+    host: &SshRemoteHost, script: &str, cancel: &AtomicBool, limit: u64,
+) -> io::Result<Output> {
+    let command = super::ssh_engine::build_docker_binary_ssh_command(host, script);
+    let run = Run::remote(&command, Source::System, &host.id, Some(&host.name));
+    run.redact_secret(&host.password);
+    docker_capture(command, Duration::from_secs(15), Some(cancel), None, None, limit, Some(run), None)
+}
+
 pub(in crate::docker) fn ssh_output(
     host: &SshRemoteHost,
     command: Command,
@@ -95,6 +104,15 @@ pub(in crate::docker) fn output(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn capture_stops_a_writer_before_its_deadline() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "printf oversized; exec sleep 30"]);
+        let result = docker_capture(command, Duration::from_secs(3), None, None, None, 4, None, None);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::FileTooLarge);
+    }
 
     #[test]
     fn docker_budget_starts_on_the_marker_and_cannot_extend_the_total_budget() {

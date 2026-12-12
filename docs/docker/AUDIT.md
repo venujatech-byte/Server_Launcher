@@ -58,6 +58,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A38. Relative SSH project detection could inspect the wrong folder. | dockerize/backend/remote.rs detect_remote ignored a failed change to the saved directory. | High | Require the saved base for relative projects and ignore CDPATH. Absolute and home paths use their own base. | Prevents silent fallback to the login folder. | Path regression compiled, not executed. |
 | A39. An interrupted SSH save could publish a partial file. | dockerize/remote_files.rs write_script checked only an upper bound on staged bytes. | High | Verify the staged SHA-256 against the reviewed proposal before publishing. | A short transfer cannot become the approved replacement. | Truncated stdin regression compiled, not executed. |
 | A40. Review accepted inconsistent original file data. | dockerize/remote_files.rs prepare checked digest syntax only. | High | Check decoded bytes against the supplied digest and require an existing file stamp. | Prevents displaying a diff for bytes inconsistent with the save guard. | Content mismatch regression compiled, not executed. |
+| A41. SSH project reads checked output size only after exit. | Dockerize detect_remote and remote_files::prepare used the generic capture path. | Medium | Route both through live Docker capture limits with the original budgets and cancellation. | Stops oversized writers while running. | Capture regression compiled, not executed. |
 
 ## Static CLI and SSH invocation counts
 

@@ -11,9 +11,13 @@ fn image_details_require_a_full_digest() {
 
 #[test]
 fn image_dependencies_require_exactly_the_requested_containers() {
-    let record = |id: &str| serde_json::json!({"id": id, "image": "image-id", "name": "/app"}).to_string();
+    let image = format!("sha256:{}", "a".repeat(64));
+    let record = |id: &str| serde_json::json!({"id": id, "image": image, "name": "/app"}).to_string();
     let first = record("first");
     let second = record("second");
+    for invalid in ["", "sha256:abc", &format!("sha256:{}", "A".repeat(64))] {
+        assert!(verified_uses(&first.replace(&image, invalid), &["first"]).is_err());
+    }
     assert!(verified_uses(&format!("{second}\n{first}"), &["first", "second"]).is_ok());
     assert!(verified_uses(&first, &["first", "second"]).is_err());
     assert!(verified_uses(&format!("{first}\n{first}"), &["first", "second"]).is_err());

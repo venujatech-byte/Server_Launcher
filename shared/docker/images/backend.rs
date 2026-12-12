@@ -94,8 +94,11 @@ fn read_dependents(engine: &Engine, cancel: Option<&AtomicBool>) -> Result<HashM
 }
 
 pub(super) fn verified_uses(lines: &str, requested: &[impl AsRef<str>]) -> Result<Vec<Use>, String> {
-    let rows = json_rows::<Use>(lines)
-        .map(|row| row.map_err(|_| "Docker returned unreadable image dependencies.".into()));
+    let rows = json_rows::<Use>(lines).map(|row| {
+        let row = row.map_err(|_| "Docker returned unreadable image dependencies.")?;
+        validate_id(&row.image)?;
+        Ok(row)
+    });
     verified_rows(rows, requested, |row| &row.id,
         "Container inventory changed while checking image dependencies. Refresh and try again.")
 }
@@ -111,7 +114,7 @@ pub(super) fn matches_key(image: &Image, key: &(String, String, String)) -> bool
 pub(in crate::docker) fn validate_id(id: &str) -> Result<(), String> {
     if id
         .strip_prefix("sha256:")
-        .is_some_and(crate::docker::valid_container_id)
+        .is_some_and(|hex| crate::docker::valid_container_id(hex) && !hex.bytes().any(|b| b.is_ascii_uppercase()))
     {
         Ok(())
     } else {

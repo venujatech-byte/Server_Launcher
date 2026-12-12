@@ -1,6 +1,7 @@
 //! Read project metadata from the chosen SSH folder without executing project code.
 
 use super::*;
+use crate::remote::shell_quote;
 
 pub(in crate::docker) fn detect_remote(
     host: &crate::config::SshRemoteHost,
@@ -8,35 +9,10 @@ pub(in crate::docker) fn detect_remote(
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(String, Facts), String> {
     use crate::docker::ssh_engine::build_docker_binary_ssh_command;
-    use crate::remote::{shell_quote, ssh_probe_output_with_limit};
+    use crate::remote::ssh_probe_output_with_limit;
     use base64::Engine as _;
 
-    let trimmed = directory.trim_end_matches('/');
-    let directory = if trimmed.is_empty() && directory.starts_with('/') {
-        "/"
-    } else {
-        trimmed
-    };
-    if directory.chars().any(char::is_control) {
-        return Err("Enter a valid project folder on the source machine.".into());
-    }
-    let project = match directory {
-        "" => "'.'".into(),
-        "~" => "\"$HOME\"".into(),
-        path if path.starts_with("~/") => format!("\"$HOME\"/{}", shell_quote(&path[2..])),
-        path if path.starts_with('/') => shell_quote(path),
-        path => shell_quote(&format!("./{path}")),
-    };
-    let mut script = String::new();
-    if !host.remote_cwd.trim().is_empty() {
-        script.push_str(&format!(
-            "cd -- {} 2>/dev/null || true\n",
-            shell_quote(host.remote_cwd.trim())
-        ));
-    }
-    script.push_str(&format!(
-        "set -eu\nproject={project}\n[ ! -L \"$project\" ] && cd -P \"$project\" || exit 1\npwd -P\n",
-    ));
+    let mut script = project_script(&host.remote_cwd, directory)?;
     script.push_str(
         r#"record() {
     if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then exit 1; fi
@@ -120,4 +96,45 @@ pub(in crate::docker) fn detect_remote(
         },
     )?;
     Ok((directory.into(), facts))
+}
+
+fn project_script(cwd: &str, directory: &str) -> Result<String, String> {
+    let trimmed = directory.trim_end_matches('/');
+    let directory = if trimmed.is_empty() && directory.starts_with('/') {
+        "/"
+    } else {
+        trimmed
+    };
+    if directory.chars().any(char::is_control) {
+        return Err("Enter a valid project folder on the source machine.".into());
+    }
+    let mut script = String::from("set -eu\nunset CDPATH\n");
+    let project = match directory {
+        "~" => "\"$HOME\"".into(),
+        path if path.starts_with("~/") => format!("\"$HOME\"/{}", shell_quote(&path[2..])),
+        path if path.starts_with('/') => shell_quote(path),
+        path => {
+            let cwd = cwd.trim();
+            if !cwd.is_empty() {
+                let base = if cwd == "-" { "./-" } else { cwd };
+                script.push_str(&format!("cd -- {} || exit 1\n", shell_quote(base)));
+            }
+            shell_quote(&format!("./{path}"))
+        }
+    };
+    script.push_str(&format!(
+        "project={project}\n[ ! -L \"$project\" ] && cd -P \"$project\" || exit 1\npwd -P\n",
+    ));
+    Ok(script)
+}
+
+#[test]
+fn relative_projects_require_the_saved_base_folder() {
+    let relative = project_script("/missing folder", "project").unwrap();
+    assert!(relative.contains("cd -- '/missing folder' || exit 1"));
+    assert!(relative.contains("unset CDPATH"));
+    assert!(relative.contains("project='./project'"));
+    for path in ["/absolute", "~/project", "~"] {
+        assert!(!project_script("/missing folder", path).unwrap().contains("missing folder"));
+    }
 }

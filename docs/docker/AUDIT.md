@@ -55,6 +55,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A35. Proxy startup could strand SSH. | transport/sudo.rs proxy_ssh assumed a pipe and infallible thread startup and ignored password write failure. | High | Close the pipe and terminate and reap the child on input setup errors. | No orphaned SSH waiting for payload. | Missing-pipe regression compiled, not executed. |
 | A36. Unsubmitted sudo input survived leaving Docker. | page/mod.rs stop_events left the editor open until the next refresh. | High | Clear and zeroize the editor on every page exit. | Discards draft credentials while retaining the approved session. | Exit regression compiled, not executed. |
 | A37. Removed active profile retained the last inventory. | page/mod.rs retain_ssh_profiles dropped only the active connection until Docker reopened. | Medium | Discard the entire active snapshot after closing reads. | Releases old resource details and verification time even while hidden. | Profile removal regression compiled, not executed. |
+| A38. Relative SSH project detection could inspect the wrong folder. | dockerize/backend/remote.rs detect_remote ignored a failed change to the saved directory. | High | Require the saved base for relative projects and ignore CDPATH. Absolute and home paths use their own base. | Prevents silent fallback to the login folder. | Path regression compiled, not executed. |
 
 ## Static CLI and SSH invocation counts
 

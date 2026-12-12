@@ -18,11 +18,17 @@ pub(in crate::docker) fn json_rows<T: serde::de::DeserializeOwned>(
 }
 
 pub(in crate::docker) fn resource_ids(output: &str) -> Result<Vec<String>, String> {
-    json_rows::<String>(output).map(|id| {
+    let ids = json_rows::<String>(output).map(|id| {
         let id = id?;
         valid_container_id(&id).then_some(id)
-            .ok_or_else(|| "Docker returned an invalid resource ID.".into())
-    }).collect()
+            .ok_or_else(|| "Docker returned an invalid resource ID.".to_owned())
+    }).collect::<Result<Vec<_>, _>>()?;
+    // A duplicate can straddle two independently verified inspect batches.
+    let mut seen = std::collections::HashSet::with_capacity(ids.len());
+    if ids.iter().any(|id| !seen.insert(id)) {
+        return Err("Docker returned duplicate resource IDs. Refresh and try again.".into());
+    }
+    Ok(ids)
 }
 
 pub(in crate::docker) fn verified_rows<T>(

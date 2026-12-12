@@ -98,6 +98,14 @@ fn resource_lists_require_full_hexadecimal_ids() {
 }
 
 #[test]
+fn resource_ids_reject_duplicates_across_inspection_batches() {
+    let mut rows: String = (0..64).map(|id| format!("\"{id:064x}\"\n")).collect();
+    assert_eq!(parsers::resource_ids(&rows).unwrap().len(), 64);
+    rows.push_str(&format!("\"{:064x}\"\n", 0));
+    assert!(parsers::resource_ids(&rows).is_err());
+}
+
+#[test]
 fn parses_json_lines_and_inspect_shapes() {
     assert_eq!(
         parse_json_lines("{\"a\":1}\n\n{\"b\":2}\n").unwrap().len(),

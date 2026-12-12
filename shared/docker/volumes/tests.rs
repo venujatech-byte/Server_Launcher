@@ -51,6 +51,17 @@ fn a_recreated_volume_is_not_the_prior_volume() {
     let mut other = first.clone();
     other.size = Some(13);
     assert!(same_identity(&first, &other));
+    let mut volumes = Volumes::default();
+    let inspect = |volume| Ok(Inspection { volume, attachments: vec![] });
+    volumes.accept_inspection(inspect(first.clone()));
+    volumes.measured = Some(Ok(crate::docker::parse_formatted_bytes("1MB")));
+    volumes.accept_inspection(inspect(other.clone()));
+    assert!(volumes.measured.is_some());
+    let (send, pending) = std::sync::mpsc::channel();
+    volumes.measure = Some(Read::from_receiver(pending));
+    volumes.accept_inspection(Err("unavailable".into()));
+    assert!(volumes.measured.is_none());
+    assert!(send.send(Err("late".into())).is_err());
     other.created = Some("later".into());
     assert!(!same_identity(&first, &other));
 }

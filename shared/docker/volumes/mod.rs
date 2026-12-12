@@ -145,21 +145,7 @@ impl Volumes {
             }
         }
         if let Some(result) = Read::poll(&mut self.inspecting) {
-            if let Some((old, new)) = self
-                .inspected
-                .as_ref()
-                .and_then(|entry| entry.as_ref().ok())
-                .zip(result.as_ref().ok())
-            {
-                if old.volume.created != new.volume.created
-                    || old.volume.mountpoint != new.volume.mountpoint
-                    || old.volume.driver != new.volume.driver
-                {
-                    self.measure = None;
-                    self.measured = None;
-                }
-            }
-            self.inspected = Some(result);
+            self.accept_inspection(result);
         }
         if !stale && self.pending.is_none()
             && refresh_due(ui, &mut self.refreshed, revision, Duration::from_secs(2))
@@ -178,6 +164,16 @@ impl Volumes {
         }
         self.confirm(ui, engine, engine_name, queue, stale || busy);
         focus
+    }
+
+    fn accept_inspection(&mut self, result: Result<Inspection, String>) {
+        if !matches!((&self.inspected, &result), (Some(Ok(old)), Ok(new))
+            if actions::same_identity(&old.volume, &new.volume))
+        {
+            self.measure = None;
+            self.measured = None;
+        }
+        self.inspected = Some(result);
     }
 
     fn select(&mut self, ui: &Ui, engine: &Engine, name: String) {

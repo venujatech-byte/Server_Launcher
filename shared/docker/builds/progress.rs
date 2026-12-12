@@ -111,10 +111,7 @@ pub(super) fn update_progress(progress: &Arc<Mutex<Progress>>, text: &str) {
     };
 
     let mut progress = progress.lock().unwrap();
-    if let Some(log) = log {
-        progress.job_output = Some(log.as_str().into());
-        progress.log = log;
-    }
+    progress.job_output = log.map(Into::into);
     if let Some(summary) = summary.filter(|summary| progress.summary.as_ref() != Some(summary)) {
         progress.mirror(&summary);
         progress.summary = Some(summary);

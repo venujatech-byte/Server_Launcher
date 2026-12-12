@@ -5,11 +5,10 @@ use egui::Ui;
 use super::Progress;
 
 pub(super) fn render(ui: &mut Ui, progress: &Progress) {
-    page::code(ui, if !progress.show_job_output {
-        "Build output is hidden for builds that use a secret file."
-    } else if progress.log.is_empty() {
-        "No build output yet."
-    } else {
-        &progress.log
-    });
+    let text = match (progress.show_job_output, progress.job_output.as_deref()) {
+        (false, _) => "Build output is hidden for builds that use a secret file.",
+        (_, None | Some("")) => "No build output yet.",
+        (_, Some(log)) => log,
+    };
+    page::code(ui, text);
 }

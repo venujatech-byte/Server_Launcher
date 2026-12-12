@@ -101,7 +101,6 @@ fn plain_build_progress_reports_the_last_redacted_line_in_jobs() {
     let progress = progress.lock().unwrap();
     assert_eq!(progress.summary.as_deref(), Some("#1 Reading context"));
     assert!(!progress.job_output.as_deref().unwrap().contains("fixture-secret"));
-    assert_eq!(progress.job_output.as_deref(), Some(progress.log.as_str()));
 }
 
 #[test]
@@ -109,7 +108,6 @@ fn builds_with_secret_files_do_not_retain_build_output() {
     let progress = Arc::new(Mutex::new(Progress::default()));
     update_progress(&progress, "arbitrary-value-printed-by-a-build-step\n");
     let progress = progress.lock().unwrap();
-    assert!(progress.log.is_empty());
     assert!(progress.job_output.is_none());
 }
 

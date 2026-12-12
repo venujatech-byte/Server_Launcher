@@ -15,7 +15,7 @@ use crate::docker::{
     compose::{capture, compose_command, Project},
     ui_kit::requests::Read,
     jobs::{Job, JobQueue, JobState, JobTarget},
-    parse_json_lines, Engine,
+    Engine,
 };
 use serde::Deserialize;
 use std::{collections::HashMap, process::Command};

@@ -12,7 +12,7 @@ The paths below are relative to `shared/docker/`.
 | Docker sudo password | `page/dialog_sudo.rs` | `page/connection.rs`, `transport/sudo.rs` |
 | Workspace navigation | `page/view.rs`, `page/workspace.rs` | `page/connection.rs`, `transport/events.rs` |
 | Containers list and menu | `containers/view.rs`, `containers/row_menu.rs` | `containers/backend.rs` |
-| Container Overview | `containers/tab_overview.rs` | `containers/backend.rs`, `containers/preview.rs` |
+| Container Overview | `containers/tab_overview.rs`, `containers/tab_stats/overview.rs` | `containers/backend.rs`, `containers/preview.rs`, `containers/stats_backend.rs` |
 | Container Logs | `containers/tab_logs.rs`, `containers/log_view.rs`, `containers/log_view/controls.rs`, `containers/log_entry.rs` | `containers/logs_backend.rs`, `containers/log_model.rs`, `transport/engine.rs` |
 | Container Stats | `containers/tab_stats.rs`, `containers/stats_charts.rs` | `containers/stats_backend.rs`, `transport/engine.rs` |
 | Container Exec | `containers/tab_exec.rs` | `containers/exec_backend.rs`, `transport/command.rs` |

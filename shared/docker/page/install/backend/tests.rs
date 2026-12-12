@@ -35,6 +35,9 @@ fn full_install_with_existing_cli_installs_and_verifies_the_engine() {
     assert!(commands.contains("containerd.io docker-buildx-plugin docker-compose-plugin"));
     assert!(commands.contains("systemctl enable --now docker.service"));
     assert!(commands.contains("docker --host unix:///var/run/docker.sock version"));
+    for plugin in ["compose", "buildx"] {
+        assert!(commands.contains(&format!("docker --host unix:///var/run/docker.sock {plugin} version")));
+    }
     let existing = Facts {
         engine_installed: true,
         ..facts
@@ -53,6 +56,10 @@ fn desktop_is_only_offered_for_supported_local_windows_clients() {
     )
     .unwrap();
     let plan = Plan::build(&facts, Mode::Engine, false).unwrap();
+    for plugin in ["compose", "buildx"] {
+        let check = format!("$cli --context desktop-linux {plugin} version");
+        assert!(plan.steps.iter().any(|step| step.script.contains(&check)));
+    }
     assert!(plan
         .commands(false)
         .any(|(_, command)| command.contains("Get-AuthenticodeSignature")));

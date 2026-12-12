@@ -64,7 +64,11 @@ os=$(docker --host unix:///var/run/docker.sock info --format '{{.OSType}}')
 test "$os" = linux
 "#;
 
-const VERIFY_PLUGINS: &str = "docker compose version\ndocker buildx version";
+const VERIFY_PLUGINS: &str = r#"
+unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONFIG
+docker --host unix:///var/run/docker.sock compose version
+docker --host unix:///var/run/docker.sock buildx version
+"#;
 
 const WINDOWS_WSL: &str = r#"
 $ErrorActionPreference = 'Stop'
@@ -132,9 +136,9 @@ do {
     if ($LASTEXITCODE -eq 0 -and $os.Trim() -eq 'linux') {
         & $cli --context desktop-linux version
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & $cli compose version
+        & $cli --context desktop-linux compose version
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & $cli buildx version
+        & $cli --context desktop-linux buildx version
         exit $LASTEXITCODE
     }
     Start-Sleep -Seconds 3

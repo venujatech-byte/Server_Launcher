@@ -104,6 +104,16 @@ fn ambiguous_container_records_do_not_confirm_an_outcome() {
 }
 
 #[test]
+fn outcome_requires_an_unambiguous_container_identity() {
+    let id = "a".repeat(64);
+    let row = serde_json::json!({"ID":id, "Names":"/db", "State":"running"}).to_string();
+    let check = |output: String| observe(&Probe::ContainerName("db".into()), |_, _| Ok(output.clone()));
+    assert_eq!(check(row.clone()).as_deref(), Ok("Container state: running."));
+    assert_eq!(check(format!("{row}\n{row}")), Err(unavailable()));
+    assert_eq!(check(row.replace(&id, "short")), Err(unavailable()));
+}
+
+#[test]
 fn job_rows_follow_machine_and_history_changes() {
     let mut queue = JobQueue::default();
     queue.record_engine_restart("first".into(), SystemTime::now(), Ok("ready"));

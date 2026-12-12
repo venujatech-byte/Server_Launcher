@@ -1,7 +1,7 @@
 //! Observe the engine after an interrupted job without replaying the operation.
 
 use super::*;
-use crate::docker::parsers::{json_rows, resource_ids, resource_names};
+use crate::docker::parsers::{json_rows, resource_ids, resource_names, valid_container_id};
 use serde::Deserialize;
 
 pub(super) fn start_check(ui: &Ui, engine: &Engine, probe: Probe, check: &mut Check, epoch: u64) {
@@ -22,10 +22,6 @@ struct Container {
     names: String,
     #[serde(rename = "State")]
     state: String,
-}
-
-fn rows<T: serde::de::DeserializeOwned>(output: &str) -> Result<Vec<T>, String> {
-    json_rows(output).collect::<Result<_, _>>().map_err(|_| unavailable())
 }
 
 pub(super) fn unavailable() -> String {
@@ -52,33 +48,26 @@ pub(super) fn observe(
                 ],
             )
             .map_err(|_| unavailable())?;
-            let rows = rows::<Container>(&output)?;
-            if let Some(row) = rows.iter().find(|row| {
-                if by_id {
+            let mut state = None;
+            for row in json_rows::<Container>(&output) {
+                let row = row.map_err(|_| unavailable())?;
+                if !valid_container_id(&row.id) || row.names.trim().is_empty() {
+                    return Err(unavailable());
+                }
+                let matched = if by_id {
                     &row.id == value
                 } else {
-                    row.names
-                        .split(',')
-                        .any(|name| name.trim_start_matches('/') == value)
-                }
-            }) {
-                let state = if matches!(
-                    row.state.as_str(),
-                    "created"
-                        | "running"
-                        | "paused"
-                        | "restarting"
-                        | "removing"
-                        | "exited"
-                        | "dead"
-                ) {
-                    row.state.as_str()
-                } else {
-                    "unavailable"
+                    row.names.split(',').any(|name| name.trim_start_matches('/') == value)
                 };
-                Ok(format!("Container state: {state}."))
-            } else {
-                Ok("Container is absent from the current inventory.".into())
+                if matched && state.replace(row.state).is_some() {
+                    return Err(unavailable());
+                }
+            }
+            match state.as_deref() {
+                Some(value @ ("created" | "running" | "paused" | "restarting" | "removing" | "exited" | "dead")) =>
+                    Ok(format!("Container state: {value}.")),
+                Some(_) => Ok("Container state: unavailable.".into()),
+                None => Ok("Container is absent from the current inventory.".into()),
             }
         }
         Probe::Image(reference) if !reference.is_empty() => {

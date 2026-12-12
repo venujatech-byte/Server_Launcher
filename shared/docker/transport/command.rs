@@ -27,12 +27,17 @@ pub(in crate::docker) fn docker_cli() -> Command {
     Command::new("docker")
 }
 
-pub(in crate::docker) const CLEARED_DOCKER_ENV: [&str; 5] = [
+pub(in crate::docker) const CLEARED_DOCKER_ENV: [&str; 10] = [
     "DOCKER_HOST",
     "DOCKER_CONTEXT",
     "DOCKER_TLS_VERIFY",
     "DOCKER_CERT_PATH",
     "DOCKER_CONFIG",
+    "DOCKER_TLS",
+    "DOCKER_API_VERSION",
+    "DOCKER_DEFAULT_PLATFORM",
+    "BUILDX_BUILDER",
+    "BUILDKIT_HOST",
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq)]

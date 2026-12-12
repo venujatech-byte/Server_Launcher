@@ -55,6 +55,7 @@ fn command_uses_explicit_context_and_quotes_each_argument() {
 fn command_clears_ambient_target_overrides() {
     let target = EngineTarget::new("desktop-linux").unwrap();
     let command = DockerCommand::new(&target, "info").to_command();
+    assert!(CLEARED_DOCKER_ENV.contains(&"BUILDKIT_HOST"));
     for name in CLEARED_DOCKER_ENV {
         assert!(command
             .get_envs()
@@ -264,6 +265,6 @@ fn remote_commands_clear_docker_overrides_before_running() {
     let target = EngineTarget::new("selected").unwrap();
     let command = DockerCommand::new(&target, "info");
     let shell = remote_docker_command(&command);
-    assert!(shell.starts_with("unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONFIG; exec "));
+    assert!(shell.starts_with(&format!("unset {}; exec ", CLEARED_DOCKER_ENV.join(" "))));
     assert!(shell.contains("'--context' 'selected'"));
 }

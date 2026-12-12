@@ -50,6 +50,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A30. Hidden installer retained its OS scan. | page/install/mod.rs close_review left the worker and receiver alive. | Medium | Drop the pending scan when closing setup. | Stops obsolete work without cancelling approved installs. | Cancellation regression compiled, not executed. |
 | A31. Repeated SSH profile copies during setup. | Installer::render cloned the profile even while idle. | Medium | Construct Target only when starting a scan or approved install. | Avoids copying credentials during repaint. | Compiled. Before and after not measured. |
 | A32. Plugin verification omitted the endpoint. | page/install/backend/engine.rs used bare Compose and Buildx commands. | Medium | Use the same socket or Desktop context as Engine verification. | Explicit scope even with inherited settings. | Both plan regressions compiled, not executed. |
+| A33. Ambient builder endpoint could override Docker settings. | transport/command.rs CLEARED_DOCKER_ENV omitted BUILDKIT_HOST and other CLI settings. | High | Clear overrides in shared command builders and installation verification. | Keeps builder selection independent of parent environment. | Command regression compiled, not executed. |
 
 ## Static CLI and SSH invocation counts
 

@@ -58,14 +58,14 @@ dnf -y --setopt=obsoletes=0 --setopt=docker-ce-stable.gpgcheck=1 \
 "#;
 
 const VERIFY_ENGINE: &str = r#"
-unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONFIG
+unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONFIG DOCKER_TLS DOCKER_API_VERSION DOCKER_DEFAULT_PLATFORM BUILDX_BUILDER BUILDKIT_HOST
 docker --host unix:///var/run/docker.sock version
 os=$(docker --host unix:///var/run/docker.sock info --format '{{.OSType}}')
 test "$os" = linux
 "#;
 
 const VERIFY_PLUGINS: &str = r#"
-unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONFIG
+unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_CONFIG DOCKER_TLS DOCKER_API_VERSION DOCKER_DEFAULT_PLATFORM BUILDX_BUILDER BUILDKIT_HOST
 docker --host unix:///var/run/docker.sock compose version
 docker --host unix:///var/run/docker.sock buildx version
 "#;
@@ -127,7 +127,7 @@ $desktop = @(
 if (!$desktop) { throw 'Docker Desktop was not found in its documented install locations.' }
 $cli = Join-Path (Split-Path -Parent $desktop) 'resources\bin\docker.exe'
 if (!(Test-Path -LiteralPath $cli)) { throw 'Docker Desktop did not provide docker.exe.' }
-Remove-Item Env:DOCKER_HOST,Env:DOCKER_CONTEXT,Env:DOCKER_TLS_VERIFY,Env:DOCKER_CERT_PATH,Env:DOCKER_CONFIG -ErrorAction SilentlyContinue
+Remove-Item Env:DOCKER_HOST,Env:DOCKER_CONTEXT,Env:DOCKER_TLS_VERIFY,Env:DOCKER_CERT_PATH,Env:DOCKER_CONFIG,Env:DOCKER_TLS,Env:DOCKER_API_VERSION,Env:DOCKER_DEFAULT_PLATFORM,Env:BUILDX_BUILDER,Env:BUILDKIT_HOST -ErrorAction SilentlyContinue
 'Starting Docker Desktop. Review and accept its agreement in the Desktop window if prompted.'
 Start-Process -FilePath $desktop
 $deadline = (Get-Date).AddMinutes(3)

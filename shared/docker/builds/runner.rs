@@ -75,9 +75,6 @@ impl Request {
         if let Some(root) = root {
             command.current_dir(root);
         }
-        command
-            .env_remove("BUILDX_BUILDER")
-            .env_remove("DOCKER_DEFAULT_PLATFORM");
         let output = run_progress(command, input, false, &self.progress, job, timeout)?;
         if output.status.success() && !self.check {
             let iid = read_preview(File::open(iid)?, 256)?;
@@ -161,7 +158,7 @@ cat -- "$stage/metadata.json"
             )
         };
         let script = format!(
-            "unset {} BUILDX_BUILDER DOCKER_DEFAULT_PLATFORM\n{setup}{action}",
+            "unset {}\n{setup}{action}",
             super::super::CLEARED_DOCKER_ENV.join(" "),
         );
         let output = run_progress(

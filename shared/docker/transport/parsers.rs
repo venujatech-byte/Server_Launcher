@@ -17,6 +17,16 @@ pub(in crate::docker) fn json_rows<T: serde::de::DeserializeOwned>(
         .map(|line| serde_json::from_str(line).map_err(|error| error.to_string()))
 }
 
+pub(in crate::docker) fn resource_names<'a>(
+    output: &'a str, kind: &'a str,
+) -> impl Iterator<Item = Result<String, String>> + 'a {
+    json_rows(output).map(move |row| match row {
+        Ok(serde_json::Value::String(name)) if !name.trim().is_empty() && !name.chars().any(char::is_control) => Ok(name),
+        Ok(_) => Err(format!("Docker returned an invalid {kind} name.")),
+        Err(_) => Err(format!("Docker returned an unreadable {kind} list.")),
+    })
+}
+
 pub(in crate::docker) fn resource_ids(output: &str) -> Result<Vec<String>, String> {
     let ids = json_rows::<String>(output).map(|id| {
         let id = id?;

@@ -9,8 +9,10 @@ pub(in crate::docker) fn unused_name(
     Box::new(move || {
         let filter = format!("name={expected}");
         let output = engine.read(kind, &["ls", "--filter", &filter, "--format", "{{json .Name}}"])?;
-        if crate::docker::parse_json_lines(&output)?.iter().any(|row| row.as_str() == Some(&expected)) {
-            return Err(conflict.into());
+        for name in crate::docker::parsers::resource_names(&output, kind) {
+            if name? == expected {
+                return Err(conflict.into());
+            }
         }
         Ok(())
     })

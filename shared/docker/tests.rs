@@ -90,6 +90,18 @@ fn attachment_verifier_rejects_duplicate_missing_and_unrequested_rows() {
 }
 
 #[test]
+fn a_malformed_name_list_cannot_confirm_availability() {
+    for kind in ["volume", "network"] {
+        let parse = |output: &str| parsers::resource_names(output, kind).collect::<Result<Vec<_>, _>>();
+        assert!(parse("").unwrap().is_empty());
+        assert_eq!(parse(r#""data-backup""#).unwrap(), ["data-backup"]);
+        for bad in ["null", "{}", r#"" ""#, r#""bad\nname""#, "partial"] {
+            assert!(parse(&format!("\"other\"\n{bad}")).is_err());
+        }
+    }
+}
+
+#[test]
 fn resource_lists_require_full_hexadecimal_ids() {
     let id = "a".repeat(64);
     assert_eq!(parsers::resource_ids(&format!("\"{id}\"\n")).unwrap(), [id]);

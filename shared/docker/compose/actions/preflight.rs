@@ -133,12 +133,7 @@ fn resource_names(
     let output = engine
         .read_with_cancel(kind, &args, cancel)
         .map_err(|_| format!("Could not verify the project’s existing {kind} resources."))?;
-    let mut names = json_rows(&output)
-        .map(|row| match row {
-            Ok(serde_json::Value::String(name)) if !name.is_empty() && !name.chars().any(char::is_control) => Ok(name),
-            Ok(_) => Err(format!("Docker returned an invalid {kind} name.")),
-            Err(_) => Err(format!("Docker returned an unreadable {kind} list.")),
-        })
+    let mut names = crate::docker::parsers::resource_names(&output, kind)
         .collect::<Result<Vec<_>, _>>()?;
     names.sort_unstable();
     Ok(names)

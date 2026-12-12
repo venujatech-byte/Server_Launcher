@@ -31,7 +31,7 @@ impl LogView {
         self.export_error = None;
     }
 
-    pub(super) fn filters(&mut self, ui: &mut Ui, source: &Arc<str>) {
+    fn load_lines(&mut self, source: &Arc<str>) {
         if self
             .source
             .as_ref()
@@ -50,6 +50,10 @@ impl LogView {
                 }
             }
         }
+    }
+
+    pub(super) fn filters(&mut self, ui: &mut Ui, source: &Arc<str>) {
+        self.load_lines(source);
         let p = page::theme(ui);
         let render_levels = |ui: &mut Ui, selected: &mut Level| {
             egui::Frame::none()
@@ -215,7 +219,8 @@ impl LogView {
             });
     }
 
-    pub(super) fn preview(&self, ui: &mut Ui, container: &str, text: &str) {
+    pub(super) fn preview(&mut self, ui: &mut Ui, container: &str, text: &Arc<str>) {
+        self.load_lines(text);
         let p = page::theme(ui);
         egui::Frame::none()
             .fill(p.terminal_bg)
@@ -224,13 +229,7 @@ impl LogView {
             .show(ui, |ui| {
                 ui.push_id(("recent-log-entry", container), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    let mut tail = text
-                        .lines()
-                        .rev()
-                        .take(3)
-                        .map(Line::parse)
-                        .collect::<Vec<_>>();
-                    tail.reverse();
+                    let tail = &self.lines[self.lines.len().saturating_sub(3)..];
                     for (index, line) in tail.iter().enumerate() {
                         log_entry::render(ui, index, line, false, self.wrap);
                     }
@@ -392,4 +391,17 @@ fn log_filter_tracks_level_query_and_capture_changes() {
     logs.update_filter();
     assert!(logs.visible.rows.is_empty());
     assert_eq!(logs.raw_text(), "");
+}
+
+#[test]
+fn parsed_preview_lines_follow_the_source_snapshot() {
+    let mut view = LogView::default();
+    let source: Arc<str> = "first\nsecond".into();
+    view.load_lines(&source);
+    let first = view.lines.as_ptr();
+    view.load_lines(&source);
+    assert_eq!(view.lines.as_ptr(), first);
+    view.load_lines(&"latest".into());
+    assert_eq!(view.lines.len(), 1);
+    assert_eq!(view.lines[0].message, "latest");
 }

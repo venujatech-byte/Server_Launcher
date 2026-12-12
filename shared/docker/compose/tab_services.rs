@@ -1,6 +1,6 @@
 //! Draw Compose service totals, status, and published ports.
 
-use super::{ports::Port, review::{Review, Service}};
+use super::review::{Review, Service};
 use crate::docker::{
     page,
     ui_kit::{chip, detail_card},
@@ -150,18 +150,12 @@ fn service_table(ui: &mut Ui, services: &[Service], table_width: f32) {
                                     status_chip(ui, service.status, &p);
                                 },
                             );
-                            let ports = service.ports.iter().map(port_caption).collect::<Vec<_>>();
-                            let caption = if ports.is_empty() {
-                                "—".to_owned()
-                            } else {
-                                ports.join(" · ")
-                            };
                             page::table_label(
                                 ui,
                                 widths[3],
-                                egui::Label::new(RichText::new(caption).monospace()),
+                                egui::Label::new(RichText::new(&service.port_caption).monospace()),
                             )
-                            .on_hover_text(ports.join("\n"));
+                            .on_hover_text(&service.port_tooltip);
 
                             crate::docker::ui_kit::row_menu(ui, |ui| {
                                 if ui.button("Copy service name").clicked() {
@@ -187,24 +181,4 @@ fn service_table(ui: &mut Ui, services: &[Service], table_width: f32) {
                 });
         });
     }
-}
-
-fn port_caption(port: &Port) -> String {
-    let address = if port.public == Some(false) && !port.label.starts_with("Dynamic") {
-        port.label
-            .rsplit_once(" → ")
-            .and_then(|(host, container)| {
-                host.rsplit_once(':')
-                    .map(|(_, port)| format!("{port} → {container}"))
-            })
-            .unwrap_or_else(|| port.label.clone())
-    } else {
-        port.label.clone()
-    };
-    let exposure = match port.public {
-        Some(false) => "Loopback only",
-        Some(true) => "Public",
-        None => "Exposure unknown",
-    };
-    format!("{address} · {exposure}")
 }

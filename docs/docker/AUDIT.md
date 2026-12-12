@@ -90,6 +90,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A70. Environment values were staged on disk for Linux Docker. | containers/create_backend.rs EnvironmentCreate::run created a temporary file even for stdin. | High | Send zeroizing strings directly through the credential pipe, including registry login. | Avoid plaintext staging except on the local Windows CLI. | Implemented, payload regression compiled only. |
 | A71. Dropped key headers could expose later lines. | jobs/output.rs Tail::append skipped oversized records and only recognized contiguous dashes. | High | Track split BEGIN markers across discarded chunks and normalize controls before matching. | Keep key material out of displayed and saved output. | Implemented, regression compiled only. |
 | A72. Volume and network confirmation dialogs duplicated window handling. | Both dialog_confirm.rs confirm methods managed headers, errors and footer state. | Low | Share the window in ui_kit/forms.rs and retain separate resource controls and submissions. | Remove duplicated presentation code. | Consolidated, compile checked. |
+| A73. Compose rebuilt all port captions every frame. | compose/tab_services.rs service_table formatted and joined each service port twice. | Medium | Prepare labels and tooltips in Review::from_model. | Avoid repeating that formatting on repaint. | Implemented, before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

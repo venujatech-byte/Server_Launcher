@@ -54,3 +54,23 @@ pub(super) fn port(value: &Value) -> Option<Port> {
         public: Some(ip.is_none_or(|ip| !ip.is_loopback())),
     })
 }
+
+pub(super) fn port_caption(port: &Port) -> String {
+    let address = if port.public == Some(false) && !port.label.starts_with("Dynamic") {
+        port.label
+            .rsplit_once(" → ")
+            .and_then(|(host, container)| {
+                host.rsplit_once(':')
+                    .map(|(_, port)| format!("{port} → {container}"))
+            })
+            .unwrap_or_else(|| port.label.clone())
+    } else {
+        port.label.clone()
+    };
+    let exposure = match port.public {
+        Some(false) => "Loopback only",
+        Some(true) => "Public",
+        None => "Exposure unknown",
+    };
+    format!("{address} · {exposure}")
+}

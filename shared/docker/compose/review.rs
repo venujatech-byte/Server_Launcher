@@ -1,6 +1,6 @@
 //! Read the Compose model and project status, then project only safe fields for the UI.
 
-use super::{ports::{port, Port}, compose_query, config_model::ConfigModel, rows, transport::capture_with_cancel, valid_name, Project};
+use super::{ports::{port, port_caption, Port}, compose_query, config_model::ConfigModel, rows, transport::capture_with_cancel, valid_name, Project};
 use crate::docker::{image_actions::valid_reference, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -135,6 +135,8 @@ pub(super) struct Service {
     pub(super) name: String,
     pub(super) source: String,
     pub(super) ports: Vec<Port>,
+    pub(super) port_caption: String,
+    pub(super) port_tooltip: String,
     pub(super) status: Option<(usize, usize)>,
 }
 
@@ -230,6 +232,7 @@ impl Review {
                 }
             }
             projection.insert(name, safe);
+            let captions = ports.iter().map(port_caption).collect::<Vec<_>>();
             services.push(Service {
                 name: name.clone(),
                 source: image.map(str::to_owned).unwrap_or_else(|| {
@@ -239,6 +242,8 @@ impl Review {
                         "Unavailable".into()
                     }
                 }),
+                port_caption: if captions.is_empty() { "—".into() } else { captions.join(" · ") },
+                port_tooltip: captions.join("\n"),
                 ports,
                 status: None,
             });

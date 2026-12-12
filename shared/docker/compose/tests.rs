@@ -44,6 +44,8 @@ fn review_projects_only_safe_fields() {
     assert_eq!(review.summary, [Some(1); 4]);
     assert_eq!(review.services[0].ports[0].public, Some(false));
     assert_eq!(review.public_ports, Some(false));
+    assert_eq!(review.services[0].port_caption, "8080 → 80/tcp · Loopback only");
+    assert_eq!(review.services[0].port_tooltip, review.services[0].port_caption);
     assert_eq!(
         port(&json!({"target": 80, "published": "8080"}))
             .unwrap()

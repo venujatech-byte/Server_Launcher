@@ -2,11 +2,11 @@
 
 use super::{
     dialog_remove, dialog_rename,
-    lifecycle_backend::{actions, dependencies, submit, verify_review, Action, Review},
+    lifecycle_backend::{actions, dependencies, identity, submit, verify_review, Action, Review},
 };
 use crate::docker::{
     jobs::{Job, JobQueue, JobState},
-    page, valid_container_id, Engine,
+    page, Engine,
 };
 use egui::{RichText, Ui};
 use serde_json::Value;
@@ -87,15 +87,9 @@ impl Lifecycle {
         details: &Value,
         action: Action,
     ) -> Result<(), &'static str> {
-        let id = details["Id"].as_str().unwrap_or_default();
-        let name = details["Name"]
-            .as_str()
-            .unwrap_or_default()
-            .trim_start_matches('/');
-        let state = details["State"]["Status"].as_str().unwrap_or_default();
-        if !valid_container_id(id) || name.is_empty() || !actions(state).contains(&action) {
-            return Err("This action is no longer available for the container.");
-        }
+        let (id, name, state) = identity(details)
+            .filter(|(_, _, state)| actions(state).contains(&action))
+            .ok_or("This action is no longer available for the container.")?;
         self.error = None;
         self.review = Some(Review {
             action,

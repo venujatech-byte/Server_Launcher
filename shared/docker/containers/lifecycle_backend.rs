@@ -86,16 +86,16 @@ pub(super) fn submit(
         .map_err(|error| error.to_string())
 }
 
+pub(super) fn identity(details: &Value) -> Option<(&str, &str, &str)> {
+    let id = details["Id"].as_str()?;
+    let name = details["Name"].as_str()?.trim_start_matches('/');
+    let state = details["State"]["Status"].as_str()?;
+    (crate::docker::valid_container_id(id) && !name.is_empty()).then_some((id, name, state))
+}
+
 pub(super) fn verify_review(review: &Review, details: &Value) -> Result<(), String> {
-    let name = details["Name"]
-        .as_str()
-        .unwrap_or_default()
-        .trim_start_matches('/');
-    let state = details["State"]["Status"].as_str().unwrap_or_default();
-    if details["Id"].as_str() != Some(review.id.as_str())
-        || name != review.name
-        || state != review.state
-        || !actions(state).contains(&review.action)
+    if identity(details) != Some((&review.id, &review.name, &review.state))
+        || !actions(&review.state).contains(&review.action)
         || dependencies(details) != review.dependencies
     {
         return Err("The container or its attachments changed. Review the action again.".into());

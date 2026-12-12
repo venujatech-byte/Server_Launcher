@@ -100,6 +100,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A80. Active job checks were repeated across pages. | jobs/view, lifecycle dialogs, Compose, Dockerize and build controls all checked the same states. | Low | Centralize the queued or running predicate on JobState. | One active state definition. | Consolidated, compile checked. |
 | A81. Queued payload jobs prepared unused commands. | jobs/backend.rs enqueue built a second command and possible credential pipe for builds, archives and environment-backed creation. | Medium | Store the actual task in Pending and prepare commands only for command tasks. | Avoid retaining redundant arguments and credential pipes while queued. | Implemented, before and after not measured. |
 | A82. The Stop button repeated lifecycle toolbar code. | containers/lifecycle_controls.rs controls duplicated layout and enablement checks. | Low | Share button rendering and keep the stop styling and action order. | One toolbar policy. | Consolidated, compile checked. |
+| A83. Container controls and review repeated identity extraction. | lifecycle_controls.rs controls, dialog_lifecycle.rs review_action and lifecycle_backend.rs verify_review parsed the same fields. | Low | Share validated ID, normalized name and state extraction. | Use consistent identity checks through dispatch. | Consolidated, compile checked. |
 
 ## Static CLI and SSH invocation counts
 

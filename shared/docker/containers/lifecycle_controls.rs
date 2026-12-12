@@ -1,7 +1,7 @@
 //! Render the lifecycle action toolbar for the selected container.
 
-use super::{dialog_lifecycle::Lifecycle, lifecycle_backend::{Action, actions}};
-use crate::docker::{valid_container_id, Engine};
+use super::{dialog_lifecycle::Lifecycle, lifecycle_backend::{Action, actions, identity}};
+use crate::docker::Engine;
 use egui::{RichText, Ui};
 use serde_json::Value;
 
@@ -14,16 +14,8 @@ impl Lifecycle {
         stale: bool,
         captions: bool,
     ) {
-        let id = details["Id"].as_str().unwrap_or_default();
-        let name = details["Name"]
-            .as_str()
-            .unwrap_or_default()
-            .trim_start_matches('/');
-        let state = details["State"]["Status"].as_str().unwrap_or_default();
+        let Some((_, _, state)) = identity(details) else { return };
         let busy = self.busy(engine);
-        if !valid_container_id(id) || name.is_empty() {
-            return;
-        }
         let available = actions(state);
         let p = crate::docker::page::theme(ui);
         let reason = if stale {

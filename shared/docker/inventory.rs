@@ -71,7 +71,27 @@ inspect_ids 16 inspect_list || exit "$?""#,
             list.to_posix_shell(),
         )
     } else {
-        format!(r#"{} || exit "$?""#, list.to_posix_shell())
+        // FD 3 streams rows to SSH. FD 4 captures only the producer status, since POSIX
+        // pipelines report the last command's status even if Docker failed mid-list.
+        format!(
+            r#"exec 3>&1
+state=$(
+    exec 4>&1
+    {{ {}; printf '%s' "$?" >&4; }} | {{
+        if IFS= read -r first || [ -n "$first" ]; then
+            printf '%s\n' "$first" >&3 && cat >&3 || exit 1
+            printf rows
+        fi
+    }}
+) || exit 1
+exec 3>&-
+case "$state" in
+    0) printf '\036\n\036\n'; exit 0 ;;
+    0rows) ;;
+    *) exit "${{state%rows}}" ;;
+esac"#,
+            list.to_posix_shell(),
+        )
     };
     format!(
         r#"unset {}
@@ -179,6 +199,33 @@ mod tests {
         );
         assert!(script.contains("'--host' 'unix:///path with spaces/docker.sock'"));
         assert!(script.contains(r#"case "$id" in *[!0-9A-Fa-f]*) return 1 ;; esac"#));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn streamed_lists_distinguish_empty_success_from_failure() {
+        let engine = Engine::Local(EngineTarget::endpoint("unix:///var/run/docker.sock").unwrap());
+        let script = snapshot_script(
+            &engine, DockerCommand::new(engine.target(), "images"), None, "{{json .}}",
+        );
+        let run = |list: &str| {
+            let mock = format!(r#"docker() {{ [ "$3" = images ] || return 73; {list}; }}"#);
+            std::process::Command::new("sh")
+                .args(["-c", &format!("{mock}\n{script}")])
+                .output().unwrap()
+        };
+        let empty = run("return 0");
+        assert!(empty.status.success());
+        assert_eq!(empty.stdout, b"\x1e\n\x1e\n");
+        let rows = run(r#"printf '%s\n' 'a\b' 'second'"#);
+        assert!(rows.status.success());
+        let snapshot = split_snapshot(std::str::from_utf8(&rows.stdout).unwrap()).unwrap();
+        assert_eq!(snapshot.rows, "a\\b\nsecond\n");
+        assert!(snapshot.attachments.is_none());
+        let single = run("printf last");
+        assert!(single.stdout.starts_with(b"last\n"));
+        assert_eq!(run("return 127").status.code(), Some(127));
+        assert!(!run("echo partial; return 1").status.success());
     }
 
     #[cfg(unix)]

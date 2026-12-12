@@ -1,0 +1,84 @@
+//! Check generated Dockerfiles and project template constraints.
+
+use super::*;
+use crate::docker::dockerize::detect;
+
+fn project(locked: bool) -> Facts {
+    detect(
+        |name| Ok(locked && name == "package-lock.json"),
+        |name, _| match name {
+            "package.json" => Ok(Some(r#"{"devDependencies":{"vite":"^7"},"scripts":{"build":"vite build","dev":"vite"},"engines":{"node":"^20.19.0 || >=22.12.0"}}"#.into())),
+            "package-lock.json" if locked => Ok(Some(r#"{"lockfileVersion":3}"#.into())),
+            _ => Ok(None),
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn production_copies_reviewed_output_and_serves_spa() {
+    let recipe = generate(
+        &project(true),
+        Mode::Production {
+            output: "public/site output",
+            spa: true,
+        },
+        DEFAULT_NODE,
+        false,
+        Some(Compose {
+            image: "demo:local",
+            published_port: 8080,
+            expose_on_network: false,
+        }),
+    )
+    .unwrap();
+    assert!(recipe.dockerfile.contains("RUN npm ci"));
+    assert!(recipe.dockerfile.contains("RUN npm run build"));
+    assert!(recipe.dockerfile.contains("\"/app/public/site output/\""));
+    assert!(recipe
+        .dockerfile
+        .contains("try_files $uri $uri/ /index.html"));
+    assert!(!recipe.dockerfile.contains("vite preview"));
+    assert!(recipe.ignore.contains("**/.env*"));
+    assert!(recipe.compose.unwrap().contains("127.0.0.1:8080:80"));
+}
+
+#[test]
+fn development_requires_compatible_node_and_unlocked_opt_in() {
+    let facts = project(false);
+    let startup = development_startup(5174);
+    let mode = || Mode::Development {
+        startup: &startup,
+        port: 5174,
+    };
+    assert!(generate(&facts, mode(), "22", true, None).is_err());
+    assert!(generate(&facts, mode(), "22.12", false, None).is_err());
+    let recipe = generate(&facts, mode(), "22.12", true, None).unwrap();
+    assert!(recipe.dockerfile.contains("RUN npm install"));
+    assert!(recipe.dockerfile.contains(
+        r#"CMD ["npm","run","dev","--","--host","0.0.0.0","--port","5174","--strictPort"]"#
+    ));
+    assert_eq!(recipe.warning, Some(INSTALL_WARNING));
+    assert!(generate(
+        &facts,
+        Mode::Development {
+            startup: &startup,
+            port: 5173
+        },
+        "24",
+        true,
+        None
+    )
+    .is_err());
+    assert!(generate(
+        &project(true),
+        Mode::Production {
+            output: "../outside",
+            spa: false
+        },
+        "24",
+        false,
+        None
+    )
+    .is_err());
+}

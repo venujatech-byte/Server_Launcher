@@ -1,6 +1,6 @@
 //! Configure a stopped container in a bounded dialog with a scrollable form.
 
-use super::create_backend::{Create, Mount, Port, Restart};
+use super::create_backend::{installed_images, Create, Mount, Port, Restart};
 use crate::docker::{
     jobs::{Job, JobQueue, JobState},
     page,
@@ -176,23 +176,7 @@ impl Create {
                                         && !stale
                                     {
                                         self.image_request =
-                                            Some(Read::start(ui, engine, |engine, cancel| {
-                                                let output = engine.read_with_cancel(
-                                                    "image",
-                                                    &["ls", "--format", "{{.Repository}}:{{.Tag}}"],
-                                                    Some(cancel),
-                                                )?;
-                                                let mut refs = output
-                                                    .lines()
-                                                    .filter(|name| {
-                                                        !name.is_empty() && !name.contains("<none>")
-                                                    })
-                                                    .map(str::to_owned)
-                                                    .collect::<Vec<_>>();
-                                                refs.sort_unstable();
-                                                refs.dedup();
-                                                Ok(refs)
-                                            }));
+                                            Some(Read::start(ui, engine, installed_images));
                                     }
                                     match &self.images {
                                         Some(Ok(images)) if !images.is_empty() => {

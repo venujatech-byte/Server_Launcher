@@ -12,6 +12,32 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+pub(super) fn installed_images(
+    engine: Engine,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<String>, String> {
+    let format = r#"{{json (printf "%s:%s" .Repository .Tag)}}"#;
+    let output = engine.read_with_cancel("image", &["ls", "--format", format], Some(cancel))?;
+    tagged_images(&output)
+}
+
+fn tagged_images(output: &str) -> Result<Vec<String>, String> {
+    let mut tags = Vec::new();
+    for row in crate::docker::parsers::json_rows::<String>(output) {
+        let tag = row.map_err(|_| "Docker returned an unreadable image reference.")?;
+        if tag.ends_with(":<none>") || tag.starts_with("<none>:") {
+            continue;
+        }
+        if !crate::docker::image_actions::valid_reference(&tag) {
+            return Err("Docker returned an invalid image reference.".into());
+        }
+        tags.push(tag);
+    }
+    tags.sort_unstable();
+    tags.dedup();
+    Ok(tags)
+}
+
 #[derive(Default)]
 pub(super) struct Port {
     pub(super) bind: String,
@@ -274,6 +300,18 @@ impl Create {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_images_require_json_and_list_each_tag_once() {
+        let rows = r#""z:v1"
+"<none>:<none>"
+"registry:5000/app:v2"
+"z:v1""#;
+        assert_eq!(tagged_images(rows).unwrap(), ["registry:5000/app:v2", "z:v1"]);
+        assert!(tagged_images("").unwrap().is_empty());
+        assert!(tagged_images("bad row").is_err());
+        assert!(tagged_images(r#""--force""#).is_err());
+    }
 
     #[test]
     fn selected_image_is_passed_by_digest() {

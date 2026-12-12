@@ -38,3 +38,19 @@ fn reconciliation_checks_id_shaped_network_names_by_name() {
     });
     assert_eq!(result.as_deref(), Ok("Network is present."));
 }
+
+#[test]
+fn disconnect_discards_pending_outcome_checks_without_losing_prior_observations() {
+    let engine = Engine::Local(crate::docker::EngineTarget::new("fixture").unwrap());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let mut view = JobsView::default();
+    view.connection = Some((engine.job_target(), 1));
+    let check = view.checks.entry(1).or_default();
+    check.pending = Some(Read::from_receiver(receiver));
+    check.result = Some((SystemTime::now(), "prior observation".into()));
+
+    view.disconnected();
+    assert!(sender.send(Ok("late reply".into())).is_err());
+    assert!(view.checks[&1].pending.is_none());
+    assert_eq!(view.checks[&1].result.as_ref().unwrap().1, "prior observation");
+}

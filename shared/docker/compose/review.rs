@@ -109,8 +109,12 @@ pub(super) fn verify_status_ids(
     Ok(())
 }
 
-pub(in crate::docker) fn observed_project_status(engine: &Engine, project: &Project) -> Result<String, String> {
-    let status = verified_service_status(engine, project, None)?;
+pub(in crate::docker) fn observed_project_status(
+    engine: &Engine,
+    project: &Project,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    let status = verified_service_status(engine, project, Some(cancel))?;
     let running = status.iter().filter(|row| row.state == "running").count();
     Ok(format!(
         "Current project inventory: {running} running of {} containers.",

@@ -4,11 +4,11 @@ use super::*;
 
 pub(super) fn start_check(ui: &Ui, engine: &Engine, probe: Probe, check: &mut Check, epoch: u64) {
     check.epoch = epoch;
-    check.pending = Some(spawn(ui, engine, move |engine| {
+    check.pending = Some(Read::start(ui, engine, move |engine, cancel| {
         if let Probe::Compose(project) = &probe {
-            return crate::docker::compose::observed_project_status(&engine, project);
+            return crate::docker::compose::observed_project_status(&engine, project, cancel);
         }
-        observe(&probe, |operation, args| engine.read(operation, args))
+        observe(&probe, |operation, args| engine.read_with_cancel(operation, args, Some(cancel)))
     }));
 }
 

@@ -9,7 +9,8 @@ mod tests;
 use reconcile::start_check;
 
 use crate::docker::{
-    containers::{chip, poll, spawn},
+    containers::chip,
+    ui_kit::requests::Read,
     events::EventState,
     jobs::{JobQueue, JobSnapshot, JobState, JobTarget, Probe},
     page, parse_json_lines, Engine,
@@ -18,7 +19,6 @@ use egui::{RichText, Ui};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
-    sync::mpsc::Receiver,
     time::{Duration, SystemTime},
 };
 
@@ -47,7 +47,7 @@ impl Filter {
 #[derive(Default)]
 struct Check {
     epoch: u64,
-    pending: Option<Receiver<Result<String, String>>>,
+    pending: Option<Read<String>>,
     result: Option<(SystemTime, String)>,
 }
 
@@ -68,7 +68,11 @@ pub struct JobsView {
 
 impl JobsView {
     pub fn disconnected(&mut self) {
-        self.connection = None;
+        if self.connection.take().is_some() {
+            for check in self.checks.values_mut() {
+                check.pending = None;
+            }
+        }
     }
 
     pub fn reconcile(
@@ -80,12 +84,6 @@ impl JobsView {
         let records = jobs.records();
         self.checks
             .retain(|id, _| records.iter().any(|job| job.snapshot().id == *id));
-        for check in self.checks.values_mut() {
-            if let Some(result) = poll(&mut check.pending) {
-                let message = result.unwrap_or_else(|error| error);
-                check.result = Some((SystemTime::now(), message));
-            }
-        }
         let Some((engine, events)) = connection.filter(|(_, events)| events.reachable) else {
             self.disconnected();
             return;
@@ -93,8 +91,15 @@ impl JobsView {
         let target = engine.job_target();
         let identity = (target.clone(), events.connections);
         if self.connection.as_ref() != Some(&identity) {
+            self.disconnected();
             self.epoch = self.epoch.saturating_add(1);
             self.connection = Some(identity);
+        }
+        for check in self.checks.values_mut() {
+            if let Some(result) = Read::poll(&mut check.pending) {
+                let message = result.unwrap_or_else(|error| error);
+                check.result = Some((SystemTime::now(), message));
+            }
         }
         let mut slots = 3_usize.saturating_sub(
             self.checks

@@ -27,7 +27,7 @@ mod tab_overview;
 mod tests;
 mod view;
 
-use super::ui_kit::requests::Read;
+use super::ui_kit::requests::{refresh_due, Read};
 pub(super) use super::ui_kit::{cell, chip};
 use super::Engine;
 use backend::Container;
@@ -75,8 +75,7 @@ pub struct Containers {
     resume_detail: bool,
     row_review: Option<Action>,
     row_action_error: Option<String>,
-    last_refresh: Option<Instant>,
-    revision: u64,
+    last_refresh: Option<(Instant, u64)>,
     tab: DetailTab,
     stats: super::stats::Stats,
     exec: super::exec::Exec,
@@ -185,21 +184,10 @@ impl Containers {
             self.overview = Some(result);
         }
 
-        if !stale
-            && self.inventory.is_none()
-            && (self.last_refresh.is_none() || revision != self.revision)
+        if !stale && self.inventory.is_none()
+            && refresh_due(ui, &mut self.last_refresh, revision, Duration::from_secs(1))
         {
-            let delay = self
-                .last_refresh
-                .map(|time| Duration::from_secs(1).saturating_sub(time.elapsed()))
-                .unwrap_or_default();
-            if delay.is_zero() {
-                self.revision = revision;
-                self.last_refresh = Some(Instant::now());
-                self.inventory = Some(Read::start(ui, engine, backend::inventory));
-            } else {
-                ui.ctx().request_repaint_after(delay);
-            }
+            self.inventory = Some(Read::start(ui, engine, backend::inventory));
         }
 
         let mut chosen = None;

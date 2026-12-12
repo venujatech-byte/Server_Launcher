@@ -27,7 +27,7 @@ use super::{
     image_actions::valid_reference,
     jobs::JobTarget,
     page, parse_json_lines, DockerCommand, Engine,
-    ui_kit::requests::Read as PendingRead,
+    ui_kit::requests::{refresh_due, Read as PendingRead},
 };
 use egui::{RichText, Ui};
 use serde::Deserialize;
@@ -84,8 +84,7 @@ pub struct Compose {
     list_error: Option<String>,
     list_loaded: bool,
     unavailable: bool,
-    list_at: Option<Instant>,
-    list_revision: u64,
+    list_at: Option<(Instant, u64)>,
     filter: Filter,
     search: String,
     selected: Option<Project>,
@@ -206,18 +205,10 @@ impl Compose {
             }
         }
         if !stale && self.list_request.is_none()
-            && (self.list_at.is_none() || (!self.unavailable && self.list_revision != revision))
+            && (!self.unavailable || self.list_at.is_none())
+            && refresh_due(ui, &mut self.list_at, revision, Duration::from_secs(2))
         {
-            let wait = self.list_at.map_or(Duration::ZERO, |time| {
-                Duration::from_secs(2).saturating_sub(time.elapsed())
-            });
-            if wait.is_zero() {
-                self.list_revision = revision;
-                self.list_at = Some(Instant::now());
-                self.list_request = Some(PendingRead::start(ui, engine, list));
-            } else {
-                ui.ctx().request_repaint_after(wait);
-            }
+            self.list_request = Some(PendingRead::start(ui, engine, list));
         }
         if self.unavailable {
             page::panel(ui, |ui| {

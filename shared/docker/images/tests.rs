@@ -51,7 +51,7 @@ fn hiding_images_discards_pending_reads_and_preserves_cached_details() {
     let mut images = Images {
         inspect: Some(Ok(details.clone())),
         pending: Some(Read::from_receiver(pending)),
-        updated: Some(std::time::Instant::now()),
+        updated: Some((std::time::Instant::now(), 0)),
         inspect_pending: Some(Read::from_receiver(inspection)),
         history_pending: Some(Read::from_receiver(revisions)),
         ..Default::default()

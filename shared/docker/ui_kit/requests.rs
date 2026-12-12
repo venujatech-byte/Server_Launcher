@@ -2,11 +2,30 @@
 
 use crate::docker::Engine;
 use egui::Ui;
+use std::time::{Duration, Instant};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, TryRecvError},
     Arc,
 };
+
+// An explicit invalidation clears the timestamp and bypasses event throttling.
+pub(in crate::docker) fn refresh_due(
+    ui: &Ui, last: &mut Option<(Instant, u64)>, revision: u64, interval: Duration,
+) -> bool {
+    if let Some((started, previous)) = *last {
+        if revision == previous {
+            return false;
+        }
+        let wait = interval.saturating_sub(started.elapsed());
+        if !wait.is_zero() {
+            ui.ctx().request_repaint_after(wait);
+            return false;
+        }
+    }
+    *last = Some((Instant::now(), revision));
+    true
+}
 
 pub(in crate::docker) struct Read<T> {
     receiver: Receiver<Result<T, String>>,
@@ -89,6 +108,18 @@ const DISCONNECTED: &str = "Docker request disconnected.";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_delayed_revision_is_not_consumed_before_dispatch() {
+        egui::__run_test_ui(|ui| {
+            let mut last = None;
+            let interval = Duration::from_secs(60);
+            assert!(refresh_due(ui, &mut last, 1, interval));
+            assert!(!refresh_due(ui, &mut last, 2, interval));
+            assert!(refresh_due(ui, &mut last, 2, Duration::ZERO));
+            assert!(!refresh_due(ui, &mut last, 2, Duration::ZERO));
+        });
+    }
 
     #[test]
     fn dropping_a_read_signals_cancellation_and_discards_the_result() {

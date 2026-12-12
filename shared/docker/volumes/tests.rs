@@ -89,7 +89,7 @@ fn hiding_volumes_discards_pending_reads_and_keeps_the_last_measurement() {
         pending: Some(Read::from_receiver(pending)),
         inspecting: Some(Read::from_receiver(inspecting)),
         measure: Some(Read::from_receiver(measure)),
-        refreshed: Some(Instant::now()),
+        refreshed: Some((Instant::now(), 0)),
         measured: Some(Ok(crate::docker::parse_formatted_bytes("1MB"))),
         ..Default::default()
     };

@@ -100,7 +100,7 @@ fn hiding_networks_restarts_interrupted_inventory_without_clearing_selection() {
     let id = "a".repeat(64);
     let mut networks = Networks {
         pending: Some(Read::from_receiver(receiver)),
-        refreshed: Some(Instant::now()),
+        refreshed: Some((Instant::now(), 0)),
         selected: Some(id.clone()),
         ..Default::default()
     };

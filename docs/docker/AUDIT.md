@@ -92,6 +92,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A72. Volume and network confirmation dialogs duplicated window handling. | Both dialog_confirm.rs confirm methods managed headers, errors and footer state. | Low | Share the window in ui_kit/forms.rs and retain separate resource controls and submissions. | Remove duplicated presentation code. | Consolidated, compile checked. |
 | A73. Compose rebuilt all port captions every frame. | compose/tab_services.rs service_table formatted and joined each service port twice. | Medium | Prepare labels and tooltips in Review::from_model. | Avoid repeating that formatting on repaint. | Implemented, before and after not measured. |
 | A74. Each event burst allocated an intermediate vector. | transport/events.rs Events::start collected the bounded iterator before publication. | Low | Consume events into a private state copy, then publish once without locking during receive. | Avoid burst allocations. | Implemented, before and after not measured. |
+| A75. Five inventory views duplicated event throttling. | Containers, Images, Compose, Volumes and Networks render methods tracked timestamps separately from event revisions. | Low | Share refresh_due and store each timestamp with its revision. | Preserve the one and two second delays with one scheduling rule. | Consolidated, compile checked. |
 
 ## Static CLI and SSH invocation counts
 

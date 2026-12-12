@@ -155,7 +155,7 @@ fn hiding_compose_discards_pending_reads_and_keeps_the_last_snapshot() {
         list_request: Some(PendingRead::from_receiver(receiver)),
         pending_review: Some(PendingRead::from_receiver(pending_review)),
         pending_validation: Some(PendingRead::from_receiver(pending_validation)),
-        list_at: Some(Instant::now()),
+        list_at: Some((Instant::now(), 0)),
         list_loaded: true,
         ..Default::default()
     };

@@ -25,7 +25,7 @@ mod tests;
 
 pub(super) use backend::{dependents, inspect_image, validate_id};
 use super::{page, Engine};
-use super::ui_kit::requests::Read;
+use super::ui_kit::requests::{refresh_due, Read};
 use backend::{inventory, matches_key, Inventory};
 use egui::Ui;
 use serde_json::Value;
@@ -62,8 +62,7 @@ pub struct Images {
     inspect_pending: Option<Read<Value>>,
     history: Option<Result<Vec<Value>, String>>,
     history_pending: Option<Read<Vec<Value>>>,
-    updated: Option<Instant>,
-    revision: u64,
+    updated: Option<(Instant, u64)>,
     focus: Option<(String, String)>,
 }
 
@@ -141,17 +140,10 @@ impl Images {
         if let Some(result) = Read::poll(&mut self.history_pending) {
             self.history = Some(result);
         }
-        if !stale && self.pending.is_none() && (self.updated.is_none() || self.revision != revision) {
-            let wait = self.updated.map_or(Duration::ZERO, |then| {
-                Duration::from_secs(1).saturating_sub(then.elapsed())
-            });
-            if wait.is_zero() {
-                self.revision = revision;
-                self.updated = Some(Instant::now());
-                self.pending = Some(Read::start(ui, engine, inventory));
-            } else {
-                ui.ctx().request_repaint_after(wait);
-            }
+        if !stale && self.pending.is_none()
+            && refresh_due(ui, &mut self.updated, revision, Duration::from_secs(1))
+        {
+            self.pending = Some(Read::start(ui, engine, inventory));
         }
 
         let mut chosen = None;

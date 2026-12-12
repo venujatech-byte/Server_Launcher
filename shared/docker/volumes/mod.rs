@@ -14,7 +14,7 @@ use backend::*;
 
 use super::{
     containers::{cell, chip},
-    ui_kit::requests::Read,
+    ui_kit::requests::{refresh_due, Read},
     jobs::{Job, JobQueue, JobState, JobTarget, Mutations, Preflight},
     page, parse_json_lines, Engine, FormattedValue,
 };
@@ -44,8 +44,7 @@ pub struct Volumes {
     current: Option<Inventory>,
     pending: Option<Read<Inventory>>,
     list_error: Option<String>,
-    revision: u64,
-    refreshed: Option<Instant>,
+    refreshed: Option<(Instant, u64)>,
     search: String,
     filter: Filter,
     visible: page::FilteredIndex<Filter>,
@@ -170,20 +169,10 @@ impl Volumes {
             }
             self.inspected = Some(result);
         }
-        if !stale
-            && self.pending.is_none()
-            && (self.refreshed.is_none() || self.revision != revision)
+        if !stale && self.pending.is_none()
+            && refresh_due(ui, &mut self.refreshed, revision, Duration::from_secs(2))
         {
-            let wait = self.refreshed.map_or(Duration::ZERO, |last| {
-                Duration::from_secs(2).saturating_sub(last.elapsed())
-            });
-            if wait.is_zero() {
-                self.refreshed = Some(Instant::now());
-                self.revision = revision;
-                self.pending = Some(Read::start(ui, engine, read_inventory));
-            } else {
-                ui.ctx().request_repaint_after(wait);
-            }
+            self.pending = Some(Read::start(ui, engine, read_inventory));
         }
 
         let (mut selection, mut focus) = (None, None);

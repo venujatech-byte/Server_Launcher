@@ -16,7 +16,7 @@ use backend::*;
 
 use super::{
     containers::{cell, chip},
-    ui_kit::requests::Read,
+    ui_kit::requests::{refresh_due, Read},
     jobs::{Job, JobOutput, JobQueue, JobState, JobTarget, Mutations, Preflight},
     page, parse_json_lines, Engine,
 };
@@ -69,8 +69,7 @@ pub struct Networks {
     target: Option<JobTarget>,
     inventory: Option<Inventory>,
     pending: Option<Read<Inventory>>,
-    refreshed: Option<Instant>,
-    revision: u64,
+    refreshed: Option<(Instant, u64)>,
     error: Option<String>,
     search: String,
     filter: Filter,
@@ -162,17 +161,10 @@ impl Networks {
                 Err(error) => self.error = Some(error),
             }
         }
-        if !stale && self.pending.is_none() && (self.refreshed.is_none() || self.revision != revision) {
-            let delay = self.refreshed.map_or(Duration::ZERO, |time| {
-                Duration::from_secs(2).saturating_sub(time.elapsed())
-            });
-            if delay.is_zero() {
-                self.refreshed = Some(Instant::now());
-                self.revision = revision;
-                self.pending = Some(Read::start(ui, engine, inventory));
-            } else {
-                ui.ctx().request_repaint_after(delay);
-            }
+        if !stale && self.pending.is_none()
+            && refresh_due(ui, &mut self.refreshed, revision, Duration::from_secs(2))
+        {
+            self.pending = Some(Read::start(ui, engine, inventory));
         }
 
         let blocked = stale || busy || self.error.is_some();

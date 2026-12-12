@@ -26,6 +26,7 @@ pub(in crate::docker) fn detect_remote(
     );
     // Leave room for the working directory, then budget for each encoded record.
     let mut max_output = 16 * 1024;
+    let mut requested = Vec::new();
     for (file, limit) in std::iter::once(("package.json", CONFIG_LIMIT))
         .chain(VITE_CONFIG.iter().copied().map(|file| (file, CONFIG_LIMIT)))
         .chain(LOCKS.iter().map(|&(file, manager)| {
@@ -53,6 +54,7 @@ pub(in crate::docker) fn detect_remote(
         )
     {
         use std::fmt::Write as _;
+        requested.push(file);
         writeln!(script, "record {} {limit}", shell_quote(file)).unwrap();
         max_output += file.len() as u64 + 2 + (limit + 1).div_ceil(3) * 4;
     }
@@ -66,10 +68,7 @@ pub(in crate::docker) fn detect_remote(
         .split_once('\n')
         .filter(|(path, _)| path.starts_with('/') && !path.chars().any(char::is_control))
         .ok_or("The SSH host did not return an absolute project folder.")?;
-    let entries: std::collections::HashMap<_, _> = text
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .collect();
+    let entries = metadata_records(text, &requested)?;
     let facts = detect(
         |name| Ok(entries.contains_key(name)),
         |name, limit| {
@@ -128,5 +127,27 @@ fn relative_projects_require_the_saved_base_folder() {
     assert!(relative.contains("project='./project'"));
     for path in ["/absolute", "~/project", "~"] {
         assert!(!project_script("/missing folder", path).unwrap().contains("missing folder"));
+    }
+}
+
+fn metadata_records<'a>(
+    text: &'a str, requested: &[&str],
+) -> Result<std::collections::HashMap<&'a str, &'a str>, &'static str> {
+    let mut entries = std::collections::HashMap::new();
+    for line in text.lines() {
+        let (name, data) = line.split_once(' ').ok_or("Invalid SSH metadata response.")?;
+        if !requested.contains(&name) || entries.insert(name, data).is_some() {
+            return Err("Unexpected or duplicate SSH project metadata.");
+        }
+    }
+    Ok(entries)
+}
+
+#[test]
+fn metadata_accepts_only_unique_requested_files() {
+    let names = ["package.json", "Dockerfile"];
+    assert_eq!(metadata_records("Dockerfile \n", &names).unwrap()["Dockerfile"], "");
+    for text in ["package.json", "unknown ", "Dockerfile \nDockerfile "] {
+        assert!(metadata_records(text, &names).is_err());
     }
 }

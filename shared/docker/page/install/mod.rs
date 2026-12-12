@@ -6,6 +6,7 @@ mod dialog_review;
 
 use super::{dialog, dialog_style, focus_button, panel, primary, theme};
 use crate::config::SshRemoteHost;
+use crate::docker::ui_kit::requests::Read;
 use backend::{Facts, Mode, Plan, Progress, Target};
 use egui::Ui;
 use std::sync::{
@@ -19,23 +20,12 @@ const OUTPUT_LIMIT: usize = 24 * 1024;
 #[derive(Default)]
 pub(super) struct Installer {
     binding: String,
-    scan: Option<Scan>,
+    scan: Option<Read<Facts>>,
     facts: Option<Result<Facts, String>>,
     mode: Mode,
     review: bool,
     password: Zeroizing<String>,
     run: Option<Run>,
-}
-
-struct Scan {
-    result: mpsc::Receiver<Result<Facts, String>>,
-    cancel: Arc<AtomicBool>,
-}
-
-impl Drop for Scan {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
-    }
 }
 
 enum Event {
@@ -92,20 +82,11 @@ impl Installer {
             return refresh;
         }
 
-        if let Some(scan) = &self.scan {
-            match scan.result.try_recv() {
-                Ok(result) => self.facts = Some(result),
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.facts = Some(Err("The OS scan stopped unexpectedly.".into()))
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-            if self.facts.is_some() {
-                self.scan = None;
-            }
+        if let Some(result) = Read::poll_with(&mut self.scan, "The OS scan stopped unexpectedly.") {
+            self.facts = Some(result);
         }
         if self.scan.is_none() && self.facts.is_none() {
-            self.scan = Some(start_scan(ui, Target::new(host)));
+            self.start_scan(ui, Target::new(host));
         }
         let p = theme(ui);
         let mut rescan = false;
@@ -182,7 +163,7 @@ impl Installer {
         if rescan {
             self.close_review();
             self.facts = None;
-            self.scan = Some(start_scan(ui, Target::new(host)));
+            self.start_scan(ui, Target::new(host));
             return refresh;
         }
 
@@ -191,23 +172,16 @@ impl Installer {
         }
         refresh
     }
-}
 
-fn start_scan(ui: &Ui, target: Target) -> Scan {
-    let ctx = ui.ctx().clone();
-    let (send, result) = mpsc::channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let flag = cancel.clone();
-    let worker = std::thread::Builder::new()
-        .name("docker-install-os-scan".into())
-        .spawn(move || {
-            let _ = send.send(backend::scan(&target, &flag));
-            ctx.request_repaint();
-        });
-    if worker.is_err() {
-        ui.ctx().request_repaint();
+    fn start_scan(&mut self, ui: &Ui, target: Target) {
+        match Read::launch(ui.ctx(), "docker-install-os-scan", move |cancel| backend::scan(&target, cancel)) {
+            Ok(scan) => self.scan = Some(scan),
+            Err(error) => {
+                self.facts = Some(Err(format!("Could not start the OS scan: {error}")));
+                ui.ctx().request_repaint();
+            }
+        }
     }
-    Scan { result, cancel }
 }
 
 fn start_install(
@@ -290,12 +264,23 @@ impl Run {
 #[test]
 fn closing_setup_cancels_pending_scan_and_discards_late_results() {
     let (send, result) = mpsc::channel();
-    let cancel = Arc::new(AtomicBool::new(false));
+    let scan = Read::from_receiver(result);
+    let cancel = scan.cancellation_flag();
     let mut installer = Installer {
-        scan: Some(Scan { result, cancel: cancel.clone() }),
+        scan: Some(scan),
         ..Default::default()
     };
     installer.close_review();
     assert!(cancel.load(Ordering::Acquire));
     assert!(send.send(Err("late".into())).is_err());
+}
+
+#[test]
+fn interrupted_scan_reports_failure_and_releases_the_request() {
+    let (send, result) = mpsc::channel::<Result<Facts, String>>();
+    drop(send);
+    let mut scan = Some(Read::from_receiver(result));
+    let failure = Read::poll_with(&mut scan, "scan stopped").unwrap();
+    assert_eq!(failure.err().as_deref(), Some("scan stopped"));
+    assert!(scan.is_none());
 }

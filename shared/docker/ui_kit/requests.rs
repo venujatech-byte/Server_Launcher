@@ -19,6 +19,11 @@ impl<T: Send + 'static> Read<T> {
         Self { receiver, canceled: Arc::default() }
     }
 
+    #[cfg(test)]
+    pub(in crate::docker) fn cancellation_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.canceled)
+    }
+
     pub(in crate::docker) fn start(
         ui: &Ui,
         engine: &Engine,

@@ -240,9 +240,7 @@ pub(super) fn inspect_containers(engine: &Engine, cancel: Option<&AtomicBool>) -
     let ids = resource_ids(&output)?;
     let mut containers = Vec::new();
     for batch in ids.chunks(48) {
-        let mut args = vec!["inspect", "--format", CONTAINER_FORMAT, "--"];
-        args.extend(batch.iter().map(String::as_str));
-        let output = engine.read_with_cancel("container", &args, cancel)?;
+        let output = engine.inspect_containers(batch, CONTAINER_FORMAT, cancel)?;
         containers.extend(checked_containers(&output, batch)?);
     }
     Ok(containers)

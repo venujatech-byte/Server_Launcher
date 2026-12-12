@@ -112,9 +112,7 @@ fn read_attachments(engine: &Engine, volume: Option<&str>, cancel: Option<&Atomi
         .map_err(|error| format!("Could not verify volume attachments: {error}"))?;
     let mut index = HashMap::new();
     for batch in ids.chunks(64) {
-        let mut args = vec!["inspect", "--format", MOUNT_FORMAT, "--"];
-        args.extend(batch.iter().map(String::as_str));
-        let output = engine.read_with_cancel("container", &args, cancel)
+        let output = engine.inspect_containers(batch, MOUNT_FORMAT, cancel)
             .map_err(|error| format!("Could not inspect volume attachments: {error}"))?;
         verified_attachments(&output, batch, &mut index)?;
     }

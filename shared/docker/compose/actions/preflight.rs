@@ -84,10 +84,7 @@ fn containers(engine: &Engine, project: &Project, cancel: Option<&AtomicBool>) -
     let mut containers = Vec::new();
     for batch in ids.chunks(64) {
         let format = r#"{"id":{{json .Id}},"name":{{json .Name}},"directory":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}}}"#;
-        let mut args = vec!["inspect", "--format", format, "--"];
-        args.extend(batch.iter().map(String::as_str));
-        let inspected = engine
-            .read_with_cancel("container", &args, cancel)
+        let inspected = engine.inspect_containers(batch, format, cancel)
             .map_err(|_| "Could not verify the project’s existing container labels.".to_owned())?;
         for item in checked_project_containers(&inspected, batch)? {
             if !same_project(engine, project, &item.directory, &item.files) {

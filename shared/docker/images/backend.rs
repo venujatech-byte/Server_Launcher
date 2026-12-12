@@ -87,14 +87,7 @@ fn read_dependents(engine: &Engine, cancel: Option<&AtomicBool>) -> Result<HashM
     let ids = resource_ids(&rows)?;
     let mut result: HashMap<String, Vec<String>> = HashMap::new();
     for batch in ids.chunks(64) {
-        let mut args = vec![
-            "inspect",
-            "--format",
-            USE_FORMAT,
-            "--",
-        ];
-        args.extend(batch.iter().map(String::as_str));
-        let lines = engine.read_with_cancel("container", &args, cancel)?;
+        let lines = engine.inspect_containers(batch, USE_FORMAT, cancel)?;
         add_uses(&mut result, verified_uses(&lines, batch)?);
     }
     Ok(result)

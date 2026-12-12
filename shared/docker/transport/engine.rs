@@ -23,6 +23,14 @@ impl Engine {
         self.read_with_cancel(operation, args, None)
     }
 
+    pub(in crate::docker) fn inspect_containers(
+        &self, ids: &[String], format: &str, cancel: Option<&AtomicBool>,
+    ) -> Result<String, String> {
+        let mut args = vec!["inspect", "--format", format, "--"];
+        args.extend(ids.iter().map(String::as_str));
+        self.read_with_cancel("container", &args, cancel)
+    }
+
     pub(in crate::docker) fn inspect(&self, resource: &str, selector: &str) -> Result<serde_json::Value, String> {
         self.inspect_with_cancel(resource, selector, None)
     }

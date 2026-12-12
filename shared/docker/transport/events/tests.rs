@@ -1,0 +1,89 @@
+//! Check event stream recovery, cancellation and inventory invalidation.
+
+use super::*;
+
+#[cfg(unix)]
+#[test]
+fn reader_start_failure_reaps_the_event_process() {
+    use std::os::unix::process::CommandExt;
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .stdout(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let result = start_reader(&mut child, |_, _| Err(io::Error::other("reader unavailable")));
+    assert!(matches!(result, Err(error) if error.to_string() == "reader unavailable"));
+    assert!(child.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn dropped_subscription_can_cancel_verification_before_launch() {
+    let engine = Engine::Local(crate::docker::EngineTarget::new("default").unwrap());
+    let canceled = AtomicBool::new(true);
+    assert_eq!(
+        engine.read_with_cancel("version", &["--format", "{{with .Server}}{{json .Os}}{{end}}"], Some(&canceled)),
+        Err("Docker read canceled.".into())
+    );
+}
+
+#[test]
+fn event_resume_preserves_subsecond_precision() {
+    let engine = Engine::Local(crate::docker::EngineTarget::new("default").unwrap());
+    let command = event_command(&engine, Some(1234567890));
+    assert!(command
+        .argv()
+        .ends_with(&["--since".into(), "1.234567890".into()]));
+    assert_eq!(parse_event(b"invalid"), None);
+}
+
+#[test]
+fn dropped_event_records_signal_a_gap_and_allow_later_events() {
+    let input = format!(
+        "{{\"timeNano\":123,\"label\":\"{}\"}}\ninvalid\n\n{{\"timeNano\":456}}\n",
+        "x".repeat(80 * 1024)
+    );
+    let mut input = input.as_bytes();
+    assert_eq!(next_event(&mut input).unwrap(), Some(Event::Gap));
+    assert_eq!(next_event(&mut input).unwrap(), Some(Event::Gap));
+    assert_eq!(next_event(&mut input).unwrap(), Some(Event::Timed(456, Resource::Unknown)));
+    assert_eq!(next_event(&mut input).unwrap(), None);
+}
+
+#[test]
+fn engine_probe_and_image_events_have_separate_effects() {
+    let mut state = EventState::default();
+    state.mark_reachable();
+    assert!(state.reachable);
+    assert!(!state.live);
+    let Some(Event::Timed(_, resource)) = parse_event(br#"{"Type":"image","Action":"pull","timeNano":123}"#) else {
+        panic!("missing image event");
+    };
+    state.apply(resource);
+    assert_eq!(state.revision(Inventory::Containers), 1);
+    assert_eq!(state.revision(Inventory::Images), 2);
+    state.apply(Resource::NetworkAttachment);
+    assert_eq!(state.revision(Inventory::Containers), 2);
+}
+
+#[test]
+fn container_health_and_exec_events_do_not_invalidate_unrelated_inventories() {
+    let mut state = EventState::default();
+    for action in ["exec_start: sh", "health_status: healthy"] {
+        let json = format!(r#"{{"Type":"container","Action":"{action}","timeNano":123}}"#);
+        let Some(Event::Timed(_, resource)) = parse_event(json.as_bytes()) else { panic!("event missing") };
+        state.apply(resource);
+    }
+    assert_eq!(state.revision(Inventory::Containers), 1);
+    assert_eq!(state.revision(Inventory::Images), 0);
+    assert_eq!(state.revision(Inventory::Volumes), 0);
+}
+
+#[test]
+fn unavailable_event_worker_clears_seeded_reachability() {
+    let mut state = EventState { reachable: true, connections: 1, ..Default::default() };
+    assert!(state.mark_unreachable());
+    assert!(!state.mark_unreachable());
+    assert!(!state.reachable && !state.live);
+    assert_eq!(state.connections, 1);
+}

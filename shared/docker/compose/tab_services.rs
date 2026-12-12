@@ -17,35 +17,25 @@ pub(super) fn render(ui: &mut Ui, review: &Review) {
     }
     summary(ui, review);
     service_rows(ui, &review.services);
+    if review.public_ports != Some(false) {
+        ui.colored_label(page::theme(ui).warning, "Published ports can bypass host firewall rules.");
+    }
 }
 
 fn summary(ui: &mut Ui, review: &Review) {
     let p = page::theme(ui);
-    let services = &review.services;
-    let names = services
-        .iter()
-        .map(|service| service.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let ports = services
-        .iter()
-        .flat_map(|service| &service.ports)
-        .collect::<Vec<_>>();
-    let port_note = if ports.iter().any(|port| port.public == Some(true)) {
-        "Public binding"
-    } else if ports.iter().any(|port| port.public.is_none()) {
-        "Exposure unknown"
-    } else if ports.is_empty() {
-        "No mappings"
-    } else {
-        "Loopback only"
+    let port_note = match review.public_ports {
+        Some(true) => "Public binding",
+        None => "Exposure unknown",
+        Some(false) if review.port_count == 0 => "No mappings",
+        Some(false) => "Loopback only",
     };
     let counts = review.container_counts;
     let running = counts.map_or("—".to_owned(), |(running, total)| {
         format!("{running} of {total}")
     });
     let metrics = [
-        ("Services", services.len().to_string(), names.as_str()),
+        ("Services", review.services.len().to_string(), review.service_names.as_str()),
         (
             "Running",
             running,
@@ -55,7 +45,7 @@ fn summary(ui: &mut Ui, review: &Review) {
                 ""
             },
         ),
-        ("Published ports", ports.len().to_string(), port_note),
+        ("Published ports", review.port_count.to_string(), port_note),
     ];
     let columns = if ui.available_width() >= 300.0 { 3 } else { 1 };
     for row in metrics.chunks(columns) {
@@ -107,7 +97,6 @@ pub(super) fn status_chip(ui: &mut Ui, counts: Option<(usize, usize)>, p: &crate
 }
 
 fn service_rows(ui: &mut Ui, services: &[Service]) {
-    let p = page::theme(ui);
     let table_width = ui.available_width().max(430.0);
     egui::ScrollArea::horizontal()
         .id_salt("compose-service-table")
@@ -116,13 +105,6 @@ fn service_rows(ui: &mut Ui, services: &[Service]) {
             ui.set_width(table_width);
             service_table(ui, services, table_width);
         });
-    if services
-        .iter()
-        .flat_map(|service| &service.ports)
-        .any(|port| port.public != Some(false))
-    {
-        ui.colored_label(p.warning, "Published ports can bypass host firewall rules.");
-    }
 }
 
 fn service_table(ui: &mut Ui, services: &[Service], table_width: f32) {

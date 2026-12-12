@@ -140,6 +140,9 @@ pub(super) struct Service {
 
 pub(super) struct Review {
     pub(super) services: Vec<Service>,
+    pub(super) service_names: String,
+    pub(super) port_count: usize,
+    pub(super) public_ports: Option<bool>,
     pub(super) config: String,
     pub(super) summary: [Option<usize>; 4],
     pub(super) status_error: Option<String>,
@@ -167,6 +170,9 @@ impl Review {
 
     pub(super) fn from_model(model: &Value) -> Self {
         let mut services = Vec::new();
+        let mut service_names = String::new();
+        let mut port_count = 0;
+        let mut public_ports = Some(false);
         let mut projection = BTreeMap::new();
         let mut images = std::collections::BTreeSet::new();
         let mut has_unnamed_build = false;
@@ -194,6 +200,17 @@ impl Review {
                     })
                 })
                 .collect::<Vec<_>>();
+            if !service_names.is_empty() {
+                service_names.push_str(", ");
+            }
+            service_names.push_str(name);
+            port_count += ports.len();
+            for port in &ports {
+                // Public takes priority over unknown, then loopback.
+                if port.public != Some(false) && public_ports != Some(true) {
+                    public_ports = port.public;
+                }
+            }
             let mut safe = json!({
                 "image": image,
                 "build": build,
@@ -251,6 +268,9 @@ impl Review {
         .unwrap_or_default();
         Self {
             services,
+            service_names,
+            port_count,
+            public_ports,
             config,
             summary,
             status_error: None,

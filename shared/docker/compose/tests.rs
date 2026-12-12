@@ -43,6 +43,7 @@ fn review_projects_only_safe_fields() {
     assert!(review.config.contains("cache"));
     assert_eq!(review.summary, [Some(1); 4]);
     assert_eq!(review.services[0].ports[0].public, Some(false));
+    assert_eq!(review.public_ports, Some(false));
     assert_eq!(
         port(&json!({"target": 80, "published": "8080"}))
             .unwrap()
@@ -62,6 +63,9 @@ fn compose_review_shows_port_ranges_and_dynamic_bind_addresses() {
             "${BIND_HOST}:${APP_PORT}:84"
         ] } }
     }));
+    assert_eq!(review.service_names, "app");
+    assert_eq!(review.port_count, 5);
+    assert_eq!(review.public_ports, Some(true));
     let ports = &review.services[0].ports;
     assert_eq!(
         ports

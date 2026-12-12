@@ -73,6 +73,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A53. Evicting a private key header exposed later output. | jobs/output.rs Tail dropped bytes before redact could see the opening marker. | High | Filter complete key blocks as they arrive and discard oversized lines. | Keep key bodies out of live and saved job output. | Split header and unfinished body regression compiled, not executed. |
 | A54. Compose could show an empty project without verified status. | review.rs container_counts folded configured services only, missing containers from older definitions. | Medium | Derive project totals from all verified status rows and leave them unavailable before verification. | Distinguish unavailable, empty and still-running projects. | Regression compiled, not executed. |
 | A55. Service counts repeatedly scanned Compose status. | review.rs set_service_status filtered every container twice per service. | Medium | Index borrowed service names and count replicas in the project pass. | One traversal of status plus one lookup per configured service. | Mixed replicas regression compiled, not executed. Before and after not measured. |
+| A56. Compose summaries allocated and scanned all services each frame. | tab_services.rs summary and service_rows rebuilt names and exposure. | Medium | Compute names, port count and public or unknown scope during review. | Reuse summary values on repaint. | Mixed exposure fixtures compiled, not executed. Before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

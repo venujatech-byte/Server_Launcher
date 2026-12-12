@@ -1,7 +1,6 @@
 //! Draws the searchable container list and its row controls.
 
 use super::{
-    backend::{port_scope, public_summary},
     chip,
     lifecycle_backend::{actions, Action},
     Containers, DetailTab, Filter, RowAction,
@@ -103,7 +102,7 @@ impl Containers {
                         .visible
                         .rows
                         .iter()
-                        .any(|&index| public_summary(&self.rows[index].ports));
+                        .any(|&index| self.rows[index].scope().0);
                 }
                 if self.visible.rows.is_empty() {
                     ui.label("No containers match these filters.");
@@ -189,32 +188,9 @@ impl Containers {
                                     if image_width > 0.0 {
                                         page::cell(ui, &row.image, image_width, p.text_primary);
                                     }
-                                    let public = public_summary(&row.ports);
+                                    let (public, label) = row.scope();
                                     if ports_width > 0.0 {
-                                        let ports = if row.ports.is_empty() {
-                                            "—".into()
-                                        } else {
-                                            row.ports
-                                                .split(", ")
-                                                .map(|port| {
-                                                    if let Some((host, container)) =
-                                                        port.split_once("->")
-                                                    {
-                                                        format!(
-                                                            "{host} → {}",
-                                                            container
-                                                                .strip_suffix("/tcp")
-                                                                .unwrap_or(container)
-                                                        )
-                                                    } else {
-                                                        port.to_owned()
-                                                    }
-                                                })
-                                                .collect::<Vec<_>>()
-                                                .join(", ")
-                                        };
                                         let color = if public { p.warning } else { p.text_primary };
-                                        let label = port_scope(&row.ports, public);
                                         let ports_height = if label.is_some() {
                                             two_lines
                                         } else {
@@ -224,7 +200,7 @@ impl Containers {
                                             ui.spacing_mut().item_spacing.y = 2.0;
                                             ui.add(
                                                 egui::Label::new(
-                                                    RichText::new(&ports).monospace().color(color),
+                                                    RichText::new(row.port_text()).monospace().color(color),
                                                 )
                                                 .truncate(),
                                             )

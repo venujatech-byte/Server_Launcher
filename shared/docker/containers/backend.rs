@@ -20,9 +20,42 @@ pub(super) struct Container {
     pub(super) status: String,
     #[serde(rename = "Ports", default)]
     pub(super) ports: String,
+    #[serde(skip)]
+    port_text: std::cell::OnceCell<String>,
+    #[serde(skip)]
+    scope: std::cell::OnceCell<(bool, Option<&'static str>)>,
 }
 
 impl Container {
+    pub(super) fn scope(&self) -> (bool, Option<&'static str>) {
+        *self.scope.get_or_init(|| {
+            let public = public_summary(&self.ports);
+            (public, port_scope(&self.ports, public))
+        })
+    }
+
+    pub(super) fn port_text(&self) -> &str {
+        if self.ports.is_empty() {
+            return "—";
+        }
+        self.port_text.get_or_init(|| {
+            let mut text = String::with_capacity(self.ports.len());
+            for (index, port) in self.ports.split(", ").enumerate() {
+                if index > 0 {
+                    text.push_str(", ");
+                }
+                if let Some((host, target)) = port.split_once("->") {
+                    text.push_str(host);
+                    text.push_str(" → ");
+                    text.push_str(target.strip_suffix("/tcp").unwrap_or(target));
+                } else {
+                    text.push_str(port);
+                }
+            }
+            text
+        })
+    }
+
     pub(super) fn is_stopped(&self) -> bool {
         matches!(self.state.as_str(), "exited" | "dead" | "created")
     }

@@ -72,3 +72,14 @@ fn hiding_containers_discards_pending_details_and_keeps_the_cached_overview() {
     assert!(containers.row_review.is_none());
     assert_eq!(containers.overview, Some(Ok(details)));
 }
+
+#[test]
+fn cached_ports_preserve_protocol_and_exposure() {
+    let row: super::backend::Container = serde_json::from_value(serde_json::json!({
+        "ID":"test", "Names":"web", "Image":"test", "State":"running",
+        "Ports":"[::]:80->80/tcp, 127.0.0.1:53->53/udp, 443/tcp"
+    })).unwrap();
+    assert_eq!(row.scope(), (true, Some("Public binding")));
+    assert_eq!(row.port_text(), "[::]:80 → 80, 127.0.0.1:53 → 53/udp, 443/tcp");
+    assert!(std::ptr::eq(row.port_text(), row.port_text()));
+}

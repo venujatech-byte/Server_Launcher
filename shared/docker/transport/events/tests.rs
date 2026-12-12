@@ -87,3 +87,23 @@ fn unavailable_event_worker_clears_seeded_reachability() {
     assert!(!state.reachable && !state.live);
     assert_eq!(state.connections, 1);
 }
+
+#[test]
+fn first_burst_is_targeted_but_reconnect_refreshes_every_inventory() {
+    let engine = Engine::Local(crate::docker::EngineTarget::new("default").unwrap());
+    assert!(event_command(&engine, None).argv().ends_with(&["--since".into(), "30s".into()]));
+    let mut state = EventState { reachable: true, connections: 1, ..Default::default() };
+    let mut cursor = None;
+    assert!(state.publish(vec![Event::Timed(4, Resource::Image)], &mut cursor));
+    assert_eq!(state.revision(Inventory::Images), 1);
+    assert_eq!(state.revision(Inventory::Containers), 0);
+    assert!(!state.publish(vec![Event::Timed(3, Resource::Ignored)], &mut cursor));
+    assert_eq!(cursor, Some(4));
+    state.mark_unreachable();
+    assert!(state.publish(vec![Event::Timed(5, Resource::Ignored)], &mut cursor));
+    assert_eq!(state.revision(Inventory::Containers), 1);
+    assert_eq!(state.revision(Inventory::Images), 2);
+    assert!(state.publish(vec![Event::Gap], &mut cursor));
+    assert_eq!(cursor, None);
+    assert_eq!(state.revision(Inventory::Images), 3);
+}

@@ -56,6 +56,26 @@ impl EventState {
         changed
     }
 
+    fn publish(&mut self, burst: Vec<Event>, cursor: &mut Option<u64>) -> bool {
+        let mut changed = !self.live;
+        self.mark_reachable();
+        self.live = true;
+        for event in burst {
+            match event {
+                Event::Timed(time, resource) => {
+                    *cursor = Some(time.max(cursor.unwrap_or_default()));
+                    changed |= self.apply(resource);
+                }
+                Event::Gap => {
+                    *cursor = None;
+                    self.invalidate_all();
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
     fn apply(&mut self, resource: Resource) -> bool {
         use Inventory::*;
         let inventories: &[_] = match resource {
@@ -149,27 +169,7 @@ impl Events {
                                     let burst = std::iter::once(event).chain((0..32).map_while(|_| {
                                         receive.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()
                                     })).collect::<Vec<_>>();
-                                    let mut state = worker_state.lock().unwrap();
-                                    let mut changed = !state.reachable || !state.live;
-                                    state.mark_reachable();
-                                    if !state.live {
-                                        // Refresh once after the subscription has delivered data.
-                                        state.invalidate_all();
-                                        state.live = true;
-                                    }
-                                    for event in burst {
-                                        match event {
-                                            Event::Timed(time, resource) => {
-                                                cursor = Some(time.max(cursor.unwrap_or_default()));
-                                                changed |= state.apply(resource);
-                                            }
-                                            Event::Gap => {
-                                                cursor = None;
-                                                state.invalidate_all();
-                                                changed = true;
-                                            }
-                                        }
-                                    }
+                                    let changed = worker_state.lock().unwrap().publish(burst, &mut cursor);
                                     if changed {
                                         wake();
                                     }
@@ -260,14 +260,12 @@ fn event_command(engine: &Engine, cursor: Option<u64>) -> DockerCommand {
     ] {
         command = command.args(["--filter", filter]);
     }
-    if let Some(time) = cursor {
-        command = command.arg("--since").arg(format!(
-            "{}.{:09}",
-            time / 1_000_000_000,
-            time % 1_000_000_000
-        ));
-    }
-    command
+    // Cover the gap between discovery and subscription using the Docker host clock.
+    let since = match cursor {
+        Some(time) => format!("{}.{:09}", time / 1_000_000_000, time % 1_000_000_000),
+        None => "30s".into(),
+    };
+    command.arg("--since").arg(since)
 }
 
 fn next_event(reader: &mut impl BufRead) -> io::Result<Option<Event>> {

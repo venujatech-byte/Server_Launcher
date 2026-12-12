@@ -56,20 +56,7 @@ impl super::Engine {
     }
 
     pub(super) fn job_target(&self) -> JobTarget {
-        match self {
-            Self::Local(target) => JobTarget {
-                machine: JobTarget::machine_name(None),
-                endpoint: target.context().into(),
-            },
-            Self::Remote(engine) => remote_target(engine),
-        }
-    }
-}
-
-fn remote_target(engine: &SshEngine) -> JobTarget {
-    JobTarget {
-        machine: JobTarget::machine_name(Some(&engine.host)),
-        endpoint: engine.endpoint.context().into(),
+        self.job_engine().job_target()
     }
 }
 
@@ -79,25 +66,31 @@ pub enum JobEngine<'a> {
 }
 
 impl JobEngine<'_> {
-    fn prepare(self, operation: &str, args: &[&str]) -> (JobTarget, Command) {
+    fn target(&self) -> &EngineTarget {
         match self {
-            Self::Local(target) => (
-                JobTarget {
-                    machine: JobTarget::machine_name(None),
-                    endpoint: target.context().into(),
-                },
-                DockerCommand::new(target, operation)
-                    .args(args.iter().copied())
-                    .to_command(),
-            ),
-            Self::Ssh(engine) => {
-                let docker =
-                    DockerCommand::new(&engine.endpoint, operation).args(args.iter().copied());
-                let command =
-                    super::remote_binary_command(engine, &super::remote_docker_command(&docker));
-                (remote_target(engine), command)
-            }
+            Self::Local(target) => target,
+            Self::Ssh(engine) => &engine.endpoint,
         }
+    }
+
+    fn job_target(&self) -> JobTarget {
+        let host = match self {
+            Self::Local(_) => None,
+            Self::Ssh(engine) => Some(&engine.host),
+        };
+        JobTarget {
+            machine: JobTarget::machine_name(host),
+            endpoint: self.target().context().into(),
+        }
+    }
+
+    fn prepare(self, operation: &str, args: &[&str]) -> (JobTarget, Command) {
+        let docker = DockerCommand::new(self.target(), operation).args(args.iter().copied());
+        let command = match self {
+            Self::Local(_) => docker.to_command(),
+            Self::Ssh(engine) => super::remote_binary_command(engine, &super::remote_docker_command(&docker)),
+        };
+        (self.job_target(), command)
     }
 }
 

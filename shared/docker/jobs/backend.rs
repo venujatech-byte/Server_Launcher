@@ -83,10 +83,7 @@ impl JobQueue {
         args: &[&str],
         secret: zeroize::Zeroizing<String>,
     ) -> io::Result<Job> {
-        let access = match &engine {
-            JobEngine::Local(target) => &target.access,
-            JobEngine::Ssh(ssh) => &ssh.endpoint.access,
-        }.clone();
+        let access = engine.target().access.clone();
         self.enqueue(
             engine,
             "login",

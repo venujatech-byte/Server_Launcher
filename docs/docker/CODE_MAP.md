@@ -32,9 +32,9 @@ The paths below are relative to `shared/docker/`.
 | Push Image | `images/dialog_push.rs` | `images/registry.rs` |
 | Import image archive | `images/dialog_import.rs` | `images/archives.rs` |
 | Export image archive | `images/dialog_export.rs` | `images/archives.rs` |
-| Build history and New Build | `builds/history.rs`, `builds/dialog_build.rs`, `builds/upload_review.rs` | `builds/runner.rs`, `builds/spec.rs`, `context_upload/mod.rs` |
+| Build history and New Build | `builds/history.rs`, `builds/dialog_build.rs`, `builds/upload_review.rs` | `builds/runner.rs`, `builds/spec.rs`, `context_upload/mod.rs`, `context_upload/paths.rs` |
 | Build Dockerfile | `builds/tab_dockerfile.rs` | `builds/runner.rs` |
-| Build Context | `builds/tab_context.rs` | `builds/spec.rs`, `context_upload/mod.rs` |
+| Build Context | `builds/tab_context.rs` | `builds/spec.rs`, `context_upload/mod.rs`, `context_upload/paths.rs` |
 | Build log | `builds/tab_log.rs` | `builds/progress.rs`, `jobs/output.rs` |
 | Compose projects | `compose/view.rs` | `compose/projects.rs`, `compose/transport.rs` |
 | Compose Services | `compose/tab_services.rs` | `compose/review.rs`, `compose/ports.rs`, `compose/projects.rs` |

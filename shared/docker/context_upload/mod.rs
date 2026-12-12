@@ -1,20 +1,23 @@
 //! Create the reviewed upload snapshot and reject unsafe project paths.
 
 mod archive;
+mod paths;
 mod rules;
 #[cfg(test)]
 mod tests;
 
 pub use archive::remote_prefix;
 use archive::{digest, pack};
+pub(super) use paths::{is_link, open_regular};
+use paths::{archive_path, safe_path};
 use rules::{contains_private_key, effective_ignore, excluded_name, ignore_changed, ignored,
     parse_ignore};
 
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, Metadata, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -258,74 +261,4 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
 
 fn describe(error: io::Error) -> String {
     format!("Could not prepare the upload: {error}")
-}
-
-fn safe_path(path: &Path) -> bool {
-    let mut parts = path.components();
-    let valid = |part| match part {
-        Component::Normal(name) => name
-            .to_str()
-            .is_some_and(|name| !name.contains(['\\', ':']) && !name.chars().any(char::is_control)),
-        _ => false,
-    };
-    parts.next().is_some_and(&valid) && parts.all(valid)
-}
-
-fn archive_path(path: &Path) -> String {
-    path.components()
-        .filter_map(|part| match part {
-            Component::Normal(name) => name.to_str(),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-pub(super) fn is_link(metadata: &Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if metadata.file_attributes() & 0x400 != 0 {
-            return true;
-        }
-    }
-    false
-}
-
-pub(super) fn open_regular(path: &Path, original: &Metadata) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x00200000);
-    }
-    let file = options.open(path)?;
-    let metadata = file.metadata()?;
-    let stable = metadata.is_file()
-        && !is_link(&metadata)
-        && original.len() == metadata.len()
-        && original.modified()? == metadata.modified()?;
-    #[cfg(unix)]
-    let stable = {
-        use std::os::unix::fs::MetadataExt;
-        stable
-            && metadata.nlink() == 1
-            && metadata.dev() == original.dev()
-            && metadata.ino() == original.ino()
-    };
-    if !stable {
-        return Err(io::Error::other(
-            "An upload file changed or is linked. Review the context again.",
-        ));
-    }
-    Ok(file)
 }

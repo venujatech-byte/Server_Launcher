@@ -1,7 +1,7 @@
 //! Build state and job submission shared by Builds and Dockerize.
 
 mod details;
-mod editor;
+mod dialog_build;
 mod tab_context;
 mod tab_dockerfile;
 mod tab_log;

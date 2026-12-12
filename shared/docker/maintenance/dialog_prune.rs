@@ -3,7 +3,7 @@
 use super::{backend::submit, usage, Maintenance};
 use crate::{
     docker::{
-        jobs::{Job, JobQueue, JobState},
+        jobs::{JobQueue, JobState},
         page, ui_kit, Engine,
         ui_kit::requests::Read,
     },
@@ -21,23 +21,20 @@ impl Maintenance {
         stale: bool,
         queue: &mut JobQueue,
     ) {
+        if !self.open {
+            return;
+        }
         let target = engine.job_target();
-        if !self.open || self.target.as_ref() != Some(&target) {
+        if self.target.as_ref() != Some(&target) {
             return;
         }
         if let Some(result) = Read::poll(&mut self.pending) {
             self.updated_at = result.is_ok().then(Instant::now);
             self.report = Some(result);
         }
-        let latest = self
-            .jobs
-            .iter()
-            .rev()
-            .map(Job::snapshot)
-            .find(|job| job.target == target);
-        let busy = latest
-            .as_ref()
-            .is_some_and(|job| matches!(job.state, JobState::Running | JobState::Queued));
+        let cleanup = self.jobs.poll(&target);
+        let busy = cleanup.busy;
+        let latest = cleanup.latest.map(|job| job.state);
         let refreshing = self.pending.is_some();
         let ctx = ui.ctx();
         let title = "Disk usage and maintenance";
@@ -115,8 +112,8 @@ impl Maintenance {
                     ui.add_space(6.0);
                     ui_kit::form_section(ui, |ui| {
                         ui.strong("Build cache cleanup");
-                        if let Some(job) = &latest {
-                            let status = match job.state {
+                        if let Some(state) = latest {
+                            let status = match state {
                                 JobState::Queued => "Cache cleanup queued.",
                                 JobState::Running => "Pruning build cache…",
                                 JobState::Succeeded => "Cache cleanup succeeded. Refresh usage for updated totals.",

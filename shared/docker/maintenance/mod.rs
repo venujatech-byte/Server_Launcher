@@ -7,7 +7,7 @@ mod tests;
 mod usage;
 
 use super::{
-    jobs::{Job, JobTarget},
+    jobs::{JobTarget, Mutations},
     ui_kit::requests::Read,
     Engine,
 };
@@ -24,7 +24,7 @@ pub struct Maintenance {
     days: u16,
     confirm: Option<u16>,
     error: Option<String>,
-    jobs: Vec<Job>,
+    jobs: Mutations,
 }
 
 impl Default for Maintenance {
@@ -38,7 +38,7 @@ impl Default for Maintenance {
             days: 7,
             confirm: None,
             error: None,
-            jobs: Vec::new(),
+            jobs: Mutations::default(),
         }
     }
 }

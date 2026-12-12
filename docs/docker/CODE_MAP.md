@@ -5,7 +5,7 @@ The paths below are relative to `shared/docker/`.
 
 | Tab or popup | UI file | Backend file |
 | --- | --- | --- |
-| Docker header and engine menu | `page/header.rs` | `page/connection.rs`, `transport/discovery.rs`, `transport/ssh_engine.rs` |
+| Docker header and engine menu | `page/header.rs` | `page/connection.rs`, `transport/discovery.rs`, `transport/ssh_engine.rs`, `transport/ssh_engine/probe.rs` |
 | Docker installation review | `page/install/dialog_review.rs` | `page/install/backend/mod.rs`, `page/install/backend/scan.rs`, `page/install/backend/cli.rs`, `page/install/backend/engine.rs` |
 | Docker installation progress | `page/install/dialog_progress.rs` | `page/install/mod.rs`, `page/install/backend/mod.rs` |
 | Restart Docker confirmation | `page/dialog_restart.rs` | Edition-specific Docker branch in `src/app.rs` |

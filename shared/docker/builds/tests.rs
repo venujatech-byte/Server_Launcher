@@ -113,10 +113,24 @@ fn build_tail_drops_partial_credentials_but_keeps_complete_lines() {
     data.resize(LOG_LIMIT as usize, b'x');
     data.extend_from_slice(b"exposed-value\nready\n");
     let len = data.len() as u64;
-    super::progress::capture_progress(&mut io::Cursor::new(data), len, &progress).unwrap();
+    super::progress::capture_progress(&mut io::Cursor::new(data), len, &progress, true).unwrap();
     let progress = progress.lock().unwrap();
     assert_eq!(progress.job_output.as_deref(), Some("ready\n"));
     assert_eq!(progress.summary.as_deref(), Some("ready"));
+}
+
+#[test]
+fn build_progress_waits_for_a_complete_record_or_exit() {
+    let progress = Arc::new(Mutex::new(Progress {
+        show_job_output: true,
+        ..Progress::default()
+    }));
+    let mut data = io::Cursor::new(b"ready\nfinal step");
+    let len = data.get_ref().len() as u64;
+    assert!(super::progress::capture_progress(&mut data, len, &progress, false).unwrap());
+    assert_eq!(progress.lock().unwrap().summary.as_deref(), Some("ready"));
+    assert!(!super::progress::capture_progress(&mut data, len, &progress, true).unwrap());
+    assert_eq!(progress.lock().unwrap().summary.as_deref(), Some("final step"));
 }
 
 #[test]

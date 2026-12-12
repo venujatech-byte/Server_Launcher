@@ -28,6 +28,7 @@ pub(super) fn run_progress(
     drop(command);
     let start = Instant::now();
     let mut seen = 0;
+    let mut pending = false;
     let status = loop {
         let length = capture
             .as_file()
@@ -43,10 +44,8 @@ pub(super) fn run_progress(
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         if length != seen {
-            if let Err(error) = capture_progress(&mut progress_reader, length, progress) {
-                super::super::stop_stream(&mut child);
-                return Err(error);
-            }
+            pending = capture_progress(&mut progress_reader, length, progress, false)
+                .inspect_err(|_| super::super::stop_stream(&mut child))?;
             job.wake();
             seen = length;
         }
@@ -67,8 +66,8 @@ pub(super) fn run_progress(
     if final_length > CAPTURE_LIMIT || result.metadata()?.len() > PREVIEW_LIMIT {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
-    if final_length != seen {
-        capture_progress(&mut progress_reader, final_length, progress)?;
+    if pending || final_length != seen {
+        capture_progress(&mut progress_reader, final_length, progress, true)?;
         job.wake();
     }
     let mut result = result;
@@ -82,11 +81,13 @@ pub(super) fn run_progress(
     })
 }
 
+/// Return whether an unterminated record needs a final read at process exit.
 pub(super) fn capture_progress(
     reader: &mut (impl Read + Seek),
     length: u64,
     progress: &Arc<Mutex<Progress>>,
-) -> io::Result<()> {
+    finished: bool,
+) -> io::Result<bool> {
     // Include the preceding byte so a cut cannot strip a credential's label.
     let count = length.min(LOG_LIMIT + 1);
     reader.seek(SeekFrom::Start(length - count))?;
@@ -97,8 +98,16 @@ pub(super) fn capture_progress(
     } else {
         0
     };
-    update_progress(progress, &String::from_utf8_lossy(&bytes[start..]));
-    Ok(())
+    let tail = &bytes[start..];
+    let end = if finished {
+        tail.len()
+    } else {
+        tail.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1)
+    };
+    if end != 0 {
+        update_progress(progress, &String::from_utf8_lossy(&tail[..end]));
+    }
+    Ok(end < tail.len())
 }
 
 pub(super) fn update_progress(progress: &Arc<Mutex<Progress>>, text: &str) {

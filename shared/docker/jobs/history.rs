@@ -58,27 +58,17 @@ impl Entry {
             }
             state => (state, self.output),
         };
-        Job {
-            wake: None,
-            history_key: self.history_key,
-            revision: Arc::clone(revision),
-            data: Arc::new(Mutex::new(JobSnapshot {
-                target: self.target,
-                operation: self.operation,
-                id: self.id,
-                details: JobDetails::new(self.label, Probe::Engine),
-                state,
-                queued_at: self.queued_at,
-                started_at: self.started_at,
-                finished_at: self.finished_at,
-                output: output.into(),
-            })),
-            cancel: Arc::default(),
-            live: Arc::default(),
-            build: None,
-            queue: Weak::new(),
-            history: Weak::new(),
-        }
+        Job::from_snapshot(JobSnapshot {
+            target: self.target,
+            operation: self.operation,
+            id: self.id,
+            details: JobDetails::new(self.label, Probe::Engine),
+            state,
+            queued_at: self.queued_at,
+            started_at: self.started_at,
+            finished_at: self.finished_at,
+            output: output.into(),
+        }, Arc::clone(revision), self.history_key)
     }
 }
 

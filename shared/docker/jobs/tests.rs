@@ -4,30 +4,20 @@ use super::*;
 mod capture;
 
 fn fixture_job(state: JobState) -> Job {
-    Job {
-        wake: None,
-        history_key: None,
-        revision: Arc::default(),
-        data: Arc::new(Mutex::new(JobSnapshot {
-            target: JobTarget {
-                machine: "This PC".into(),
-                endpoint: "default".into(),
-            },
-            operation: "stop".into(),
-            id: 0,
-            details: JobDetails::new("Stop container".into(), Probe::Engine),
-            state,
-            queued_at: SystemTime::now(),
-            started_at: None,
-            finished_at: None,
-            output: "".into(),
-        })),
-        cancel: Arc::new(AtomicBool::new(false)),
-        live: Arc::new(Mutex::new(Live::default())),
-        build: None,
-        queue: Weak::new(),
-        history: Weak::new(),
-    }
+    Job::from_snapshot(JobSnapshot {
+        target: JobTarget {
+            machine: "This PC".into(),
+            endpoint: "default".into(),
+        },
+        operation: "stop".into(),
+        id: 0,
+        details: JobDetails::new("Stop container".into(), Probe::Engine),
+        state,
+        queued_at: SystemTime::now(),
+        started_at: None,
+        finished_at: None,
+        output: "".into(),
+    }, Arc::default(), None)
 }
 
 #[test]

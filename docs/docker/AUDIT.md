@@ -110,6 +110,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A90. Job history and display combined build output separately. | jobs/history.rs Entry::capture and jobs/view/output.rs output_report performed the same duplicate suppression. | Low | Reuse one output merger and the existing redaction limit. | Avoid redundant copies when only one output exists. | Consolidated, compile checked. |
 | A91. Job preparation errors bypassed output redaction. | jobs/worker.rs Pending::run copied InvalidInput and AlreadyExists messages directly into job snapshots. | High | Wipe the temporary diagnostic and use the same bounded redaction as preflight errors. | Keep sensitive lines out of job details. | Implemented, regression compiled only. |
 | A92. Malformed attachment references could hide network use. | networks/backend.rs checked_containers verified container IDs but accepted broken network references. | High | Reject invalid references before counting attachments or approving changes. Preserve the stopped-container name fallback. | Block unsafe changes on incomplete data. | Implemented for local networks, regression compiled only. |
+| A93. Four paths initialized the same job internals. | jobs/queue.rs enqueue_prepared and record_engine_restart, jobs/history.rs restore and jobs/tests.rs fixture_job. | Low | Construct the shared snapshot state once and attach queue-specific handles at submission. | Keep restored and queued job defaults consistent. | Consolidated, compile checked. |
 
 ## Static CLI and SSH invocation counts
 

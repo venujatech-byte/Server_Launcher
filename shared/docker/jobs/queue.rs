@@ -2,6 +2,22 @@
 
 use super::*;
 
+impl Job {
+    pub(super) fn from_snapshot(data: JobSnapshot, revision: Arc<AtomicU64>, history_key: Option<u64>) -> Self {
+        Self {
+            data: Arc::new(Mutex::new(data)),
+            revision,
+            history_key,
+            wake: None,
+            cancel: Arc::default(),
+            live: Arc::default(),
+            build: None,
+            queue: Weak::new(),
+            history: Weak::new(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct JobQueue {
     workers: HashMap<JobTarget, Worker>,
@@ -106,27 +122,19 @@ impl JobQueue {
             Ok(message) => (JobState::Succeeded, message),
             Err(message) => (JobState::Failed, message),
         };
-        self.track(Job {
-            wake: self.wake.clone(),
-            history_key: getrandom::u64().ok(),
-            revision: Arc::clone(&self.revision),
-            data: Arc::new(Mutex::new(JobSnapshot {
-                target: JobTarget { machine, endpoint: "docker.service".into() },
-                operation: "restart engine".into(),
-                id,
-                details: JobDetails::new("Restart Docker".into(), Probe::Engine),
-                state,
-                queued_at: started,
-                started_at: Some(started),
-                finished_at: Some(SystemTime::now()),
-                output: redact(output.as_bytes(), &[]).into(),
-            })),
-            cancel: Arc::default(),
-            live: Arc::default(),
-            build: None,
-            queue: Weak::new(),
-            history: Weak::new(),
-        });
+        let mut job = Job::from_snapshot(JobSnapshot {
+            target: JobTarget { machine, endpoint: "docker.service".into() },
+            operation: "restart engine".into(),
+            id,
+            details: JobDetails::new("Restart Docker".into(), Probe::Engine),
+            state,
+            queued_at: started,
+            started_at: Some(started),
+            finished_at: Some(SystemTime::now()),
+            output: redact(output.as_bytes(), &[]).into(),
+        }, Arc::clone(&self.revision), getrandom::u64().ok());
+        job.wake = self.wake.clone();
+        self.track(job);
     }
 
     pub(in crate::docker) fn revision(&self) -> u64 {
@@ -178,27 +186,21 @@ impl JobQueue {
             Task::Build(request) => Some(request.job_progress()),
             _ => None,
         };
-        let job = Job {
-            wake: self.wake.clone(),
-            history_key: getrandom::u64().ok(),
-            revision: Arc::clone(&self.revision),
-            data: Arc::new(Mutex::new(JobSnapshot {
-                target: target.clone(),
-                operation: operation.into(),
-                id,
-                details,
-                state: JobState::Queued,
-                queued_at: SystemTime::now(),
-                started_at: None,
-                finished_at: None,
-                output: "".into(),
-            })),
-            cancel: Arc::new(AtomicBool::new(false)),
-            live: Arc::new(Mutex::new(Live::default())),
-            build,
-            queue: Arc::downgrade(&worker.pending),
-            history: self.history.as_ref().map_or_else(Weak::new, Arc::downgrade),
-        };
+        let mut job = Job::from_snapshot(JobSnapshot {
+            target: target.clone(),
+            operation: operation.into(),
+            id,
+            details,
+            state: JobState::Queued,
+            queued_at: SystemTime::now(),
+            started_at: None,
+            finished_at: None,
+            output: "".into(),
+        }, Arc::clone(&self.revision), getrandom::u64().ok());
+        job.wake = self.wake.clone();
+        job.build = build;
+        job.queue = Arc::downgrade(&worker.pending);
+        job.history = self.history.as_ref().map_or_else(Weak::new, Arc::downgrade);
         // A pending wake-up covers every item in the queue.
         if matches!(
             worker.ready.try_send(()),

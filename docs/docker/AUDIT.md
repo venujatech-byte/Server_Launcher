@@ -81,6 +81,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A61. Tag lookups repeated the SSH platform probe. | images/catalog_backend.rs load_tags read version after page/connection.rs remote_connection already had the same fields. | Medium | Store the verified platform on the remote session, including sudo discovery. | Remove one SSH invocation per successful tag lookup. | Platform regression compiled, not executed. Before and after not measured. |
 | A62. Docker Hub tag controls rebuilt references on every frame. | catalog.rs show_tags repeatedly checked image platforms and parsed digest syntax. | Medium | Prepare compatible tag choices and validated references in catalog_backend.rs load_tags. | Reuse worker results until a new search. | Platform and reference fixture compiled, not executed. Before and after not measured. |
 | A63. Disabled controls did not explain what was missing. | Image catalog, Dockerize review, engine dialogs, job actions and resource submissions used add_enabled without reasons. | Low | Show the missing input, pending action or connection requirement on disabled hover. | Explain how to proceed. | Both editions compiled, desktop verification deferred. |
+| A64. Job output lost the latest diagnostics. | jobs/output.rs redact kept the first 64 KiB of a larger tail. | Medium | Evict whole lines after masking. | Retain recent failures within the display limit. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

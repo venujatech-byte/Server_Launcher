@@ -63,7 +63,13 @@ pub(in crate::docker) fn redact(output: &[u8], secrets: &[Zeroizing<String>]) ->
             safe.push('\n');
         }
     }
-    safe.truncate(safe.floor_char_boundary(OUTPUT_LIMIT));
+    // Cut only after masking, so a discarded header cannot expose a key body.
+    if safe.len() > OUTPUT_LIMIT {
+        let start = safe.len() - OUTPUT_LIMIT - 1;
+        if let Some(newline) = safe.as_bytes()[start..].iter().position(|&b| b == b'\n') {
+            safe.drain(..=start + newline);
+        }
+    }
     safe
 }
 

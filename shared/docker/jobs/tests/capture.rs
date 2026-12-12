@@ -52,6 +52,14 @@ fn key_material_stays_hidden_after_the_header_leaves_the_tail() {
 }
 
 #[test]
+fn rendered_tail_keeps_the_latest_complete_records() {
+    let log = format!("{}\npassword=fixture\nfailed to pull\n", "☃".repeat(22_000));
+    assert_eq!(redact(log.as_bytes(), &[]), "[redacted]\nfailed to pull\n");
+    let exact = "a\n".repeat(OUTPUT_LIMIT / 2);
+    assert_eq!(redact(format!("old\n{exact}").as_bytes(), &[]), exact);
+}
+
+#[test]
 fn job_tail_evicts_whole_lines_before_growing() {
     let mut tail = Tail::new();
     let mut line = vec![b'a'; OUTPUT_LIMIT];

@@ -92,7 +92,6 @@ impl Installer {
             return refresh;
         }
 
-        let target = Target::new(host);
         if let Some(scan) = &self.scan {
             match scan.result.try_recv() {
                 Ok(result) => self.facts = Some(result),
@@ -106,7 +105,7 @@ impl Installer {
             }
         }
         if self.scan.is_none() && self.facts.is_none() {
-            self.scan = Some(start_scan(ui, target.clone()));
+            self.scan = Some(start_scan(ui, Target::new(host)));
         }
         let p = theme(ui);
         let mut rescan = false;
@@ -183,12 +182,12 @@ impl Installer {
         if rescan {
             self.close_review();
             self.facts = None;
-            self.scan = Some(start_scan(ui, target));
+            self.scan = Some(start_scan(ui, Target::new(host)));
             return refresh;
         }
 
         if self.review {
-            self.review_plan(ui, binding, host, target);
+            self.review_plan(ui, binding, host);
         }
         refresh
     }

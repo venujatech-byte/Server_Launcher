@@ -8,7 +8,6 @@ impl Installer {
         ui: &Ui,
         binding: &str,
         host: Option<&SshRemoteHost>,
-        target: Target,
     ) {
         let name = host.map_or("This PC", |host| host.name.as_str());
         if let Some(Ok(facts)) = &self.facts {
@@ -56,7 +55,7 @@ impl Installer {
                     if let Some(Ok(facts)) = self.facts.take() {
                         let password = std::mem::take(&mut self.password);
                         self.run = Some(start_install(
-                            ui, binding, name, target, facts, plan, password,
+                            ui, binding, name, Target::new(host), facts, plan, password,
                         ));
                     }
                     self.close_review();

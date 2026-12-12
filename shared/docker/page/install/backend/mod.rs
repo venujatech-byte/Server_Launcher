@@ -19,7 +19,6 @@ mod scan;
 use cli::{APT_REPO, STATIC_CLI, WINDOWS_VERIFY, WINGET_INSTALL};
 pub(super) use scan::scan;
 
-#[derive(Clone)]
 pub(super) struct Target(pub(super) Option<SshRemoteHost>);
 
 impl Target {

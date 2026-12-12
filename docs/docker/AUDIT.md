@@ -48,6 +48,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A28. Duplicate resource IDs across inspect batches go undetected. | `transport/parsers.rs::resource_ids` validated ID syntax while `verified_rows` checked uniqueness only within each batch. | Medium | Check the full list before local or fallback batching. | Rejects inconsistent attachment and Compose inventory across batch boundaries. | Shared list validation added. Regression compiled, not executed. |
 | A29. Missing attachment fields can be mistaken for empty inventories. | Volume and network backend container models and the network inspect model accepted absent membership keys as null. | High | Require the keys while allowing explicit null for empty memberships. | Blocks attachment verification on incomplete records before removal. | Added missing and null coverage for mounts, configured networks and endpoints. Compiled, not executed. |
 | A30. Hidden installer retained its OS scan. | page/install/mod.rs close_review left the worker and receiver alive. | Medium | Drop the pending scan when closing setup. | Stops obsolete work without cancelling approved installs. | Cancellation regression compiled, not executed. |
+| A31. Repeated SSH profile copies during setup. | Installer::render cloned the profile even while idle. | Medium | Construct Target only when starting a scan or approved install. | Avoids copying credentials during repaint. | Compiled. Before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

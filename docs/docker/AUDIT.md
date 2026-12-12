@@ -104,6 +104,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A84. Container reconciliation trusted the first matching row. | jobs/view/reconcile.rs observe accepted truncated IDs and duplicate matches. | Medium | Validate full IDs and reject ambiguous matches while consuming rows. | Avoid incorrect state reports after interrupted jobs. | Implemented, regression compiled only. |
 | A85. Container job checks read complete ps records. | jobs/view/reconcile.rs observe requested labels, ports and commands even though it used only IDs, names and states. | Medium | Request those three fields explicitly. | Reduce unnecessary output on broad name filters. | Implemented, before and after not measured. |
 | A86. Full inspection captured unused secrets. | transport/engine.rs inspect_with_cancel requested full image and container configuration including environment, commands and health logs. | High | Limit the templates to fields used by views, identity checks and dependency checks. | Avoid capturing unused secrets and reduce read size. | Implemented, template guard compiled only. Before and after not measured. |
+| A87. Duplicate event fields could advance the resume cursor. | transport/events/record.rs parse_event used a generic JSON tree which kept the last duplicate. | Medium | Decode only typed time, type and action fields and treat duplicates as gaps. | Avoid false resume positions and allocation for actor labels. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

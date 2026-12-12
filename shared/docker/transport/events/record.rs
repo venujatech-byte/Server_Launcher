@@ -45,9 +45,18 @@ pub(super) fn next_event(reader: &mut impl BufRead) -> io::Result<Option<Event>>
 }
 
 pub(super) fn parse_event(line: &[u8]) -> Option<Event> {
-    let event: serde_json::Value = serde_json::from_slice(line).ok()?;
-    let time = event["timeNano"].as_u64().filter(|time| *time > 0)?;
-    let resource = match (event["Type"].as_str(), event["Action"].as_str()) {
+    // Ignore Actor attributes, including arbitrary labels, without building a JSON tree.
+    #[derive(serde::Deserialize)]
+    struct Record {
+        #[serde(rename = "timeNano")]
+        time: std::num::NonZeroU64,
+        #[serde(rename = "Type")]
+        kind: Option<String>,
+        #[serde(rename = "Action")]
+        action: Option<String>,
+    }
+    let event: Record = serde_json::from_slice(line).ok()?;
+    let resource = match (event.kind.as_deref(), event.action.as_deref()) {
         (Some("container"), Some("create" | "destroy" | "rename")) => Resource::ContainerMembership,
         (Some("container"), Some("start" | "stop" | "die" | "pause" | "unpause" | "restart" | "kill" | "oom")) => Resource::ContainerState,
         (Some("container"), Some(action)) if action.starts_with("exec_") || matches!(action, "attach" | "detach" | "top") => Resource::Ignored,
@@ -59,5 +68,5 @@ pub(super) fn parse_event(line: &[u8]) -> Option<Event> {
         (Some("network"), _) => Resource::Network,
         _ => Resource::Unknown,
     };
-    Some(Event::Timed(time, resource))
+    Some(Event::Timed(event.time.get(), resource))
 }

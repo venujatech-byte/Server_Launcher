@@ -39,6 +39,15 @@ fn event_resume_preserves_subsecond_precision() {
 }
 
 #[test]
+fn ambiguous_event_fields_do_not_advance_the_cursor() {
+    assert_eq!(parse_event(br#"{"timeNano":2,"timeNano":5}"#), None);
+    assert_eq!(parse_event(br#"{"timeNano":0}"#), None);
+    assert_eq!(parse_event(br#"{"timeNano":2,"Type":"image","Type":"volume"}"#), None);
+    assert_eq!(parse_event(br#"{"timeNano":2,"Type":"image","Actor":{"Attributes":{"label":"x"}}}"#),
+        Some(Event::Timed(2, Resource::Image)));
+}
+
+#[test]
 fn dropped_event_records_signal_a_gap_and_allow_later_events() {
     let input = format!(
         "{{\"timeNano\":123,\"label\":\"{}\"}}\ninvalid\n\n{{\"timeNano\":456}}\n",

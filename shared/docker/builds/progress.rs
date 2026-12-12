@@ -1,7 +1,7 @@
 //! Capture bounded Buildx output, redact it, and calculate live progress.
 
 use super::*;
-use super::runner::read_preview;
+use zeroize::Zeroizing;
 
 pub(super) fn run_progress(
     mut command: Command,
@@ -43,25 +43,11 @@ pub(super) fn run_progress(
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         if length != seen {
-            // Read from a separate file position from the child writer.
-            let read = (|| {
-                progress_reader.seek(SeekFrom::Start(length.saturating_sub(LOG_LIMIT)))?;
-                let mut bytes = Vec::new();
-                (&mut progress_reader)
-                    .take(LOG_LIMIT)
-                    .read_to_end(&mut bytes)?;
-                Ok::<_, io::Error>(bytes)
-            })();
-            match read {
-                Ok(bytes) => {
-                    update_progress(progress, &String::from_utf8_lossy(&bytes));
-                    job.wake();
-                }
-                Err(error) => {
-                    super::super::stop_stream(&mut child);
-                    return Err(error);
-                }
+            if let Err(error) = capture_progress(&mut progress_reader, length, progress) {
+                super::super::stop_stream(&mut child);
+                return Err(error);
             }
+            job.wake();
             seen = length;
         }
         match child.try_wait() {
@@ -82,9 +68,7 @@ pub(super) fn run_progress(
         return Err(io::ErrorKind::FileTooLarge.into());
     }
     if final_length != seen {
-        progress_reader.seek(SeekFrom::Start(final_length.saturating_sub(LOG_LIMIT)))?;
-        let text = read_preview(progress_reader, LOG_LIMIT)?;
-        update_progress(progress, &text);
+        capture_progress(&mut progress_reader, final_length, progress)?;
         job.wake();
     }
     let mut result = result;
@@ -96,6 +80,25 @@ pub(super) fn run_progress(
         stdout,
         stderr: Vec::new(),
     })
+}
+
+pub(super) fn capture_progress(
+    reader: &mut (impl Read + Seek),
+    length: u64,
+    progress: &Arc<Mutex<Progress>>,
+) -> io::Result<()> {
+    // Include the preceding byte so a cut cannot strip a credential's label.
+    let count = length.min(LOG_LIMIT + 1);
+    reader.seek(SeekFrom::Start(length - count))?;
+    let mut bytes = Zeroizing::new(vec![0; count as usize]);
+    reader.read_exact(&mut bytes)?;
+    let start = if length > LOG_LIMIT {
+        bytes.iter().position(|&b| b == b'\n').map_or(bytes.len(), |i| i + 1)
+    } else {
+        0
+    };
+    update_progress(progress, &String::from_utf8_lossy(&bytes[start..]));
+    Ok(())
 }
 
 pub(super) fn update_progress(progress: &Arc<Mutex<Progress>>, text: &str) {

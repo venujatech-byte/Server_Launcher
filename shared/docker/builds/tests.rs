@@ -104,6 +104,22 @@ fn plain_build_progress_reports_the_last_redacted_line_in_jobs() {
 }
 
 #[test]
+fn build_tail_drops_partial_credentials_but_keeps_complete_lines() {
+    let progress = Arc::new(Mutex::new(Progress {
+        show_job_output: true,
+        ..Progress::default()
+    }));
+    let mut data = b"Authorization: ".to_vec();
+    data.resize(LOG_LIMIT as usize, b'x');
+    data.extend_from_slice(b"exposed-value\nready\n");
+    let len = data.len() as u64;
+    super::progress::capture_progress(&mut io::Cursor::new(data), len, &progress).unwrap();
+    let progress = progress.lock().unwrap();
+    assert_eq!(progress.job_output.as_deref(), Some("ready\n"));
+    assert_eq!(progress.summary.as_deref(), Some("ready"));
+}
+
+#[test]
 fn builds_with_secret_files_do_not_retain_build_output() {
     let progress = Arc::new(Mutex::new(Progress::default()));
     update_progress(&progress, "arbitrary-value-printed-by-a-build-step\n");

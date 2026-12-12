@@ -54,3 +54,16 @@ fn disconnect_discards_pending_outcome_checks_without_losing_prior_observations(
     assert!(view.checks[&1].pending.is_none());
     assert_eq!(view.checks[&1].result.as_ref().unwrap().1, "prior observation");
 }
+
+#[test]
+fn engine_recheck_requires_a_json_version() {
+    let check = |output: &str| observe(&Probe::Engine, |operation, args| {
+        assert_eq!(operation, "info");
+        assert_eq!(args, ["--format", "{{json .ServerVersion}}"]);
+        Ok(output.into())
+    });
+    assert!(check(r#""28.0.0""#).is_ok());
+    for invalid in ["", "28.0.0", "null", r#"" ""#, r#""version" "extra""#] {
+        assert_eq!(check(invalid), Err(unavailable()));
+    }
+}

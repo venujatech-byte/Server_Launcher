@@ -156,7 +156,12 @@ pub(super) fn observe(
             .into())
         }
         _ => {
-            read("info", &["--format", "{{.ServerVersion}}"]).map_err(|_| unavailable())?;
+            let output = read("info", &["--format", "{{json .ServerVersion}}"])
+                .map_err(|_| unavailable())?;
+            let version: String = serde_json::from_str(&output).map_err(|_| unavailable())?;
+            if version.trim().is_empty() {
+                return Err(unavailable());
+            }
             Ok("Engine is reachable. This operation has no read-only outcome check.".into())
         }
     }

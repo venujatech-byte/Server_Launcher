@@ -1,14 +1,14 @@
 //! Action buttons and availability checks for the selected image.
 
 use super::{valid_reference, Action, ImageActions};
-use crate::docker::{images::{mutation::image_tags, validate_id}, page};
+use crate::docker::{images::{mutation::TagReview, validate_id}, page};
 use egui::{RichText, Ui};
 
 pub struct Selection<'a> {
     pub id: &'a str,
     pub repository: &'a str,
     pub tag: &'a str,
-    pub inspect: Option<&'a serde_json::Value>,
+    pub(in crate::docker::images) tags: Option<TagReview>,
     pub dependents: Option<&'a [String]>,
 }
 
@@ -46,9 +46,7 @@ impl ImageActions {
     pub fn controls(&mut self, ui: &mut Ui, view: Selection<'_>, stale: bool) {
         let id_ok = validate_id(view.id).is_ok();
         let reference = view.reference();
-        let tags = view.inspect.and_then(image_tags);
-        let count = tags.map(<[_]>::len);
-        let tag_only = count.is_some_and(|count| count > 1);
+        let tag_only = view.tags.is_some_and(|review| review.tag_only);
         let in_use = view.dependents.is_some_and(|names| !names.is_empty());
         let action = Action::Remove {
             id: view.id.into(),
@@ -57,14 +55,9 @@ impl ImageActions {
         };
         let remove_block = if stale {
             Some("Wait for the engine connection.")
-        } else if !id_ok || count.is_none() || view.dependents.is_none() {
+        } else if !id_ok || view.tags.is_none() || view.dependents.is_none() {
             Some("Wait for verified image details and container dependencies.")
-        } else if count.is_some_and(|count| count > 0)
-            && !tags.is_some_and(|tags| {
-                tags.iter()
-                    .any(|tag| tag.as_str() == reference.as_deref() && reference.is_some())
-            })
-        {
+        } else if view.tags.is_some_and(|review| !review.selectable) {
             Some("Select a tag on this image.")
         } else if in_use && !tag_only {
             Some("This image is in use and its last tag must be kept.")

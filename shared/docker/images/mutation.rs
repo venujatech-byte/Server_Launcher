@@ -135,7 +135,24 @@ fn verify_removal(
     Ok(())
 }
 
-pub(super) fn image_tags(image: &serde_json::Value) -> Option<&[serde_json::Value]> {
+#[derive(Clone, Copy)]
+pub(super) struct TagReview {
+    pub(super) tag_only: bool,
+    pub(super) selectable: bool,
+}
+
+impl TagReview {
+    pub(super) fn new(image: &serde_json::Value, repo: &str, tag: &str) -> Option<Self> {
+        let tags = image_tags(image)?;
+        let reference = format!("{repo}:{tag}");
+        Some(Self {
+            tag_only: tags.len() > 1,
+            selectable: tags.is_empty() || tags.iter().any(|tag| tag == &reference),
+        })
+    }
+}
+
+fn image_tags(image: &serde_json::Value) -> Option<&[serde_json::Value]> {
     match image.get("RepoTags")? {
         serde_json::Value::Null => Some(&[]),
         serde_json::Value::Array(tags) => {
@@ -167,6 +184,14 @@ pub(in crate::docker) fn valid_reference(input: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tag_review_checks_the_selected_reference() {
+        let image = serde_json::json!({"RepoTags":["app:v1", "app:v2"]});
+        let review = TagReview::new(&image, "app", "v1").unwrap();
+        assert!(review.selectable && review.tag_only);
+        assert!(!TagReview::new(&image, "other", "v1").unwrap().selectable);
+    }
 
     #[test]
     fn repeated_tags_cannot_authorize_tag_only_removal() {

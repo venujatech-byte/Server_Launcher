@@ -34,10 +34,7 @@ impl Images {
                 id,
                 repository: repo,
                 tag,
-                inspect: self
-                    .inspect
-                    .as_ref()
-                    .and_then(|result| result.as_ref().ok()),
+                tags: self.tag_review,
                 dependents,
             };
             page::detail_header(

@@ -58,6 +58,7 @@ pub struct Images {
     error: Option<String>,
     selected: Option<(String, String, String)>,
     inspect: Option<Result<Value, String>>,
+    tag_review: Option<mutation::TagReview>,
     inspect_pending: Option<Read<Value>>,
     history: Option<Result<Vec<Value>, String>>,
     history_pending: Option<Read<Vec<Value>>>,
@@ -142,6 +143,9 @@ impl Images {
             }
         }
         if let Some(result) = Read::poll(&mut self.inspect_pending) {
+            self.tag_review = self.selected.as_ref().and_then(|(_, repo, tag)| {
+                mutation::TagReview::new(result.as_ref().ok()?, repo, tag)
+            });
             self.inspect = Some(result);
         }
         if let Some(result) = Read::poll(&mut self.history_pending) {
@@ -173,6 +177,7 @@ impl Images {
 
     fn select(&mut self, key: Option<(String, String, String)>) {
         self.inspect = None;
+        self.tag_review = None;
         self.history = None;
         self.pause_details();
         self.selected = key;

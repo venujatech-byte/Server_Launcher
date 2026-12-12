@@ -5,6 +5,26 @@ use std::{process::Command, sync::atomic::{AtomicBool, Ordering}};
 #[cfg(unix)]
 use std::time::Duration;
 
+// Capture only fields consumed by details and preflight. Full inspection includes
+// environment values, command lines, arbitrary labels and health check logs.
+const IMAGE_INSPECT: &str = concat!(
+    r#"{"Id":{{json .Id}},"RepoTags":{{json .RepoTags}},"Created":{{json .Created}},"#,
+    r#""Os":{{json .Os}},"Architecture":{{json .Architecture}},"Size":{{json .Size}},"#,
+    r#""RootFS":{"Layers":{{json .RootFS.Layers}}}}"#,
+);
+const CONTAINER_INSPECT: &str = concat!(
+    r#"{"Id":{{json .Id}},"Name":{{json .Name}},"Created":{{json .Created}},"#,
+    r#""State":{"Status":{{json .State.Status}},"Running":{{json .State.Running}},"#,
+    r#""Health":{{with index .State "Health"}}{"Status":{{json .Status}}}{{else}}null{{end}}},"#,
+    r#""Config":{"Image":{{json .Config.Image}},"#,
+    r#""Labels":{"com.docker.compose.project":{{with .Config.Labels}}{{json (index . "com.docker.compose.project")}}{{else}}null{{end}}},"#,
+    r#""Healthcheck":{{with index .Config "Healthcheck"}}{"Test":["#,
+    r#"{{if and .Test (eq (index .Test 0) "NONE")}}"NONE"{{end}}]}{{else}}null{{end}}},"#,
+    r#""HostConfig":{"RestartPolicy":{{json .HostConfig.RestartPolicy}}},"#,
+    r#""NetworkSettings":{"Ports":{{json .NetworkSettings.Ports}},"Networks":{{json .NetworkSettings.Networks}}},"#,
+    r#""Mounts":{{json .Mounts}}}"#,
+);
+
 #[derive(Clone)]
 pub(in crate::docker) enum Engine {
     Local(EngineTarget),
@@ -41,13 +61,14 @@ impl Engine {
     pub(in crate::docker) fn inspect_with_cancel(
         &self, resource: &str, selector: &str, cancel: Option<&AtomicBool>,
     ) -> Result<serde_json::Value, String> {
-        let args = ["inspect", "--format", "{{json .}}", "--", selector];
-        let output = self.read_with_cancel(resource, &args, cancel)?;
-        let expected = match resource {
-            "container" => Some(selector),
-            "image" if selector.strip_prefix("sha256:").is_some_and(valid_container_id) => Some(selector),
-            _ => None,
+        let (format, expected) = match resource {
+            "container" => (CONTAINER_INSPECT, Some(selector)),
+            "image" => (IMAGE_INSPECT, selector.strip_prefix("sha256:")
+                .is_some_and(valid_container_id).then_some(selector)),
+            _ => return Err("Unsupported Docker inspection resource.".into()),
         };
+        let args = ["inspect", "--format", format, "--", selector];
+        let output = self.read_with_cancel(resource, &args, cancel)?;
         parsers::single_inspect(&output, expected)
     }
 
@@ -188,4 +209,15 @@ fn inspect_limit_on_one_id_and_unrelated_errors_are_terminal() {
     });
     assert!(reads.next().unwrap().is_err());
     assert!(reads.next().is_none());
+}
+
+#[test]
+fn detail_inspection_excludes_raw_configuration_and_health_commands() {
+    for format in [CONTAINER_INSPECT, IMAGE_INSPECT] {
+        for field in ["{{json .}}", "{{json .Config}}", ".Env", ".Cmd", ".Args", ".Log", "{{json .Test}}", "{{json (index .Test"] {
+            assert!(!format.contains(field));
+        }
+    }
+    assert!(CONTAINER_INSPECT.contains("com.docker.compose.project"));
+    assert!(IMAGE_INSPECT.contains("{{json .RepoTags}}"));
 }

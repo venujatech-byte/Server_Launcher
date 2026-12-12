@@ -124,19 +124,29 @@ fn password_script(script: &str) -> String {
 fn askpass_script(script: &str) -> String {
     format!(
         r#"set +x
-export {PASSWORD_ENV}
+set +a
+unset sl_password
+sl_password="${{{PASSWORD_ENV}}}"
+unset {PASSWORD_ENV}
 umask 077
 askpass_dir=$(mktemp -d "${{TMPDIR:-/tmp}}/server-launcher-askpass.XXXXXXXX") || exit 1
-trap 'rm -f -- "$askpass_dir/askpass" "$askpass_dir/askpass.used"; rmdir -- "$askpass_dir"' 0
+trap 'rm -f -- "$askpass_dir/askpass" "$askpass_dir/askpass.used" "$askpass_dir/password"; rmdir -- "$askpass_dir"' 0
 trap 'exit 125' HUP INT TERM
 askpass="$askpass_dir/askpass"
 printf '%s\n' '#!/bin/sh' 'umask 077' 'set -C' ': > "$0.used" 2>/dev/null || exit 1' \
-    'printf "%s\n" "${{{PASSWORD_ENV}}}"' > "$askpass" || exit 1
+    'IFS= read -r password < "${{0%/*}}/password" || exit 1' 'printf "%s\n" "$password"' > "$askpass" || exit 1
 chmod 700 "$askpass" || exit 1
+mkfifo -m 600 "$askpass_dir/password" || exit 1
+# Keep the FIFO open until sudo exits, even when NOPASSWD skips askpass.
+exec 3<>"$askpass_dir/password" || exit 1
+exec 4>"$askpass_dir/password" || exit 1
+printf '%s\n' "$sl_password" >&4 3>&- &
+exec 4>&-
+unset sl_password
 export SUDO_ASKPASS="$askpass"
 (
 {script}
-)
+) 3>&-
 "#,
     )
 }
@@ -267,7 +277,9 @@ mod tests {
         let mut child = Command::new("sh")
             .arg("-c")
             .arg(password_script(
-                r#"test "$("$SUDO_ASKPASS")" = 'p $ & !' || exit 9
+                r#"test -z "$SERVER_LAUNCHER_DOCKER_SUDO_PASSWORD" || exit 8
+test -z "$sl_password" || exit 8
+test "$("$SUDO_ASKPASS")" = 'p $ & !' || exit 9
 if "$SUDO_ASKPASS"; then exit 10; fi
 cat"#,
             ))

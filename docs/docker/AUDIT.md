@@ -82,6 +82,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A62. Docker Hub tag controls rebuilt references on every frame. | catalog.rs show_tags repeatedly checked image platforms and parsed digest syntax. | Medium | Prepare compatible tag choices and validated references in catalog_backend.rs load_tags. | Reuse worker results until a new search. | Platform and reference fixture compiled, not executed. Before and after not measured. |
 | A63. Disabled controls did not explain what was missing. | Image catalog, Dockerize review, engine dialogs, job actions and resource submissions used add_enabled without reasons. | Low | Show the missing input, pending action or connection requirement on disabled hover. | Explain how to proceed. | Both editions compiled, desktop verification deferred. |
 | A64. Job output lost the latest diagnostics. | jobs/output.rs redact kept the first 64 KiB of a larger tail. | Medium | Evict whole lines after masking. | Retain recent failures within the display limit. | Implemented, regression compiled only. |
+| A65. Askpass exported the password to subprocesses. | transport/sudo.rs askpass_script exported the password during setup and Docker execution. | High | Use a private one-shot FIFO and unset the shell variable before invoking Docker. | Limit credential inheritance. | Implemented, shell regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

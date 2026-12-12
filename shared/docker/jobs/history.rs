@@ -28,18 +28,8 @@ struct Entry {
 impl Entry {
     fn capture(job: &Job) -> Self {
         let snapshot = job.snapshot();
-        let build = job.build_output();
-        let output = match build.as_deref().filter(|text| !text.trim().is_empty()) {
-            Some(text)
-                if snapshot.output.trim().is_empty() || text.trim() == snapshot.output.trim() =>
-            {
-                text.to_owned()
-            }
-            Some(text) => format!("{text}\n{}", snapshot.output),
-            None => snapshot.output.to_string(),
-        };
-        let mut output = redact(output.as_bytes(), &[]);
-        output.truncate(output.floor_char_boundary(OUTPUT_LIMIT));
+        let text = output::combined_output(job.build_output().as_ref(), &snapshot.output);
+        let output = redact(text.as_bytes(), &[]);
         Self {
             id: snapshot.id,
             history_key: job.history_key,

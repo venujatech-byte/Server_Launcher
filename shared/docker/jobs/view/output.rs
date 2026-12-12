@@ -47,13 +47,7 @@ impl JobsView {
                 return Arc::clone(&report.text);
             }
         }
-        let text = match build.as_ref().filter(|text| !text.trim().is_empty()) {
-            Some(text) if !stored.trim().is_empty() && text.trim() != stored.trim() => {
-                Arc::from(format!("{text}\n{stored}"))
-            }
-            Some(text) => Arc::clone(text),
-            None => Arc::clone(&stored),
-        };
+        let text = super::super::output::combined_output(build.as_ref(), &stored);
         self.output_report = Some(OutputReport { build, stored, text: Arc::clone(&text), steps: None, errors: None });
         text
     }

@@ -17,6 +17,16 @@ impl JobOutput {
     }
 }
 
+pub(super) fn combined_output(build: Option<&Arc<str>>, stored: &Arc<str>) -> Arc<str> {
+    match build.filter(|text| !text.trim().is_empty()) {
+        Some(text) if !stored.trim().is_empty() && text.trim() != stored.trim() => {
+            Arc::from(format!("{text}\n{stored}"))
+        }
+        Some(text) => Arc::clone(text),
+        None => Arc::clone(stored),
+    }
+}
+
 pub(super) const OUTPUT_LIMIT: usize = 64 * 1024;
 
 pub(in crate::docker) fn redact(output: &[u8], secrets: &[Zeroizing<String>]) -> String {

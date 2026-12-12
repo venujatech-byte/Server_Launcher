@@ -1,6 +1,8 @@
 //! Review and monitor installation on the exact Docker target that was scanned.
 
 mod backend;
+mod dialog_progress;
+mod dialog_review;
 
 use super::{dialog, dialog_style, focus_button, panel, primary, theme};
 use crate::config::SshRemoteHost;
@@ -186,61 +188,7 @@ impl Installer {
         }
 
         if self.review {
-            let name = host.map_or("This PC", |host| host.name.as_str());
-            if let Some(Ok(facts)) = &self.facts {
-                if let Ok(plan) = Plan::build(facts, self.mode, host.is_some()) {
-                    let mut approve = false;
-                    let mut cancel = false;
-                    dialog(
-                        ui.ctx(),
-                        "docker-install-review",
-                        "Review Docker setup",
-                    )
-                    .default_width((ui.ctx().screen_rect().width() - 48.0).clamp(225.0, 640.0))
-                    .show(ui.ctx(), |ui| {
-                        dialog_style(ui);
-                        ui.strong(name);
-                        ui.label(plan.method);
-                        ui.colored_label(theme(ui).text_muted, plan.note);
-                        if facts.windows && host.is_some() {
-                            ui.colored_label(theme(ui).text_muted, "Docker management over SSH requires a Linux host with a Unix socket.");
-                        }
-                        if plan.accepts_password() {
-                            let mut edit = crate::docker::ui_kit::text_input(ui, egui::TextEdit::singleline(&mut *self.password).password(true), "Sudo password (if required)")
-                                .show(ui);
-                            edit.state.clear_undoer();
-                            edit.state.store(ui.ctx(), edit.response.id);
-                        }
-                        egui::ScrollArea::vertical()
-                            .max_height((ui.ctx().screen_rect().height() * 0.5).max(120.0))
-                            .show(ui, |ui| {
-                                for (index, (title, command)) in
-                                    plan.commands(!self.password.is_empty()).enumerate()
-                                {
-                                    ui.strong(format!("{}. {title}", index + 1));
-                                    super::code(ui, &command);
-                                }
-                            });
-                        ui.horizontal(|ui| {
-                            cancel = ui.button("Cancel").clicked();
-                            approve = ui
-                                .add(focus_button(primary(ui, "Approve and run")))
-                                .clicked();
-                        });
-                    });
-                    if approve {
-                        if let Some(Ok(facts)) = self.facts.take() {
-                            let password = std::mem::take(&mut self.password);
-                            self.run = Some(start_install(
-                                ui, binding, name, target, facts, plan, password,
-                            ));
-                        }
-                        self.close_review();
-                    } else if cancel {
-                        self.close_review();
-                    }
-                }
-            }
+            self.review_plan(ui, binding, host, target);
         }
         refresh
     }
@@ -337,73 +285,5 @@ impl Run {
             self.output.drain(..self.output.ceil_char_boundary(cutoff));
         }
         false
-    }
-
-    fn render(&self, ui: &Ui) -> bool {
-        let mut close = false;
-        dialog(ui.ctx(), "docker-install-progress", "Docker installation")
-            .default_width((ui.ctx().screen_rect().width() - 48.0).clamp(225.0, 620.0))
-            .show(ui.ctx(), |ui| {
-                dialog_style(ui);
-                let p = theme(ui);
-                ui.strong(&self.target);
-                let finished = matches!(&self.result, Some(Ok(())));
-                let completed = if finished {
-                    self.total
-                } else {
-                    self.step.saturating_sub(1)
-                };
-                ui.add(
-                    egui::ProgressBar::new(completed as f32 / self.total as f32).text(
-                        if finished {
-                            match self.mode {
-                                Mode::Engine => "Docker Engine verified".into(),
-                                Mode::Cli => "Docker CLI verified".into(),
-                            }
-                        } else if self.step == 0 {
-                            self.title.into()
-                        } else {
-                            format!("Step {} of {} · {}", self.step, self.total, self.title)
-                        },
-                    ),
-                );
-                egui::ScrollArea::vertical()
-                    .id_salt("docker-install-output")
-                    .max_height((ui.ctx().screen_rect().height() * 0.43).max(100.0))
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| super::code(ui, &self.output));
-                match &self.result {
-                    Some(Ok(())) => {
-                        let message = match self.mode {
-                            Mode::Engine => "Docker Engine is running and verified.",
-                            Mode::Cli => "Docker CLI installed and verified.",
-                        };
-                        ui.colored_label(p.success, message);
-                    }
-                    Some(Err(error)) => {
-                        ui.colored_label(p.warning, error);
-                    }
-                    None => {}
-                }
-                if self.result.is_some() {
-                    close = ui.button("Close").clicked();
-                } else {
-                    let canceled = self.cancel.load(Ordering::Acquire);
-                    if ui
-                        .add_enabled(
-                            !canceled,
-                            egui::Button::new(if canceled {
-                                "Stop requested"
-                            } else {
-                                "Stop after current step"
-                            }),
-                        )
-                        .clicked()
-                    {
-                        self.cancel.store(true, Ordering::Release);
-                    }
-                }
-            });
-        close
     }
 }

@@ -1,0 +1,157 @@
+//! Detect installer capabilities and parse platform facts from the selected target.
+
+use super::*;
+
+const LINUX_SCAN: &str = r#"
+[ "$(uname -s)" = Linux ] || exit 1
+ID= VERSION_ID= PRETTY_NAME=
+if [ -r /etc/os-release ]; then . /etc/os-release; fi
+printf 'platform=linux\nid=%s\nversion=%s\nname=%s\narch=%s\n' "$ID" "$VERSION_ID" "$PRETTY_NAME" "$(uname -m)"
+if [ "$(id -u)" = 0 ]; then privilege=root
+elif command -v sudo >/dev/null 2>&1; then privilege=sudo
+elif command -v doas >/dev/null 2>&1; then privilege=doas
+else privilege=none; fi
+printf 'privilege=%s\n' "$privilege"
+for manager in apt-get dnf apk; do
+    if command -v "$manager" >/dev/null 2>&1; then printf 'manager=%s\n' "$manager"; break; fi
+done
+if command -v docker >/dev/null 2>&1; then printf 'docker=yes\n'; else printf 'docker=no\n'; fi
+if command -v dockerd >/dev/null 2>&1; then printf 'engine_binary=yes\n'; fi
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    printf 'init=systemd\n'
+    if [ "$(systemctl show docker.service -p LoadState --value 2>/dev/null)" = loaded ]; then printf 'engine_installed=yes\n'; fi
+    if systemctl is-active --quiet docker.service 2>/dev/null; then printf 'engine_running=yes\n'; fi
+elif [ -d /run/openrc ] && command -v rc-service >/dev/null 2>&1; then
+    printf 'init=openrc\n'
+    if [ -x /etc/init.d/docker ]; then printf 'engine_installed=yes\n'; fi
+    if rc-service docker status >/dev/null 2>&1; then printf 'engine_running=yes\n'; fi
+fi
+if command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1 &&
+    command -v sha256sum >/dev/null 2>&1 && command -v install >/dev/null 2>&1 &&
+    command -v awk >/dev/null 2>&1 && command -v find >/dev/null 2>&1; then
+    printf 'archive_tools=yes\n'
+fi
+"#;
+
+const WINDOWS_SCAN: &str = r#"
+$ErrorActionPreference = 'Stop'
+if ([Environment]::OSVersion.Platform -ne 'Win32NT') { exit 1 }
+$os = Get-CimInstance Win32_OperatingSystem
+$arch = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITEW6432')
+if (!$arch) { $arch = $env:PROCESSOR_ARCHITECTURE }
+'platform=windows'
+"id=windows"
+"version=$($os.Version)"
+"name=$($os.Caption)"
+"arch=$arch"
+"product_type=$($os.ProductType)"
+"build=$($os.BuildNumber)"
+$desktop = @(
+    (Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\Docker Desktop.exe'),
+    (Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe')
+) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if ($desktop) { 'engine_installed=yes' }
+$cli = Get-Command docker.exe -ErrorAction SilentlyContinue
+$link = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\docker.exe'
+$desktopCli = $desktop -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $desktop) 'resources\bin\docker.exe'))
+if ($cli -or $desktopCli -or (Test-Path -LiteralPath $link)) { 'docker=yes' } else { 'docker=no' }
+if (Get-Command winget.exe -ErrorAction SilentlyContinue) { 'manager=winget' }
+"#;
+
+impl Facts {
+    pub(super) fn parse(output: &[u8]) -> Option<Self> {
+        let text = String::from_utf8_lossy(output);
+        let get = |key: &str| {
+            text.lines()
+                .filter_map(|line| line.split_once('='))
+                .find(|(name, _)| *name == key)
+                .map_or("", |(_, value)| value.trim())
+        };
+        let windows = match get("platform") {
+            "linux" => false,
+            "windows" => true,
+            _ => return None,
+        };
+        let installed = match get("docker") {
+            "yes" => true,
+            "no" => false,
+            _ => return None,
+        };
+        let privilege = match get("privilege") {
+            "root" => Some(Privilege::Direct),
+            "sudo" => Some(Privilege::Sudo),
+            "doas" => Some(Privilege::Doas),
+            _ => None,
+        };
+        let display = |key| {
+            get(key)
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(140)
+                .collect::<String>()
+        };
+        Some(Self {
+            windows,
+            installed,
+            privilege,
+            id: display("id"),
+            version: display("version"),
+            name: display("name"),
+            arch: display("arch"),
+            manager: display("manager"),
+            init: display("init"),
+            product_type: get("product_type").parse().ok(),
+            windows_build: get("build").parse().ok(),
+            engine_installed: get("engine_installed") == "yes",
+            engine_binary: get("engine_binary") == "yes",
+            engine_running: get("engine_running") == "yes",
+            archive_tools: get("archive_tools") == "yes",
+        })
+    }
+}
+
+fn read(
+    target: &Target,
+    windows: bool,
+    script: &str,
+    cancel: &AtomicBool,
+) -> Result<Output, String> {
+    crate::docker::transport::capture::output(
+        target.command(windows, script, Privilege::Direct, false),
+        Duration::from_secs(15),
+        Some(cancel),
+        None,
+    )
+    .map_err(|error| error.to_string())
+}
+
+pub(in crate::docker::page::install) fn scan(target: &Target, cancel: &AtomicBool) -> Result<Facts, String> {
+    let linux =
+        (!cfg!(windows) || target.0.is_some()).then(|| read(target, false, LINUX_SCAN, cancel));
+    if let Some(Ok(output)) = &linux {
+        if output.status.success() {
+            if let Some(facts) = Facts::parse(&output.stdout) {
+                return Ok(facts);
+            }
+        } else if output.status.code() == Some(255) {
+            return Err(output_text(output));
+        }
+    }
+    if cancel.load(Ordering::Acquire) {
+        return Err("OS scan canceled.".into());
+    }
+    if cfg!(windows) || target.0.is_some() {
+        if let Ok(output) = read(target, true, WINDOWS_SCAN, cancel) {
+            if output.status.success() {
+                if let Some(facts) = Facts::parse(&output.stdout) {
+                    return Ok(facts);
+                }
+            }
+        }
+    }
+    Err(match linux {
+        Some(Err(error)) => format!("Could not scan the target OS: {error}"),
+        _ => "Could not identify a Linux or Windows target. Check the host connection and shell."
+            .into(),
+    })
+}

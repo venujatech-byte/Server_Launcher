@@ -4,6 +4,7 @@ mod details;
 mod list;
 mod output;
 mod reconcile;
+mod tab_steps;
 #[cfg(test)]
 mod tests;
 use reconcile::start_check;

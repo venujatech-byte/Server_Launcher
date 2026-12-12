@@ -259,3 +259,32 @@ fn redaction_handles_invalid_bytes_without_mutating_the_known_secret() {
     assert_eq!(output, "� [redacted]\n");
     assert_eq!(secret.as_str(), "fixture");
 }
+
+#[test]
+fn key_material_stays_hidden_after_the_header_leaves_the_tail() {
+    let mut tail = Tail::new();
+    tail.append(b"-----BEGIN OPEN");
+    tail.append(b"SSH PRIVATE KEY-----\n");
+    for _ in 0..4096 {
+        tail.append(b"unpublished-material-unpublished-material\n");
+    }
+    tail.append(b"unfinished");
+    assert_eq!(tail.complete(true), b"[redacted]\n");
+    tail.append(b"\n-----END OPENSSH PRIVATE KEY-----\nready\n");
+    assert_eq!(tail.complete(false), b"[redacted]\nready\n");
+}
+
+#[test]
+fn job_tail_evicts_whole_lines_before_growing() {
+    let mut tail = Tail::new();
+    let mut line = vec![b'a'; OUTPUT_LIMIT];
+    *line.last_mut().unwrap() = b'\n';
+    tail.append(&line);
+    tail.append(&line);
+    tail.append(b"latest\n");
+    assert!(tail.complete(false).ends_with(b"latest\n"));
+    assert!(tail.complete(false).len() <= OUTPUT_LIMIT * 2);
+    tail.append(&vec![b'b'; OUTPUT_LIMIT + 1]);
+    tail.append(b"hidden suffix\nnext\n");
+    assert!(tail.complete(true).ends_with(b"latest\nnext\n"));
+}

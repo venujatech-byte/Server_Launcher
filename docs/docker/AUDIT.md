@@ -70,6 +70,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A50. State polls copied full job details. | dialog_lifecycle.rs busy and builds/mod.rs count_for cloned snapshots for state or target checks. | Medium | Read the state and compare targets inside a short lock. | Avoid cloning job details during polling. | Regression compiled, not executed. Before and after not measured. |
 | A51. Overview started a live stats stream for a single sample. | tab_stats.rs snapshot used the same stream as Stats until the next repaint. | Medium | Use a cancellable --no-stream read for the visible Overview card and drop it on exit. | Reserve live sampling for Stats. | Cancellation regression compiled, not executed. Before and after not measured. |
 | A52. Raw job output remained in released buffers. | jobs/output.rs capture_job and redact retained unprotected input and temporary strings. | High | Wipe the read block, bounded tail and redaction scratch buffers on drop. | Reduce lifetime of unredacted output. | Invalid UTF-8 regression compiled, not executed. |
+| A53. Evicting a private key header exposed later output. | jobs/output.rs Tail dropped bytes before redact could see the opening marker. | High | Filter complete key blocks as they arrive and discard oversized lines. | Keep key bodies out of live and saved job output. | Split header and unfinished body regression compiled, not executed. |
 
 ## Static CLI and SSH invocation counts
 

@@ -69,42 +69,65 @@ pub(in crate::docker) fn redact(output: &[u8], secrets: &[Zeroizing<String>]) ->
 
 pub(super) struct Tail {
     bytes: Zeroizing<Vec<u8>>,
-    clipped: bool,
+    line_start: usize,
+    oversized: bool,
+    private_key: bool,
 }
 
 impl Tail {
     pub(super) fn new() -> Self {
         Self {
             bytes: Zeroizing::new(Vec::with_capacity(OUTPUT_LIMIT * 2)),
-            clipped: false,
+            line_start: 0,
+            oversized: false,
+            private_key: false,
         }
     }
 
     pub(super) fn append(&mut self, block: &[u8]) {
-        let limit = OUTPUT_LIMIT * 2;
-        let block = &block[block.len().saturating_sub(limit)..];
-        let drop = (self.bytes.len() + block.len()).saturating_sub(limit);
-        self.clipped |= drop > 0;
-        self.bytes.drain(..drop);
-        self.bytes.extend_from_slice(block);
+        for part in block.split_inclusive(|&byte| byte == b'\n') {
+            let complete = part.ends_with(b"\n");
+            if self.oversized || self.bytes.len() - self.line_start + part.len() > OUTPUT_LIMIT {
+                self.bytes.truncate(self.line_start);
+                self.oversized = !complete;
+                continue;
+            }
+            if self.bytes.len() + part.len() > OUTPUT_LIMIT * 2 {
+                // Evict whole records, keeping the unfinished line intact.
+                let cut = self.bytes[OUTPUT_LIMIT..self.line_start].iter()
+                    .position(|&byte| byte == b'\n').map_or(self.line_start, |i| OUTPUT_LIMIT + i + 1);
+                self.bytes.drain(..cut);
+                self.line_start -= cut;
+            }
+            self.bytes.extend_from_slice(part);
+            if complete {
+                // Mask before eviction so losing the header cannot expose the key body.
+                let line = &self.bytes[self.line_start..];
+                if self.private_key || line.windows(5).any(|bytes| bytes == b"-----") {
+                    let mut lower = Zeroizing::new(line.to_vec());
+                    lower.retain(|b| !b.is_ascii_control() || *b == b'\t');
+                    lower.make_ascii_lowercase();
+                    let lower = String::from_utf8_lossy(&lower);
+                    if self.private_key {
+                        self.private_key = !(lower.contains("-----end") && lower.contains("private key"));
+                        self.bytes.truncate(self.line_start);
+                    } else if lower.contains("-----begin") && lower.contains("private key") {
+                        self.private_key = true;
+                        self.bytes.truncate(self.line_start);
+                        self.bytes.extend_from_slice(b"[redacted]\n");
+                    }
+                }
+                self.line_start = self.bytes.len();
+            }
+        }
     }
 
     pub(super) fn complete(&self, finished: bool) -> &[u8] {
-        // Truncation may start in the middle of a sensitive line.
-        let mut bytes = self.bytes.as_slice();
-        if self.clipped {
-            bytes = bytes
-                .splitn(2, |byte| *byte == b'\n')
-                .nth(1)
-                .unwrap_or_default();
+        if finished && !self.private_key {
+            &self.bytes
+        } else {
+            &self.bytes[..self.line_start]
         }
-        if !finished {
-            return bytes
-                .iter()
-                .rposition(|byte| *byte == b'\n')
-                .map_or(&[], |last| &bytes[..=last]);
-        }
-        bytes
     }
 }
 

@@ -39,7 +39,7 @@ The paths below are relative to `shared/docker/`.
 | Compose Config | `compose/tab_config.rs` | `compose/review.rs`, `compose/config_model.rs` |
 | Compose Logs | `compose/tab_logs.rs`, `containers/tab_logs.rs` | `compose/actions/preflight.rs`, `containers/logs_backend.rs` |
 | Open or create Compose project | `compose/editor.rs` | `compose/projects.rs`, `compose/transport.rs` |
-| Compose action confirmation | `compose/actions/dialog_confirm.rs` | `compose/actions/preflight.rs`, `jobs/queue.rs` |
+| Compose actions and confirmation | `compose/actions/view.rs`, `compose/actions/dialog_confirm.rs` | `compose/actions/backend.rs`, `compose/actions/preflight.rs`, `jobs/queue.rs` |
 | Compose Up resource reuse | `compose/actions/dialog_up.rs` | `compose/actions/preflight.rs` |
 | Compose Down removal options | `compose/actions/dialog_down.rs` | `compose/actions/preflight.rs` |
 | Volumes list | `volumes/view.rs` | `volumes/backend.rs`, `inventory.rs` |

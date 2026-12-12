@@ -1,6 +1,9 @@
 //! Draws the Compose project confirmation and the reviewed mutation scope.
 
 use super::*;
+use super::backend::enqueue;
+use crate::docker::page;
+use egui::{RichText, Ui};
 use crate::lucide;
 
 impl Actions {

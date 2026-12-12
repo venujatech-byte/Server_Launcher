@@ -25,22 +25,46 @@ impl Repository {
 }
 
 #[derive(Deserialize)]
-pub(super) struct Tag {
-    pub(super) name: String,
-    pub(super) digest: Option<String>,
+struct Tag {
+    name: String,
+    digest: Option<String>,
     #[serde(default)]
-    pub(super) images: Vec<Platform>,
+    images: Vec<Platform>,
 }
 
 #[derive(Deserialize)]
-pub(super) struct Platform {
-    pub(super) os: Option<String>,
-    pub(super) architecture: Option<String>,
+struct Platform {
+    os: Option<String>,
+    architecture: Option<String>,
 }
 
-pub(super) struct Tags {
-    pub(super) platform: Option<(String, String)>,
-    pub(super) tags: Vec<Tag>,
+pub(super) type Tags = Vec<TagChoice>;
+
+pub(super) struct TagChoice {
+    pub(super) name: String,
+    pub(super) reference: String,
+    pub(super) digest: Option<String>,
+    pub(super) compatible: Option<bool>,
+}
+
+impl Tag {
+    fn choice(self, repository: &str, platform: Option<&(String, String)>) -> TagChoice {
+        let compatible = platform.and_then(|(os, arch)| {
+            let mut known = self.images.iter()
+                .filter_map(|p| Some((p.os.as_deref()?, p.architecture.as_deref()?)))
+                .filter(|(os, arch)| *os != "unknown" && *arch != "unknown")
+                .peekable();
+            known.peek()?;
+            Some(known.any(|platform| platform == (os.as_str(), arch.as_str())))
+        });
+        TagChoice {
+            reference: format!("docker.io/{repository}:{}", self.name),
+            name: self.name,
+            digest: self.digest.filter(|digest| super::validate_id(digest).is_ok())
+                .map(|digest| format!("docker.io/{repository}@{digest}")),
+            compatible,
+        }
+    }
 }
 
 pub(super) fn search_hub(engine: &Engine, query: &str, cancel: &AtomicBool) -> Result<Vec<Repository>, String> {
@@ -135,8 +159,7 @@ pub(super) fn load_tags(engine: &Engine, repository: &str, exact: Option<&str>, 
     }
     .map_err(|_| "Docker Hub returned unreadable tags.".to_owned())?
     .into_iter()
-    .filter(|tag| tag_name(&tag.name) && exact.is_none_or(|expected| tag.name == expected))
-    .collect();
+    .filter(|tag| tag_name(&tag.name) && exact.is_none_or(|expected| tag.name == expected));
     // SSH discovery already used Server.Arch. Local info may use host names like x86_64.
     let platform = match engine {
         Engine::Remote(ssh) => ssh.platform.as_deref().cloned(),
@@ -146,7 +169,7 @@ pub(super) fn load_tags(engine: &Engine, repository: &str, exact: Option<&str>, 
             Some(cancel),
         ).ok().and_then(|server| engine_platform(&server)),
     };
-    Ok(Tags { platform, tags })
+    Ok(tags.map(|tag| tag.choice(&repository, platform.as_ref())).collect())
 }
 
 fn engine_platform(server: &str) -> Option<(String, String)> {
@@ -193,4 +216,17 @@ mod tests {
             assert_eq!(engine_platform(output), None, "{output}");
         }
     }
+}
+
+#[test]
+fn catalog_choices_bind_the_repository_and_platform_once() {
+    let tag = || serde_json::from_str::<Tag>(
+        r#"{"name":"alpine","digest":"invalid","images":[{"os":"linux","architecture":"arm64"}]}"#
+    ).unwrap();
+    let platform = ("linux".to_owned(), "arm64".to_owned());
+    let choice = tag().choice("library/nginx", Some(&platform));
+    assert_eq!(choice.reference, "docker.io/library/nginx:alpine");
+    assert!(choice.digest.is_none());
+    assert_eq!(choice.compatible, Some(true));
+    assert_eq!(tag().choice("library/nginx", None).compatible, None);
 }

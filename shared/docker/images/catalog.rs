@@ -4,10 +4,7 @@ use super::catalog_backend::{
     canonical_repository, load_tags, search_hub, tag_name, Repository, Tags,
 };
 use crate::docker::ui_kit::{chip, form_label, requests::Read};
-use crate::docker::{
-    images::validate_id,
-    page, Engine,
-};
+use crate::docker::{page, Engine};
 use egui::{RichText, Ui};
 
 #[derive(Default)]
@@ -177,7 +174,7 @@ impl Catalog {
             self.start_tags(ui, engine, repository, None);
         }
 
-        let Some(repository) = self.repository.clone() else {
+        let Some(repository) = self.repository.as_ref() else {
             return;
         };
         let requested = ui
@@ -215,7 +212,7 @@ impl Catalog {
             _ if self.pending_tags.is_some() => {
                 ui.spinner();
             }
-            Some(Ok(tags)) => show_tags(ui, &repository, tags, reference),
+            Some(Ok(tags)) => show_tags(ui, tags, reference),
             Some(Err(error)) => {
                 ui.colored_label(page::theme(ui).warning, error);
             }
@@ -231,8 +228,8 @@ impl Catalog {
     }
 }
 
-fn show_tags(ui: &mut Ui, repository: &str, data: &Tags, reference: &mut String) {
-    if data.tags.is_empty() {
+fn show_tags(ui: &mut Ui, data: &Tags, reference: &mut String) {
+    if data.is_empty() {
         form_label(ui, "No tags found.");
         return;
     }
@@ -244,25 +241,9 @@ fn show_tags(ui: &mut Ui, repository: &str, data: &Tags, reference: &mut String)
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 form_label(ui, "Tag");
-                for tag in &data.tags {
-                    let compatible = data.platform.as_ref().and_then(|(os, arch)| {
-                        let mut known = tag
-                            .images
-                            .iter()
-                            .filter_map(|p| Some((p.os.as_deref()?, p.architecture.as_deref()?)))
-                            .filter(|(os, arch)| *os != "unknown" && *arch != "unknown")
-                            .peekable();
-                        known.peek()?;
-                        Some(known.any(|platform| platform == (os.as_str(), arch.as_str())))
-                    });
-                    let digest = tag
-                        .digest
-                        .as_deref()
-                        .filter(|digest| validate_id(digest).is_ok())
-                        .map(|digest| format!("docker.io/{repository}@{digest}"));
-                    let tagged = format!("docker.io/{repository}:{}", tag.name);
-                    let selected = reference.as_str() == tagged.as_str()
-                        || digest.as_deref() == Some(reference.as_str());
+                for tag in data {
+                    let selected = *reference == tag.reference
+                        || tag.digest.as_deref() == Some(reference.as_str());
                     let button = egui::Button::new(RichText::new(&tag.name).color(if selected {
                         p.info
                     } else {
@@ -272,26 +253,26 @@ fn show_tags(ui: &mut Ui, repository: &str, data: &Tags, reference: &mut String)
                     .rounding(100.0)
                     .selected(selected);
                     let clicked = ui
-                        .add_enabled(compatible != Some(false), page::focus_button(button))
-                        .on_hover_text(if compatible.is_none() {
+                        .add_enabled(tag.compatible != Some(false), page::focus_button(button))
+                        .on_hover_text(if tag.compatible.is_none() {
                             "Platform unverified"
                         } else {
-                            &tagged
+                            &tag.reference
                         })
                         .on_disabled_hover_text("This tag does not match the engine platform.")
                         .clicked();
                     if clicked {
-                        *reference = tagged;
+                        reference.clone_from(&tag.reference);
                     }
-                    if compatible != Some(false) && (selected || clicked) {
-                        selected_digest = digest;
+                    if tag.compatible != Some(false) && (selected || clicked) {
+                        selected_digest = tag.digest.as_ref();
                     }
                 }
             });
         });
     if let Some(digest) = selected_digest {
         if ui.button("Pin by digest").clicked() {
-            *reference = digest;
+            reference.clone_from(digest);
         }
     }
 }

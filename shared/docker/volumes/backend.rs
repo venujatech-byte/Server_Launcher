@@ -64,7 +64,13 @@ pub(super) struct Inspection {
     pub(super) attachments: Vec<Attachment>,
 }
 
-const MOUNT_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"state":{{json .State.Status}},"mounts":{{json .Mounts}}}"#;
+// Keep the host source path and driver options out of attachment snapshots.
+const MOUNT_FORMAT: &str = concat!(
+    r#"{"id":{{json .Id}},"name":{{json .Name}},"state":{{json .State.Status}},"mounts":["#,
+    r#"{{range $i, $mount := .Mounts}}{{if $i}},{{end}}"#,
+    r#"{"Type":{{json .Type}},{{if eq .Type "volume"}}"Name":{{json .Name}},{{end}}"#,
+    r#""Destination":{{json .Destination}},"RW":{{json .RW}}}{{end}}]}"#,
+);
 const LIST_FORMAT: &str = r#"{"Name":{{json .Name}},"Driver":{{json .Driver}}}"#;
 const LIST_FLAGS: &[&str] = &["ls", "--format", LIST_FORMAT];
 

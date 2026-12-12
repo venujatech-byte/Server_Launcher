@@ -84,6 +84,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A64. Job output lost the latest diagnostics. | jobs/output.rs redact kept the first 64 KiB of a larger tail. | Medium | Evict whole lines after masking. | Retain recent failures within the display limit. | Implemented, regression compiled only. |
 | A65. Askpass exported the password to subprocesses. | transport/sudo.rs askpass_script exported the password during setup and Docker execution. | High | Use a private one-shot FIFO and unset the shell variable before invoking Docker. | Limit credential inheritance. | Implemented, shell regression compiled only. |
 | A66. Local sudo and the SSH proxy received a password in their environment. | transport/sudo.rs local_command and ssh_command used an environment variable. | High | Prefix stdin with the credential, preserve the payload pipe and remove the proxy from both editions. | No sudo password in process arguments or environment. | Implemented, argument, EOF and binary payload regressions compiled only. |
+| A67. Volume inventory included unused host paths. | volumes/backend.rs MOUNT_FORMAT requested full mounts for every container. | Medium | Project type, volume name, destination and write permission in the inspect template. | Reduce attachment data per read. | Implemented, before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

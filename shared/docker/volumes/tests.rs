@@ -22,7 +22,7 @@ fn stopped_container_mounts_count_and_bind_mounts_do_not() {
         "state": "exited",
         "mounts": [
             {"Type":"volume","Name":"pgdata","Destination":"/data","RW":true},
-            {"Type":"bind","Name":"","Destination":"/other","RW":false}
+            {"Type":"bind","Destination":"/other","RW":false}
         ]
     }))
     .unwrap();
@@ -31,6 +31,8 @@ fn stopped_container_mounts_count_and_bind_mounts_do_not() {
     assert_eq!(index.len(), 1);
     assert_eq!(attachment_names(&index["pgdata"]), "db");
     assert_eq!(index["pgdata"][0].state, "exited");
+    assert!(index["pgdata"][0].writable);
+    assert_eq!(index["pgdata"][0].destination, "/data");
 }
 
 #[test]

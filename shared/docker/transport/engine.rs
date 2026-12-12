@@ -46,10 +46,16 @@ impl Engine {
     pub(in crate::docker) fn read_with_cancel(
         &self, operation: &str, args: &[&str], cancel: Option<&AtomicBool>,
     ) -> Result<String, String> {
+        self.read_bytes(operation, args, cancel).map_err(read_failure).and_then(decode_read)
+    }
+
+    fn read_bytes(
+        &self, operation: &str, args: &[&str], cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<u8>, SshDockerFailure> {
         if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-            return Err("Docker read canceled.".into());
+            return Err(SshDockerFailure::Docker(ProbeFailure::CommandFailed("Docker read canceled.".into())));
         }
-        let result = match self {
+        match self {
             Self::Local(target) => run_probe_with_budget(
                 DockerCommand::new(target, operation)
                     .args(args.iter().copied())
@@ -59,8 +65,7 @@ impl Engine {
             )
             .map_err(SshDockerFailure::Docker),
             Self::Remote(engine) => engine.probe_with_cancel(operation, args, cancel),
-        };
-        result.map_err(read_failure).and_then(decode_read)
+        }
     }
 
     pub(in crate::docker) fn command(&self, docker: DockerCommand) -> Command {

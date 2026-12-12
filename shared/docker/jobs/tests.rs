@@ -303,3 +303,19 @@ fn registry_cancel_after_dispatch_is_an_interruption() {
     assert!(job.live.lock().unwrap().dispatched);
     assert_eq!(error.kind(), io::ErrorKind::Interrupted);
 }
+
+#[cfg(unix)]
+#[test]
+fn archive_stdout_bypasses_the_redacted_diagnostic_pipe() {
+    let job = fixture_job(JobState::Running);
+    let archive = tempfile::NamedTempFile::new().unwrap();
+    let mut command = Command::new("sh");
+    command.args(["-c", "printf 'archive'; printf 'token=fixture\\ndone\\n' >&2"]);
+    let output = capture_job(
+        command, Duration::from_secs(2), &job, JobOutput::Redact(Vec::new()), Stdio::null(),
+        Some(archive.as_file().try_clone().unwrap().into()),
+    ).unwrap();
+    assert!(output.status.success());
+    assert_eq!(std::fs::read(archive.path()).unwrap(), b"archive");
+    assert_eq!(output.stdout, b"[redacted]\ndone\n");
+}

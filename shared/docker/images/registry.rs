@@ -168,7 +168,7 @@ pub fn login_process(
     writer.write_all(b"\n")?;
     drop(writer);
     drop(secret);
-    capture_job(command, timeout, job, JobOutput::Hidden, Stdio::from(reader))
+    capture_job(command, timeout, job, JobOutput::Hidden, Stdio::from(reader), None)
 }
 
 #[cfg(test)]

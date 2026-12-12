@@ -187,7 +187,7 @@ impl EnvironmentCreate {
         drop(environment);
         args.splice(delimiter..delimiter, ["--env-file".into(), path.into()]);
         let command = engine.command(DockerCommand::new(engine.target(), "container").args(args));
-        capture_job(command, timeout, job, JobOutput::Hidden, input)
+        capture_job(command, timeout, job, JobOutput::Hidden, input, None)
     }
 }
 

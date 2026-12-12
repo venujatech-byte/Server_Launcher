@@ -2,7 +2,7 @@
 
 use crate::docker::{
     image_actions::valid_reference,
-    jobs::{Job, JobEngine, JobQueue},
+    jobs::{capture_job, Job, JobEngine, JobOutput, JobQueue},
     DockerCommand, Engine,
 };
 use sha2::{Digest, Sha256};
@@ -10,9 +10,9 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek},
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub enum Archive {
@@ -74,20 +74,20 @@ impl Archive {
             .map_err(|error| error.to_string())
     }
 
-    pub fn run(self, job: &Job, timeout: Duration) -> io::Result<Output> {
+    pub fn run(self, job: &Job, timeout: Duration, policy: JobOutput) -> io::Result<Output> {
         match self {
-            Self::Import { engine, path } => import(&engine, &path, job, timeout),
+            Self::Import { engine, path } => import(&engine, &path, job, timeout, policy),
             Self::Export {
                 engine,
                 path,
                 id,
                 reference,
-            } => export(&engine, &path, &id, &reference, job, timeout),
+            } => export(&engine, &path, &id, &reference, job, timeout, policy),
         }
     }
 }
 
-fn import(engine: &Engine, path: &Path, job: &Job, timeout: Duration) -> io::Result<Output> {
+fn import(engine: &Engine, path: &Path, job: &Job, timeout: Duration, policy: JobOutput) -> io::Result<Output> {
     let mut file = open_archive(path)?;
     let docker = DockerCommand::new(engine.target(), "image").arg("load");
     let command = match engine {
@@ -99,7 +99,7 @@ fn import(engine: &Engine, path: &Path, job: &Job, timeout: Duration) -> io::Res
             crate::docker::remote_binary_command(ssh, &script)
         }
     };
-    run(command, Stdio::from(file), None, job, timeout)
+    capture_job(command, timeout, job, policy, Stdio::from(file), None)
 }
 
 fn open_archive(path: &Path) -> io::Result<File> {
@@ -128,6 +128,7 @@ fn export(
     reference: &str,
     job: &Job,
     timeout: Duration,
+    policy: JobOutput,
 ) -> io::Result<Output> {
     if path.symlink_metadata().is_ok() {
         return Err(io::Error::new(
@@ -151,18 +152,9 @@ fn export(
         .unwrap_or(Path::new("."));
     let archive = tempfile::NamedTempFile::new_in(parent)?;
     let docker = DockerCommand::new(engine.target(), "image").args(["save", "--", id]);
-    let command = match engine {
-        Engine::Local(_) => engine.command(docker),
-        Engine::Remote(ssh) => {
-            crate::docker::remote_binary_command(ssh, &crate::docker::remote_docker_command(&docker))
-        }
-    };
-    let output = run(
-        command,
-        Stdio::null(),
-        Some(archive.as_file()),
-        job,
-        timeout,
+    let output = capture_job(
+        engine.command(docker), timeout, job, policy, Stdio::null(),
+        Some(Stdio::from(archive.as_file().try_clone()?)),
     )?;
     if output.status.success() {
         if archive.as_file().metadata()?.len() == 0 {
@@ -228,52 +220,6 @@ fi
         crate::docker::quote_posix(digest),
         docker.to_posix_shell()
     )
-}
-
-fn run(
-    mut command: Command,
-    stdin: Stdio,
-    archive: Option<&File>,
-    job: &Job,
-    timeout: Duration,
-) -> io::Result<Output> {
-    let stdout = tempfile::tempfile()?;
-    let stderr = tempfile::tempfile()?;
-    command
-        .stdin(stdin)
-        .stdout(Stdio::from(archive.unwrap_or(&stdout).try_clone()?))
-        .stderr(Stdio::from(stderr.try_clone()?));
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = job.spawn_engine(&mut command)?;
-    drop(command);
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if !job.cancel_requested() && start.elapsed() < timeout => {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            result => {
-                crate::docker::stop_stream(&mut child);
-                return Err(result
-                    .err()
-                    .unwrap_or_else(|| io::ErrorKind::TimedOut.into()));
-            }
-        }
-    };
-    fn tail(mut file: File) -> io::Result<Vec<u8>> {
-        let length = file.metadata()?.len();
-        file.seek(io::SeekFrom::Start(length.saturating_sub(64 * 1024)))?;
-        let mut bytes = Vec::new();
-        file.take(64 * 1024).read_to_end(&mut bytes)?;
-        Ok(bytes)
-    }
-    Ok(Output {
-        status,
-        stdout: tail(stdout)?,
-        stderr: tail(stderr)?,
-    })
 }
 
 fn invalid(error: impl Into<String>) -> io::Error {

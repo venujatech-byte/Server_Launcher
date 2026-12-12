@@ -137,6 +137,7 @@ pub(in crate::docker) fn capture_job(
     job: &Job,
     policy: JobOutput,
     input: Stdio,
+    archive: Option<Stdio>,
 ) -> io::Result<Output> {
     command.stdin(input);
     let reader = if matches!(policy, JobOutput::Hidden) {
@@ -149,6 +150,10 @@ pub(in crate::docker) fn capture_job(
             .stderr(Stdio::from(writer));
         Some(reader)
     };
+    // Image save sends binary stdout directly to the reviewed destination.
+    if let Some(file) = archive {
+        command.stdout(file);
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     #[cfg(windows)]

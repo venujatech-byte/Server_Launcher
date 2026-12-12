@@ -37,18 +37,20 @@ impl Pending {
             return;
         }
         self.job.live.lock().unwrap().stage = "Starting engine command";
-        let recorded_in_runner = matches!(&self.input, Input::None | Input::Create(_));
+        let recorded_in_runner = matches!(&self.input, Input::None | Input::Create(_) | Input::Archive(_));
         let mut output_policy = self.output;
         let result = match self.input {
             Input::Login(secret) => {
                 crate::docker::registry::login_process(self.command, secret, &self.job, self.timeout)
             }
-            Input::Archive(archive) => archive.run(&self.job, self.timeout),
+            Input::Archive(archive) => archive.run(
+                &self.job, self.timeout, std::mem::replace(&mut output_policy, JobOutput::Hidden),
+            ),
             Input::Build(request) => request.run(&self.job, self.timeout),
             Input::Create(request) => request.run(&self.job, self.timeout),
             Input::None => {
                 let output = std::mem::replace(&mut output_policy, JobOutput::Hidden);
-                capture_job(self.command, self.timeout, &self.job, output, Stdio::null())
+                capture_job(self.command, self.timeout, &self.job, output, Stdio::null(), None)
             }
         };
         let dispatched = self.job.live.lock().unwrap().dispatched;

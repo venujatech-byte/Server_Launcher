@@ -20,7 +20,7 @@ fn existing_archive_is_not_replaced() {
 fn archive_import_rejects_a_fifo_without_waiting_for_a_writer() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("archive.tar");
-    assert!(Command::new("mkfifo")
+    assert!(std::process::Command::new("mkfifo")
         .arg(&path)
         .status()
         .unwrap()

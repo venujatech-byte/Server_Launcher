@@ -16,7 +16,7 @@ use super::{
     containers::{cell, chip},
     ui_kit::requests::Read,
     jobs::{Job, JobEngine, JobQueue, JobState, JobTarget, Mutations, Preflight},
-    page, parse_json_lines, Engine,
+    page, parse_json_lines, Engine, FormattedValue,
 };
 use egui::{RichText, Ui};
 use serde::Deserialize;
@@ -53,8 +53,8 @@ pub struct Volumes {
     inspected: Option<Result<Inspection, String>>,
     inspecting: Option<Read<Inspection>>,
     resume_inspection: bool,
-    measure: Option<Read<String>>,
-    measured: Option<Result<String, String>>,
+    measure: Option<Read<FormattedValue<u64>>>,
+    measured: Option<Result<FormattedValue<u64>, String>>,
     form: Option<Form>,
     form_error: Option<String>,
     records: Mutations,

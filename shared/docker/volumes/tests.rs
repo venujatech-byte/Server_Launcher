@@ -84,14 +84,14 @@ fn hiding_volumes_discards_pending_reads_and_keeps_the_last_measurement() {
         inspecting: Some(Read::from_receiver(inspecting)),
         measure: Some(Read::from_receiver(measure)),
         refreshed: Some(Instant::now()),
-        measured: Some(Ok("1MB".into())),
+        measured: Some(Ok(crate::docker::parse_formatted_bytes("1MB"))),
         ..Default::default()
     };
     volumes.pause_reads();
     assert!(inventory.send(Err("fixture".into())).is_err());
     assert!(inspection.send(Err("fixture".into())).is_err());
-    assert!(measurement.send(Ok("2MB".into())).is_err());
+    assert!(measurement.send(Ok(crate::docker::parse_formatted_bytes("2MB"))).is_err());
     assert!(volumes.refreshed.is_none());
     assert!(volumes.resume_inspection);
-    assert_eq!(volumes.measured, Some(Ok("1MB".into())));
+    assert_eq!(volumes.measured, Some(Ok(crate::docker::parse_formatted_bytes("1MB"))));
 }

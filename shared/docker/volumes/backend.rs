@@ -199,34 +199,43 @@ pub(super) fn measure_size(
     engine: &Engine,
     name: &str,
     cancel: &AtomicBool,
-) -> Result<String, String> {
-    let format = r#"{{range .Volumes}}{{printf "%s\t%s\n" .Name .Size}}{{end}}"#;
+) -> Result<FormattedValue<u64>, String> {
+    let format = r#"{{range .Volumes}}[{{json .Name}},{{json .Size}}]{{println}}{{end}}"#;
     let output = engine.read_with_cancel(
         "system",
         &["df", "--verbose", "--format", format],
         Some(cancel),
     )?;
     measured_size(&output, name)
-        .map(str::to_owned)
-        .ok_or_else(|| "Docker did not report a size for this volume.".to_owned())
 }
 
-fn measured_size<'a>(output: &'a str, name: &str) -> Option<&'a str> {
-    output
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .find_map(|(volume, size)| {
-            let size = size.trim();
-            (volume == name && crate::docker::parse_formatted_bytes(size).value.is_some())
-                .then_some(size)
-        })
+fn measured_size(output: &str, name: &str) -> Result<FormattedValue<u64>, String> {
+    let mut selected = None;
+    for row in json_rows::<[String; 2]>(output) {
+        let [volume, size] = row.map_err(|_| "Docker returned unreadable volume usage.")?;
+        if volume == name {
+            if selected.is_some() {
+                return Err("Docker returned duplicate volume measurements.".into());
+            }
+            selected = Some(crate::docker::parse_formatted_bytes(size));
+        }
+    }
+    selected
+        .filter(|size| size.value.is_some())
+        .ok_or_else(|| "Docker did not report a size for this volume.".to_owned())
 }
 
 #[cfg(test)]
 #[test]
 fn volume_size_matches_only_the_selected_volume() {
-    let output = "project_db_old\t24MB\nproject_db\t0B\nother\tN/A\n";
-    assert_eq!(measured_size(output, "project_db"), Some("0B"));
-    assert_eq!(measured_size(output, "project"), None);
-    assert_eq!(measured_size(output, "other"), None);
+    let output = r#"["project_db_old","24MB"]
+["project_db","0B"]
+["other","N/A"]"#;
+    let size = measured_size(output, "project_db").unwrap();
+    assert_eq!(size.raw, "0B");
+    assert_eq!(size.value, Some(0));
+    assert!(measured_size(output, "project").is_err());
+    assert!(measured_size(output, "other").is_err());
+    assert!(measured_size(&format!("{output}\n{output}"), "project_db").is_err());
+    assert!(measured_size("project_db\t0B", "project_db").is_err());
 }

@@ -114,7 +114,7 @@ impl Volumes {
                             if size == 0 { "0 B".to_owned() } else { crate::apps::actions::format_bytes(size) }
                         });
                         let published_size = self.measured.as_ref().and_then(|result| result.as_ref().ok())
-                            .or(size.as_ref()).map_or("Not measured", String::as_str);
+                            .map(|value| value.raw.as_str()).or(size.as_deref()).unwrap_or("Not measured");
                         ui.columns(2, |columns| {
                             detail_fact(&mut columns[0], "Driver", false, |ui| {
                                 ui.horizontal(|ui| {

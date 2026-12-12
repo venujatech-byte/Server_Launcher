@@ -129,7 +129,12 @@ fn json_history_restores_jobs_without_resuming_them() {
         store.record(&job);
     }
     assert!(store.error().is_none());
-    assert!(!std::fs::read_to_string(&path).unwrap().contains("fixture-secret"));
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("fixture-secret"));
+    let entries: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(entries[0]["target"]["machine"], "This PC");
+    assert_eq!(entries[0]["operation"], "stop");
+    assert!(entries[0].get("history_key").is_none());
 
     let mut queue = JobQueue::with_history(&path);
     let records = queue.records();

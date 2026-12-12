@@ -111,6 +111,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A91. Job preparation errors bypassed output redaction. | jobs/worker.rs Pending::run copied InvalidInput and AlreadyExists messages directly into job snapshots. | High | Wipe the temporary diagnostic and use the same bounded redaction as preflight errors. | Keep sensitive lines out of job details. | Implemented, regression compiled only. |
 | A92. Malformed attachment references could hide network use. | networks/backend.rs checked_containers verified container IDs but accepted broken network references. | High | Reject invalid references before counting attachments or approving changes. Preserve the stopped-container name fallback. | Block unsafe changes on incomplete data. | Implemented for local networks, regression compiled only. |
 | A93. Four paths initialized the same job internals. | jobs/queue.rs enqueue_prepared and record_engine_restart, jobs/history.rs restore and jobs/tests.rs fixture_job. | Low | Construct the shared snapshot state once and attach queue-specific handles at submission. | Keep restored and queued job defaults consistent. | Consolidated, compile checked. |
+| A94. History searches copied every candidate identity. | jobs/history.rs merge_and_save rebuilt the key on every comparison. | Low | Store the identity in Entry and flatten it into the existing JSON shape. | Compare borrowed keys without allocating strings per candidate. | Implemented, before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

@@ -13,13 +13,9 @@ pub(super) const LIMIT: usize = 128;
 #[derive(Clone, Deserialize, Serialize)]
 struct Entry {
     id: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    history_key: Option<u64>,
-    target: JobTarget,
-    operation: String,
-    label: String,
+    #[serde(flatten)]
+    key: JobKey,
     state: JobState,
-    queued_at: SystemTime,
     started_at: Option<SystemTime>,
     finished_at: Option<SystemTime>,
     output: String,
@@ -32,12 +28,14 @@ impl Entry {
         let output = redact(text.as_bytes(), &[]);
         Self {
             id: snapshot.id,
-            history_key: job.history_key,
-            target: snapshot.target,
-            operation: snapshot.operation,
-            label: snapshot.details.label,
+            key: JobKey {
+                history_key: job.history_key,
+                queued_at: snapshot.queued_at,
+                target: snapshot.target,
+                operation: snapshot.operation,
+                label: snapshot.details.label,
+            },
             state: snapshot.state,
-            queued_at: snapshot.queued_at,
             started_at: snapshot.started_at,
             finished_at: snapshot.finished_at,
             output,
@@ -59,40 +57,29 @@ impl Entry {
             state => (state, self.output),
         };
         Job::from_snapshot(JobSnapshot {
-            target: self.target,
-            operation: self.operation,
+            target: self.key.target,
+            operation: self.key.operation,
             id: self.id,
-            details: JobDetails::new(self.label, Probe::Engine),
+            details: JobDetails::new(self.key.label, Probe::Engine),
             state,
-            queued_at: self.queued_at,
+            queued_at: self.key.queued_at,
             started_at: self.started_at,
             finished_at: self.finished_at,
             output: output.into(),
-        }, Arc::clone(revision), self.history_key)
+        }, Arc::clone(revision), self.key.history_key)
     }
 }
 
 // Runtime IDs can overlap across launcher instances. These fields stay fixed
 // through state changes and when a conflicting ID is reassigned on disk.
-#[derive(Eq, Hash, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, Eq, Hash, PartialEq)]
 struct JobKey {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     history_key: Option<u64>,
     queued_at: SystemTime,
     target: JobTarget,
     operation: String,
     label: String,
-}
-
-impl Entry {
-    fn key(&self) -> JobKey {
-        JobKey {
-            history_key: self.history_key,
-            queued_at: self.queued_at,
-            target: self.target.clone(),
-            operation: self.operation.clone(),
-            label: self.label.clone(),
-        }
-    }
 }
 
 #[derive(Default)]
@@ -132,14 +119,14 @@ impl History {
     pub(super) fn record(&self, job: &Job) {
         let mut pending = self.pending.lock().unwrap();
         let entry = Entry::capture(job);
-        pending.changes.insert(entry.key(), Some(entry));
+        pending.changes.insert(entry.key.clone(), Some(entry));
         self.save(&mut pending);
     }
 
     pub(super) fn remove(&self, jobs: &[Job]) {
         let mut pending = self.pending.lock().unwrap();
         for job in jobs {
-            pending.changes.insert(Entry::capture(job).key(), None);
+            pending.changes.insert(Entry::capture(job).key, None);
         }
         self.save(&mut pending);
     }
@@ -181,7 +168,7 @@ impl History {
 
         let mut entries = read(&self.path)?;
         for (key, change) in changes {
-            let existing = entries.iter().position(|entry| entry.key() == *key);
+            let existing = entries.iter().position(|entry| entry.key == *key);
             match (existing, change) {
                 (Some(index), Some(update)) => {
                     let id = entries[index].id;
@@ -213,7 +200,7 @@ impl History {
                 (None, None) => {}
             }
         }
-        entries.sort_by_key(|entry| (entry.queued_at, entry.id));
+        entries.sort_by_key(|entry| (entry.key.queued_at, entry.id));
         let keep_from = entries.len().saturating_sub(LIMIT);
         let mut temp = tempfile::NamedTempFile::new_in(parent(&self.path))?;
         let mut output = BufWriter::new(temp.as_file_mut());

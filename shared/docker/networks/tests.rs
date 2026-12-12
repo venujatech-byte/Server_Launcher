@@ -38,6 +38,18 @@ fn configured_stopped_containers_are_still_attachments() {
 }
 
 #[test]
+fn a_network_name_is_used_only_when_the_id_is_empty() {
+    let network = network("project_default");
+    let row = r#"{"id":"app","name":"/app","state":"exited","mode":"bridge","networks":{
+        "project_default":{"NetworkID":""},"other":{"NetworkID":"different"}
+    }}"#;
+    let container: Container = serde_json::from_str(row).unwrap();
+    assert!(container.uses(&network));
+    let changed: Container = serde_json::from_str(&row.replace(r#":"""#, r#":"new""#)).unwrap();
+    assert!(!changed.uses(&network));
+}
+
+#[test]
 fn network_editing_allows_created_and_exited_but_blocks_transitions() {
     for state in ["created", "running", "exited"] {
         assert!(editable_network_state(state), "{state}");

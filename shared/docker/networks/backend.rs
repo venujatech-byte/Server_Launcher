@@ -172,7 +172,13 @@ pub(super) fn attachment_counts(
 }
 
 const NETWORK_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"driver":{{json .Driver}},"scope":{{json .Scope}},"ingress":{{json .Ingress}},"ipam":{{if .IPAM}}{{json .IPAM.Config}}{{else}}null{{end}},"containers":{{json .Containers}},"compose":{{if .Labels}}{{json (index .Labels "com.docker.compose.project")}}{{else}}null{{end}},"default_bridge":{{if .Options}}{{json (index .Options "com.docker.network.bridge.default_bridge")}}{{else}}null{{end}}}"#;
-const CONTAINER_FORMAT: &str = r#"{"id":{{json .Id}},"name":{{json .Name}},"state":{{json .State.Status}},"mode":{{json .HostConfig.NetworkMode}},"networks":{{json .NetworkSettings.Networks}}}"#;
+// A stopped container may have only the network name, so preserve both keys.
+const CONTAINER_FORMAT: &str = concat!(
+    r#"{"id":{{json .Id}},"name":{{json .Name}},"state":{{json .State.Status}},"#,
+    r#""mode":{{json .HostConfig.NetworkMode}},"networks":{ "#,
+    r#"{{$sep := ""}}{{range $name, $net := .NetworkSettings.Networks}}"#,
+    r#"{{$sep}}{{json $name}}:{"NetworkID":{{json $net.NetworkID}}}{{$sep = ","}}{{end}}}}"#,
+);
 
 pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory, String> {
     let cancel = Some(cancel);

@@ -15,7 +15,7 @@ use backend::*;
 use super::{
     containers::{cell, chip},
     ui_kit::requests::Read,
-    jobs::{Job, JobEngine, JobQueue, JobState, JobTarget, Preflight},
+    jobs::{Job, JobEngine, JobQueue, JobState, JobTarget, Mutations, Preflight},
     page, parse_json_lines, Engine,
 };
 use egui::{RichText, Ui};
@@ -38,11 +38,6 @@ enum Form {
     Remove(Details),
 }
 
-struct Record {
-    job: Job,
-    prior: JobState,
-}
-
 #[derive(Default)]
 pub struct Volumes {
     target: Option<JobTarget>,
@@ -62,7 +57,7 @@ pub struct Volumes {
     measured: Option<Result<String, String>>,
     form: Option<Form>,
     form_error: Option<String>,
-    records: Vec<Record>,
+    records: Mutations,
 }
 
 impl Volumes {
@@ -119,26 +114,12 @@ impl Volumes {
     ) -> Option<String> {
         let target = engine.job_target();
         self.switch_target(target.clone());
-        let mut changed = false;
-        let mut busy = false;
-        let mut latest = None;
-        for record in &mut self.records {
-            let job = record.job.snapshot();
-            if job.target != target {
-                continue;
-            }
-            if matches!(job.state, JobState::Queued | JobState::Running) {
-                busy = true;
-            } else if job.state != record.prior {
-                changed = true;
-            }
-            record.prior = job.state;
-            latest = Some(job);
-        }
-        if changed {
+        let update = self.records.poll(&target);
+        let busy = update.busy;
+        if update.changed {
             self.invalidate();
         }
-        if let Some(job) = latest {
+        if let Some(job) = update.latest {
             let state = match job.state {
                 JobState::Queued => "Queued",
                 JobState::Running => "Running",

@@ -106,10 +106,7 @@ impl Networks {
             );
         });
         if let Some(job) = submitted {
-            self.records.push(Record {
-                job,
-                prior: JobState::Queued,
-            });
+            self.records.push(job);
         }
         if close {
             self.close_form();

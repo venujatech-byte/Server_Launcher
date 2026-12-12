@@ -17,7 +17,7 @@ use backend::*;
 use super::{
     containers::{cell, chip},
     ui_kit::requests::Read,
-    jobs::{Job, JobEngine, JobOutput, JobQueue, JobState, JobTarget, Preflight},
+    jobs::{Job, JobEngine, JobOutput, JobQueue, JobState, JobTarget, Mutations, Preflight},
     page, parse_json_lines, Engine,
 };
 use egui::{RichText, Ui};
@@ -64,11 +64,6 @@ impl Action {
     }
 }
 
-struct Record {
-    job: Job,
-    prior: JobState,
-}
-
 #[derive(Default)]
 pub struct Networks {
     target: Option<JobTarget>,
@@ -83,7 +78,7 @@ pub struct Networks {
     selected: Option<String>,
     form: Option<Action>,
     form_error: Option<String>,
-    records: Vec<Record>,
+    records: Mutations,
 }
 
 impl Networks {
@@ -147,26 +142,12 @@ impl Networks {
     ) -> Option<String> {
         let target = engine.job_target();
         self.switch_target(target.clone());
-        let mut busy = false;
-        let mut changed = false;
-        let mut latest = None;
-        for record in &mut self.records {
-            let job = record.job.snapshot();
-            if job.target != target {
-                continue;
-            }
-            if matches!(job.state, JobState::Queued | JobState::Running) {
-                busy = true;
-            } else if record.prior != job.state {
-                changed = true;
-            }
-            record.prior = job.state;
-            latest = Some(job);
-        }
-        if changed {
+        let update = self.records.poll(&target);
+        let busy = update.busy;
+        if update.changed {
             self.invalidate();
         }
-        if let Some(job) = latest {
+        if let Some(job) = update.latest {
             let state = match job.state {
                 JobState::Queued => "Queued",
                 JobState::Running => "Running",

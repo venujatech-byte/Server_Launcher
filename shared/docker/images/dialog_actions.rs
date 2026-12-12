@@ -9,7 +9,7 @@ use super::{
 };
 use crate::docker::{
     images::validate_id,
-    jobs::{Job, JobQueue, JobState},
+    jobs::{JobQueue, JobState, Mutations},
     page,
     ui_kit::{form_dialog, form_header},
     Engine,
@@ -90,7 +90,7 @@ struct Review {
 pub struct ImageActions {
     review: Option<Review>,
     catalog: Catalog,
-    jobs: Vec<(Job, JobState)>,
+    jobs: Mutations,
     create_from_image: Option<(String, String)>,
 }
 
@@ -292,23 +292,9 @@ impl ImageActions {
         queue: &mut JobQueue,
         stale: bool,
     ) -> bool {
-        let target = engine.job_target();
-        let mut refreshed = false;
-        let mut latest = None;
-        for (job, prior) in &mut self.jobs {
-            let snapshot = job.snapshot();
-            if snapshot.target != target {
-                continue;
-            }
-            if !matches!(snapshot.state, JobState::Queued | JobState::Running)
-                && snapshot.state != *prior
-            {
-                refreshed = true;
-            }
-            *prior = snapshot.state;
-            latest = Some(snapshot);
-        }
-        if let Some(job) = latest {
+        let update = self.jobs.poll(&engine.job_target());
+        let refreshed = update.changed;
+        if let Some(job) = update.latest {
             let status = match job.state {
                 JobState::Queued => "Queued",
                 JobState::Running => "Running",
@@ -457,7 +443,7 @@ impl ImageActions {
             self.catalog = Default::default();
         }
         if let Some(job) = job {
-            self.jobs.push((job, JobState::Queued));
+            self.jobs.push(job);
         }
         refreshed
     }

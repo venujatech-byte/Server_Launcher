@@ -4,11 +4,13 @@ pub(super) mod view;
 mod build_steps;
 mod history;
 mod output;
+mod mutations;
 mod queue;
 #[cfg(test)]
 mod tests;
 
 pub use output::JobOutput;
+pub(super) use mutations::Mutations;
 pub use queue::JobQueue;
 pub(super) use output::{capture_job, redact};
 use output::OUTPUT_LIMIT;

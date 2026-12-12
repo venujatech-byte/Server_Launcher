@@ -98,7 +98,7 @@ pub struct DockerPage {
     maintenance: super::maintenance::Maintenance,
     installer: install::Installer,
     create: super::create::Create,
-    creation_jobs: Vec<(super::jobs::Job, super::jobs::JobState)>,
+    creation_jobs: super::jobs::Mutations,
     dockerize_handoff: Option<BuiltImageHandoff>,
     dockerize_existing: Option<ExistingBuildHandoff>,
 }

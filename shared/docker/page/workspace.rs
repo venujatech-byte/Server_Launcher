@@ -99,38 +99,18 @@ impl DockerPage {
             use super::super::events::Inventory;
             let name = host.map(target_label).unwrap_or_else(|| "This PC".into());
             let engine_name = format!("{name} · {}", engine.target().context());
-            for (job, last_state) in &mut self.creation_jobs {
-                let snapshot = job.snapshot();
-                if snapshot.target != engine.job_target() {
-                    continue;
-                }
-                if !matches!(
-                    snapshot.state,
-                    super::super::jobs::JobState::Queued | super::super::jobs::JobState::Running
-                ) && snapshot.state != *last_state
-                {
-                    self.containers.invalidate();
-                }
-                *last_state = snapshot.state;
+            let creation = self.creation_jobs.poll(&engine.job_target());
+            if creation.changed {
+                self.containers.invalidate();
             }
-            if let Some((job, _)) = self
-                .creation_jobs
-                .iter()
-                .rev()
-                .find(|(job, _)| job.snapshot().target == engine.job_target())
-            {
-                ui.label(
-                    super::super::containers::dialog_create_container::job_message(
-                        job.snapshot().state,
-                    ),
-                );
+            if let Some(job) = creation.latest {
+                ui.label(super::super::containers::dialog_create_container::job_message(job.state));
             }
             if let Some(job) = self
                 .create
                 .render(ui, engine, &engine_name, &mut self.jobs, stale)
             {
-                self.creation_jobs
-                    .push((job, super::super::jobs::JobState::Queued));
+                self.creation_jobs.push(job);
             }
             ui.add_enabled_ui(self.probe_failure.is_none(), |ui| match self.view {
                 View::Containers => {

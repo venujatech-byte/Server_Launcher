@@ -51,6 +51,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A31. Repeated SSH profile copies during setup. | Installer::render cloned the profile even while idle. | Medium | Construct Target only when starting a scan or approved install. | Avoids copying credentials during repaint. | Compiled. Before and after not measured. |
 | A32. Plugin verification omitted the endpoint. | page/install/backend/engine.rs used bare Compose and Buildx commands. | Medium | Use the same socket or Desktop context as Engine verification. | Explicit scope even with inherited settings. | Both plan regressions compiled, not executed. |
 | A33. Ambient builder endpoint could override Docker settings. | transport/command.rs CLEARED_DOCKER_ENV omitted BUILDKIT_HOST and other CLI settings. | High | Clear overrides in shared command builders and installation verification. | Keeps builder selection independent of parent environment. | Command regression compiled, not executed. |
+| A34. SSH proxy kept a sudo buffer until process exit. | transport/sudo.rs dispatch called process::exit while owning the zeroizing buffer. | High | Move ownership into proxy_ssh and wipe the bytes immediately after the write attempt. | Shortens lifetime on long streams and covers failed writes. | Success and partial-write regressions compiled, not executed. |
 
 ## Static CLI and SSH invocation counts
 

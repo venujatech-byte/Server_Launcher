@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 const PASSWORD_ENV: &str = "SERVER_LAUNCHER_DOCKER_SUDO_PASSWORD";
 const PIPE_ARG: &str = "--docker-sudo-ssh";
@@ -150,16 +150,18 @@ pub(crate) fn dispatch() {
         std::process::exit(1);
     };
     let secret = Zeroizing::new(secret.into_encoded_bytes());
-    std::process::exit(proxy_ssh(&secret).unwrap_or(1));
+    std::process::exit(proxy_ssh(secret).unwrap_or(1));
 }
 
-fn write_password(mut output: impl Write, password: &[u8]) -> io::Result<()> {
-    output.write_all(password)?;
+fn write_password(mut output: impl Write, password: &mut [u8]) -> io::Result<()> {
+    let sent = output.write_all(password);
+    password.zeroize();
+    sent?;
     output.write_all(b"\n")?;
     output.flush()
 }
 
-fn proxy_ssh(password: &[u8]) -> io::Result<i32> {
+fn proxy_ssh(mut password: Zeroizing<Vec<u8>>) -> io::Result<i32> {
     let mut argv = std::env::args_os().skip(2);
     let program = argv
         .next()
@@ -180,7 +182,7 @@ fn proxy_ssh(password: &[u8]) -> io::Result<i32> {
         let _ = child.wait();
     })?;
     let mut input = child.stdin.take().expect("SSH input is piped");
-    if write_password(&mut input, password).is_ok() {
+    if write_password(&mut input, &mut password).is_ok() {
         std::thread::spawn(move || {
             let _ = io::copy(&mut io::stdin().lock(), &mut input);
         });
@@ -226,6 +228,19 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn password_buffer_is_wiped_even_if_the_pipe_rejects_the_write() {
+        let mut password = *b"test";
+        let mut sent = Vec::new();
+        write_password(&mut sent, &mut password).unwrap();
+        assert_eq!(sent, b"test\n");
+        assert_eq!(password, [0; 4]);
+
+        let mut password = *b"test";
+        assert!(write_password(&mut [0u8; 1][..], &mut password).is_err());
+        assert_eq!(password, [0; 4]);
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_remote_askpass_and_docker_input_use_separate_channels() {
@@ -243,7 +258,8 @@ cat"#,
             .spawn()
             .unwrap();
         let mut input = child.stdin.take().unwrap();
-        write_password(&mut input, b"p $ & !").unwrap();
+        let mut password = *b"p $ & !";
+        write_password(&mut input, &mut password).unwrap();
         let archive = [0, 1, 255, 10, 3];
         input.write_all(&archive).unwrap();
         drop(input);

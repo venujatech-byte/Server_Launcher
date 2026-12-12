@@ -57,7 +57,8 @@ impl DockerPage {
 
         if let Some(Connection::Online(_, engine)) = &self.connection {
             if self.events.is_none() && self.pending.is_none() && self.probe_failure.is_none() {
-                self.events = Some(Events::start(engine.clone(), ui.ctx().clone()));
+                let ctx = ui.ctx().clone();
+                self.events = Some(Events::start(engine.clone(), move || ctx.request_repaint()));
                 self.containers.invalidate();
                 self.images.invalidate();
                 self.compose.invalidate();

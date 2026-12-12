@@ -112,7 +112,7 @@ impl Drop for Events {
 }
 
 impl Events {
-    pub fn start(engine: Engine, ctx: egui::Context) -> Self {
+    pub fn start(engine: Engine, wake: impl Fn() + Send + 'static) -> Self {
         // The page starts this worker only after Docker discovery verifies engine access.
         let state = Arc::new(Mutex::new(EventState { reachable: true, connections: 1, ..Default::default() }));
         let canceled = Arc::new(AtomicBool::new(false));
@@ -171,7 +171,7 @@ impl Events {
                                         }
                                     }
                                     if changed {
-                                        ctx.request_repaint();
+                                        wake();
                                     }
                                 }
                                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -186,7 +186,7 @@ impl Events {
                                             break;
                                         }
                                         worker_state.lock().unwrap().mark_reachable();
-                                        ctx.request_repaint();
+                                        wake();
                                     }
                                 }
                                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -198,7 +198,7 @@ impl Events {
                     }
                     let changed = worker_state.lock().unwrap().mark_unreachable();
                     if changed {
-                        ctx.request_repaint();
+                        wake();
                     }
                     for _ in 0..8 {
                         if worker_cancel.load(Ordering::Acquire) {

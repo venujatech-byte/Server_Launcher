@@ -9,6 +9,7 @@ mod history;
 mod progress;
 mod runner;
 mod spec;
+mod upload_review;
 #[cfg(test)]
 mod tests;
 

@@ -95,32 +95,26 @@ pub struct ImageActions {
 }
 
 impl ImageActions {
-    pub(in crate::docker) fn open_tag(&mut self, id: String, source: String) {
+    fn open(&mut self, action: Action) {
         self.review = Some(Review {
-            action: Action::Tag { id, source },
+            action,
             input: String::new(),
             secret: Default::default(),
             error: None,
         });
     }
 
+    pub(in crate::docker) fn open_tag(&mut self, id: String, source: String) {
+        self.open(Action::Tag { id, source });
+    }
+
     pub(in crate::docker) fn open_push(&mut self, id: String, destination: String) {
-        self.review = Some(Review {
-            action: Action::Push { id, destination },
-            input: String::new(),
-            secret: Default::default(),
-            error: None,
-        });
+        self.open(Action::Push { id, destination });
     }
 
     pub fn open_pull(&mut self) {
         self.catalog = Default::default();
-        self.review = Some(Review {
-            action: Action::Pull,
-            input: String::new(),
-            secret: Default::default(),
-            error: None,
-        });
+        self.open(Action::Pull);
     }
 
     pub fn open_import(&mut self) {
@@ -128,12 +122,7 @@ impl ImageActions {
             .add_filter("Docker image archive", &["tar", "gz", "xz", "zst", "bz2"])
             .pick_file()
         {
-            self.review = Some(Review {
-                action: Action::Import { path },
-                input: String::new(),
-                secret: Default::default(),
-                error: None,
-            });
+            self.open(Action::Import { path });
         }
     }
 
@@ -226,14 +215,7 @@ impl ImageActions {
                     .on_disabled_hover_text("Wait for the engine connection.")
                     .clicked()
                 {
-                    self.review = Some(Review {
-                        action: Action::Login {
-                            destination: reference,
-                        },
-                        input: String::new(),
-                        secret: Default::default(),
-                        error: None,
-                    });
+                    self.open(Action::Login { destination: reference });
                 }
             }
             if ui
@@ -249,15 +231,10 @@ impl ImageActions {
                     .add_filter("Docker image archive", &["tar"])
                     .save_file()
                 {
-                    self.review = Some(Review {
-                        action: Action::Export {
-                            path,
-                            id: view.id.into(),
-                            reference: view.reference().unwrap_or_else(|| view.id.into()),
-                        },
-                        input: String::new(),
-                        secret: Default::default(),
-                        error: None,
+                    self.open(Action::Export {
+                        path,
+                        id: view.id.into(),
+                        reference: view.reference().unwrap_or_else(|| view.id.into()),
                     });
                 }
             }
@@ -273,12 +250,7 @@ impl ImageActions {
                 .on_disabled_hover_text(remove_block.unwrap_or_default())
                 .clicked()
             {
-                self.review = Some(Review {
-                    action,
-                    input: String::new(),
-                    secret: Default::default(),
-                    error: None,
-                });
+                self.open(action);
             }
         });
     }

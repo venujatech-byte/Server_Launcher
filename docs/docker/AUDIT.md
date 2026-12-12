@@ -115,6 +115,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A95. Job preflight duplicated the completion path. | jobs/worker.rs Pending::run published terminal state and history separately for rejected jobs. | Low | Use one completion path and pass output policy directly to capture where applicable. | Keep cancellation precedence and completion notifications together. | Consolidated, compile checked. |
 | A96. Queue operations cloned unnecessary snapshots. | jobs/worker.rs Pending::run formatted every job as a build. jobs/queue.rs with_history and clear_finished cloned entire records for field reads. | Low | Borrow fields under the state lock and prepare a build label only for build jobs. | Avoid copying job metadata and probes. | Implemented, before and after not measured. |
 | A97. A failed pipe read published an unfinished job record. | jobs/output.rs capture_job treated every read failure as clean EOF. | High | Retry interrupted reads and report a broken capture using only complete redacted lines. | Prevent partial diagnostics from bypassing a later sensitive marker. | Implemented, regression compiled only. |
+| A98. Image history fetched unused layer metadata. | images/backend.rs history requested every field but tab_history.rs render consumes two. | Low | Request only CreatedSince and CreatedBy as JSON. | Omit unused IDs, sizes and comments from the response. | Implemented, before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

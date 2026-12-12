@@ -124,9 +124,10 @@ pub(in crate::docker) fn validate_id(id: &str) -> Result<(), String> {
 
 pub(super) fn history(engine: &Engine, id: &str, cancel: &AtomicBool) -> Result<Vec<Value>, String> {
     validate_id(id)?;
+    const FORMAT: &str = r#"{"CreatedSince":{{json .CreatedSince}},"CreatedBy":{{json .CreatedBy}}}"#;
     parse_json_lines(&engine.read_with_cancel(
         "image",
-        &["history", "--no-trunc", "--format", "{{json .}}", "--", id],
+        &["history", "--no-trunc", "--format", FORMAT, "--", id],
         Some(cancel),
     )?)
 }

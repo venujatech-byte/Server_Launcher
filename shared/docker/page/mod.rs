@@ -69,6 +69,7 @@ pub(super) struct BuiltImageHandoff {
 
 #[derive(Default)]
 pub struct DockerPage {
+    hidden: bool,
     target: String,
     pending: Option<PendingProbe>,
     recheck: bool,
@@ -154,7 +155,7 @@ impl DockerPage {
             self.target.clear();
             self.pending = None;
             self.probe_failure = None;
-            self.stop_events();
+            self.pause_workspace();
             self.take_inventory();
         }
     }
@@ -173,7 +174,7 @@ impl DockerPage {
 
     fn switch_inventory(&mut self, identity: String) {
         // Tear down streams and confirmations before caching a target's display state.
-        self.stop_events();
+        self.pause_workspace();
         self.probe_failure = None;
         let previous = std::mem::replace(&mut self.target, identity);
         let old = self.take_inventory();
@@ -253,6 +254,7 @@ impl DockerPage {
         selected: &str,
         hosts: &[SshRemoteHost],
     ) -> bool {
+        self.hidden = false;
         let ctx = ui.ctx().clone();
         self.jobs.wake_on_change(move || ctx.request_repaint());
         match_widgets(ui);
@@ -393,6 +395,14 @@ impl DockerPage {
     }
 
     pub fn stop_events(&mut self) {
+        // Both editions call this on every frame outside the Docker page.
+        if !self.hidden {
+            self.hidden = true;
+            self.pause_workspace();
+        }
+    }
+
+    fn pause_workspace(&mut self) {
         self.sudo_prompt = false;
         self.sudo_input.zeroize();
         self.recheck |= self.pending.take().is_some();

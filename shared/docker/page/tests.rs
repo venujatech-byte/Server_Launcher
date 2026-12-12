@@ -47,6 +47,8 @@ fn leaving_docker_cancels_the_pending_probe_and_requests_a_new_check() {
         ..Default::default()
     };
     page.stop_events();
+    assert!(page.hidden);
+    page.stop_events();
     assert!(page.sudo_input.is_empty());
     assert!(!page.sudo_prompt);
     assert!(cancel.load(Ordering::Acquire));

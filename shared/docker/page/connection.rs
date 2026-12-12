@@ -213,9 +213,8 @@ impl Drop for PendingProbe {
 impl DockerPage {
     // Discard outstanding results for the old target before starting a new probe.
     pub(super) fn refresh(&mut self, ui: &Ui, selected: &str, host: Option<&SshRemoteHost>) {
-        self.stop_events();
+        self.pause_workspace();
         self.recheck = false;
-        self.lifecycle.clear_review();
         let local = selected == "local";
         let query = self.ssh_query(host);
         let host = host.cloned();

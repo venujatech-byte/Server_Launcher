@@ -148,20 +148,15 @@ pub(super) struct Review {
     pub(super) config: String,
     pub(super) summary: [Option<usize>; 4],
     pub(super) status_error: Option<String>,
+    pub(super) container_counts: Option<(usize, usize)>,
     pub(super) effective_digest: Option<[u8; 32]>,
 }
 
 impl Review {
-    pub(super) fn container_counts(&self) -> Option<(usize, usize)> {
-        self.services
-            .iter()
-            .try_fold((0, 0), |(running, total), service| {
-                let (service_running, service_total) = service.status?;
-                Some((running + service_running, total + service_total))
-            })
-    }
-
     pub(super) fn set_service_status(&mut self, status: &[ServiceStatus]) {
+        // Verified project containers can outlive a service removed from the config.
+        let running = status.iter().filter(|row| row.state == "running").count();
+        self.container_counts = Some((running, status.len()));
         for service in &mut self.services {
             let count = status
                 .iter()
@@ -264,6 +259,7 @@ impl Review {
             config,
             summary,
             status_error: None,
+            container_counts: None,
             effective_digest: None,
         }
     }

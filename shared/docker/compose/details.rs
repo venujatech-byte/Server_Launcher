@@ -18,7 +18,7 @@ impl Compose {
                 if let Some((running, total)) = self
                     .review
                     .as_ref()
-                    .and_then(|review| review.as_ref().ok()?.container_counts())
+                    .and_then(|review| review.as_ref().ok()?.container_counts)
                 {
                     let (caption, color) = if total == 0 {
                         ("Not created".into(), p.text_muted)

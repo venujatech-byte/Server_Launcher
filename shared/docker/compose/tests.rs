@@ -96,7 +96,7 @@ fn compose_review_uses_only_identity_checked_service_status() {
     verify_status_ids(&rows, [id].into()).unwrap();
     review.set_service_status(&rows);
     assert_eq!(review.services[0].status, Some((1, 1)));
-    assert_eq!(review.container_counts(), Some((1, 1)));
+    assert_eq!(review.container_counts, Some((1, 1)));
 }
 
 #[test]
@@ -204,4 +204,18 @@ fn compose_row_identity_distinguishes_same_name_projects() {
     other.files = vec!["/srv/fixture/second.yaml".into()];
     let list = egui::Id::new("compose-projects");
     assert_ne!(list.with(&project), list.with(&other));
+}
+
+#[test]
+fn project_totals_require_status_and_include_containers_from_removed_services() {
+    let mut review = Review::from_model(&json!({"services": {}}));
+    assert_eq!(review.container_counts, None);
+    review.set_service_status(&[ServiceStatus {
+        id: "b".repeat(64),
+        service: "old".into(),
+        state: "running".into(),
+    }]);
+    assert_eq!(review.container_counts, Some((1, 1)));
+    review.set_service_status(&[]);
+    assert_eq!(review.container_counts, Some((0, 0)));
 }

@@ -40,7 +40,7 @@ fn summary(ui: &mut Ui, review: &Review) {
     } else {
         "Loopback only"
     };
-    let counts = review.container_counts();
+    let counts = review.container_counts;
     let running = counts.map_or("—".to_owned(), |(running, total)| {
         format!("{running} of {total}")
     });

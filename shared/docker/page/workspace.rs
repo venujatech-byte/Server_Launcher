@@ -75,6 +75,11 @@ impl DockerPage {
                     .response
                     .rect
             });
+            if stale {
+                self.jobs_view.disconnected();
+            } else if self.view != View::Jobs {
+                self.jobs_view.pause_reads();
+            }
             if self.view != View::Containers {
                 self.containers.pause_reads();
             }
@@ -213,6 +218,9 @@ impl DockerPage {
                     }
                 }
                 View::Jobs => {
+                    if !stale {
+                        self.jobs_view.reconcile(ui, &self.jobs, engine, event_state.connections);
+                    }
                     let machine = super::super::jobs::JobTarget::machine_name(host);
                     if let Some(id) = self.jobs_view.render(
                         ui,
@@ -223,6 +231,7 @@ impl DockerPage {
                         Some(tabs),
                     ) {
                         if self.builds.open_rebuild(id, &engine.job_target()) {
+                            self.jobs_view.pause_reads();
                             self.view = View::Builds;
                             ui.ctx().request_repaint();
                         }
@@ -232,6 +241,7 @@ impl DockerPage {
             self.maintenance
                 .render(ui, engine, &engine_name, stale, &mut self.jobs);
         } else {
+            self.jobs_view.disconnected();
             ui.add_space(8.0);
             if ui
                 .selectable_label(self.view == View::Jobs, "Jobs")

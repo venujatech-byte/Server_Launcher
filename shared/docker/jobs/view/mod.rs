@@ -11,7 +11,6 @@ use reconcile::start_check;
 use crate::docker::{
     containers::chip,
     ui_kit::requests::Read,
-    events::EventState,
     jobs::{JobQueue, JobSnapshot, JobState, JobTarget, Probe},
     page, parse_json_lines, Engine,
 };
@@ -67,11 +66,17 @@ pub struct JobsView {
 }
 
 impl JobsView {
+    pub fn pause_reads(&mut self) {
+        for check in self.checks.values_mut() {
+            if check.pending.take().is_some() {
+                check.epoch = 0;
+            }
+        }
+    }
+
     pub fn disconnected(&mut self) {
         if self.connection.take().is_some() {
-            for check in self.checks.values_mut() {
-                check.pending = None;
-            }
+            self.pause_reads();
         }
     }
 
@@ -79,17 +84,14 @@ impl JobsView {
         &mut self,
         ui: &Ui,
         jobs: &JobQueue,
-        connection: Option<(&Engine, EventState)>,
+        engine: &Engine,
+        connections: u64,
     ) {
         let records = jobs.records();
         self.checks
             .retain(|id, _| records.iter().any(|job| job.snapshot().id == *id));
-        let Some((engine, events)) = connection.filter(|(_, events)| events.reachable) else {
-            self.disconnected();
-            return;
-        };
         let target = engine.job_target();
-        let identity = (target.clone(), events.connections);
+        let identity = (target.clone(), connections);
         if self.connection.as_ref() != Some(&identity) {
             self.disconnected();
             self.epoch = self.epoch.saturating_add(1);

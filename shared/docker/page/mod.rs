@@ -311,11 +311,6 @@ impl DockerPage {
         }
         let event_state = self.events.as_ref().map(Events::state).unwrap_or_default();
 
-        let connection = match &self.connection {
-            Some(Connection::Online(_, engine)) => Some((engine, event_state)),
-            _ => None,
-        };
-        self.jobs_view.reconcile(ui, &self.jobs, connection);
         if let Some(Connection::Online(_, engine)) = self.connection.as_ref().filter(|_| self.pending.is_none() && self.probe_failure.is_none()) {
             if let Some(handoff) = self.dockerize_existing.take() {
                 if handoff.machine == selected

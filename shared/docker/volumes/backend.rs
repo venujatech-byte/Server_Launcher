@@ -38,6 +38,8 @@ pub(super) struct Container {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) state: String,
+    // Explicit null means empty. A missing field cannot prove non-use.
+    #[serde(deserialize_with = "Option::deserialize")]
     mounts: Option<Vec<Mount>>,
 }
 

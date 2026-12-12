@@ -60,6 +60,8 @@ fn network_attachment_inventory_requires_every_requested_container() {
     let row = serde_json::json!({
         "id": id, "name": "/app", "state": "exited", "mode": "bridge", "networks": null
     }).to_string();
+    let partial = serde_json::json!({"id":id, "name":"/app", "state":"exited", "mode":"bridge"});
+    assert!(checked_containers(&partial.to_string(), &[id.clone()]).is_err());
     assert!(checked_containers(&row, &[id.clone()]).is_ok());
     assert!(checked_containers("", &[id.clone()]).is_err());
     assert!(checked_containers(&format!("{row}\n{row}"), &[id]).is_err());
@@ -70,7 +72,9 @@ fn batched_network_details_must_match_the_resource_list() {
     let separator = crate::docker::inventory::LIST_SEPARATOR;
     let id = "a".repeat(64);
     let listed = serde_json::json!(id);
-    let row = serde_json::json!({"id": id, "name": "fixture", "driver": "bridge"});
+    let mut row = serde_json::json!({"id": id, "name": "fixture", "driver": "bridge"});
+    assert!(checked_network_snapshot(&format!("{listed}\n{separator}{row}\n")).is_err());
+    row["containers"] = serde_json::Value::Null;
     assert_eq!(checked_network_snapshot(&format!("{listed}\n{separator}{row}\n")).unwrap().len(), 1);
     assert!(checked_network_snapshot(&format!("{listed}\n{separator}")).is_err());
     assert!(checked_network_snapshot(&format!("{separator}{row}\n")).is_err());

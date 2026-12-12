@@ -14,6 +14,8 @@ pub(super) struct Network {
     ingress: Option<bool>,
     default_bridge: Option<String>,
     pub(super) ipam: Option<Vec<Subnet>>,
+    // Explicit null means empty. A missing field cannot prove non-use.
+    #[serde(deserialize_with = "Option::deserialize")]
     containers: Option<BTreeMap<String, Endpoint>>,
 }
 
@@ -61,6 +63,8 @@ pub(super) struct Container {
     pub(super) name: String,
     pub(super) state: String,
     mode: String,
+    // Explicit null means empty. A missing field cannot prove non-use.
+    #[serde(deserialize_with = "Option::deserialize")]
     networks: Option<HashMap<String, Configured>>,
 }
 

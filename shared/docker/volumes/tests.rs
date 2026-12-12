@@ -7,6 +7,10 @@ fn a_volume_snapshot_requires_complete_attachment_data() {
     let mut index = HashMap::new();
     assert!(verified_attachments("", &["missing"], &mut index).is_err());
     assert!(verified_attachments("", &[] as &[&str], &mut index).is_ok());
+    let mut row = serde_json::json!({"id":"id","name":"/db","state":"exited"});
+    assert!(verified_attachments(&row.to_string(), &["id"], &mut index).is_err());
+    row["mounts"] = serde_json::Value::Null;
+    assert!(verified_attachments(&row.to_string(), &["id"], &mut index).is_ok());
 }
 use super::actions::same_identity;
 

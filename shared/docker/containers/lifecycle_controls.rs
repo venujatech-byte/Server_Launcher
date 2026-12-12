@@ -31,38 +31,43 @@ impl Lifecycle {
         } else {
             "A job is already running on this engine."
         };
-        let mut requested = None;
-        // This toolbar is laid out from the trailing edge of the header.
-        if available.contains(&Action::Stop) {
-            let icon = crate::lucide::STOP_FILLED;
+        let clicked = |ui: &mut Ui, action: Action| {
+            let (icon, fill, text) = match action {
+                Action::Stop => (crate::lucide::STOP_FILLED, p.danger, egui::Color32::WHITE),
+                Action::Restart => (crate::lucide::REFRESH_CW, p.info_subtle, p.info),
+                Action::Pause => (crate::lucide::PAUSE, p.bg_button, p.text_primary),
+                Action::Unpause => (crate::lucide::PLAY, p.bg_button, p.text_primary),
+                Action::Start => (crate::lucide::PLAY_FILLED, p.accent, p.accent_text),
+                _ => return false,
+            };
             let label = if captions {
-                format!("{icon}  Stop")
+                format!("{icon}  {}", action.label())
             } else {
                 icon.into()
             };
-            let button = egui::Button::new(RichText::new(label).color(egui::Color32::WHITE))
-                .fill(p.danger)
-                .stroke(egui::Stroke::NONE)
+            let button = egui::Button::new(RichText::new(label).color(text))
+                .fill(fill)
                 .rounding(100.0)
                 .min_size(egui::Vec2::splat(ui.spacing().interact_size.y));
-            if ui
+            let (button, hint) = if action == Action::Stop {
+                (button.stroke(egui::Stroke::NONE), "Stop container")
+            } else {
+                (button, action.label())
+            };
+            ui
                 .add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
-                .on_hover_text("Stop container")
+                .on_hover_text(hint)
                 .on_disabled_hover_text(reason)
                 .clicked()
-            {
-                requested = Some(Action::Stop);
-            }
-        }
-        if available
-            .iter()
-            .any(|action| matches!(action, Action::Rename | Action::Remove))
-        {
+        };
+        // This toolbar is laid out from the trailing edge of the header.
+        let mut requested = (available.contains(&Action::Stop) && clicked(ui, Action::Stop))
+            .then_some(Action::Stop);
+        let mut menu = available.iter().copied()
+            .filter(|action| matches!(action, Action::Rename | Action::Remove)).peekable();
+        if menu.peek().is_some() {
             ui.menu_button("⋯", |ui| {
-                for &action in available
-                    .iter()
-                    .filter(|action| matches!(action, Action::Rename | Action::Remove))
-                {
+                for action in menu {
                     if ui
                         .add_enabled(!busy && !stale, egui::Button::new(action.label()))
                         .on_disabled_hover_text(reason)
@@ -77,28 +82,7 @@ impl Lifecycle {
             .on_hover_text("More container actions");
         }
         for &action in available.iter().rev() {
-            let (icon, fill, text) = match action {
-                Action::Restart => (crate::lucide::REFRESH_CW, p.info_subtle, p.info),
-                Action::Pause => (crate::lucide::PAUSE, p.bg_button, p.text_primary),
-                Action::Unpause => (crate::lucide::PLAY, p.bg_button, p.text_primary),
-                Action::Start => (crate::lucide::PLAY_FILLED, p.accent, p.accent_text),
-                _ => continue,
-            };
-            let label = if captions {
-                format!("{icon}  {}", action.label())
-            } else {
-                icon.into()
-            };
-            let button = egui::Button::new(RichText::new(label).color(text))
-                .fill(fill)
-                .rounding(100.0)
-                .min_size(egui::Vec2::splat(ui.spacing().interact_size.y));
-            if ui
-                .add_enabled(!busy && !stale, crate::docker::page::focus_button(button))
-                .on_hover_text(action.label())
-                .on_disabled_hover_text(reason)
-                .clicked()
-            {
+            if action != Action::Stop && clicked(ui, action) {
                 requested = Some(action);
             }
         }

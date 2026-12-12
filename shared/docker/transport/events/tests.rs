@@ -1,6 +1,7 @@
 //! Check event stream recovery, cancellation and inventory invalidation.
 
 use super::*;
+use super::record::parse_event;
 
 #[cfg(unix)]
 #[test]

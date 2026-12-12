@@ -10,7 +10,7 @@ The paths below are relative to `shared/docker/`.
 | Docker installation progress | `page/install/dialog_progress.rs` | `page/install/mod.rs`, `page/install/backend/mod.rs`, `page/install/backend/target.rs` |
 | Restart Docker confirmation | `page/dialog_restart.rs` | Edition-specific Docker branch in `src/app.rs` |
 | Docker sudo password | `page/dialog_sudo.rs` | `page/connection.rs`, `transport/sudo.rs` |
-| Workspace navigation | `page/view.rs`, `page/workspace.rs` | `page/connection.rs`, `transport/events.rs` |
+| Workspace navigation | `page/view.rs`, `page/workspace.rs` | `page/connection.rs`, `transport/events.rs`, `transport/events/record.rs` |
 | Containers list and menu | `containers/view.rs`, `containers/row_menu.rs` | `containers/backend.rs` |
 | Container Overview | `containers/tab_overview.rs`, `containers/tab_stats/overview.rs` | `containers/backend.rs`, `containers/preview.rs`, `containers/stats_backend.rs` |
 | Container Logs | `containers/tab_logs.rs`, `containers/log_view.rs`, `containers/log_view/controls.rs`, `containers/log_entry.rs` | `containers/logs_backend.rs`, `containers/log_model.rs`, `transport/engine.rs` |

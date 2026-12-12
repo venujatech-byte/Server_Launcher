@@ -198,7 +198,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc, Arc,
 };
-use zeroize::Zeroize;
 
 pub(super) struct PendingProbe {
     pub(super) result: mpsc::Receiver<(Connection, bool)>,
@@ -214,8 +213,6 @@ impl Drop for PendingProbe {
 impl DockerPage {
     // Discard outstanding results for the old target before starting a new probe.
     pub(super) fn refresh(&mut self, ui: &Ui, selected: &str, host: Option<&SshRemoteHost>) {
-        self.sudo_prompt = false;
-        self.sudo_input.zeroize();
         self.stop_events();
         self.recheck = false;
         self.lifecycle.clear_review();

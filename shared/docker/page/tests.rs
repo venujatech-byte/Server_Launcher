@@ -41,10 +41,14 @@ fn leaving_docker_cancels_the_pending_probe_and_requests_a_new_check() {
     let (_sender, result) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let mut page = DockerPage {
+        sudo_prompt: true,
+        sudo_input: Zeroizing::new("unsubmitted".into()),
         pending: Some(PendingProbe { result, cancel: Arc::clone(&cancel) }),
         ..Default::default()
     };
     page.stop_events();
+    assert!(page.sudo_input.is_empty());
+    assert!(!page.sudo_prompt);
     assert!(cancel.load(Ordering::Acquire));
     assert!(page.pending.is_none());
     assert!(page.recheck);

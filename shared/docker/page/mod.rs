@@ -155,8 +155,6 @@ impl DockerPage {
             self.pending = None;
             self.connection = None;
             self.probe_failure = None;
-            self.sudo_prompt = false;
-            self.sudo_input.zeroize();
             self.stop_events();
         }
     }
@@ -395,6 +393,8 @@ impl DockerPage {
     }
 
     pub fn stop_events(&mut self) {
+        self.sudo_prompt = false;
+        self.sudo_input.zeroize();
         self.recheck |= self.pending.take().is_some();
         self.events = None;
         self.jobs_view.disconnected();

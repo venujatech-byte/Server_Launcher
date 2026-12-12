@@ -24,38 +24,28 @@ impl Pending {
         self.job.live.lock().unwrap().stage = "Checking prerequisites";
         self.job.persist_history();
         self.job.wake();
-        let check = self.preflight.map_or(Ok(()), |check| check());
-        if check.is_err() || self.job.cancel_requested() {
-            let mut data = self.job.data.lock().unwrap();
-            data.finished_at = Some(SystemTime::now());
-            if self.job.cancel_requested() {
-                self.job.change_state(&mut data, JobState::Canceled);
-            } else if let Err(error) = check {
-                self.job.change_state(&mut data, JobState::Failed);
-                data.output = diagnostic(error).into();
-            }
-            let state = data.state;
-            drop(data);
-            self.job.mirror_build(crate::docker::builds::state(state));
-            self.job.persist_history();
-            self.job.wake();
-            return;
-        }
-        self.job.live.lock().unwrap().stage = "Starting engine command";
-        let recorded_in_runner = matches!(&self.task, Task::Command(_) | Task::Create(_) | Task::Archive(_));
-        let mut output_policy = self.output;
-        let result = match self.task {
-            Task::Login(command, secret, access) => {
-                crate::docker::registry::login_process(command, &access, secret, &self.job, self.timeout)
-            }
-            Task::Archive(archive) => archive.run(
-                &self.job, self.timeout, std::mem::replace(&mut output_policy, JobOutput::Hidden),
-            ),
-            Task::Build(request) => request.run(&self.job, self.timeout),
-            Task::Create(request) => request.run(&self.job, self.timeout),
-            Task::Command(command) => {
-                let output = std::mem::replace(&mut output_policy, JobOutput::Hidden);
-                capture_job(command, self.timeout, &self.job, output, None, None)
+        let failure = self.preflight.and_then(|check| check().err());
+        let mut policy = None;
+        let result = if failure.is_some() || self.job.cancel_requested() {
+            Err(io::Error::from(io::ErrorKind::Interrupted))
+        } else {
+            self.job.live.lock().unwrap().stage = "Starting engine command";
+            let job = &self.job;
+            let timeout = self.timeout;
+            match self.task {
+                Task::Login(command, secret, access) => {
+                    policy = Some(self.output);
+                    crate::docker::registry::login_process(command, &access, secret, job, timeout)
+                }
+                Task::Build(request) => {
+                    policy = Some(self.output);
+                    request.run(job, timeout)
+                }
+                Task::Create(request) => request.run(job, timeout),
+                Task::Archive(archive) => archive.run(job, timeout, self.output),
+                Task::Command(command) => {
+                    capture_job(command, timeout, job, self.output, None, None)
+                }
             }
         };
         let dispatched = self.job.live.lock().unwrap().dispatched;
@@ -75,18 +65,16 @@ impl Pending {
                 let mut bytes = output.stdout;
                 bytes.extend_from_slice(b"\n");
                 bytes.extend_from_slice(&output.stderr);
-                (
-                    state,
-                    if recorded_in_runner {
-                        String::from_utf8_lossy(&bytes).trim().to_owned()
-                    } else {
-                        output_policy.render(&bytes)
-                    },
-                )
+                let text = match policy {
+                    Some(policy) => policy.render(&bytes),
+                    None => String::from_utf8_lossy(&bytes).trim().to_owned(),
+                };
+                (state, text)
             }
             Err(_) if !dispatched && self.job.cancel_requested() => {
                 (JobState::Canceled, String::new())
             }
+            Err(_) if let Some(message) = failure => (JobState::Failed, diagnostic(message)),
             Err(error)
                 if !dispatched
                     && matches!(

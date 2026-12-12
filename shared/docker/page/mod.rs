@@ -153,9 +153,9 @@ impl DockerPage {
         if !self.target.is_empty() && self.target != "local" && !profiles.contains(&self.target) {
             self.target.clear();
             self.pending = None;
-            self.connection = None;
             self.probe_failure = None;
             self.stop_events();
+            self.take_inventory();
         }
     }
 

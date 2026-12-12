@@ -94,6 +94,7 @@ fn removing_an_ssh_profile_drops_its_cached_docker_secret() {
         std::path::Path::new("/home/testuser")).remove(0);
     let remote = crate::docker::ssh_engine::profile_binding(&host);
     let mut page = DockerPage { target: remote.clone(), ..Default::default() };
+    page.verified_at = Some(Instant::now());
     for key in [remote, "local".into()] {
         page.sudo_passwords.insert(key, Secret::new(Zeroizing::new("fixture only".into())).unwrap());
     }
@@ -103,6 +104,7 @@ fn removing_an_ssh_profile_drops_its_cached_docker_secret() {
     assert!(page.sudo_password(Some(&host)).is_none());
     assert!(page.sudo_password(None).is_some());
     assert!(page.target.is_empty());
+    assert!(page.verified_at.is_none());
 }
 
 #[cfg(unix)]

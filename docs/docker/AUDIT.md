@@ -54,6 +54,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A34. SSH proxy kept a sudo buffer until process exit. | transport/sudo.rs dispatch called process::exit while owning the zeroizing buffer. | High | Move ownership into proxy_ssh and wipe the bytes immediately after the write attempt. | Shortens lifetime on long streams and covers failed writes. | Success and partial-write regressions compiled, not executed. |
 | A35. Proxy startup could strand SSH. | transport/sudo.rs proxy_ssh assumed a pipe and infallible thread startup and ignored password write failure. | High | Close the pipe and terminate and reap the child on input setup errors. | No orphaned SSH waiting for payload. | Missing-pipe regression compiled, not executed. |
 | A36. Unsubmitted sudo input survived leaving Docker. | page/mod.rs stop_events left the editor open until the next refresh. | High | Clear and zeroize the editor on every page exit. | Discards draft credentials while retaining the approved session. | Exit regression compiled, not executed. |
+| A37. Removed active profile retained the last inventory. | page/mod.rs retain_ssh_profiles dropped only the active connection until Docker reopened. | Medium | Discard the entire active snapshot after closing reads. | Releases old resource details and verification time even while hidden. | Profile removal regression compiled, not executed. |
 
 ## Static CLI and SSH invocation counts
 

@@ -86,6 +86,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A66. Local sudo and the SSH proxy received a password in their environment. | transport/sudo.rs local_command and ssh_command used an environment variable. | High | Prefix stdin with the credential, preserve the payload pipe and remove the proxy from both editions. | No sudo password in process arguments or environment. | Implemented, argument, EOF and binary payload regressions compiled only. |
 | A67. Volume inventory included unused host paths. | volumes/backend.rs MOUNT_FORMAT requested full mounts for every container. | Medium | Project type, volume name, destination and write permission in the inspect template. | Reduce attachment data per read. | Implemented, before and after not measured. |
 | A68. Container network reads transferred unused settings. | networks/backend.rs CONTAINER_FORMAT included addresses, aliases and driver data per network. | Medium | Request each network name and ID for attachment matching. | Reduce per-container output. | Implemented, before and after not measured. |
+| A69. Duplicate upload checksums. | images/archives.rs hash_archive and context_upload/archive.rs digest both streamed SHA-256. | Low | Share the cancellable digest loop. | One checksum implementation. | Consolidated, compile checked. |
 
 ## Static CLI and SSH invocation counts
 

@@ -5,13 +5,11 @@ use crate::docker::{
     jobs::{capture_job, Job, JobOutput, JobQueue},
     DockerCommand, Engine,
 };
-use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read, Seek},
+    io::{self, Seek},
     path::{Path, PathBuf},
     process::{Output, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -87,7 +85,7 @@ fn import(engine: &Engine, path: &Path, job: &Job, timeout: Duration, policy: Jo
     let command = match engine {
         Engine::Local(_) => engine.command(docker),
         Engine::Remote(ssh) => {
-            let digest = hash_archive(&mut file, job.cancel_flag())?;
+            let digest = crate::docker::context_upload::digest(&mut file, job.cancel_flag())?;
             file.rewind()?;
             let script = verified_load_script(&docker, &digest);
             crate::docker::remote_binary_command(ssh, &script)
@@ -177,22 +175,6 @@ fn persist(archive: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
                 error.error
             }
         })
-}
-
-fn hash_archive(file: &mut File, cancel: &AtomicBool) -> io::Result<String> {
-    let mut hash = Sha256::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        if cancel.load(Ordering::Acquire) {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        hash.update(&buffer[..count]);
-    }
-    Ok(format!("{:x}", hash.finalize()))
 }
 
 fn verified_load_script(docker: &DockerCommand, digest: &str) -> String {

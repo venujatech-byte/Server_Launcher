@@ -37,12 +37,14 @@ pub(super) fn pack(root: &Path, archive: &tempfile::NamedTempFile, cancel: &Atom
     }
 }
 
-pub(super) fn digest(mut file: File, cancel: &AtomicBool) -> Result<String, String> {
+pub(in crate::docker) fn digest(mut file: impl Read, cancel: &AtomicBool) -> io::Result<String> {
     let mut hash = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     loop {
-        check_cancel(cancel)?;
-        let count = file.read(&mut buffer).map_err(describe)?;
+        if cancel.load(Ordering::Acquire) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let count = file.read(&mut buffer)?;
         if count == 0 {
             return Ok(format!("{:x}", hash.finalize()));
         }

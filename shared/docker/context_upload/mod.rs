@@ -7,7 +7,8 @@ mod rules;
 mod tests;
 
 pub use archive::remote_prefix;
-use archive::{digest, pack};
+pub(super) use archive::digest;
+use archive::pack;
 pub(super) use paths::{is_link, open_regular};
 use paths::{archive_path, safe_path};
 use rules::{contains_private_key, effective_ignore, excluded_name, ignore_changed, ignored,
@@ -237,7 +238,8 @@ impl Manifest {
         let archive = tempfile::NamedTempFile::new().map_err(describe)?;
         pack(snapshot.path(), &archive, cancel)?;
         let archive_bytes = archive.as_file().metadata().map_err(describe)?.len();
-        let digest = digest(archive.reopen().map_err(describe)?, cancel)?;
+        let digest = digest(archive.reopen().map_err(describe)?, cancel)
+            .map_err(|error| check_cancel(cancel).err().unwrap_or_else(|| describe(error)))?;
         Ok(Self {
             archive,
             files,

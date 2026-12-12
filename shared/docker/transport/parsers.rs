@@ -65,12 +65,16 @@ pub fn parse_inspect(input: &str) -> Result<Vec<serde_json::Value>, String> {
     }
 }
 
-pub(in crate::docker) fn single_inspect(input: &str) -> Result<serde_json::Value, String> {
+pub(in crate::docker) fn single_inspect(input: &str, expected_id: Option<&str>) -> Result<serde_json::Value, String> {
     let mut records = parse_inspect(input)?;
     if records.len() != 1 || !records[0].is_object() {
         return Err("Docker inspect did not return exactly one resource.".into());
     }
-    Ok(records.remove(0))
+    let record = records.remove(0);
+    if expected_id.is_some_and(|id| record["Id"].as_str() != Some(id)) {
+        return Err("Docker inspect returned a different resource. Refresh and try again.".into());
+    }
+    Ok(record)
 }
 
 #[derive(Clone, Debug, PartialEq)]

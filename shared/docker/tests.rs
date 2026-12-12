@@ -121,9 +121,13 @@ fn parses_json_lines_and_inspect_shapes() {
 #[test]
 fn single_inspect_requires_exactly_one_object() {
     use super::parsers::single_inspect;
-    assert_eq!(single_inspect(r#"{"Id":"abc"}"#).unwrap()["Id"], "abc");
+    for response in [r#"{"Id":"other"}"#, "{}"] {
+        assert!(single_inspect(response, Some("abc")).is_err());
+    }
+    assert!(single_inspect(r#"{"Id":"abc"}"#, None).is_ok());
+    assert_eq!(single_inspect(r#"{"Id":"abc"}"#, Some("abc")).unwrap()["Id"], "abc");
     for output in ["[]", "[{},{}]", "[null]", "{}\n{}"] {
-        assert!(single_inspect(output).is_err(), "{output}");
+        assert!(single_inspect(output, None).is_err(), "{output}");
     }
 }
 

@@ -43,7 +43,12 @@ impl Engine {
     ) -> Result<serde_json::Value, String> {
         let args = ["inspect", "--format", "{{json .}}", "--", selector];
         let output = self.read_with_cancel(resource, &args, cancel)?;
-        parsers::single_inspect(&output)
+        let expected = match resource {
+            "container" => Some(selector),
+            "image" if selector.strip_prefix("sha256:").is_some_and(valid_container_id) => Some(selector),
+            _ => None,
+        };
+        parsers::single_inspect(&output, expected)
     }
 
     pub(in crate::docker) fn read_with_cancel(

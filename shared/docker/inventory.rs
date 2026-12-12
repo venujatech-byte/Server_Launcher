@@ -7,9 +7,9 @@ pub(super) const LIST_SEPARATOR: &str = "\x1d\n";
 const SEPARATOR: &str = "\x1e\n";
 const FAILED: &str = "\x1efailed\n";
 
-pub(super) struct InventoryRead {
-    pub rows: String,
-    pub attachments: Option<(String, String)>,
+pub(super) struct InventoryRead<'a> {
+    pub rows: &'a str,
+    pub attachments: Option<(&'a str, &'a str)>,
 }
 
 pub(super) fn remote_snapshot(
@@ -18,27 +18,25 @@ pub(super) fn remote_snapshot(
     inspect_list: Option<DockerCommand>,
     inspect_format: &str,
     cancel: Option<&AtomicBool>,
-) -> Option<Result<InventoryRead, String>> {
+) -> Result<Option<String>, String> {
     let Engine::Remote(ssh) = engine else {
-        return None;
+        return Ok(None);
     };
     // A password-backed askpass session authorizes one Docker command at a time.
     if matches!(engine.target().access, Access::Password(_)) {
-        return None;
+        return Ok(None);
     }
     let command = snapshot_script(engine, list, inspect_list, inspect_format);
     snapshot_result(ssh.probe_script(&command, cancel))
 }
 
-fn snapshot_result(result: Result<Vec<u8>, SshDockerFailure>) -> Option<Result<InventoryRead, String>> {
+fn snapshot_result(result: Result<Vec<u8>, SshDockerFailure>) -> Result<Option<String>, String> {
     // A combined read has one deadline and output limit for the whole batch.
     if matches!(result, Err(SshDockerFailure::ReadTimeout | SshDockerFailure::Docker(ProbeFailure::OutputLimit))) {
-        return None;
+        return Ok(None);
     }
-    Some(result.map_err(super::engine::read_failure).and_then(|bytes| {
-        let output = String::from_utf8(bytes).map_err(|_| "Docker returned unreadable inventory.")?;
-        split_snapshot(output)
-    }))
+    let bytes = result.map_err(super::engine::read_failure)?;
+    String::from_utf8(bytes).map(Some).map_err(|_| "Docker returned unreadable inventory.".into())
 }
 
 fn snapshot_script(
@@ -114,7 +112,7 @@ read_attachments || printf '\036failed\n'
     )
 }
 
-fn split_snapshot(output: String) -> Result<InventoryRead, String> {
+pub(super) fn split_snapshot(output: &str) -> Result<InventoryRead<'_>, String> {
     let (rows, rest) = output
         .split_once(SEPARATOR)
         .ok_or("Docker returned an incomplete inventory.")?;
@@ -124,12 +122,9 @@ fn split_snapshot(output: String) -> Result<InventoryRead, String> {
         let (ids, inspected) = rest
             .split_once(SEPARATOR)
             .ok_or("Docker returned incomplete attachments.")?;
-        Some((ids.into(), inspected.into()))
+        Some((ids, inspected))
     };
-    Ok(InventoryRead {
-        rows: rows.into(),
-        attachments,
-    })
+    Ok(InventoryRead { rows, attachments })
 }
 
 #[cfg(test)]
@@ -139,10 +134,11 @@ mod tests {
 
     #[test]
     fn oversize_or_timed_out_snapshots_fall_back_to_separate_reads() {
-        assert!(snapshot_result(Err(SshDockerFailure::Docker(ProbeFailure::OutputLimit))).is_none());
-        assert!(snapshot_result(Err(SshDockerFailure::ReadTimeout)).is_none());
-        assert!(matches!(snapshot_result(Err(SshDockerFailure::Transport("disconnected".into()))), Some(Err(_))));
-        assert!(matches!(snapshot_result(Ok(Vec::new())), Some(Err(_))));
+        assert!(snapshot_result(Err(SshDockerFailure::Docker(ProbeFailure::OutputLimit))).unwrap().is_none());
+        assert!(snapshot_result(Err(SshDockerFailure::ReadTimeout)).unwrap().is_none());
+        assert!(snapshot_result(Err(SshDockerFailure::Transport("disconnected".into()))).is_err());
+        assert!(snapshot_result(Ok(vec![0xff])).is_err());
+        assert!(split_snapshot("").is_err());
     }
 
     #[test]
@@ -158,19 +154,21 @@ mod tests {
 
     #[test]
     fn inventory_batches_keep_listing_and_attachment_results_separate() {
-        let full = split_snapshot(format!("rows\n{SEPARATOR}ids\n{SEPARATOR}inspected\n")).unwrap();
+        let output = format!("rows\n{SEPARATOR}ids\n{SEPARATOR}inspected\n");
+        let full = split_snapshot(&output).unwrap();
+        assert_eq!(full.rows.as_ptr(), output.as_ptr());
         assert_eq!(full.rows, "rows\n");
         assert_eq!(
             full.attachments,
-            Some(("ids\n".into(), "inspected\n".into()))
+            Some(("ids\n", "inspected\n"))
         );
-        assert!(split_snapshot(format!(
+        assert!(split_snapshot(&format!(
             "rows\n{SEPARATOR}ids\n{SEPARATOR}partial\n{FAILED}"
         ))
         .unwrap()
         .attachments
         .is_none());
-        assert!(split_snapshot("rows without separator".into()).is_err());
+        assert!(split_snapshot("rows without separator").is_err());
         let engine =
             Engine::Local(EngineTarget::endpoint("unix:///path with spaces/docker.sock").unwrap());
         let script = snapshot_script(
@@ -198,8 +196,8 @@ mod tests {
             .args(["-c", &format!("{mock}\n{script}")])
             .output().unwrap();
         assert!(output.status.success());
-        let snapshot = split_snapshot(String::from_utf8(output.stdout).unwrap()).unwrap();
+        let snapshot = split_snapshot(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
         assert_eq!(snapshot.rows.split_once(LIST_SEPARATOR), Some(("\n", "")));
-        assert_eq!(snapshot.attachments, Some((String::new(), String::new())));
+        assert_eq!(snapshot.attachments, Some(("", "")));
     }
 }

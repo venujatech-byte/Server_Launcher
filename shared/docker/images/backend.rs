@@ -44,16 +44,16 @@ const USE_FORMAT: &str = r#"{"id":{{json .Id}},"image":{{json .Image}},"name":{{
 pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory, String> {
     let cancel = Some(cancel);
     let list = DockerCommand::new(engine.target(), "images").args(LIST_FLAGS.iter().copied());
-    if let Some(snapshot) = crate::docker::inventory::remote_snapshot(&engine, list, None, USE_FORMAT, cancel) {
-        let snapshot = snapshot?;
-        let images = image_rows(&snapshot.rows)?;
+    if let Some(output) = crate::docker::inventory::remote_snapshot(&engine, list, None, USE_FORMAT, cancel)? {
+        let snapshot = crate::docker::inventory::split_snapshot(&output)?;
+        let images = image_rows(snapshot.rows)?;
         let dependents = if images.is_empty() {
             Some(HashMap::new())
         } else {
             snapshot.attachments.and_then(|(ids, inspected)| {
-                let requested = resource_ids(&ids).ok()?;
+                let requested = resource_ids(ids).ok()?;
                 let mut result = HashMap::new();
-                add_uses(&mut result, verified_uses(&inspected, &requested).ok()?);
+                add_uses(&mut result, verified_uses(inspected, &requested).ok()?);
                 Some(result)
             })
         };

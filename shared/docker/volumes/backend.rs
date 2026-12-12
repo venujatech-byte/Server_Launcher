@@ -69,14 +69,14 @@ const LIST_FLAGS: &[&str] = &["ls", "--format", LIST_FORMAT];
 pub(super) fn read_inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory, String> {
     let cancel = Some(cancel);
     let list = crate::docker::DockerCommand::new(engine.target(), "volume").args(LIST_FLAGS.iter().copied());
-    if let Some(snapshot) = crate::docker::inventory::remote_snapshot(&engine, list, None, MOUNT_FORMAT, cancel) {
-        let snapshot = snapshot?;
-        let rows = volume_rows(&snapshot.rows)?;
+    if let Some(output) = crate::docker::inventory::remote_snapshot(&engine, list, None, MOUNT_FORMAT, cancel)? {
+        let snapshot = crate::docker::inventory::split_snapshot(&output)?;
+        let rows = volume_rows(snapshot.rows)?;
         let attachments = match snapshot.attachments {
             Some((ids, inspected)) if !rows.is_empty() => (|| {
-                let ids = resource_ids(&ids)?;
+                let ids = resource_ids(ids)?;
                 let mut index = HashMap::new();
-                verified_attachments(&inspected, &ids, &mut index)?;
+                verified_attachments(inspected, &ids, &mut index)?;
                 Ok(index)
             })(),
             _ if rows.is_empty() => Ok(HashMap::new()),

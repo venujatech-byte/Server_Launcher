@@ -176,12 +176,13 @@ pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory
     let list = DockerCommand::new(engine.target(), "network").args(LIST.iter().copied());
     let inspect = DockerCommand::new(engine.target(), "network")
         .args(["inspect", "--format", NETWORK_FORMAT, "--"]);
-    let snapshot = remote_snapshot(&engine, list, Some(inspect), CONTAINER_FORMAT, cancel).transpose()?;
-    let (networks, batched_containers) = if let Some(snapshot) = snapshot {
+    let snapshot = remote_snapshot(&engine, list, Some(inspect), CONTAINER_FORMAT, cancel)?;
+    let (networks, batched_containers) = if let Some(output) = snapshot {
+        let snapshot = crate::docker::inventory::split_snapshot(&output)?;
         let containers = snapshot.attachments
             .ok_or_else(|| "Could not verify container network settings.".to_owned())
-            .and_then(|(ids, rows)| checked_containers(&rows, &resource_ids(&ids)?));
-        (checked_network_snapshot(&snapshot.rows)?, Some(containers))
+            .and_then(|(ids, rows)| checked_containers(rows, &resource_ids(ids)?));
+        (checked_network_snapshot(snapshot.rows)?, Some(containers))
     } else {
         let ids = resource_ids(&engine.read_with_cancel("network", LIST, cancel)?)?;
         (inspect_networks(&engine, &ids, cancel)?, None)

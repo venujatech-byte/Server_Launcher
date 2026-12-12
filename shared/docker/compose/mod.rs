@@ -182,7 +182,7 @@ impl Compose {
             self.review = Some(result);
         }
         if !stale {
-            let completed = self.actions.tick(engine);
+            let completed = self.actions.tick(&target);
             if completed {
                 self.invalidate();
             }

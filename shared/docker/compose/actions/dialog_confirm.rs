@@ -174,11 +174,8 @@ impl Actions {
                 );
             });
         if let Some(job) = queued {
-            self.records.push(Record {
-                project: confirm.project.clone(),
-                job,
-                prior: JobState::Queued,
-            });
+            self.records.entry(engine.job_target()).or_default()
+                .insert(confirm.project.clone(), Record { job, pending: true });
         }
         if dismiss {
             self.close();

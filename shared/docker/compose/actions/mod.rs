@@ -10,12 +10,12 @@ pub(in crate::docker) use preflight::{logs_command, verified_container_ids};
 use crate::docker::{
     compose::{capture, compose_command, effective_config_digest, Project},
     ui_kit::requests::Read,
-    jobs::{Job, JobQueue, JobState},
+    jobs::{Job, JobQueue, JobState, JobTarget},
     page, parse_json_lines, Engine,
 };
 use egui::{RichText, Ui};
 use serde::Deserialize;
-use std::{process::Command, time::Duration};
+use std::{collections::HashMap, process::Command, time::Duration};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Action {
@@ -99,15 +99,14 @@ struct Confirm {
 }
 
 struct Record {
-    project: Project,
     job: Job,
-    prior: JobState,
+    pending: bool,
 }
 
 #[derive(Default)]
 pub(in crate::docker) struct Actions {
     confirm: Option<Confirm>,
-    records: Vec<Record>,
+    records: HashMap<JobTarget, HashMap<Project, Record>>,
 }
 
 impl Actions {
@@ -123,11 +122,8 @@ impl Actions {
         stale: bool,
         reviewed: Option<[u8; 32]>,
     ) {
-        let in_flight = self.records.iter().any(|record| {
-            let job = record.job.snapshot();
-            job.target == engine.job_target()
-                && matches!(job.state, JobState::Queued | JobState::Running)
-        });
+        let in_flight = self.records.get(&engine.job_target())
+            .is_some_and(|projects| projects.values().any(|record| record.pending));
         let reason = if stale {
             Some("Wait for the engine connection before changing the project.")
         } else if in_flight {
@@ -195,32 +191,20 @@ impl Actions {
         });
     }
 
-    pub fn tick(&mut self, engine: &Engine) -> bool {
-        let target = engine.job_target();
+    pub fn tick(&mut self, target: &JobTarget) -> bool {
+        let Some(projects) = self.records.get_mut(target) else { return false };
         let mut changed = false;
-        for record in &mut self.records {
-            let job = record.job.snapshot();
-            if job.target != target {
-                continue;
-            }
-            if !matches!(job.state, JobState::Queued | JobState::Running)
-                && job.state != record.prior
-            {
+        for record in projects.values_mut().filter(|record| record.pending) {
+            if !matches!(record.job.snapshot().state, JobState::Queued | JobState::Running) {
+                record.pending = false;
                 changed = true;
             }
-            record.prior = job.state;
         }
         changed
     }
 
     pub fn show_status(&self, ui: &mut Ui, engine: &Engine, project: &Project) {
-        let target = engine.job_target();
-        if let Some(record) = self
-            .records
-            .iter()
-            .rev()
-            .find(|record| record.project == *project && record.job.snapshot().target == target)
-        {
+        if let Some(record) = self.records.get(&engine.job_target()).and_then(|jobs| jobs.get(project)) {
             let job = record.job.snapshot();
             let state = match job.state {
                 JobState::Queued => "Queued",
@@ -318,6 +302,21 @@ mod tests {
                 ],
             },
         )
+    }
+
+    #[test]
+    fn compose_completion_is_consumed_once_on_the_correct_engine() {
+        let (engine, project) = project();
+        let mut queue = JobQueue::default();
+        queue.record_engine_restart("fixture".into(), std::time::SystemTime::now(), Ok("done"));
+        let job = queue.records().back().unwrap().clone();
+        let target = job.snapshot().target;
+        let mut actions = Actions::default();
+        actions.records.entry(target.clone()).or_default()
+            .insert(project, Record { job, pending: true });
+        assert!(!actions.tick(&engine.job_target()));
+        assert!(actions.tick(&target));
+        assert!(!actions.tick(&target));
     }
 
     #[test]

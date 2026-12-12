@@ -104,6 +104,19 @@ pub enum JobState {
     Unknown,
 }
 
+impl JobState {
+    pub(in crate::docker) fn label(self, unknown: &'static str) -> &'static str {
+        match self {
+            Self::Queued => "Queued",
+            Self::Running => "Running",
+            Self::Succeeded => "Succeeded",
+            Self::Failed => "Failed",
+            Self::Canceled => "Canceled",
+            Self::Unknown => unknown,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) enum Probe {
     Container(String),

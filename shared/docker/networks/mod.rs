@@ -145,14 +145,7 @@ impl Networks {
         let update = self.records.poll(&target);
         let busy = update.busy;
         if let Some(job) = update.latest {
-            let state = match job.state {
-                JobState::Queued => "Queued",
-                JobState::Running => "Running",
-                JobState::Succeeded => "Succeeded",
-                JobState::Failed => "Failed",
-                JobState::Canceled => "Canceled",
-                JobState::Unknown => "Outcome unknown. Refresh before trying again.",
-            };
+            let state = job.state.label("Outcome unknown. Refresh before trying again.");
             ui.label(format!("Network {} · {state}", job.operation));
             if job.state == JobState::Failed {
                 ui.colored_label(page::theme(ui).danger, if job.output.trim().is_empty() {

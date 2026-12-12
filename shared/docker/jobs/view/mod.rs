@@ -161,14 +161,15 @@ fn active(state: JobState) -> bool {
 }
 
 fn state_badge(ui: &Ui, state: JobState) -> (&'static str, egui::Color32) {
-    match state {
-        JobState::Queued => ("Queued", page::theme(ui).text_muted),
-        JobState::Running => ("Running", page::theme(ui).info),
-        JobState::Succeeded => ("Succeeded", page::theme(ui).success),
-        JobState::Failed => ("Failed", page::theme(ui).danger),
-        JobState::Canceled => ("Canceled", page::theme(ui).text_muted),
-        JobState::Unknown => ("Unknown", page::theme(ui).warning),
-    }
+    let p = page::theme(ui);
+    let color = match state {
+        JobState::Queued | JobState::Canceled => p.text_muted,
+        JobState::Running => p.info,
+        JobState::Succeeded => p.success,
+        JobState::Failed => p.danger,
+        JobState::Unknown => p.warning,
+    };
+    (state.label("Unknown"), color)
 }
 
 fn job_badge_label(state: JobState, label: &str) -> String {

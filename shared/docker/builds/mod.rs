@@ -311,12 +311,5 @@ impl Builds {
 }
 
 pub(super) fn state(state: JobState) -> &'static str {
-    match state {
-        JobState::Queued => "Queued",
-        JobState::Running => "Running",
-        JobState::Succeeded => "Succeeded",
-        JobState::Failed => "Failed",
-        JobState::Canceled => "Canceled",
-        JobState::Unknown => "Interrupted · outcome unknown",
-    }
+    state.label("Interrupted · outcome unknown")
 }

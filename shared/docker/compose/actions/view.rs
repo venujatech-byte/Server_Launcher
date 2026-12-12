@@ -85,16 +85,7 @@ impl Actions {
     pub fn show_status(&self, ui: &mut Ui, engine: &Engine, project: &Project) {
         if let Some(record) = self.records.get(&engine.job_target()).and_then(|jobs| jobs.get(project)) {
             let job = record.job.snapshot();
-            let state = match job.state {
-                JobState::Queued => "Queued",
-                JobState::Running => "Running",
-                JobState::Succeeded => "Succeeded",
-                JobState::Failed => "Failed",
-                JobState::Canceled => "Canceled",
-                JobState::Unknown => {
-                    "Outcome unknown. Refresh and check the project before retrying."
-                }
-            };
+            let state = job.state.label("Outcome unknown. Refresh and check the project before retrying.");
             ui.label(format!("{} · {state}", job.operation));
             if job.state == JobState::Failed {
                 ui.colored_label(page::theme(ui).danger, if job.output.is_empty() {

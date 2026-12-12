@@ -130,14 +130,7 @@ impl ImageActions {
         let update = self.jobs.poll(&engine.job_target());
         let refreshed = update.changed;
         if let Some(job) = update.latest {
-            let status = match job.state {
-                JobState::Queued => "Queued",
-                JobState::Running => "Running",
-                JobState::Succeeded => "Succeeded",
-                JobState::Failed => "Failed",
-                JobState::Canceled => "Canceled",
-                JobState::Unknown => "Outcome unknown. Refresh before retrying.",
-            };
+            let status = job.state.label("Outcome unknown. Refresh before retrying.");
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Image {} · {status}", job.operation));
                 if job.state == JobState::Failed && !job.output.is_empty() {

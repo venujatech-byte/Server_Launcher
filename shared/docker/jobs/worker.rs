@@ -9,18 +9,18 @@ fn diagnostic(message: String) -> String {
 
 impl Pending {
     pub(super) fn run(self) {
-        {
+        let build_target = {
             let mut data = self.job.data.lock().unwrap();
             if data.state == JobState::Canceled {
                 return;
             }
             self.job.change_state(&mut data, JobState::Running);
             data.started_at = Some(SystemTime::now());
+            self.job.build.as_ref().map(|_| data.target.label())
+        };
+        if let Some(target) = build_target {
+            self.job.mirror_build(&format!("Building on {target}"));
         }
-        self.job.mirror_build(&format!(
-            "Building on {}",
-            self.job.snapshot().target.label()
-        ));
         self.job.live.lock().unwrap().stage = "Checking prerequisites";
         self.job.persist_history();
         self.job.wake();

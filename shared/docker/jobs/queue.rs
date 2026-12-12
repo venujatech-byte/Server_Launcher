@@ -62,7 +62,7 @@ impl JobQueue {
             Ok((history, records)) => {
                 queue.next_id = records
                     .iter()
-                    .map(|job| job.snapshot().id)
+                    .map(|job| job.data.lock().unwrap().id)
                     .max()
                     .map_or(0, |id| id.saturating_add(1));
                 queue.records = records;
@@ -144,7 +144,7 @@ impl JobQueue {
     pub(super) fn clear_finished(&mut self, machine: &str) {
         let mut removed = Vec::new();
         self.records.retain(|job| {
-            let snapshot = job.snapshot();
+            let snapshot = job.data.lock().unwrap();
             let clear = snapshot.target.machine == machine
                 && matches!(snapshot.state, JobState::Succeeded | JobState::Failed | JobState::Canceled);
             if clear {

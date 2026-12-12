@@ -113,6 +113,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A93. Four paths initialized the same job internals. | jobs/queue.rs enqueue_prepared and record_engine_restart, jobs/history.rs restore and jobs/tests.rs fixture_job. | Low | Construct the shared snapshot state once and attach queue-specific handles at submission. | Keep restored and queued job defaults consistent. | Consolidated, compile checked. |
 | A94. History searches copied every candidate identity. | jobs/history.rs merge_and_save rebuilt the key on every comparison. | Low | Store the identity in Entry and flatten it into the existing JSON shape. | Compare borrowed keys without allocating strings per candidate. | Implemented, before and after not measured. |
 | A95. Job preflight duplicated the completion path. | jobs/worker.rs Pending::run published terminal state and history separately for rejected jobs. | Low | Use one completion path and pass output policy directly to capture where applicable. | Keep cancellation precedence and completion notifications together. | Consolidated, compile checked. |
+| A96. Queue operations cloned unnecessary snapshots. | jobs/worker.rs Pending::run formatted every job as a build. jobs/queue.rs with_history and clear_finished cloned entire records for field reads. | Low | Borrow fields under the state lock and prepare a build label only for build jobs. | Avoid copying job metadata and probes. | Implemented, before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

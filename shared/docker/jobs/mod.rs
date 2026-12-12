@@ -1,6 +1,7 @@
 //! Track Docker job targets, state transitions and cancellation.
 
 pub(super) mod view;
+mod backend;
 mod build_steps;
 mod details;
 mod worker;

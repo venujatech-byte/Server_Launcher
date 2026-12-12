@@ -158,12 +158,20 @@ fn local_connection(access: Access, cancel: &AtomicBool) -> Connection {
     }
 }
 
+fn remote_platform(info: &serde_json::Value) -> Option<std::sync::Arc<(String, String)>> {
+    let os = info["OSType"].as_str()?;
+    let arch = info["Architecture"].as_str()?;
+    (os == "linux" && !arch.is_empty() && arch != "unknown")
+        .then(|| std::sync::Arc::new((os.into(), arch.into())))
+}
+
 fn remote_connection(mut engine: SshEngine, access: Access, direct: Option<RemoteStatus>, cancel: &AtomicBool) -> Connection {
     engine.endpoint.access = access.clone();
     let probe = direct.unwrap_or_else(|| engine.probe_with_cancel("version", &["--format", REMOTE_STATUS_FORMAT], Some(cancel))
         .and_then(|output| crate::docker::parse_json_output(&output).map_err(SshDockerFailure::Docker)));
     match probe {
         Ok(info) => {
+            engine.platform = remote_platform(&info);
             let os = info["OSType"].as_str().unwrap_or_default();
             if let Some(reason) = engine_block_reason(os) {
                 return Connection::Blocked(reason.into());
@@ -237,5 +245,15 @@ impl DockerPage {
         if worker.is_err() {
             ui.ctx().request_repaint();
         }
+    }
+}
+
+#[test]
+fn remote_catalog_uses_only_verified_discovery_platforms() {
+    use serde_json::json;
+    let info = json!({"OSType": "linux", "Architecture": "amd64"});
+    assert_eq!(remote_platform(&info).as_deref(), Some(&("linux".into(), "amd64".into())));
+    for arch in [json!(""), json!("unknown"), json!(null)] {
+        assert!(remote_platform(&json!({"OSType":"linux", "Architecture":arch})).is_none());
     }
 }

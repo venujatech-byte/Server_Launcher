@@ -81,6 +81,7 @@ pub(in crate::docker) type RemoteStatus = Result<serde_json::Value, SshDockerFai
 pub struct SshEngine {
     pub(in crate::docker) host: SshRemoteHost,
     pub(in crate::docker) endpoint: EngineTarget,
+    pub(in crate::docker) platform: Option<std::sync::Arc<(String, String)>>,
     query: QuerySession,
 }
 
@@ -152,7 +153,7 @@ impl SshEngine {
         output.stdout = output.stdout.split_off(status_start);
         let status = checked_output(output, uses_sshpass)
             .and_then(|bytes| crate::docker::parse_json_output(&bytes).map_err(SshDockerFailure::Docker));
-        Ok((Self { host, endpoint, query }, status))
+        Ok((Self { host, endpoint, query, platform: None }, status))
     }
 
     pub(in crate::docker) fn probe_with_cancel(

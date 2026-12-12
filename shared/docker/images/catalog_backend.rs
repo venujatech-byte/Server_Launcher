@@ -137,14 +137,15 @@ pub(super) fn load_tags(engine: &Engine, repository: &str, exact: Option<&str>, 
     .into_iter()
     .filter(|tag| tag_name(&tag.name) && exact.is_none_or(|expected| tag.name == expected))
     .collect();
-    let platform = engine
-        .read_with_cancel(
+    // SSH discovery already used Server.Arch. Local info may use host names like x86_64.
+    let platform = match engine {
+        Engine::Remote(ssh) => ssh.platform.as_deref().cloned(),
+        Engine::Local(_) => engine.read_with_cancel(
             "version",
             &["--format", r#"{"os":{{json .Server.Os}},"architecture":{{json .Server.Arch}}}"#],
             Some(cancel),
-        )
-        .ok()
-        .and_then(|server| engine_platform(&server));
+        ).ok().and_then(|server| engine_platform(&server)),
+    };
     Ok(Tags { platform, tags })
 }
 

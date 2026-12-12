@@ -82,3 +82,12 @@ fn hiding_jobs_only_reschedules_interrupted_checks() {
     assert_eq!(view.checks[&2].epoch, 0);
     assert!(view.check_revision.is_none());
 }
+
+#[test]
+fn ambiguous_container_records_do_not_confirm_an_outcome() {
+    let output = r#"{"ID":"id","Names":"app","State":"running","State":"dead"}"#;
+    assert_eq!(
+        observe(&Probe::Container("id".into()), |_, _| Ok(output.into())),
+        Err(unavailable())
+    );
+}

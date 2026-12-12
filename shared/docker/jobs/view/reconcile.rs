@@ -1,6 +1,8 @@
 //! Observe the engine after an interrupted job without replaying the operation.
 
 use super::*;
+use crate::docker::parsers::json_rows;
+use serde::Deserialize;
 
 pub(super) fn start_check(ui: &Ui, engine: &Engine, probe: Probe, check: &mut Check, epoch: u64) {
     check.epoch = epoch;
@@ -22,12 +24,8 @@ struct Container {
     state: String,
 }
 
-fn read_containers(output: &str) -> Result<Vec<Container>, String> {
-    parse_json_lines(output)
-        .map_err(|_| unavailable())?
-        .into_iter()
-        .map(|row| serde_json::from_value(row).map_err(|_| unavailable()))
-        .collect()
+fn rows<T: serde::de::DeserializeOwned>(output: &str) -> Result<Vec<T>, String> {
+    json_rows(output).collect::<Result<_, _>>().map_err(|_| unavailable())
 }
 
 pub(super) fn unavailable() -> String {
@@ -54,7 +52,7 @@ pub(super) fn observe(
                 ],
             )
             .map_err(|_| unavailable())?;
-            let rows = read_containers(&output)?;
+            let rows = rows::<Container>(&output)?;
             if let Some(row) = rows.iter().find(|row| {
                 if by_id {
                     &row.id == value
@@ -102,7 +100,7 @@ pub(super) fn observe(
                 &["ls", "--filter", &filter, "--format", "{{json .Name}}"],
             )
             .map_err(|_| unavailable())?;
-            let names = read_strings(&output)?;
+            let names = rows::<String>(&output)?;
             Ok(if names.iter().any(|item| item == name) {
                 "Volume is present."
             } else {
@@ -123,7 +121,7 @@ pub(super) fn observe(
                 &["ls", "--no-trunc", "--filter", &filter, "--format", format],
             )
             .map_err(|_| unavailable())?;
-            let names = read_strings(&output)?;
+            let names = rows::<String>(&output)?;
             Ok(if names.iter().any(|item| item == value) {
                 "Network is present."
             } else {
@@ -165,12 +163,4 @@ pub(super) fn observe(
             Ok("Engine is reachable. This operation has no read-only outcome check.".into())
         }
     }
-}
-
-fn read_strings(output: &str) -> Result<Vec<String>, String> {
-    parse_json_lines(output)
-        .map_err(|_| unavailable())?
-        .into_iter()
-        .map(|row| row.as_str().map(str::to_owned).ok_or_else(unavailable))
-        .collect()
 }

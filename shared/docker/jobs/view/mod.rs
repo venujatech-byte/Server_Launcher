@@ -12,10 +12,9 @@ use crate::docker::{
     containers::chip,
     ui_kit::requests::Read,
     jobs::{JobQueue, JobSnapshot, JobState, JobTarget, Probe},
-    page, parse_json_lines, Engine,
+    page, Engine,
 };
 use egui::{RichText, Ui};
-use serde::Deserialize;
 use std::{
     collections::HashMap,
     time::{Duration, SystemTime},

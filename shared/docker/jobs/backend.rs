@@ -26,23 +26,16 @@ impl JobQueue {
         environment: zeroize::Zeroizing<String>,
     ) -> io::Result<Job> {
         let argv = args.iter().map(String::as_str).collect::<Vec<_>>();
-        let input = if environment.is_empty() {
-            Input::None
-        } else {
-            Input::Create(super::super::create::EnvironmentCreate {
-                engine: engine.clone(),
-                args: args.clone(),
-                environment,
-            })
+        let timeout = Duration::from_secs(90);
+        if environment.is_empty() {
+            return self.submit(engine.job_engine(), "container", &argv, timeout, JobOutput::Hidden);
+        }
+        let details = JobDetails::from_args("container", &argv);
+        let request = super::super::create::EnvironmentCreate {
+            engine: engine.clone(), args, environment,
         };
-        self.enqueue(
-            engine.job_engine(),
-            "container",
-            &argv,
-            Duration::from_secs(90),
-            JobOutput::Hidden,
-            None,
-            input,
+        self.enqueue_prepared(
+            &engine.job_engine(), "create", details, timeout, JobOutput::Hidden, None, Task::Create(request),
         )
     }
 
@@ -66,14 +59,14 @@ impl JobQueue {
         output: JobOutput,
         preflight: Option<Preflight>,
     ) -> io::Result<Job> {
-        self.enqueue(
-            engine,
-            operation,
-            args,
-            timeout,
-            output,
-            preflight,
-            Input::None,
+        let label = if matches!(operation, "container" | "image" | "volume" | "network") {
+            args.first().copied().unwrap_or(operation)
+        } else {
+            operation
+        };
+        self.enqueue_prepared(
+            &engine, label, JobDetails::from_args(operation, args), timeout, output, preflight,
+            Task::Command(engine.prepare(operation, args)),
         )
     }
 
@@ -83,15 +76,10 @@ impl JobQueue {
         args: &[&str],
         secret: zeroize::Zeroizing<String>,
     ) -> io::Result<Job> {
-        let access = engine.target().access.clone();
-        self.enqueue(
-            engine,
-            "login",
-            args,
-            Duration::from_secs(45),
-            JobOutput::Hidden,
-            None,
-            Input::Login(secret, access),
+        self.enqueue_prepared(
+            &engine, "login", JobDetails::from_args("login", args), Duration::from_secs(45),
+            JobOutput::Hidden, None,
+            Task::Login(engine.prepare("login", args), secret, engine.target().access.clone()),
         )
     }
 
@@ -100,14 +88,9 @@ impl JobQueue {
         engine: JobEngine<'_>,
         archive: super::super::archives::Archive,
     ) -> io::Result<Job> {
-        self.enqueue(
-            engine,
-            archive.operation(),
-            &[],
-            Duration::from_secs(1200),
-            JobOutput::Redact(Vec::new()),
-            None,
-            Input::Archive(archive),
+        self.enqueue_prepared(
+            &engine, archive.operation(), archive.job_details(), Duration::from_secs(1200),
+            JobOutput::Redact(Vec::new()), None, Task::Archive(archive),
         )
     }
 
@@ -117,41 +100,9 @@ impl JobQueue {
         request: super::super::builds::Request,
         check: bool,
     ) -> io::Result<Job> {
-        self.enqueue(
-            engine,
-            if check { "check Dockerfile" } else { "build" },
-            &[],
-            Duration::from_secs(1800),
-            JobOutput::Redact(Vec::new()),
-            None,
-            Input::Build(request),
-        )
-    }
-
-    fn enqueue(
-        &mut self,
-        engine: JobEngine<'_>,
-        operation: &'static str,
-        args: &[&str],
-        timeout: Duration,
-        output: JobOutput,
-        preflight: Option<Preflight>,
-        input: Input,
-    ) -> io::Result<Job> {
-        let remote = matches!(engine, JobEngine::Ssh(_));
-        let (target, command) = engine.prepare(operation, args);
-        let label = if matches!(operation, "container" | "image" | "volume" | "network") {
-            args.first().copied().unwrap_or(operation)
-        } else {
-            operation
-        };
-        let details = match &input {
-            Input::Build(request) => request.job_details(),
-            Input::Archive(archive) => archive.job_details(),
-            _ => JobDetails::from_args(operation, args),
-        };
         self.enqueue_prepared(
-            target, remote, command, label, details, timeout, output, preflight, input,
+            &engine, if check { "check Dockerfile" } else { "build" }, request.job_details(),
+            Duration::from_secs(1800), JobOutput::Redact(Vec::new()), None, Task::Build(request),
         )
     }
 
@@ -165,9 +116,7 @@ impl JobQueue {
         preflight: Preflight,
     ) -> io::Result<Job> {
         self.enqueue_prepared(
-            engine.job_target(),
-            matches!(engine, super::super::Engine::Remote(_)),
-            command,
+            &engine.job_engine(),
             operation,
             JobDetails::new(
                 format!("{operation} · {}", project.name),
@@ -176,7 +125,7 @@ impl JobQueue {
             timeout,
             JobOutput::Hidden,
             Some(preflight),
-            Input::None,
+            Task::Command(command),
         )
     }
 }

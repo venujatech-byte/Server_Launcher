@@ -152,16 +152,15 @@ impl JobQueue {
 
     pub(super) fn enqueue_prepared(
         &mut self,
-        target: JobTarget,
-        remote: bool,
-        command: Command,
+        engine: &JobEngine<'_>,
         operation: &str,
         details: JobDetails,
         timeout: Duration,
         output: JobOutput,
         preflight: Option<Preflight>,
-        input: Input,
+        task: Task,
     ) -> io::Result<Job> {
+        let target = engine.job_target();
         let worker = match self.workers.entry(target.clone()) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Worker::start()?),
@@ -175,8 +174,8 @@ impl JobQueue {
         self.next_id = id
             .checked_add(1)
             .ok_or_else(|| io::Error::other("Docker job ID limit reached"))?;
-        let build = match &input {
-            Input::Build(request) => Some(request.job_progress()),
+        let build = match &task {
+            Task::Build(request) => Some(request.job_progress()),
             _ => None,
         };
         let job = Job {
@@ -209,12 +208,11 @@ impl JobQueue {
         }
         pending.push_back(Pending {
             job: job.clone(),
-            command,
             timeout,
-            remote,
+            remote: matches!(engine, JobEngine::Ssh(_)),
             output,
             preflight,
-            input,
+            task,
         });
         self.track(job.clone());
         drop(pending);

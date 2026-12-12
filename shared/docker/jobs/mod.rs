@@ -84,13 +84,12 @@ impl JobEngine<'_> {
         }
     }
 
-    fn prepare(self, operation: &str, args: &[&str]) -> (JobTarget, Command) {
+    fn prepare(&self, operation: &str, args: &[&str]) -> Command {
         let docker = DockerCommand::new(self.target(), operation).args(args.iter().copied());
-        let command = match self {
+        match self {
             Self::Local(_) => docker.to_command(),
             Self::Ssh(engine) => super::remote_binary_command(engine, &super::remote_docker_command(&docker)),
-        };
-        (self.job_target(), command)
+        }
     }
 }
 
@@ -278,20 +277,19 @@ impl Job {
 
 pub(super) type Preflight = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
-enum Input {
-    None,
+enum Task {
+    Command(Command),
     Create(super::create::EnvironmentCreate),
-    Login(zeroize::Zeroizing<String>, super::sudo::Access),
+    Login(Command, zeroize::Zeroizing<String>, super::sudo::Access),
     Archive(super::archives::Archive),
     Build(super::builds::Request),
 }
 
 struct Pending {
     job: Job,
-    command: Command,
     timeout: Duration,
     remote: bool,
     output: JobOutput,
     preflight: Option<Preflight>,
-    input: Input,
+    task: Task,
 }

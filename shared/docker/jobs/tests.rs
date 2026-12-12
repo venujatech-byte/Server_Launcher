@@ -64,6 +64,16 @@ fn canceling_pending_jobs_releases_capacity_while_the_worker_is_busy() {
             Err("Fixture stopped before dispatch".into())
         }))).unwrap();
     busy.recv_timeout(Duration::from_secs(2)).unwrap();
+    let local = crate::docker::Engine::Local(engine.clone());
+    let create = queue.submit_create(
+        &local, vec!["create".into(), "--name".into(), "fixture".into()],
+        zeroize::Zeroizing::new("KEY=fixture\n".into()),
+    ).unwrap();
+    let snapshot = create.snapshot();
+    create.cancel();
+    assert_eq!(snapshot.target, local.job_target());
+    assert_eq!(snapshot.operation, "create");
+    assert_eq!(snapshot.details.probe, Probe::ContainerName("fixture".into()));
     let mut submit = || queue.submit_checked(JobEngine::Local(&engine), "version", &[],
         Duration::from_secs(1), JobOutput::Hidden,
         Some(Box::new(|| Err("Fixture stopped before dispatch".into()))));

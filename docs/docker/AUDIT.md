@@ -98,6 +98,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A78. Invalid resource records could confirm an interrupted job. | jobs/view/reconcile.rs observe accepted empty names and truncated network IDs. | Medium | Validate the full response before reporting presence or absence. | Avoid misleading outcome checks. | Implemented, regression compiled only. |
 | A79. Job preparation rebuilt endpoint selection in several places. | jobs/mod.rs job_target, prepare and jobs/backend.rs submit_login selected the same target independently. | Low | Resolve endpoint, identity and login access from JobEngine. | Keep credentials and queue identity tied to the same endpoint. | Consolidated, compile checked. |
 | A80. Active job checks were repeated across pages. | jobs/view, lifecycle dialogs, Compose, Dockerize and build controls all checked the same states. | Low | Centralize the queued or running predicate on JobState. | One active state definition. | Consolidated, compile checked. |
+| A81. Queued payload jobs prepared unused commands. | jobs/backend.rs enqueue built a second command and possible credential pipe for builds, archives and environment-backed creation. | Medium | Store the actual task in Pending and prepare commands only for command tasks. | Avoid retaining redundant arguments and credential pipes while queued. | Implemented, before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

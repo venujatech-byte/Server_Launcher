@@ -37,7 +37,15 @@ pub(super) fn show(
                     ui.label(&row.ports);
                 }
                 let mut item = |ui: &mut Ui, label, action, enabled| {
-                    if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                    if ui
+                        .add_enabled(enabled, egui::Button::new(label))
+                        .on_disabled_hover_text(if stale {
+                            "Waiting for the engine connection."
+                        } else {
+                            "Wait for pending actions to finish and refresh the container list."
+                        })
+                        .clicked()
+                    {
                         chosen = Some(action);
                         ui.close_menu();
                     }

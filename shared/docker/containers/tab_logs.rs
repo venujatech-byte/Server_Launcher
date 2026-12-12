@@ -185,6 +185,7 @@ impl Logs {
                         })),
                     )
                     .on_hover_text("Copy all captured logs")
+                    .on_disabled_hover_text("No logs have been captured yet.")
                     .clicked()
                 {
                     ui.ctx().copy_text(text.to_string());

@@ -91,6 +91,7 @@ impl LogView {
                 page::focus_button(egui::Button::new(crate::lucide::DOWNLOAD)),
             )
             .on_hover_text("Save all captured logs")
+            .on_disabled_hover_text("No logs have been captured yet.")
             .clicked()
         {
             if let Some(path) = rfd::FileDialog::new()

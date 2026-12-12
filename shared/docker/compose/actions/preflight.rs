@@ -184,14 +184,12 @@ pub(super) fn verify_managed_assets(
         if kind == "volume" && !check_volumes {
             continue;
         }
-        let Some(definitions) = config.0[field].as_object() else {
+        let mut managed = managed_definitions(&config.0[field]).peekable();
+        if managed.peek().is_none() {
             continue;
-        };
+        }
         let existing = resource_names(engine, kind, None, None)?;
-        for (key, definition) in definitions {
-            if definition["external"].as_bool() == Some(true) {
-                continue;
-            }
+        for (key, definition) in managed {
             let name = definition["name"]
                 .as_str()
                 .map(str::to_owned)
@@ -205,6 +203,21 @@ pub(super) fn verify_managed_assets(
         }
     }
     Ok(())
+}
+
+fn managed_definitions(section: &serde_json::Value) -> impl Iterator<Item = (&String, &serde_json::Value)> {
+    section.as_object().into_iter().flatten()
+        .filter(|(_, definition)| definition["external"].as_bool() != Some(true))
+}
+
+#[cfg(test)]
+#[test]
+fn external_resources_need_no_engine_inventory() {
+    use serde_json::json;
+    assert!(managed_definitions(&json!({})).next().is_none());
+    assert!(managed_definitions(&json!({"edge":{"external":true}})).next().is_none());
+    let mixed = json!({"edge":{"external":true}, "internal":{}, "data":{"external":false}});
+    assert_eq!(managed_definitions(&mixed).count(), 2);
 }
 
 pub(super) fn verify_ownership(

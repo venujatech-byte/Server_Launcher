@@ -181,13 +181,24 @@ fn proxy_ssh(mut password: Zeroizing<Vec<u8>>) -> io::Result<i32> {
         let _ = child.kill();
         let _ = child.wait();
     })?;
-    let mut input = child.stdin.take().expect("SSH input is piped");
-    if write_password(&mut input, &mut password).is_ok() {
-        std::thread::spawn(move || {
-            let _ = io::copy(&mut io::stdin().lock(), &mut input);
-        });
-    }
+    start_proxy_input(&mut child, &mut password)?;
     Ok(child.wait()?.code().unwrap_or(255))
+}
+
+fn start_proxy_input(child: &mut std::process::Child, password: &mut [u8]) -> io::Result<()> {
+    child.stdin.take()
+        .ok_or_else(|| io::Error::other("SSH input pipe is missing"))
+        .and_then(|mut input| {
+            write_password(&mut input, password)?;
+            std::thread::Builder::new().spawn(move || {
+                let _ = io::copy(&mut io::stdin().lock(), &mut input);
+            })?;
+            Ok(())
+        })
+        .inspect_err(|_| {
+            let _ = child.kill();
+            let _ = child.wait();
+        })
 }
 
 #[cfg(test)]
@@ -239,6 +250,14 @@ mod tests {
         let mut password = *b"test";
         assert!(write_password(&mut [0u8; 1][..], &mut password).is_err());
         assert_eq!(password, [0; 4]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_proxy_input_setup_reaps_the_ssh_child() {
+        let mut child = Command::new("sleep").arg("30").stdin(Stdio::null()).spawn().unwrap();
+        assert!(start_proxy_input(&mut child, &mut [1]).is_err());
+        assert!(child.try_wait().unwrap().is_some());
     }
 
     #[cfg(unix)]

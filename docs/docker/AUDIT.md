@@ -52,6 +52,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A32. Plugin verification omitted the endpoint. | page/install/backend/engine.rs used bare Compose and Buildx commands. | Medium | Use the same socket or Desktop context as Engine verification. | Explicit scope even with inherited settings. | Both plan regressions compiled, not executed. |
 | A33. Ambient builder endpoint could override Docker settings. | transport/command.rs CLEARED_DOCKER_ENV omitted BUILDKIT_HOST and other CLI settings. | High | Clear overrides in shared command builders and installation verification. | Keeps builder selection independent of parent environment. | Command regression compiled, not executed. |
 | A34. SSH proxy kept a sudo buffer until process exit. | transport/sudo.rs dispatch called process::exit while owning the zeroizing buffer. | High | Move ownership into proxy_ssh and wipe the bytes immediately after the write attempt. | Shortens lifetime on long streams and covers failed writes. | Success and partial-write regressions compiled, not executed. |
+| A35. Proxy startup could strand SSH. | transport/sudo.rs proxy_ssh assumed a pipe and infallible thread startup and ignored password write failure. | High | Close the pipe and terminate and reap the child on input setup errors. | No orphaned SSH waiting for payload. | Missing-pipe regression compiled, not executed. |
 
 ## Static CLI and SSH invocation counts
 

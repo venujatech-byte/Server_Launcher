@@ -57,13 +57,7 @@ impl Networks {
             },
         );
         if submit {
-            match super::actions::submit(engine, queue, form) {
-                Ok(job) => {
-                    self.records.push(job);
-                    close = true;
-                }
-                Err(error) => self.form_error = Some(error),
-            }
+            close |= self.records.record(super::actions::submit(engine, queue, form), &mut self.form_error);
         }
         if close {
             self.close_form();

@@ -20,6 +20,14 @@ pub(in crate::docker) struct Update<'a> {
 }
 
 impl Mutations {
+    /// A rejected submission keeps the review open with the backend error.
+    pub(in crate::docker) fn record(&mut self, result: Result<Job, String>, error: &mut Option<String>) -> bool {
+        match result {
+            Ok(job) => { self.push(job); true }
+            Err(message) => { *error = Some(message); false }
+        }
+    }
+
     pub(in crate::docker) fn push(&mut self, job: Job) {
         let snapshot = job.snapshot();
         let actions = self.0.entry(snapshot.target.clone()).or_default();

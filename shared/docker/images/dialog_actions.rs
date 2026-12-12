@@ -148,7 +148,6 @@ impl ImageActions {
             return refreshed;
         };
         let mut close = false;
-        let mut job = None;
         let pull = matches!(review.action, Action::Pull);
         if !pull {
             self.catalog = Default::default();
@@ -247,19 +246,14 @@ impl ImageActions {
                         .on_disabled_hover_text("Wait for the engine connection.")
                         .clicked()
                     {
-                        match submit(
+                        let result = submit(
                             engine,
                             queue,
                             &review.action,
                             review.input.trim(),
                             std::mem::take(&mut review.secret),
-                        ) {
-                            Ok(queued) => {
-                                job = Some(queued);
-                                close = true;
-                            }
-                            Err(error) => review.error = Some(error),
-                        }
+                        );
+                        close |= self.jobs.record(result, &mut review.error);
                     }
                     if themed_form && ui.button("Cancel").clicked() {
                         close = true;
@@ -270,9 +264,6 @@ impl ImageActions {
         if close {
             self.review = None;
             self.catalog = Default::default();
-        }
-        if let Some(job) = job {
-            self.jobs.push(job);
         }
         refreshed
     }

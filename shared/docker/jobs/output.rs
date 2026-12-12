@@ -1,10 +1,11 @@
 //! Capture bounded process output and redact it before displaying it.
 
 use super::*;
+use zeroize::Zeroizing;
 
 pub enum JobOutput {
     Hidden,
-    Redact(Vec<zeroize::Zeroizing<String>>),
+    Redact(Vec<Zeroizing<String>>),
 }
 
 impl JobOutput {
@@ -18,19 +19,19 @@ impl JobOutput {
 
 pub(super) const OUTPUT_LIMIT: usize = 64 * 1024;
 
-pub(in crate::docker) fn redact(output: &[u8], secrets: &[zeroize::Zeroizing<String>]) -> String {
-    let mut text = String::from_utf8_lossy(output).into_owned();
+pub(in crate::docker) fn redact(output: &[u8], secrets: &[Zeroizing<String>]) -> String {
+    let mut text = Zeroizing::new(String::from_utf8_lossy(output).into_owned());
     for secret in secrets.iter().filter(|value| !value.is_empty()) {
-        text = text.replace(secret.as_str(), "[redacted]");
+        text = Zeroizing::new(text.replace(secret.as_str(), "[redacted]"));
     }
     let mut safe = String::new();
     let mut key_block = false;
     for line in text.lines() {
-        let line = line
+        let line = Zeroizing::new(line
             .chars()
             .filter(|ch| !ch.is_control() || *ch == '\t')
-            .collect::<String>();
-        let lower = line.to_ascii_lowercase();
+            .collect::<String>());
+        let lower = Zeroizing::new(line.to_ascii_lowercase());
         if lower.contains("-----begin") && lower.contains("private key") {
             key_block = true;
             safe.push_str("[redacted]\n");
@@ -67,14 +68,14 @@ pub(in crate::docker) fn redact(output: &[u8], secrets: &[zeroize::Zeroizing<Str
 }
 
 pub(super) struct Tail {
-    bytes: Vec<u8>,
+    bytes: Zeroizing<Vec<u8>>,
     clipped: bool,
 }
 
 impl Tail {
     pub(super) fn new() -> Self {
         Self {
-            bytes: Vec::new(),
+            bytes: Zeroizing::new(Vec::with_capacity(OUTPUT_LIMIT * 2)),
             clipped: false,
         }
     }
@@ -138,10 +139,10 @@ pub(in crate::docker) fn capture_job(
             .name("docker-job-output".into())
             .spawn(move || {
                 let mut tail = Tail::new();
-                let mut block = [0; 8192];
+                let mut block = Zeroizing::new([0; 8192]);
                 let mut published = None;
                 loop {
-                    match reader.read(&mut block) {
+                    match reader.read(&mut *block) {
                         Ok(0) | Err(_) => break,
                         Ok(size) => tail.append(&block[..size]),
                     }

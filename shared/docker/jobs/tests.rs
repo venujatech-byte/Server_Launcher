@@ -251,3 +251,11 @@ fn resource_actions_release_finished_jobs_once_per_target() {
     assert!(actions.poll(&second).changed);
     assert!(!actions.poll(&second).changed);
 }
+
+#[test]
+fn redaction_handles_invalid_bytes_without_mutating_the_known_secret() {
+    let secret = zeroize::Zeroizing::new("fixture".to_owned());
+    let output = redact(b"\xff fixture\n", std::slice::from_ref(&secret));
+    assert_eq!(output, "� [redacted]\n");
+    assert_eq!(secret.as_str(), "fixture");
+}

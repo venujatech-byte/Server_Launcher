@@ -26,7 +26,7 @@ use super::{
     containers::chip,
     image_actions::valid_reference,
     jobs::JobTarget,
-    page, parse_json_lines, DockerCommand, Engine,
+    page, DockerCommand, Engine,
     ui_kit::requests::{refresh_due, Read as PendingRead},
 };
 use egui::{RichText, Ui};

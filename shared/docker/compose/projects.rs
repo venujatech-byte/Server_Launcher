@@ -132,13 +132,8 @@ pub(super) fn rows<T: serde::de::DeserializeOwned>(text: &str) -> Result<Vec<T>,
         return serde_json::from_str(text)
             .map_err(|_| "Docker Compose returned an unreadable list.".into());
     }
-    parse_json_lines(text)
-        .map_err(|_| "Docker Compose returned an unreadable list.".to_owned())?
-        .into_iter()
-        .map(|item| {
-            serde_json::from_value(item)
-                .map_err(|_| "Docker Compose returned an unreadable list entry.".to_owned())
-        })
+    crate::docker::parsers::json_rows(text)
+        .map(|row| row.map_err(|_| "Docker Compose returned an unreadable list entry.".to_owned()))
         .collect()
 }
 

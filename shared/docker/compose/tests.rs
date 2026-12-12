@@ -115,6 +115,9 @@ fn compose_review_uses_only_identity_checked_service_status() {
 fn compose_list_accepts_array_and_line_formats() {
     let item = r#"{"Name":"fixture","Status":"running(1)","ConfigFiles":"/tmp/compose.yaml"}"#;
     assert_eq!(rows::<Listed>(item).unwrap().len(), 1);
+    let duplicate = item.replace("\"Name\":", "\"Name\":\"other\",\"Name\":");
+    assert!(rows::<Listed>(&duplicate).is_err());
+    assert!(rows::<Listed>(&format!("[{duplicate}]")).is_err());
     assert_eq!(
         rows::<Listed>(&format!("[{item}]")).unwrap()[0].name,
         "fixture"

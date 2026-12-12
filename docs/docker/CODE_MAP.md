@@ -59,7 +59,7 @@ The paths below are relative to `shared/docker/`.
 | Jobs list | `jobs/view/list.rs` | `jobs/backend.rs`, `jobs/queue.rs`, `jobs/worker.rs`, `jobs/history.rs` |
 | Job details and outcome recheck | `jobs/view/details.rs`, `jobs/view/output.rs`, `jobs/view/tab_steps.rs`, `jobs/view/output/tab_raw.rs` | `jobs/details.rs`, `jobs/view/reconcile.rs`, `jobs/output.rs`, `jobs/build_steps.rs` |
 | Disk Usage and Maintenance | `maintenance/dialog_prune.rs`, `maintenance/usage.rs` | `maintenance/backend.rs` |
-| Dockerize project and template review | `dockerize/review/dialog_project.rs`, `dockerize/review/form.rs`, `dockerize/review/summary.rs`, `dockerize/review/preview.rs` | `dockerize/review/recipe.rs`, `dockerize/backend.rs`, `dockerize/backend/remote.rs`, `dockerize/templates.rs` |
+| Dockerize project and template review | `dockerize/review/dialog_project.rs`, `dockerize/review/form.rs`, `dockerize/review/form/setup.rs`, `dockerize/review/summary.rs`, `dockerize/review/preview.rs` | `dockerize/review/recipe.rs`, `dockerize/backend.rs`, `dockerize/backend/remote.rs`, `dockerize/templates.rs` |
 | Dockerize file review and save | `dockerize/review/files.rs` | `dockerize/files.rs`, `dockerize/remote_files.rs` |
 | Dockerize build review | `dockerize/review/build.rs` | `builds/runner.rs`, `jobs/queue.rs` |
 

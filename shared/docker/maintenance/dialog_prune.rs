@@ -156,7 +156,7 @@ impl Maintenance {
                                         for days in [1, 7, 14, 30, 90] {
                                             ui.selectable_value(&mut self.days, days, format!("{days} days"));
                                         }
-                                        ui.separator();
+                                        ui.add_space(4.0);
                                         ui.add(egui::DragValue::new(&mut self.days).range(1..=365).suffix(" days"));
                                     });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

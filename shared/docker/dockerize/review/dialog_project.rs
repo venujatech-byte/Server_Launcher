@@ -104,9 +104,9 @@ impl ProjectReview {
                             ui.colored_label(p.danger, error);
                         }
                         if self.preview.is_some() {
-                            let divider = ui.separator();
+                            ui.add_space(6.0);
                             if std::mem::take(&mut self.reveal_preview) {
-                                divider.scroll_to_me(Some(egui::Align::Min));
+                                ui.scroll_to_cursor(Some(egui::Align::Min));
                             }
                         }
                         self.show_preview(ui, hosts, docker);

@@ -300,7 +300,7 @@ impl Containers {
                                                         )
                                                     });
                                                 if available.clone().next().is_some() {
-                                                    ui.separator();
+                                                    ui.add_space(4.0);
                                                 }
                                                 for action in available {
                                                     item(

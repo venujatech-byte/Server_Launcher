@@ -15,6 +15,20 @@ impl<F: Copy + PartialEq> FilteredIndex<F> {
         self.filter = None;
     }
 
+    /// Keep the displayed position separate from the source index after filtering or sorting.
+    pub(in crate::docker) fn show_rows(
+        &self, ui: &mut Ui, id: &str, content_height: f32, mut draw: impl FnMut(&mut Ui, usize, usize),
+    ) {
+        egui::ScrollArea::vertical()
+            .id_salt(id)
+            .max_height(ui.available_height())
+            .show_rows(ui, content_height + 8.0, self.rows.len(), |ui, range| {
+                for position in range {
+                    draw(ui, position, self.rows[position]);
+                }
+            });
+    }
+
     pub(in crate::docker) fn update<T>(
         &mut self,
         query: &str,

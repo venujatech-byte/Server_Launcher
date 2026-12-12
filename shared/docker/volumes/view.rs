@@ -61,59 +61,49 @@ impl Volumes {
                 return;
             }
             let row_content = ui.spacing().interact_size.y.max(20.0);
-            egui::ScrollArea::vertical()
-                .id_salt("docker-volume-list")
-                .max_height(ui.available_height())
-                .show_rows(
+            self.visible.show_rows(ui, "docker-volume-list", row_content, |ui, visible, source| {
+                let row = &inventory.rows[source];
+                let attached = attachments
+                    .map(|index| index.get(&row.name).map_or(&[][..], Vec::as_slice));
+                let selected = self.selected.as_deref() == Some(&row.name);
+                if page::table_row(
                     ui,
-                    row_content + 8.0,
-                    self.visible.rows.len(),
-                    |ui, range| {
-                        for visible in range {
-                            let row = &inventory.rows[self.visible.rows[visible]];
-                            let attached = attachments
-                                .map(|index| index.get(&row.name).map_or(&[][..], Vec::as_slice));
-                            let selected = self.selected.as_deref() == Some(&row.name);
-                            if page::table_row(
-                                ui,
-                                &row.name,
-                                &row.name,
-                                visible,
-                                selected,
-                                !stale,
-                                row_content,
-                                |ui| {
-                                    page::table_label(
-                                        ui,
-                                        name_width,
-                                        egui::Label::new(
-                                            RichText::new(&row.name)
-                                                .strong()
-                                                .color(page::theme(ui).text_primary),
-                                        ),
-                                    )
-                                    .on_hover_text(&row.name);
-                                    cell(
-                                        ui,
-                                        &row.driver,
-                                        driver_width,
-                                        page::theme(ui).text_primary,
-                                    );
-                                    match attached {
-                                        Some([]) => chip(ui, "Unused", page::theme(ui).text_muted),
-                                        Some(items) => {
-                                            let names = attachment_names(items);
-                                            cell(ui, &names, used_width, page::theme(ui).success);
-                                        }
-                                        None => chip(ui, "Unknown", page::theme(ui).warning),
-                                    }
-                                },
-                            ) {
-                                chosen = Some(row.name.clone());
+                    &row.name,
+                    &row.name,
+                    visible,
+                    selected,
+                    !stale,
+                    row_content,
+                    |ui| {
+                        page::table_label(
+                            ui,
+                            name_width,
+                            egui::Label::new(
+                                RichText::new(&row.name)
+                                    .strong()
+                                    .color(page::theme(ui).text_primary),
+                            ),
+                        )
+                        .on_hover_text(&row.name);
+                        cell(
+                            ui,
+                            &row.driver,
+                            driver_width,
+                            page::theme(ui).text_primary,
+                        );
+                        match attached {
+                            Some([]) => chip(ui, "Unused", page::theme(ui).text_muted),
+                            Some(items) => {
+                                let names = attachment_names(items);
+                                cell(ui, &names, used_width, page::theme(ui).success);
                             }
+                            None => chip(ui, "Unknown", page::theme(ui).warning),
                         }
                     },
-                );
+                ) {
+                    chosen = Some(row.name.clone());
+                }
+            });
         });
         chosen
     }

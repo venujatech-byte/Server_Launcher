@@ -63,3 +63,34 @@ fn hiding_images_discards_pending_reads_and_preserves_cached_details() {
     assert!(history.send(Ok(Vec::new())).is_err());
     assert_eq!(images.inspect, Some(Ok(details)));
 }
+
+#[test]
+fn adding_a_tag_invalidates_inspection_but_keeps_image_history() {
+    use super::{backend::Image, Images, Inventory, Read};
+    let inventory = |tags: &[&str]| Inventory {
+        images: tags.iter().map(|tag| Image {
+            id: "id".into(),
+            repository: "app".into(),
+            tag: (*tag).into(),
+            size: "1 MB".into(),
+        }).collect(),
+        dependents: None,
+    };
+    let (sender, pending) = std::sync::mpsc::channel();
+    let info = serde_json::json!({"RepoTags":["app:v1"]});
+    let mut images = Images {
+        selected: Some(("id".into(), "app".into(), "v1".into())),
+        current: Some(inventory(&["v1"])),
+        inspect: Some(Ok(info.clone())),
+        inspect_pending: Some(Read::from_receiver(pending)),
+        tag_review: super::mutation::TagReview::new(&info, "app", "v1"),
+        history: Some(Ok(vec![])),
+        ..Default::default()
+    };
+    images.reconcile_selection(&inventory(&["v1"]));
+    assert!(images.inspect.is_some() && images.tag_review.is_some());
+    images.reconcile_selection(&inventory(&["v1", "v2"]));
+    assert!(images.inspect.is_none() && images.tag_review.is_none());
+    assert!(sender.send(Ok(info)).is_err());
+    assert!(images.history.is_some() && images.selected.is_some());
+}

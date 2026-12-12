@@ -109,11 +109,7 @@ impl Images {
         if let Some(result) = Read::poll(&mut self.pending) {
             match result {
                 Ok(inventory) => {
-                    if self.selected.as_ref().is_some_and(|key| {
-                        !inventory.images.iter().any(|image| matches_key(image, key))
-                    }) {
-                        self.select(None);
-                    }
+                    self.reconcile_selection(&inventory);
                     self.error = None;
                     let focus = if stale { None } else { self.focus.take() };
                     if let Some((id, tag)) = focus {
@@ -172,6 +168,23 @@ impl Images {
         if chosen.is_some() {
             self.select(chosen);
             ui.ctx().request_repaint();
+        }
+    }
+
+    fn reconcile_selection(&mut self, inventory: &Inventory) {
+        let Some(key) = &self.selected else { return };
+        if !inventory.images.iter().any(|image| matches_key(image, key)) {
+            self.select(None);
+            return;
+        }
+        // Tags can change without changing the image ID or its layer history.
+        let selected_id = |image: &&backend::Image| image.id == key.0;
+        let previous = self.current.iter().flat_map(|list| &list.images).filter(selected_id);
+        let current = inventory.images.iter().filter(selected_id);
+        if previous.ne(current) {
+            self.inspect_pending = None;
+            self.inspect = None;
+            self.tag_review = None;
         }
     }
 

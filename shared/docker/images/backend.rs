@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 pub(super) struct Image {
     #[serde(rename = "ID")]
     pub(super) id: String,

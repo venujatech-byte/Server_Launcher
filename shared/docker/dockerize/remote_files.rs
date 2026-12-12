@@ -9,7 +9,6 @@ use crate::config::SshRemoteHost;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
     sync::{atomic::AtomicBool, Arc},
     time::Duration,
 };
@@ -116,6 +115,15 @@ done
     )
 }
 
+fn read_record<'a>(lines: &mut impl Iterator<Item = &'a str>, asset: Asset) -> Result<Option<Existing>, String> {
+    let mut fields = lines.next().unwrap_or_default().split('\t');
+    match (fields.next(), fields.next(), fields.next(), fields.next(), fields.next()) {
+        (Some(name), Some(stamp), Some(digest), Some(data), None) if name == asset.name() =>
+            Existing::decode(stamp, digest, data),
+        _ => Err("Invalid or incomplete SSH file review response.".into()),
+    }
+}
+
 pub(in crate::docker) fn prepare(
     host: SshRemoteHost,
     directory: String,
@@ -147,43 +155,31 @@ pub(in crate::docker) fn prepare(
         })
         .ok_or("The SSH project did not return a file identity.")?
         .into();
-    let records = lines
-        .map(|line| {
-            let fields = line.split('\t').collect::<Vec<_>>();
-            match fields.as_slice() {
-                [name, stamp, digest, text] => Ok((*name, (*stamp, *digest, *text))),
-                _ => Err("Invalid SSH file review response."),
-            }
-        })
-        .collect::<Result<HashMap<_, _>, _>>()?;
-    let record = |file| {
-        records
-            .get(file)
-            .copied()
-            .ok_or("The SSH file review response was incomplete.")
-    };
-    let ignore = if records.contains_key(Asset::RecipeIgnore.name()) {
+    let mut records = lines.peekable();
+    let dockerfile = read_record(&mut records, Asset::Dockerfile)?;
+    let ignore = if records.peek().is_some_and(|line| line.starts_with("Dockerfile.dockerignore\t")) {
         Asset::RecipeIgnore
     } else {
         Asset::Ignore
     };
     let mut assets = vec![
-        (Asset::Dockerfile, recipe.dockerfile),
-        (ignore, recipe.ignore),
+        (Asset::Dockerfile, recipe.dockerfile, dockerfile),
+        (ignore, recipe.ignore, read_record(&mut records, ignore)?),
     ];
     if let Some(compose) = recipe.compose {
-        assets.push((Asset::Compose, compose));
+        assets.push((Asset::Compose, compose, read_record(&mut records, Asset::Compose)?));
+    }
+    if records.next().is_some() {
+        return Err("Unexpected extra SSH file review record.".into());
     }
     let host = Arc::new(host);
     let directory: Arc<str> = Arc::from(directory);
     assets
         .into_iter()
-        .map(|(asset, proposed)| {
+        .map(|(asset, proposed, original)| {
             if proposed.len() as u64 > FILE_LIMIT {
                 return Err("The proposed Dockerize file exceeds 256 KiB.".into());
             }
-            let (stamp, digest, data) = record(asset.name())?;
-            let original = Existing::decode(stamp, digest, data)?;
             Ok((
                 asset,
                 RemoteWriteReview {

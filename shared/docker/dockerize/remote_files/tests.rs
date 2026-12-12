@@ -70,3 +70,11 @@ fn ssh_review_checks_the_original_file_content_before_diffing() {
     assert!(Existing::decode("-", &digest, "YWJj").is_err());
     assert!(Existing::decode("-", "-", "").unwrap().is_none());
 }
+
+#[test]
+fn review_requires_each_requested_file_in_script_order() {
+    let mut lines = "Dockerfile\t-\t-\t\nDockerfile\t-\t-\t\n".lines();
+    assert!(read_record(&mut lines, Asset::Dockerfile).unwrap().is_none());
+    assert!(read_record(&mut lines, Asset::Ignore).is_err());
+    assert!(read_record(&mut lines, Asset::Compose).is_err());
+}

@@ -62,6 +62,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A42. Three controls still drew divider lines. | Container row menu, maintenance age selector and Dockerize preview used ui.separator. | Low | Use spacing and retain scroll-to-preview via the cursor. | Consistent borderless surfaces. | Compiled. UI verification deferred. |
 | A43. Closing Compose logs left project lookups running. | logs_command passed no cancellation to containers during project identity verification. | Medium | Propagate the session flag through listing and all inspect batches. | Stop obsolete SSH work on log close or target change. | Canceled log regression compiled, not executed. |
 | A44. Detail reads accepted mismatched resources. | engine.rs inspect_with_cancel and parsers.rs single_inspect checked only the record count and type. | High | Require the requested container or image ID while preserving named image lookups. | Avoid displaying another resource under the selected ID. | Regression compiled, not executed. |
+| A45. Duplicate SSH file records replaced earlier reviews. | dockerize/remote_files.rs prepare collected arbitrary records by name. | High | Decode exact script order and reject missing or extra records. | Prevent ambiguous file reviews. | Regression compiled, not executed. |
 
 ## Static CLI and SSH invocation counts
 

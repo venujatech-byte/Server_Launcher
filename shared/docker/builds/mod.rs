@@ -15,6 +15,7 @@ mod tests;
 use super::{
     image_actions::valid_reference,
     jobs::{Job, JobEngine, JobQueue, JobState},
+    ui_kit::requests::Read as EditorTask,
     page, DockerCommand, Engine,
 };
 use egui::{RichText, Ui};
@@ -106,17 +107,6 @@ enum Tab {
     Context,
     #[default]
     Log,
-}
-
-struct EditorTask<T> {
-    receive: std::sync::mpsc::Receiver<Result<T, String>>,
-    cancel: Arc<AtomicBool>,
-}
-
-impl<T> Drop for EditorTask<T> {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
-    }
 }
 
 struct Record {

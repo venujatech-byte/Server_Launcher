@@ -32,7 +32,7 @@ impl ProjectReview {
                                 self.save.clear();
                                 self.error = None;
                                 self.save_destination = Some(format!("{} · {directory}", host.name));
-                                match ReviewTask::start(ui.ctx(), move |cancel| {
+                                match start_review(ui.ctx(), move |cancel| {
                                     dockerize_remote_files::prepare(host, directory, recipe, cancel)
                                 }) {
                                     Ok(task) => self.preparing_save = Some(task),
@@ -103,7 +103,7 @@ impl ProjectReview {
                                     FileReview::Remote(review) => {
                                         let review = review.clone();
                                         let approved = file.approved;
-                                        match ReviewTask::start(ui.ctx(), move |_| review.apply(approved)) {
+                                        match start_review(ui.ctx(), move |_| review.apply(approved)) {
                                             Ok(task) => file.pending = Some(task),
                                             Err(error) => self.error = Some(error),
                                         }

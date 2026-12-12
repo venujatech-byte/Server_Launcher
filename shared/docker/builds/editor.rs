@@ -5,6 +5,8 @@ use crate::docker::ui_kit::{
     chip, detail_card, form_dialog, form_header, form_label, form_section, form_segments, form_text,
 };
 
+const STOPPED: &str = "The build review stopped unexpectedly.";
+
 impl Builds {
     pub(super) fn editor(
         &mut self,
@@ -14,21 +16,19 @@ impl Builds {
         queue: &mut JobQueue,
         stale: bool,
     ) {
-        if let Some(result) = self.pending_buildx.as_ref().and_then(EditorTask::poll) {
-            self.pending_buildx = None;
+        if let Some(result) = EditorTask::poll_with(&mut self.pending_buildx, STOPPED) {
             self.buildx = Some(result);
         }
         if !stale && self.buildx.is_none() && self.pending_buildx.is_none() {
             let engine = engine.clone();
-            match EditorTask::start(ui, "docker-buildx-probe", move |cancel| {
+            match EditorTask::launch(ui.ctx(), "docker-buildx-probe", move |cancel| {
                 BuildxFeatures::probe(&engine, cancel)
             }) {
                 Ok(task) => self.pending_buildx = Some(task),
                 Err(error) => self.buildx = Some(Err(error)),
             }
         }
-        if let Some(result) = self.preparing.as_ref().and_then(EditorTask::poll) {
-            self.preparing = None;
+        if let Some(result) = EditorTask::poll_with(&mut self.preparing, STOPPED) {
             match result {
                 Ok(manifest) => self.manifest = Some(Arc::new(manifest)),
                 Err(error) => self.error = Some(error),
@@ -253,8 +253,8 @@ impl Builds {
             .resolved_dockerfile(engine)
             .ok_or("Enter a Dockerfile path relative to the local project folder.")?;
         self.manifest = None;
-        self.preparing = Some(EditorTask::start(
-            ui,
+        self.preparing = Some(EditorTask::launch(
+            ui.ctx(),
             "docker-context-review",
             move |cancel| {
                 super::super::context_upload::Manifest::review(&root, &dockerfile, cancel)
@@ -326,36 +326,4 @@ fn build_toggle(ui: &mut Ui, value: &mut bool, title: &str, help: &str) {
             });
         });
     });
-}
-
-impl<T: Send + 'static> EditorTask<T> {
-    fn start(
-        ui: &Ui,
-        name: &str,
-        run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
-    ) -> Result<Self, String> {
-        let (send, receive) = std::sync::mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = Arc::clone(&cancel);
-        let ctx = ui.ctx().clone();
-        std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || {
-                if send.send(run(&worker_cancel)).is_ok() {
-                    ctx.request_repaint();
-                }
-            })
-            .map_err(|error| error.to_string())?;
-        Ok(Self { receive, cancel })
-    }
-
-    fn poll(&self) -> Option<Result<T, String>> {
-        match self.receive.try_recv() {
-            Ok(result) => Some(result),
-            Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Some(Err("The build review stopped unexpectedly.".into()))
-            }
-        }
-    }
 }

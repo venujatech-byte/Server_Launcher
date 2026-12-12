@@ -13,8 +13,7 @@ impl ProjectReview {
             return false;
         }
         self.invalidate_for_host_change(hosts);
-        if let Some(result) = self.detecting.as_ref().and_then(ReviewTask::poll) {
-            self.detecting = None;
+        if let Some(result) = poll_review(&mut self.detecting) {
             match result {
                 Ok((directory, facts)) => {
                     self.directory = directory;
@@ -29,15 +28,13 @@ impl ProjectReview {
                 Err(error) => self.error = Some(error),
             }
         }
-        if let Some(result) = self.preparing.as_ref().and_then(ReviewTask::poll) {
-            self.preparing = None;
+        if let Some(result) = poll_review(&mut self.preparing) {
             match result {
                 Ok(plan) => self.plan = Some(plan),
                 Err(error) => self.error = Some(error),
             }
         }
-        if let Some(result) = self.preparing_save.as_ref().and_then(ReviewTask::poll) {
-            self.preparing_save = None;
+        if let Some(result) = poll_review(&mut self.preparing_save) {
             match result {
                 Ok(files) => {
                     self.save = files
@@ -49,8 +46,7 @@ impl ProjectReview {
             }
         }
         for file in &mut self.save {
-            if let Some(result) = file.pending.as_ref().and_then(ReviewTask::poll) {
-                file.pending = None;
+            if let Some(result) = poll_review(&mut file.pending) {
                 match result {
                     Ok(()) => file.saved = true,
                     Err(error) => self.error = Some(error),

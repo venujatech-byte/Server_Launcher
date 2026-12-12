@@ -23,6 +23,7 @@ use crate::docker::{
     dockerize_remote_files::{self, RemoteWriteReview},
     dockerize_templates::{self as templates, Compose, Mode, Recipe},
     jobs::{Job, JobState},
+    ui_kit::requests::Read as ReviewTask,
     page::{self, BuiltImageHandoff, DockerPage, ExistingBuildHandoff, ImageHandoff},
     Engine,
 };
@@ -35,51 +36,20 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, TryRecvError},
         Arc, Mutex,
     },
 };
 
-struct ReviewTask<T> {
-    cancel: Arc<AtomicBool>,
-    result: Receiver<Result<T, String>>,
+fn start_review<T: Send + 'static>(
+    ctx: &Context,
+    run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
+) -> Result<ReviewTask<T>, String> {
+    ReviewTask::launch(ctx, "dockerize-review", run)
+        .map_err(|error| format!("Could not start review: {error}"))
 }
 
-impl<T: Send + 'static> ReviewTask<T> {
-    fn start(
-        ctx: &Context,
-        run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
-    ) -> Result<Self, String> {
-        let (send, result) = mpsc::sync_channel(1);
-        let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = cancel.clone();
-        let ctx = ctx.clone();
-        std::thread::Builder::new()
-            .name("dockerize-review".into())
-            .spawn(move || {
-                if send.send(run(&worker_cancel)).is_ok() {
-                    ctx.request_repaint();
-                }
-            })
-            .map_err(|error| format!("Could not start review: {error}"))?;
-        Ok(Self { cancel, result })
-    }
-
-    fn poll(&self) -> Option<Result<T, String>> {
-        match self.result.try_recv() {
-            Ok(result) => Some(result),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => {
-                Some(Err("Dockerize review stopped unexpectedly.".into()))
-            }
-        }
-    }
-}
-
-impl<T> Drop for ReviewTask<T> {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
-    }
+fn poll_review<T: Send + 'static>(slot: &mut Option<ReviewTask<T>>) -> Option<Result<T, String>> {
+    ReviewTask::poll_with(slot, "Dockerize review stopped unexpectedly.")
 }
 
 #[derive(Clone, Copy, PartialEq)]

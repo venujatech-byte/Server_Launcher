@@ -304,7 +304,7 @@ impl ProjectReview {
                     .ok_or("Choose an available source machine.")?,
             )
         };
-        self.detecting = Some(ReviewTask::start(ctx, move |cancel| match host {
+        self.detecting = Some(start_review(ctx, move |cancel| match host {
             Some(host) => dockerize::detect_remote(&host, &directory, cancel),
             None => dockerize::detect_local(Path::new(&directory)).map(|facts| (directory, facts)),
         })?);

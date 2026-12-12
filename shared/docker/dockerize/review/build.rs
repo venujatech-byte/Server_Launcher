@@ -17,7 +17,7 @@ impl ProjectReview {
         let facts = self.facts.clone().ok_or("Detect the project again.")?;
         let password = docker.sudo_password(host.as_ref());
         let query = docker.ssh_query(host.as_ref());
-        self.preparing = Some(ReviewTask::start(ctx, move |cancel| {
+        self.preparing = Some(start_review(ctx, move |cancel| {
             let engine = page::discover_build_engine(host.clone(), password, query, cancel)?;
             builds::BuildxFeatures::probe(&engine, cancel)?;
             if cancel.load(Ordering::Acquire) {

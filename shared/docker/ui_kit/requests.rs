@@ -30,8 +30,30 @@ impl<T: Send + 'static> Read<T> {
         Self { receiver, canceled }
     }
 
+    pub(in crate::docker) fn launch(
+        ctx: &egui::Context, name: &str,
+        run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        let (send, receiver) = mpsc::sync_channel(1);
+        let canceled = Arc::new(AtomicBool::new(false));
+        let worker = Arc::clone(&canceled);
+        let ctx = ctx.clone();
+        std::thread::Builder::new().name(name.into()).spawn(move || {
+            if send.send(run(&worker)).is_ok() {
+                ctx.request_repaint();
+            }
+        }).map_err(|error| error.to_string())?;
+        Ok(Self { receiver, canceled })
+    }
+
     pub(in crate::docker) fn poll(slot: &mut Option<Self>) -> Option<Result<T, String>> {
-        let result = poll_channel(&slot.as_ref()?.receiver)?;
+        Self::poll_with(slot, DISCONNECTED)
+    }
+
+    pub(in crate::docker) fn poll_with(
+        slot: &mut Option<Self>, disconnected: &str,
+    ) -> Option<Result<T, String>> {
+        let result = poll_channel(&slot.as_ref()?.receiver, disconnected)?;
         *slot = None;
         Some(result)
     }
@@ -44,16 +66,18 @@ impl<T> Drop for Read<T> {
 }
 
 pub(in crate::docker) fn poll<T>(slot: &mut Option<Receiver<Result<T, String>>>) -> Option<Result<T, String>> {
-    let result = poll_channel(slot.as_ref()?)?;
+    let result = poll_channel(slot.as_ref()?, DISCONNECTED)?;
     *slot = None;
     Some(result)
 }
 
-fn poll_channel<T>(receiver: &Receiver<Result<T, String>>) -> Option<Result<T, String>> {
+const DISCONNECTED: &str = "Docker request disconnected.";
+
+fn poll_channel<T>(receiver: &Receiver<Result<T, String>>, disconnected: &str) -> Option<Result<T, String>> {
     match receiver.try_recv() {
         Ok(result) => Some(result),
         Err(TryRecvError::Empty) => None,
-        Err(TryRecvError::Disconnected) => Some(Err("Docker request disconnected.".into())),
+        Err(TryRecvError::Disconnected) => Some(Err(disconnected.into())),
     }
 }
 

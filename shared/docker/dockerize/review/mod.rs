@@ -57,8 +57,9 @@ impl<T: Send + 'static> ReviewTask<T> {
         std::thread::Builder::new()
             .name("dockerize-review".into())
             .spawn(move || {
-                let _ = send.send(run(&worker_cancel));
-                ctx.request_repaint();
+                if send.send(run(&worker_cancel)).is_ok() {
+                    ctx.request_repaint();
+                }
             })
             .map_err(|error| format!("Could not start review: {error}"))?;
         Ok(Self { cancel, result })

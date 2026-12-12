@@ -19,6 +19,7 @@ The paths below are relative to `shared/docker/`.
 | Rename container | `containers/dialog_rename.rs` | `containers/lifecycle_backend.rs` |
 | Remove container | `containers/dialog_remove.rs` | `containers/lifecycle_backend.rs` |
 | Image list | `images/view.rs` | `images/backend.rs`, `inventory.rs` |
+| Image action buttons and confirmation dispatch | `images/dialog_actions/controls.rs`, `images/dialog_actions.rs` | `images/mutation.rs`, `jobs/mutations.rs` |
 | Image Overview | `images/tab_overview.rs` | `images/backend.rs` |
 | Image Layers | `images/tab_layers.rs` | `images/backend.rs` |
 | Image History | `images/tab_history.rs` | `images/backend.rs` |

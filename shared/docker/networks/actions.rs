@@ -3,12 +3,7 @@
 use super::*;
 
 pub(super) fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 255
-        && name.as_bytes()[0].is_ascii_alphanumeric()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+    name.len() <= 255 && crate::docker::parsers::valid_resource_name(name)
 }
 
 pub(super) fn submit(engine: &Engine, queue: &mut JobQueue, form: &Action) -> Result<Job, String> {

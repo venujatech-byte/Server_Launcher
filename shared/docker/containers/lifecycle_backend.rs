@@ -43,13 +43,7 @@ pub(super) fn actions(state: &str) -> &'static [Action] {
     }
 }
 
-pub(super) fn valid_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    bytes
-        .next()
-        .is_some_and(|byte| byte.is_ascii_alphanumeric())
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
-}
+pub(super) use crate::docker::parsers::valid_resource_name as valid_name;
 
 #[derive(Clone)]
 pub(super) struct Review {

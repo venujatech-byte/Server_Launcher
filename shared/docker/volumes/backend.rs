@@ -177,12 +177,7 @@ pub(super) fn inspect(engine: Engine, name: &str, cancel: Option<&AtomicBool>) -
 }
 
 pub(super) fn valid_name(name: &str) -> bool {
-    name.len() >= 2
-        && name.len() <= 255
-        && name.as_bytes()[0].is_ascii_alphanumeric()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+    (2..=255).contains(&name.len()) && crate::docker::parsers::valid_resource_name(name)
 }
 
 pub(super) fn attachment_names(attachments: &[Attachment]) -> String {

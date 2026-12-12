@@ -144,6 +144,14 @@ pub fn parse_formatted_percent(raw: impl Into<String>) -> FormattedValue<f64> {
     FormattedValue { raw, value }
 }
 
+pub(in crate::docker) fn valid_resource_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+}
+
 pub(in crate::docker) fn valid_container_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

@@ -222,13 +222,7 @@ impl Create {
         {
             return Err("Enter an image reference such as nginx:latest.".into());
         }
-        if name.is_empty()
-            || name.len() > 255
-            || !name.as_bytes()[0].is_ascii_alphanumeric()
-            || !name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
-        {
+        if name.len() > 255 || !crate::docker::parsers::valid_resource_name(name) {
             return Err(
                 "Enter a container name using letters, digits, dots, underscores, or hyphens."
                     .into(),

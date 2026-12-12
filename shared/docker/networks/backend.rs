@@ -209,15 +209,11 @@ pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory
 
 pub(super) fn inspect_networks(engine: &Engine, ids: &[String], cancel: Option<&AtomicBool>) -> Result<Vec<Network>, String> {
     let mut networks = Vec::new();
-    for batch in ids.chunks(16) {
-        let mut args = vec!["inspect", "--format", NETWORK_FORMAT, "--"];
-        for id in batch {
-            if !super::super::valid_container_id(id) {
-                return Err("Docker returned an invalid network ID.".into());
-            }
-            args.push(id);
-        }
-        let output = engine.read_with_cancel("network", &args, cancel)?;
+    if ids.iter().any(|id| !super::super::valid_container_id(id)) {
+        return Err("Docker returned an invalid network ID.".into());
+    }
+    for result in engine.inspect_batches("network", ids, 16, NETWORK_FORMAT, cancel) {
+        let (batch, output) = result?;
         networks.extend(checked_networks(&output, batch)?);
     }
     Ok(networks)
@@ -239,8 +235,8 @@ pub(super) fn inspect_containers(engine: &Engine, cancel: Option<&AtomicBool>) -
     let output = engine.read_with_cancel("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"], cancel)?;
     let ids = resource_ids(&output)?;
     let mut containers = Vec::new();
-    for batch in ids.chunks(48) {
-        let output = engine.inspect_containers(batch, CONTAINER_FORMAT, cancel)?;
+    for result in engine.inspect_batches("container", &ids, 48, CONTAINER_FORMAT, cancel) {
+        let (batch, output) = result?;
         containers.extend(checked_containers(&output, batch)?);
     }
     Ok(containers)

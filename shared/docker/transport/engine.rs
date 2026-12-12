@@ -23,12 +23,15 @@ impl Engine {
         self.read_with_cancel(operation, args, None)
     }
 
-    pub(in crate::docker) fn inspect_containers(
-        &self, ids: &[String], format: &str, cancel: Option<&AtomicBool>,
-    ) -> Result<String, String> {
-        let mut args = vec!["inspect", "--format", format, "--"];
-        args.extend(ids.iter().map(String::as_str));
-        self.read_with_cancel("container", &args, cancel)
+    pub(in crate::docker) fn inspect_batches<'a>(
+        &'a self, resource: &'a str, ids: &'a [String], limit: usize,
+        format: &'a str, cancel: Option<&'a AtomicBool>,
+    ) -> impl Iterator<Item = Result<(&'a [String], String), String>> + 'a {
+        bounded_batches(ids, limit, move |batch| {
+            let mut args = vec!["inspect", "--format", format, "--"];
+            args.extend(batch.iter().map(String::as_str));
+            self.read_bytes(resource, &args, cancel)
+        })
     }
 
     pub(in crate::docker) fn inspect(&self, resource: &str, selector: &str) -> Result<serde_json::Value, String> {
@@ -85,6 +88,27 @@ impl Engine {
     }
 }
 
+// Keep the reduced batch size for the remaining IDs. Never expose partial JSON.
+fn bounded_batches<'a>(
+    mut ids: &'a [String], mut limit: usize,
+    mut read: impl FnMut(&[String]) -> Result<Vec<u8>, SshDockerFailure> + 'a,
+) -> impl Iterator<Item = Result<(&'a [String], String), String>> + 'a {
+    std::iter::from_fn(move || {
+        while !ids.is_empty() {
+            let (batch, rest) = ids.split_at(limit.max(1).min(ids.len()));
+            let result = read(batch);
+            if matches!(result, Err(SshDockerFailure::Docker(ProbeFailure::OutputLimit))) && batch.len() > 1 {
+                limit = batch.len() / 2;
+                continue;
+            }
+            let output = result.map_err(read_failure).and_then(decode_read);
+            ids = if output.is_ok() { rest } else { &[] };
+            return Some(output.map(|text| (batch, text)));
+        }
+        None
+    })
+}
+
 fn decode_read(bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "Docker returned output that is not valid UTF-8.".into())
 }
@@ -126,4 +150,37 @@ fn docker_reads_preserve_unicode_and_reject_invalid_utf8() {
     let row = r#"{"Name":"café"}"#;
     assert_eq!(decode_read(row.as_bytes().to_vec()).unwrap(), row);
     assert!(decode_read(b"{\"Name\":\"caf\xff\"}".to_vec()).is_err());
+}
+
+#[test]
+fn oversized_inspects_shrink_without_repeating_verified_ids() {
+    let ids = ["a", "b", "c", "d", "e"].map(String::from);
+    let mut sizes = Vec::new();
+    let rows = bounded_batches(&ids, 4, |batch| {
+        sizes.push(batch.len());
+        if batch.len() > 2 {
+            return Err(SshDockerFailure::Docker(ProbeFailure::OutputLimit));
+        }
+        Ok(batch.concat().into_bytes())
+    }).map(|read| {
+        let (batch, text) = read.unwrap();
+        assert_eq!(batch.concat(), text);
+        text
+    }).collect::<String>();
+    assert_eq!(rows, "abcde");
+    assert_eq!(sizes, [4, 2, 2, 1]);
+}
+
+#[test]
+fn inspect_limit_on_one_id_and_unrelated_errors_are_terminal() {
+    let ids = ["a", "b"].map(String::from);
+    let mut reads = bounded_batches(&ids, 2, |_| Err(SshDockerFailure::Docker(ProbeFailure::OutputLimit)));
+    assert_eq!(reads.next().unwrap().unwrap_err(), discovery::OUTPUT_LIMIT_MESSAGE);
+    assert!(reads.next().is_none());
+    let mut reads = bounded_batches(&ids, 2, |batch| {
+        assert_eq!(batch.len(), 2);
+        Err(SshDockerFailure::ReadTimeout)
+    });
+    assert!(reads.next().unwrap().is_err());
+    assert!(reads.next().is_none());
 }

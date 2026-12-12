@@ -111,8 +111,8 @@ fn read_attachments(engine: &Engine, volume: Option<&str>, cancel: Option<&Atomi
     let ids = resource_ids(&output)
         .map_err(|error| format!("Could not verify volume attachments: {error}"))?;
     let mut index = HashMap::new();
-    for batch in ids.chunks(64) {
-        let output = engine.inspect_containers(batch, MOUNT_FORMAT, cancel)
+    for result in engine.inspect_batches("container", &ids, 64, MOUNT_FORMAT, cancel) {
+        let (batch, output) = result
             .map_err(|error| format!("Could not inspect volume attachments: {error}"))?;
         verified_attachments(&output, batch, &mut index)?;
     }

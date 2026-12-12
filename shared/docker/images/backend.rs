@@ -86,8 +86,8 @@ fn read_dependents(engine: &Engine, cancel: Option<&AtomicBool>) -> Result<HashM
     let rows = engine.read_with_cancel("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"], cancel)?;
     let ids = resource_ids(&rows)?;
     let mut result: HashMap<String, Vec<String>> = HashMap::new();
-    for batch in ids.chunks(64) {
-        let lines = engine.inspect_containers(batch, USE_FORMAT, cancel)?;
+    for read in engine.inspect_batches("container", &ids, 64, USE_FORMAT, cancel) {
+        let (batch, lines) = read?;
         add_uses(&mut result, verified_uses(&lines, batch)?);
     }
     Ok(result)

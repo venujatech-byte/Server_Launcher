@@ -192,7 +192,7 @@ impl JobsView {
                                 if show_started {
                                     let show_elapsed = snapshot.started_at.is_some()
                                         && (snapshot.finished_at.is_some()
-                                            || active(snapshot.state));
+                                            || snapshot.state.active());
                                     page::column(
                                         ui,
                                         time_width,

@@ -157,10 +157,6 @@ impl JobsView {
     }
 }
 
-fn active(state: JobState) -> bool {
-    matches!(state, JobState::Queued | JobState::Running)
-}
-
 fn state_badge(ui: &Ui, state: JobState) -> (&'static str, egui::Color32) {
     let p = page::theme(ui);
     let color = match state {
@@ -195,7 +191,7 @@ fn elapsed(snapshot: &JobSnapshot) -> String {
     };
     let Some(finish) = snapshot
         .finished_at
-        .or_else(|| active(snapshot.state).then(SystemTime::now))
+        .or_else(|| snapshot.state.active().then(SystemTime::now))
     else {
         return "—".into();
     };

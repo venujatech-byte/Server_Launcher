@@ -62,7 +62,7 @@ impl ProjectReview {
             snapshot.target.label(),
             builds::state(snapshot.state)
         ));
-        if matches!(snapshot.state, JobState::Queued | JobState::Running) {
+        if snapshot.state.active() {
             if let Some(progress) = build.job.build_progress() {
                 ui.label(progress);
             }

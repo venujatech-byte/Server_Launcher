@@ -49,7 +49,7 @@ impl JobsView {
             };
             let report = self.output_report(build, stored);
             ui.horizontal_wrapped(|ui| {
-                if active(snapshot.state) {
+                if snapshot.state.active() {
                     let requested = job.cancel_requested();
                     let label = if requested { "Cancel requested" } else { "Cancel job" };
                     if ui
@@ -108,7 +108,7 @@ impl JobsView {
                 ui.colored_label(p.danger, error);
             }
 
-            if active(snapshot.state) {
+            if snapshot.state.active() {
                 ui.ctx().request_repaint_after(Duration::from_secs(1));
                 let (stage, _) = job.activity();
                 let text = if snapshot.state == JobState::Queued {

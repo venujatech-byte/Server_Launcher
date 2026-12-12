@@ -94,7 +94,7 @@ impl Actions {
                     &job.output
                 });
             }
-            if matches!(job.state, JobState::Queued | JobState::Running)
+            if job.state.active()
                 && ui.button("Cancel action").clicked()
             {
                 record.job.cancel();

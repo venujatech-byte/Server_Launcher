@@ -1,6 +1,6 @@
 //! Track resource changes and the latest action displayed for an engine.
 
-use super::{Job, JobSnapshot, JobState, JobTarget};
+use super::{Job, JobSnapshot, JobTarget};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -40,7 +40,7 @@ impl Mutations {
                     *latest = data.clone();
                 }
             }
-            let active = matches!(data.state, JobState::Queued | JobState::Running);
+            let active = data.state.active();
             changed |= !active;
             active
         });

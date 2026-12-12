@@ -49,12 +49,12 @@ impl Lifecycle {
         let mut completed = false;
         for record in &mut self.jobs {
             if let Some(state) = record.job.state_on(&target) {
-                completed |= active(record.previous) && !active(state);
+                completed |= record.previous.active() && !state.active();
                 record.previous = state;
             }
         }
         self.jobs
-            .retain(|record| active(record.previous) || record.notification.is_some());
+            .retain(|record| record.previous.active() || record.notification.is_some());
         completed
     }
 
@@ -79,7 +79,7 @@ impl Lifecycle {
         let target = engine.job_target();
         self.jobs.iter().rev()
             .find_map(|record| record.job.state_on(&target))
-            .is_some_and(active)
+            .is_some_and(JobState::active)
     }
 
     pub(super) fn review_action(
@@ -220,10 +220,6 @@ impl Lifecycle {
             self.clear_review();
         }
     }
-}
-
-fn active(state: JobState) -> bool {
-    matches!(state, JobState::Queued | JobState::Running)
 }
 
 #[cfg(test)]

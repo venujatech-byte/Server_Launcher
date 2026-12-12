@@ -15,7 +15,7 @@ impl Builds {
                 page::tile(&mut columns[0], "Project folder", &record.spec.directory);
                 page::tile(&mut columns[1], "Image tag", &record.spec.tag);
             });
-            if matches!(job.state, JobState::Queued | JobState::Running) && ui.button("Cancel build").clicked() {
+            if job.state.active() && ui.button("Cancel build").clicked() {
                 record.job.cancel();
             }
             ui.horizontal(|ui| {

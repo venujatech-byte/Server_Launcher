@@ -106,6 +106,10 @@ pub enum JobState {
 }
 
 impl JobState {
+    pub(in crate::docker) fn active(self) -> bool {
+        matches!(self, Self::Queued | Self::Running)
+    }
+
     pub(in crate::docker) fn label(self, unknown: &'static str) -> &'static str {
         match self {
             Self::Queued => "Queued",

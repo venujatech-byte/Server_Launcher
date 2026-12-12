@@ -152,12 +152,7 @@ impl ProjectReview {
                     machine_name(&self.target, hosts),
                     plan.engine.target().context()
                 ));
-                let busy = self.last_build.as_ref().is_some_and(|build| {
-                    matches!(
-                        build.job.state(),
-                        JobState::Queued | JobState::Running
-                    )
-                });
+                let busy = self.last_build.as_ref().is_some_and(|build| build.job.state().active());
                 if ui
                     .add_enabled(!busy, page::focus_button(page::primary(ui, "Build Image")))
                     .on_disabled_hover_text("A Dockerize build is already active.")

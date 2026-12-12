@@ -97,6 +97,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A77. A malformed resource list could be treated as an available name. | jobs/backend.rs unused_name ignored nulls and objects in Docker output. | High | Validate every name before allowing creation, sharing the Compose list parser. | Fail closed on unexpected response types and invalid names. | Implemented, regression compiled only. |
 | A78. Invalid resource records could confirm an interrupted job. | jobs/view/reconcile.rs observe accepted empty names and truncated network IDs. | Medium | Validate the full response before reporting presence or absence. | Avoid misleading outcome checks. | Implemented, regression compiled only. |
 | A79. Job preparation rebuilt endpoint selection in several places. | jobs/mod.rs job_target, prepare and jobs/backend.rs submit_login selected the same target independently. | Low | Resolve endpoint, identity and login access from JobEngine. | Keep credentials and queue identity tied to the same endpoint. | Consolidated, compile checked. |
+| A80. Active job checks were repeated across pages. | jobs/view, lifecycle dialogs, Compose, Dockerize and build controls all checked the same states. | Low | Centralize the queued or running predicate on JobState. | One active state definition. | Consolidated, compile checked. |
 
 ## Static CLI and SSH invocation counts
 

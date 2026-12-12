@@ -22,7 +22,7 @@ use crate::docker::{
     dockerize_files::{Asset, WriteReview},
     dockerize_remote_files::{self, RemoteWriteReview},
     dockerize_templates::{self as templates, Compose, Mode, Recipe},
-    jobs::{Job, JobState},
+    jobs::Job,
     ui_kit::requests::Read as ReviewTask,
     page::{self, BuiltImageHandoff, DockerPage, ExistingBuildHandoff, ImageHandoff},
     Engine,

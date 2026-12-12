@@ -9,6 +9,34 @@ pub enum JobOutput {
 }
 
 impl JobOutput {
+    pub(super) fn read_tail(&self, mut reader: impl Read, job: &Job) -> String {
+        let mut tail = Tail::new();
+        let mut block = Zeroizing::new([0; 8192]);
+        let mut published = None;
+        loop {
+            match reader.read(&mut *block) {
+                Ok(0) => return self.render(tail.complete(true)),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => {
+                    // A partial record may still be missing its sensitive marker.
+                    let mut text = self.render(tail.complete(false));
+                    let warning = "Docker output capture was interrupted.\n";
+                    text.truncate(text.floor_char_boundary(OUTPUT_LIMIT - warning.len()));
+                    text.push_str(warning);
+                    return text;
+                }
+                Ok(size) => tail.append(&block[..size]),
+            }
+            if published
+                .is_none_or(|time: Instant| time.elapsed() >= Duration::from_millis(125))
+            {
+                job.live.lock().unwrap().output = self.render(tail.complete(false)).into();
+                job.wake();
+                published = Some(Instant::now());
+            }
+        }
+    }
+
     pub(super) fn render(&self, output: &[u8]) -> String {
         match self {
             Self::Hidden => String::new(),
@@ -194,28 +222,12 @@ pub(in crate::docker) fn capture_job(
     let mut child = job.spawn_engine(&mut command)?;
     drop(command);
     let (sent, received) = mpsc::channel();
-    if let Some(mut reader) = reader {
+    if let Some(reader) = reader {
         let job = job.clone();
         if let Err(error) = std::thread::Builder::new()
             .name("docker-job-output".into())
             .spawn(move || {
-                let mut tail = Tail::new();
-                let mut block = Zeroizing::new([0; 8192]);
-                let mut published = None;
-                loop {
-                    match reader.read(&mut *block) {
-                        Ok(0) | Err(_) => break,
-                        Ok(size) => tail.append(&block[..size]),
-                    }
-                    if published
-                        .is_none_or(|time: Instant| time.elapsed() >= Duration::from_millis(125))
-                    {
-                        job.live.lock().unwrap().output = policy.render(tail.complete(false)).into();
-                        job.wake();
-                        published = Some(Instant::now());
-                    }
-                }
-                let _ = sent.send(policy.render(tail.complete(true)));
+                let _ = sent.send(policy.read_tail(reader, &job));
             })
         {
             super::super::stop_stream(&mut child);

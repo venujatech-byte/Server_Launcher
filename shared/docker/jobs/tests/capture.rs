@@ -117,3 +117,17 @@ fn archive_stdout_bypasses_the_redacted_diagnostic_pipe() {
     assert_eq!(std::fs::read(archive.path()).unwrap(), b"archive");
     assert_eq!(output.stdout, b"[redacted]\ndone\n");
 }
+
+#[test]
+fn failed_capture_withholds_the_unfinished_record() {
+    struct Broken;
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    let job = fixture_job(JobState::Running);
+    let reader = b"ready\nprivate fragment".as_slice().chain(Broken);
+    let text = JobOutput::Redact(Vec::new()).read_tail(reader, &job);
+    assert_eq!(text, "ready\nDocker output capture was interrupted.\n");
+}

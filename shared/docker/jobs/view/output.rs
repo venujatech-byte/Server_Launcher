@@ -10,10 +10,20 @@ pub(super) struct OutputReport {
     build: Option<Arc<str>>,
     stored: Arc<str>,
     text: Arc<str>,
+    errors: Option<String>,
     steps: Option<(bool, Vec<Step>)>,
 }
 
 impl OutputReport {
+    fn errors(&mut self) -> &str {
+        self.errors.get_or_insert_with(|| {
+            self.text.lines().filter(|line| {
+                let line = line.trim_start().to_ascii_lowercase();
+                line.contains("error:") || line.contains("failed") || line.starts_with("error")
+            }).collect::<Vec<_>>().join("\n")
+        })
+    }
+
     fn steps(&mut self, running: bool) -> &[Step] {
         if self.steps.as_ref().is_some_and(|(was_running, _)| *was_running != running) {
             self.steps = None;
@@ -51,7 +61,7 @@ impl JobsView {
             Some(text) => Arc::clone(text),
             None => Arc::clone(&stored),
         };
-        self.output_report = Some(OutputReport { build, stored, text: Arc::clone(&text), steps: None });
+        self.output_report = Some(OutputReport { build, stored, text: Arc::clone(&text), steps: None, errors: None });
         text
     }
 
@@ -91,8 +101,8 @@ impl JobsView {
         }
         ui.add_space(3.0);
 
-        if build && !self.raw_output {
-            if let Some(report) = &mut self.output_report {
+        if let Some(report) = &mut self.output_report {
+            if build && !self.raw_output {
                 let steps = report.steps(job.state == JobState::Running);
                 if !steps.is_empty() {
                     summary(ui, steps, job.state);
@@ -100,8 +110,8 @@ impl JobsView {
                     return;
                 }
             }
+            raw(ui, if self.errors_only { report.errors() } else { text }, self.errors_only);
         }
-        raw(ui, text, self.errors_only);
     }
 }
 
@@ -139,21 +149,8 @@ fn segments(ui: &mut Ui, selected: &mut bool, first: &str, second: &str, second_
         });
 }
 
-fn raw(ui: &mut Ui, text: &str, errors_only: bool) {
+fn raw(ui: &mut Ui, visible: &str, errors_only: bool) {
     let p = page::theme(ui);
-    let visible = if errors_only {
-        std::borrow::Cow::Owned(
-            text.lines()
-                .filter(|line| {
-                    let line = line.trim_start().to_ascii_lowercase();
-                    line.contains("error:") || line.contains("failed") || line.starts_with("error")
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
-    } else {
-        std::borrow::Cow::Borrowed(text)
-    };
     if visible.trim().is_empty() {
         ui.colored_label(
             p.text_muted,
@@ -164,7 +161,7 @@ fn raw(ui: &mut Ui, text: &str, errors_only: bool) {
             },
         );
     } else {
-        page::code(ui, &visible);
+        page::code(ui, visible);
     }
 }
 
@@ -195,4 +192,17 @@ fn build_step_cache_keeps_live_steps_and_reclassifies_finished_jobs() {
     assert_eq!(view.output_report.as_mut().unwrap().steps(false)[0].state, "Incomplete");
     let _ = view.output_report(None, "Done · [internal] load config".into());
     assert_eq!(view.output_report.as_mut().unwrap().steps(false)[0].state, "Done");
+}
+
+#[test]
+fn filtered_errors_follow_the_output_snapshot() {
+    let mut view = JobsView::default();
+    let _ = view.output_report(None, "info\n Error: a\nFAILED b".into());
+    let report = view.output_report.as_mut().unwrap();
+    let first = report.errors();
+    assert_eq!(first, " Error: a\nFAILED b");
+    let ptr = first.as_ptr();
+    assert_eq!(report.errors().as_ptr(), ptr);
+    let _ = view.output_report(None, "done".into());
+    assert!(view.output_report.as_mut().unwrap().errors().is_empty());
 }

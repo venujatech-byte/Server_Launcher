@@ -64,6 +64,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A44. Detail reads accepted mismatched resources. | engine.rs inspect_with_cancel and parsers.rs single_inspect checked only the record count and type. | High | Require the requested container or image ID while preserving named image lookups. | Avoid displaying another resource under the selected ID. | Regression compiled, not executed. |
 | A45. Duplicate SSH file records replaced earlier reviews. | dockerize/remote_files.rs prepare collected arbitrary records by name. | High | Decode exact script order and reject missing or extra records. | Prevent ambiguous file reviews. | Regression compiled, not executed. |
 | A46. SSH detection ignored malformed project records. | dockerize/backend/remote.rs detect_remote skipped malformed lines and overwrote duplicates. | Medium | Require unique requested names and a field separator. | Avoid inconsistent project detection. | Regression compiled, not executed. |
+| A47. SSH metadata read failures could appear as empty files. | dockerize/backend/remote.rs detect_remote piped head into base64 without checking the reader. | High | Bound a private copy, refuse symlinks on open and verify the file stamp before encoding. | Reject failed or unstable reads. | Failure injection compiled, not executed. |
 
 ## Static CLI and SSH invocation counts
 

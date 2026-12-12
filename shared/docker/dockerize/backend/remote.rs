@@ -3,6 +3,26 @@
 use super::*;
 use crate::remote::shell_quote;
 
+const RECORD: &str = r#"umask 077
+scratch=$(mktemp "${TMPDIR:-/tmp}/server-launcher-detect.XXXXXXXX") || exit 1
+trap 'rm -f -- "$scratch"' 0
+trap 'exit 125' HUP INT TERM
+record() {
+    if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then exit 1; fi
+    if [ ! -f "$1" ]; then return; fi
+    printf '%s ' "$1"
+    if [ "$2" -gt 0 ]; then
+        [ "$(stat -c '%s' -- "$1")" -le "$2" ] || exit 1
+        before=$(stat -c '%d:%i:%s:%y:%z' -- "$1") || exit 1
+        dd if="$1" of="$scratch" iflag=nofollow,nonblock,count_bytes count="$(($2 + 1))" status=none || exit 1
+        [ "$(wc -c < "$scratch")" -le "$2" ] || exit 1
+        [ "$(stat -c '%d:%i:%s:%y:%z' -- "$1")" = "$before" ] || exit 1
+        base64 -w 0 "$scratch" || exit 1
+    fi
+    printf '\n'
+}
+"#;
+
 pub(in crate::docker) fn detect_remote(
     host: &crate::config::SshRemoteHost,
     directory: &str,
@@ -11,19 +31,7 @@ pub(in crate::docker) fn detect_remote(
     use base64::Engine as _;
 
     let mut script = project_script(&host.remote_cwd, directory)?;
-    script.push_str(
-        r#"record() {
-    if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then exit 1; fi
-    if [ ! -f "$1" ]; then return; fi
-    printf '%s ' "$1"
-    if [ "$2" -gt 0 ]; then
-        [ "$(stat -c '%s' -- "$1")" -le "$2" ] || exit 1
-        head -c "$(($2 + 1))" -- "$1" | base64 -w 0
-    fi
-    printf '\n'
-}
-"#,
-    );
+    script.push_str(RECORD);
     // Leave room for the working directory, then budget for each encoded record.
     let mut max_output = 16 * 1024;
     let mut requested = Vec::new();
@@ -150,4 +158,15 @@ fn metadata_accepts_only_unique_requested_files() {
     for text in ["package.json", "unknown ", "Dockerfile \nDockerfile "] {
         assert!(metadata_records(text, &names).is_err());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_metadata_read_is_not_encoded_as_an_empty_file() {
+    let script = format!("set -eu\n{RECORD}dd() {{ return 1; }}\nrecord package.json 16");
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("package.json"), "{}").unwrap();
+    let result = std::process::Command::new("sh")
+        .current_dir(root.path()).args(["-c", &script]).output().unwrap();
+    assert!(!result.status.success());
 }

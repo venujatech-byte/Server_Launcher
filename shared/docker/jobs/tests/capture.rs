@@ -52,6 +52,19 @@ fn key_material_stays_hidden_after_the_header_leaves_the_tail() {
 }
 
 #[test]
+fn discarded_and_control_split_headers_still_hide_key_material() {
+    for padding in [0, OUTPUT_LIMIT + 1] {
+        let mut tail = Tail::new();
+        tail.append(&vec![b'x'; padding]);
+        tail.append(b"--\r---BE");
+        tail.append(b"GIN PRIVATE KEY--\r---\nmaterial\n");
+        assert!(!String::from_utf8_lossy(tail.complete(true)).contains("material"));
+        tail.append(b"-----END PRIVATE KEY-----\nready\n");
+        assert!(tail.complete(false).ends_with(b"ready\n"));
+    }
+}
+
+#[test]
 fn rendered_tail_keeps_the_latest_complete_records() {
     let log = format!("{}\npassword=fixture\nfailed to pull\n", "☃".repeat(22_000));
     assert_eq!(redact(log.as_bytes(), &[]), "[redacted]\nfailed to pull\n");

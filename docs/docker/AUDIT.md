@@ -88,6 +88,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A68. Container network reads transferred unused settings. | networks/backend.rs CONTAINER_FORMAT included addresses, aliases and driver data per network. | Medium | Request each network name and ID for attachment matching. | Reduce per-container output. | Implemented, before and after not measured. |
 | A69. Duplicate upload checksums. | images/archives.rs hash_archive and context_upload/archive.rs digest both streamed SHA-256. | Low | Share the cancellable digest loop. | One checksum implementation. | Consolidated, compile checked. |
 | A70. Environment values were staged on disk for Linux Docker. | containers/create_backend.rs EnvironmentCreate::run created a temporary file even for stdin. | High | Send zeroizing strings directly through the credential pipe, including registry login. | Avoid plaintext staging except on the local Windows CLI. | Implemented, payload regression compiled only. |
+| A71. Dropped key headers could expose later lines. | jobs/output.rs Tail::append skipped oversized records and only recognized contiguous dashes. | High | Track split BEGIN markers across discarded chunks and normalize controls before matching. | Keep key material out of displayed and saved output. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

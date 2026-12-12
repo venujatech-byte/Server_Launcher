@@ -77,6 +77,7 @@ pub(super) struct Tail {
     bytes: Zeroizing<Vec<u8>>,
     line_start: usize,
     oversized: bool,
+    header_prefix: Zeroizing<[u8; 10]>,
     private_key: bool,
 }
 
@@ -86,6 +87,7 @@ impl Tail {
             bytes: Zeroizing::new(Vec::with_capacity(OUTPUT_LIMIT * 2)),
             line_start: 0,
             oversized: false,
+            header_prefix: Zeroizing::new([0; 10]),
             private_key: false,
         }
     }
@@ -94,6 +96,20 @@ impl Tail {
         for part in block.split_inclusive(|&byte| byte == b'\n') {
             let complete = part.ends_with(b"\n");
             if self.oversized || self.bytes.len() - self.line_start + part.len() > OUTPUT_LIMIT {
+                // A discarded line can still introduce a multi-line private key.
+                for &byte in self.bytes[self.line_start..].iter().chain(part) {
+                    if byte.is_ascii() && !byte.is_ascii_control() {
+                        self.header_prefix.rotate_left(1);
+                        self.header_prefix[9] = byte.to_ascii_lowercase();
+                        if &*self.header_prefix == b"-----begin" {
+                            self.private_key = true;
+                            break;
+                        }
+                    }
+                }
+                if complete {
+                    self.header_prefix.fill(0);
+                }
                 self.bytes.truncate(self.line_start);
                 self.oversized = !complete;
                 continue;
@@ -109,11 +125,10 @@ impl Tail {
             if complete {
                 // Mask before eviction so losing the header cannot expose the key body.
                 let line = &self.bytes[self.line_start..];
-                if self.private_key || line.windows(5).any(|bytes| bytes == b"-----") {
-                    let mut lower = Zeroizing::new(line.to_vec());
-                    lower.retain(|b| !b.is_ascii_control() || *b == b'\t');
+                if self.private_key || line.contains(&b'-') {
+                    let mut lower = Zeroizing::new(String::from_utf8_lossy(line).into_owned());
+                    lower.retain(|ch| !ch.is_control() || ch == '\t');
                     lower.make_ascii_lowercase();
-                    let lower = String::from_utf8_lossy(&lower);
                     if self.private_key {
                         self.private_key = !(lower.contains("-----end") && lower.contains("private key"));
                         self.bytes.truncate(self.line_start);

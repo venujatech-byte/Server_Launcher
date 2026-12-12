@@ -19,6 +19,7 @@ mod log_entry;
 mod log_model;
 mod log_view;
 mod logs_backend;
+mod row_menu;
 mod stats_backend;
 mod stats_charts;
 mod tab_overview;

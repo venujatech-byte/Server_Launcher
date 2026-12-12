@@ -2,7 +2,6 @@
 
 use super::{
     chip,
-    lifecycle_backend::{actions, Action},
     Containers, DetailTab, Filter, RowAction,
 };
 use crate::docker::page;
@@ -221,89 +220,12 @@ impl Containers {
                                             }
                                         });
                                     }
-                                    ui.allocate_ui_with_layout(
-                                        egui::vec2(
-                                            ui.available_width(),
-                                            ui.spacing().interact_size.y,
-                                        ),
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            page::row_menu(ui, |ui| {
-                                                if status_width == 0.0 {
-                                                    chip(ui, &format!("● {}", row.state), color);
-                                                }
-                                                if image_width == 0.0 {
-                                                    ui.label(&row.image);
-                                                }
-                                                if ports_width == 0.0 && !row.ports.is_empty() {
-                                                    if public {
-                                                        chip(ui, "Public", p.warning);
-                                                    }
-                                                    ui.label(&row.ports);
-                                                }
-                                                let mut item =
-                                                    |ui: &mut Ui, label, action, enabled| {
-                                                        if ui
-                                                            .add_enabled(
-                                                                enabled,
-                                                                egui::Button::new(label),
-                                                            )
-                                                            .clicked()
-                                                        {
-                                                            chosen = Some((row.id.clone(), action));
-                                                            ui.close_menu();
-                                                        }
-                                                    };
-                                                item(
-                                                    ui,
-                                                    "Show details",
-                                                    RowAction::Show(DetailTab::Overview),
-                                                    !stale,
-                                                );
-                                                item(
-                                                    ui,
-                                                    "Show logs",
-                                                    RowAction::Show(DetailTab::Logs),
-                                                    !stale,
-                                                );
-                                                let available = actions(&row.state)
-                                                    .iter()
-                                                    .copied()
-                                                    .filter(|action| {
-                                                        !matches!(
-                                                            action,
-                                                            Action::Rename | Action::Remove
-                                                        )
-                                                    });
-                                                if available.clone().next().is_some() {
-                                                    ui.add_space(4.0);
-                                                }
-                                                for action in available {
-                                                    item(
-                                                        ui,
-                                                        action.label(),
-                                                        RowAction::Review(action),
-                                                        !stale
-                                                            && !busy
-                                                            && self.inventory_error.is_none(),
-                                                    );
-                                                }
-                                                if remote
-                                                    && ui
-                                                        .add_enabled(
-                                                            !stale && row.state == "running",
-                                                            egui::Button::new("Open container terminal"),
-                                                        )
-                                                        .on_hover_text("Open a shell inside this container over SSH")
-                                                        .on_disabled_hover_text("A running container and active engine connection are required.")
-                                                        .clicked()
-                                                {
-                                                    chosen = Some((row.id.clone(), RowAction::SshTerminal));
-                                                    ui.close_menu();
-                                                }
-                                            });
-                                        },
-                                    );
+                                    if let Some(action) = super::row_menu::show(
+                                        ui, row, widths, color, stale,
+                                        !stale && !busy && self.inventory_error.is_none(), remote,
+                                    ) {
+                                        chosen = Some((row.id.clone(), action));
+                                    }
                                 },
                             ) {
                                 chosen =

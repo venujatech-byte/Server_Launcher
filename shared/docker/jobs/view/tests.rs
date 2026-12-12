@@ -107,7 +107,11 @@ fn ambiguous_container_records_do_not_confirm_an_outcome() {
 fn outcome_requires_an_unambiguous_container_identity() {
     let id = "a".repeat(64);
     let row = serde_json::json!({"ID":id, "Names":"/db", "State":"running"}).to_string();
-    let check = |output: String| observe(&Probe::ContainerName("db".into()), |_, _| Ok(output.clone()));
+    let check = |output: String| observe(&Probe::ContainerName("db".into()), |_, args| {
+        assert!(args.contains(&"--no-trunc"));
+        assert!(args.last().unwrap().contains("json .State"));
+        Ok(output.clone())
+    });
     assert_eq!(check(row.clone()).as_deref(), Ok("Container state: running."));
     assert_eq!(check(format!("{row}\n{row}")), Err(unavailable()));
     assert_eq!(check(row.replace(&id, "short")), Err(unavailable()));

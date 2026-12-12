@@ -36,18 +36,9 @@ pub(super) fn observe(
         Probe::Container(value) | Probe::ContainerName(value) if !value.is_empty() => {
             let by_id = matches!(probe, Probe::Container(_));
             let filter = format!("{}={value}", if by_id { "id" } else { "name" });
-            let output = read(
-                "ps",
-                &[
-                    "--all",
-                    "--no-trunc",
-                    "--filter",
-                    &filter,
-                    "--format",
-                    "{{json .}}",
-                ],
-            )
-            .map_err(|_| unavailable())?;
+            let format = r#"{"ID":{{json .ID}},"Names":{{json .Names}},"State":{{json .State}}}"#;
+            let output = read("ps", &["--all", "--no-trunc", "--filter", &filter, "--format", format])
+                .map_err(|_| unavailable())?;
             let mut state = None;
             for row in json_rows::<Container>(&output) {
                 let row = row.map_err(|_| unavailable())?;

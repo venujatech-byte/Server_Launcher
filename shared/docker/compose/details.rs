@@ -5,7 +5,7 @@ use super::{editor::blocked_request, transport::capture_with_cancel, *};
 impl Compose {
     pub(super) fn details(&mut self, ui: &mut Ui, engine: &Engine, engine_name: &str, stale: bool) {
         page::panel(ui, |ui| {
-            let Some(project) = self.selected.clone() else {
+            let Some(project) = self.selected.as_ref() else {
                 ui.label("Open or select a Compose project to review it.");
                 return;
             };
@@ -58,13 +58,13 @@ impl Compose {
             self.actions.controls(
                 ui,
                 engine,
-                &project,
+                project,
                 stale,
                 self.review
                     .as_ref()
                     .and_then(|review| review.as_ref().ok()?.effective_digest),
             );
-            self.actions.show_status(ui, engine, &project);
+            self.actions.show_status(ui, engine, project);
             let mut tabs = |ui: &mut Ui| {
                 page::detail_tab(ui, &mut self.detail, Detail::Services, "Services");
                 page::detail_tab(ui, &mut self.detail, Detail::Config, "Config");
@@ -151,7 +151,9 @@ impl Compose {
                 None => {}
             }
             if self.detail == Detail::Logs {
-                tab_logs::render(ui, &mut self.logs, engine, project, stale);
+                if let Some(project) = &self.selected {
+                    tab_logs::render(ui, &mut self.logs, engine, project, stale);
+                }
                 return;
             }
             self.logs.close();

@@ -26,10 +26,10 @@ impl Logs {
             ui.label("Select a container to view its logs.");
             return;
         }
-        let engine = engine.clone();
-        let id = id.to_owned();
-        self.render_session(ui, stale, true, move |follow, _| {
-            Ok(container_logs(&engine, &id, "200", follow))
+        self.render_session(ui, stale, true, || {
+            let engine = engine.clone();
+            let id = id.to_owned();
+            move |follow, _: &AtomicBool| Ok(container_logs(&engine, &id, "200", follow))
         });
     }
 
@@ -71,22 +71,11 @@ impl Logs {
         }
     }
 
-    pub(in crate::docker) fn render_with(
-        &mut self,
-        ui: &mut Ui,
-        stale: bool,
-        make_command: impl Fn(bool, &AtomicBool) -> Result<std::process::Command, String> + Send + Clone + 'static,
-    ) {
-        self.render_session(ui, stale, false, make_command);
-    }
-
-    fn render_session(
-        &mut self,
-        ui: &mut Ui,
-        stale: bool,
-        container: bool,
-        make_command: impl Fn(bool, &AtomicBool) -> Result<std::process::Command, String> + Send + Clone + 'static,
-    ) {
+    pub(in crate::docker) fn render_session<F>(
+        &mut self, ui: &mut Ui, stale: bool, container: bool, make_command: impl Fn() -> F,
+    ) where
+        F: FnOnce(bool, &AtomicBool) -> Result<std::process::Command, String> + Send + 'static,
+    {
         const STALE_MESSAGE: &str = "Waiting for the engine connection before reading logs.";
         if stale {
             ui.colored_label(crate::docker::page::theme(ui).warning, STALE_MESSAGE);
@@ -97,7 +86,7 @@ impl Logs {
             }
         }
         if self.session.is_none() {
-            self.session = Some(Session::start(repaint(ui), make_command.clone(), false));
+            self.session = Some(Session::start(repaint(ui), make_command(), false));
             self.auto_scroll = true;
         }
         let session = self.session.as_ref().unwrap();
@@ -206,7 +195,7 @@ impl Logs {
             },
         );
         if let Some(follow) = restart {
-            self.session = Some(Session::start(repaint(ui), make_command, follow));
+            self.session = Some(Session::start(repaint(ui), make_command(), follow));
         }
         if let Some(error) = error {
             ui.colored_label(crate::docker::page::theme(ui).danger, error);
@@ -262,11 +251,15 @@ mod tests {
             ..Logs::default()
         };
         let mut empty = Logs::default();
+        let no_start = || -> fn(bool, &AtomicBool) -> Result<std::process::Command, String> {
+            unreachable!("an existing or stale session cannot prepare a new worker")
+        };
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                logs.render_with(ui, true, |_, _| unreachable!("stale logs cannot start"));
-                empty.render_with(ui, true, |_, _| unreachable!("stale logs cannot start"));
+                logs.render_session(ui, false, false, no_start);
+                logs.render_session(ui, true, false, no_start);
+                empty.render_session(ui, true, false, no_start);
             });
         });
         assert!(cancel.load(Ordering::Acquire));

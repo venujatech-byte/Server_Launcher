@@ -13,11 +13,11 @@ The paths below are relative to `shared/docker/`.
 | Workspace navigation | `page/view.rs`, `page/workspace.rs` | `page/connection.rs`, `transport/events.rs` |
 | Containers list | `containers/view.rs` | `containers/backend.rs` |
 | Container Overview | `containers/tab_overview.rs` | `containers/backend.rs`, `containers/preview.rs` |
-| Container Logs | `containers/tab_logs.rs`, `containers/log_view.rs`, `containers/log_entry.rs` | `containers/logs_backend.rs`, `containers/log_model.rs`, `transport/engine.rs` |
+| Container Logs | `containers/tab_logs.rs`, `containers/log_view.rs`, `containers/log_view/controls.rs`, `containers/log_entry.rs` | `containers/logs_backend.rs`, `containers/log_model.rs`, `transport/engine.rs` |
 | Container Stats | `containers/tab_stats.rs`, `containers/stats_charts.rs` | `containers/stats_backend.rs`, `transport/engine.rs` |
 | Container Exec | `containers/tab_exec.rs` | `containers/exec_backend.rs`, `transport/command.rs` |
 | New Container | `containers/dialog_create_container.rs`, `containers/dialog_create_container/fields.rs`, `containers/dialog_create_container/bindings.rs` | `containers/create_backend.rs`, `jobs/queue.rs` |
-| Container lifecycle review | `containers/dialog_lifecycle.rs` | `containers/lifecycle_backend.rs`, `jobs/queue.rs` |
+| Container lifecycle review | `containers/lifecycle_controls.rs`, `containers/dialog_lifecycle.rs` | `containers/lifecycle_backend.rs`, `jobs/queue.rs` |
 | Rename container | `containers/dialog_rename.rs` | `containers/lifecycle_backend.rs` |
 | Remove container | `containers/dialog_remove.rs` | `containers/lifecycle_backend.rs` |
 | Image list | `images/view.rs` | `images/backend.rs`, `inventory.rs` |

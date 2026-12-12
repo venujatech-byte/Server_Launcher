@@ -66,41 +66,52 @@ impl Access {
 
     fn attach(&self, command: &mut Command) {
         // EOF fails closed at the shell read if the credential pipe cannot be created.
-        command.stdin(self.input(None::<std::fs::File>).unwrap_or_else(|_| Stdio::null()));
+        let input = match self {
+            Self::Password(_) => self.pipe(0, |_| Ok(())).unwrap_or_else(|_| Stdio::null()),
+            _ => Stdio::null(),
+        };
+        command.stdin(input);
     }
 
-    pub(in crate::docker) fn input<T>(&self, payload: Option<T>) -> io::Result<Stdio>
-    where
-        T: io::Read + Into<Stdio> + Send + 'static,
-    {
-        let Self::Password(secret) = self else {
-            return Ok(payload.map_or_else(Stdio::null, Into::into));
-        };
+    pub(in crate::docker) fn input(&self, mut file: std::fs::File) -> io::Result<Stdio> {
+        if !matches!(self, Self::Password(_)) {
+            return Ok(file.into());
+        }
+        self.pipe(usize::MAX, move |writer| io::copy(&mut file, writer).map(|_| ()))
+    }
+
+    pub(in crate::docker) fn secret_input(&self, value: Zeroizing<String>) -> io::Result<Stdio> {
+        self.pipe(value.len() + 1, move |writer| {
+            writer.write_all(value.as_bytes())?;
+            if !value.ends_with('\n') {
+                writer.write_all(b"\n")?;
+            }
+            Ok(())
+        })
+    }
+
+    fn pipe(
+        &self,
+        size: usize,
+        payload: impl FnOnce(&mut io::PipeWriter) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<Stdio> {
         let (reader, mut writer) = io::pipe()?;
-        // A short credential fits even the POSIX minimum PIPE_BUF before spawn.
-        if payload.is_none() && secret.value().len() < 512 {
-            writeln!(writer, "{}", secret.value())?;
-        } else {
-            let secret = secret.clone();
-            std::thread::Builder::new().name("docker-input".into()).spawn(move || {
+        let access = self.clone();
+        let size = match self {
+            Self::Password(secret) => size.saturating_add(secret.value().len() + 1),
+            _ => size,
+        };
+        let send = move || {
+            if let Self::Password(secret) = access {
                 writeln!(writer, "{}", secret.value())?;
-                drop(secret);
-                if let Some(mut payload) = payload {
-                    // The payload may contain a registry token or environment values.
-                    let mut buffer = Zeroizing::new([0u8; 16384]);
-                    loop {
-                        let n = match payload.read(&mut *buffer) {
-                            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                            result => result?,
-                        };
-                        if n == 0 {
-                            break;
-                        }
-                        writer.write_all(&buffer[..n])?;
-                    }
-                }
-                Ok::<_, io::Error>(())
-            })?;
+            }
+            payload(&mut writer)
+        };
+        // Only write synchronously below the POSIX minimum PIPE_BUF.
+        if size < 512 {
+            send()?;
+        } else {
+            std::thread::Builder::new().name("docker-input".into()).spawn(send)?;
         }
         Ok(reader.into())
     }
@@ -233,13 +244,31 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn secret_payloads_preserve_their_contents_with_and_without_sudo() {
+        let value = "NAME=fixture\n".repeat(1024);
+        for access in [Access::Direct, Access::Password(Secret::new(Zeroizing::new("fixture".into())).unwrap())] {
+            let mut command = ssh_command("cat", &access, |script| {
+                let mut shell = Command::new("sh");
+                shell.args(["-c", script]);
+                shell
+            });
+            let input = access.secret_input(Zeroizing::new(value.clone())).unwrap();
+            let output = command.stdin(input).output().unwrap();
+            assert!(output.status.success());
+            assert_eq!(output.stdout, value.as_bytes());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn the_remote_askpass_and_docker_input_use_separate_channels() {
         let stage = tempfile::tempdir().unwrap();
         let access = Access::Password(Secret::new(Zeroizing::new("p $ & !".into())).unwrap());
         let archive = [0, 1, 255, 10, 3];
-        let (reader, mut writer) = io::pipe().unwrap();
-        writer.write_all(&archive).unwrap();
-        drop(writer);
+        use std::io::Seek;
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&archive).unwrap();
+        file.rewind().unwrap();
         let output = Command::new("sh")
             .arg("-c")
             .arg(password_script(
@@ -250,7 +279,7 @@ if "$SUDO_ASKPASS"; then exit 10; fi
 cat"#,
             ))
             .env("TMPDIR", stage.path())
-            .stdin(access.input(Some(reader)).unwrap())
+            .stdin(access.input(file).unwrap())
             .stdout(Stdio::piped())
             .output()
             .unwrap();

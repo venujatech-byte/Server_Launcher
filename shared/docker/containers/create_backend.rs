@@ -5,7 +5,7 @@ use crate::docker::{
     DockerCommand, Engine,
 };
 use std::{
-    io::{self, Seek, Write},
+    io::{self, Write},
     net::IpAddr,
     process::Output,
     time::Duration,
@@ -175,16 +175,13 @@ impl EnvironmentCreate {
         let (path, input) = if cfg!(windows) && matches!(engine, Engine::Local(_)) {
             let mut temporary = tempfile::NamedTempFile::new()?;
             temporary.write_all(environment.as_bytes())?;
+            drop(environment);
             file = temporary;
             let path = file.path().to_str().ok_or(io::ErrorKind::InvalidInput)?;
             (path, None)
         } else {
-            let mut temporary = tempfile::tempfile()?;
-            temporary.write_all(environment.as_bytes())?;
-            temporary.rewind()?;
-            ("/dev/stdin", Some(engine.target().access.input(Some(temporary))?))
+            ("/dev/stdin", Some(engine.target().access.secret_input(environment)?))
         };
-        drop(environment);
         args.splice(delimiter..delimiter, ["--env-file".into(), path.into()]);
         let command = engine.command(DockerCommand::new(engine.target(), "container").args(args));
         capture_job(command, timeout, job, JobOutput::Hidden, input, None)
@@ -242,7 +239,7 @@ impl Create {
         for mount in &self.mounts {
             args.extend(["--mount".into(), mount.flag(windows_local)?]);
         }
-        let mut environment = Zeroizing::new(String::new());
+        let mut environment = Zeroizing::new(String::with_capacity(self.environment.len() + 1));
         for line in self
             .environment
             .lines()

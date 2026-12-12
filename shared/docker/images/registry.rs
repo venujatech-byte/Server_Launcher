@@ -6,7 +6,7 @@ use crate::docker::{
     Engine,
 };
 use std::{
-    io::{self, Write},
+    io,
     process::{Command, Output},
     time::Duration,
 };
@@ -150,19 +150,14 @@ pub fn login_process(
             "Registry login canceled.",
         ));
     }
-    let (reader, mut writer) = io::pipe()?;
-    // Bounded below the POSIX minimum PIPE_BUF so writing before spawn cannot stall.
     if !valid_secret(&secret) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Invalid registry credential.",
         ));
     }
-    writer.write_all(secret.as_bytes())?;
-    writer.write_all(b"\n")?;
-    drop(writer);
-    drop(secret);
-    capture_job(command, timeout, job, JobOutput::Hidden, Some(access.input(Some(reader))?), None)
+    let input = access.secret_input(secret)?;
+    capture_job(command, timeout, job, JobOutput::Hidden, Some(input), None)
 }
 
 #[cfg(test)]

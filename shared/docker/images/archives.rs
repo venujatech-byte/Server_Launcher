@@ -91,7 +91,7 @@ fn import(engine: &Engine, path: &Path, job: &Job, timeout: Duration, policy: Jo
             crate::docker::remote_binary_command(ssh, &script)
         }
     };
-    capture_job(command, timeout, job, policy, Some(engine.target().access.input(Some(file))?), None)
+    capture_job(command, timeout, job, policy, Some(engine.target().access.input(file)?), None)
 }
 
 fn open_archive(path: &Path) -> io::Result<File> {

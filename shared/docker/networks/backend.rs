@@ -251,5 +251,15 @@ pub(super) fn inspect_containers(engine: &Engine, cancel: Option<&AtomicBool>) -
 pub(super) fn checked_containers(output: &str, requested: &[String]) -> Result<Vec<Container>, String> {
     let rows = json_rows::<Container>(output)
         .map(|row| row.map_err(|error| format!("Docker returned unreadable container network settings. {error}")));
-    verified_rows(rows, requested, |row| &row.id, "Container inventory changed while checking network attachments. Refresh and try again.")
+    let containers = verified_rows(rows, requested, |row| &row.id, "Container inventory changed while checking network attachments. Refresh and try again.")?;
+    for (name, configured) in containers.iter().flat_map(|row| row.networks.iter().flatten()) {
+        // Stopped containers can retain only a name. Never treat a damaged ID as a different network.
+        let id = &configured.id;
+        if name.trim().is_empty() || name.chars().any(char::is_control)
+            || (!id.is_empty() && (!super::super::valid_container_id(id) || id.bytes().any(|b| b.is_ascii_uppercase())))
+        {
+            return Err("Docker returned an invalid network attachment. Refresh and try again.".into());
+        }
+    }
+    Ok(containers)
 }

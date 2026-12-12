@@ -80,6 +80,23 @@ fn network_attachment_inventory_requires_every_requested_container() {
 }
 
 #[test]
+fn malformed_network_references_cannot_prove_non_use() {
+    let id = "b".repeat(64);
+    let check = |name: &str, network: &str| {
+        let row = serde_json::json!({
+            "id": id, "name": "/app", "state": "exited", "mode": "bridge",
+            "networks": { (name): { "NetworkID": network } }
+        });
+        checked_containers(&row.to_string(), std::slice::from_ref(&id)).is_ok()
+    };
+    assert!(check("app", ""));
+    assert!(check("app", &"a".repeat(64)));
+    assert!(!check("", ""));
+    assert!(!check("app", "abcd"));
+    assert!(!check("app", &"A".repeat(64)));
+}
+
+#[test]
 fn batched_network_details_must_match_the_resource_list() {
     let separator = crate::docker::inventory::LIST_SEPARATOR;
     let id = "a".repeat(64);

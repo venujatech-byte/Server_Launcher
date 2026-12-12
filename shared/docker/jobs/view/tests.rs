@@ -18,6 +18,17 @@ fn reconciliation_uses_exact_read_only_volume_inventory() {
 }
 
 #[test]
+fn malformed_resources_cannot_confirm_an_outcome() {
+    let name = Probe::Volume("data".into());
+    let id = Probe::Network("a".repeat(64));
+    assert_eq!(observe(&name, |_, _| Ok("\"data\"\n\"\"".into())), Err(unavailable()));
+    assert_eq!(observe(&id, |_, args| {
+        assert!(args.contains(&"--no-trunc"));
+        Ok(r#""abc""#.into())
+    }), Err(unavailable()));
+}
+
+#[test]
 fn a_failed_inventory_is_not_reported_as_absence() {
     assert_eq!(
         observe(&Probe::NetworkName("app".into()), |_, _| Err(

@@ -1,7 +1,7 @@
 //! Observe the engine after an interrupted job without replaying the operation.
 
 use super::*;
-use crate::docker::parsers::json_rows;
+use crate::docker::parsers::{json_rows, resource_ids, resource_names};
 use serde::Deserialize;
 
 pub(super) fn start_check(ui: &Ui, engine: &Engine, probe: Probe, check: &mut Check, epoch: u64) {
@@ -93,41 +93,28 @@ pub(super) fn observe(
             crate::docker::images::validate_id(&image).map_err(|_| unavailable())?;
             Ok(format!("Local image currently resolves to {image}."))
         }
-        Probe::Volume(name) if !name.is_empty() => {
-            let filter = format!("name={name}");
-            let output = read(
-                "volume",
-                &["ls", "--filter", &filter, "--format", "{{json .Name}}"],
-            )
-            .map_err(|_| unavailable())?;
-            let names = rows::<String>(&output)?;
-            Ok(if names.iter().any(|item| item == name) {
-                "Volume is present."
+        Probe::Volume(value) | Probe::Network(value) | Probe::NetworkName(value) if !value.is_empty() => {
+            let (kind, label) = if matches!(probe, Probe::Volume(_)) {
+                ("volume", "Volume")
             } else {
-                "Volume is absent."
-            }
-            .into())
-        }
-        Probe::Network(value) | Probe::NetworkName(value) if !value.is_empty() => {
+                ("network", "Network")
+            };
             let by_id = matches!(probe, Probe::Network(_));
             let filter = format!("{}={value}", if by_id { "id" } else { "name" });
-            let format = if by_id {
-                "{{json .ID}}"
-            } else {
-                "{{json .Name}}"
-            };
-            let output = read(
-                "network",
-                &["ls", "--no-trunc", "--filter", &filter, "--format", format],
-            )
-            .map_err(|_| unavailable())?;
-            let names = rows::<String>(&output)?;
-            Ok(if names.iter().any(|item| item == value) {
-                "Network is present."
-            } else {
-                "Network is absent."
+            let format = if by_id { "{{json .ID}}" } else { "{{json .Name}}" };
+            let mut args = vec!["ls", "--filter", &filter, "--format", format];
+            if kind == "network" {
+                args.push("--no-trunc");
             }
-            .into())
+            let output = read(kind, &args).map_err(|_| unavailable())?;
+            let present = if by_id {
+                resource_ids(&output).map_err(|_| unavailable())?.contains(value)
+            } else {
+                resource_names(&output, kind)
+                    .try_fold(false, |found, row| row.map(|name| found || &name == value))
+                    .map_err(|_| unavailable())?
+            };
+            Ok(format!("{label} is {}.", if present { "present" } else { "absent" }))
         }
         Probe::NetworkAttachment { network, container } => {
             let output = read(

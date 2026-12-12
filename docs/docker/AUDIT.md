@@ -95,6 +95,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A75. Five inventory views duplicated event throttling. | Containers, Images, Compose, Volumes and Networks render methods tracked timestamps separately from event revisions. | Low | Share refresh_due and store each timestamp with its revision. | Preserve the one and two second delays with one scheduling rule. | Consolidated, compile checked. |
 | A76. Resource creation repeated the same name query. | networks/actions.rs and volumes/actions.rs submit built separate exact-name checks. | Low | Share the job preflight while preserving both conflict messages. | One query definition. | Consolidated, compile checked. |
 | A77. A malformed resource list could be treated as an available name. | jobs/backend.rs unused_name ignored nulls and objects in Docker output. | High | Validate every name before allowing creation, sharing the Compose list parser. | Fail closed on unexpected response types and invalid names. | Implemented, regression compiled only. |
+| A78. Invalid resource records could confirm an interrupted job. | jobs/view/reconcile.rs observe accepted empty names and truncated network IDs. | Medium | Validate the full response before reporting presence or absence. | Avoid misleading outcome checks. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

@@ -28,7 +28,6 @@ mod tests;
 mod view;
 
 use super::ui_kit::requests::Read;
-pub(super) use super::ui_kit::requests::{poll, spawn};
 pub(super) use super::ui_kit::{cell, chip};
 use super::Engine;
 use backend::Container;

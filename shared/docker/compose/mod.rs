@@ -22,7 +22,7 @@ use review::{review, Review};
 use transport::compose_query;
 
 use super::{
-    containers::{chip, poll, spawn},
+    containers::chip,
     image_actions::valid_reference,
     jobs::JobTarget,
     page, parse_json_lines, DockerCommand, Engine,
@@ -35,7 +35,7 @@ use std::{
     io::{Read, Write},
     path::Path,
     process::{Command, Stdio},
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::mpsc::{self, TryRecvError},
     time::{Duration, Instant},
 };
 
@@ -89,7 +89,7 @@ pub struct Compose {
     search: String,
     selected: Option<Project>,
     editor: Option<Editor>,
-    pending_create: Option<Receiver<Result<Project, String>>>,
+    pending_create: Option<PendingRead<Project>>,
     review: Option<Result<Review, String>>,
     pending_review: Option<PendingRead<Review>>,
     resume_review: bool,
@@ -195,7 +195,7 @@ impl Compose {
         if let Some(result) = PendingRead::poll(&mut self.pending_validation) {
             self.validation = Some(result);
         }
-        let create_result = if stale { None } else { poll(&mut self.pending_create) };
+        let create_result = if stale { None } else { PendingRead::poll(&mut self.pending_create) };
         if let Some(result) = create_result {
             match result {
                 Ok(project) => {

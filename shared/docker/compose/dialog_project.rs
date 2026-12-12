@@ -128,7 +128,10 @@ impl Compose {
                             let service = editor.service.trim().to_owned();
                             let image = editor.image.trim().to_owned();
                             editor.error = None;
-                            self.pending_create = Some(spawn(ui, engine, move |engine| create(engine, project, service, image)));
+                            // Once dispatched, a file creation must finish even if the view closes.
+                            self.pending_create = Some(PendingRead::start(ui, engine, move |engine, _| {
+                                create(engine, project, service, image)
+                            }));
                         } else {
                             opened = Some(project);
                             dismiss = true;

@@ -29,26 +29,36 @@ impl<T: Send + 'static> Read<T> {
         engine: &Engine,
         run: impl FnOnce(Engine, &AtomicBool) -> Result<T, String> + Send + 'static,
     ) -> Self {
-        let canceled = Arc::new(AtomicBool::new(false));
-        let worker = Arc::clone(&canceled);
-        let receiver = spawn(ui, engine, move |engine| run(engine, &worker));
-        Self { receiver, canceled }
+        let engine = engine.clone();
+        let (read, started) = Self::spawn(ui.ctx(), "docker-containers", move |cancel| run(engine, cancel));
+        if started.is_err() {
+            ui.ctx().request_repaint();
+        }
+        read
     }
 
     pub(in crate::docker) fn launch(
         ctx: &egui::Context, name: &str,
         run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
     ) -> Result<Self, String> {
+        let (read, started) = Self::spawn(ctx, name, run);
+        started.map(|_| read).map_err(|error| error.to_string())
+    }
+
+    fn spawn(
+        ctx: &egui::Context, name: &str,
+        run: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
+    ) -> (Self, std::io::Result<()>) {
         let (send, receiver) = mpsc::sync_channel(1);
         let canceled = Arc::new(AtomicBool::new(false));
         let worker = Arc::clone(&canceled);
         let ctx = ctx.clone();
-        std::thread::Builder::new().name(name.into()).spawn(move || {
+        let started = std::thread::Builder::new().name(name.into()).spawn(move || {
             if send.send(run(&worker)).is_ok() {
                 ctx.request_repaint();
             }
-        }).map_err(|error| error.to_string())?;
-        Ok(Self { receiver, canceled })
+        });
+        (Self { receiver, canceled }, started.map(drop))
     }
 
     pub(in crate::docker) fn poll(slot: &mut Option<Self>) -> Option<Result<T, String>> {
@@ -58,7 +68,11 @@ impl<T: Send + 'static> Read<T> {
     pub(in crate::docker) fn poll_with(
         slot: &mut Option<Self>, disconnected: &str,
     ) -> Option<Result<T, String>> {
-        let result = poll_channel(&slot.as_ref()?.receiver, disconnected)?;
+        let result = match slot.as_ref()?.receiver.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err(disconnected.into()),
+        };
         *slot = None;
         Some(result)
     }
@@ -70,42 +84,7 @@ impl<T> Drop for Read<T> {
     }
 }
 
-pub(in crate::docker) fn poll<T>(slot: &mut Option<Receiver<Result<T, String>>>) -> Option<Result<T, String>> {
-    let result = poll_channel(slot.as_ref()?, DISCONNECTED)?;
-    *slot = None;
-    Some(result)
-}
-
 const DISCONNECTED: &str = "Docker request disconnected.";
-
-fn poll_channel<T>(receiver: &Receiver<Result<T, String>>, disconnected: &str) -> Option<Result<T, String>> {
-    match receiver.try_recv() {
-        Ok(result) => Some(result),
-        Err(TryRecvError::Empty) => None,
-        Err(TryRecvError::Disconnected) => Some(Err(disconnected.into())),
-    }
-}
-
-pub(in crate::docker) fn spawn<T: Send + 'static>(
-    ui: &Ui,
-    engine: &Engine,
-    run: impl FnOnce(Engine) -> Result<T, String> + Send + 'static,
-) -> Receiver<Result<T, String>> {
-    let (tx, rx) = mpsc::channel();
-    let engine = engine.clone();
-    let context = ui.ctx().clone();
-    let worker = std::thread::Builder::new()
-        .name("docker-containers".into())
-        .spawn(move || {
-            if tx.send(run(engine)).is_ok() {
-                context.request_repaint();
-            }
-        });
-    if worker.is_err() {
-        ui.ctx().request_repaint();
-    }
-    rx
-}
 
 #[cfg(test)]
 mod tests {

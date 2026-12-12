@@ -138,11 +138,15 @@ fn verify_removal(
 pub(super) fn image_tags(image: &serde_json::Value) -> Option<&[serde_json::Value]> {
     match image.get("RepoTags")? {
         serde_json::Value::Null => Some(&[]),
-        serde_json::Value::Array(tags)
-            if tags
-                .iter()
-                .all(|tag| tag.as_str().is_some_and(valid_reference)) =>
-        {
+        serde_json::Value::Array(tags) => {
+            // Only distinct tags can prove that removing one leaves another.
+            let mut seen = std::collections::HashSet::new();
+            for tag in tags {
+                let tag = tag.as_str()?;
+                if !valid_reference(tag) || (tags.len() > 1 && !seen.insert(tag)) {
+                    return None;
+                }
+            }
             Some(tags)
         }
         _ => None,
@@ -163,6 +167,15 @@ pub(in crate::docker) fn valid_reference(input: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_tags_cannot_authorize_tag_only_removal() {
+        use serde_json::json;
+        assert!(image_tags(&json!({"RepoTags":["app:v1", "app:v1"]})).is_none());
+        assert!(image_tags(&json!({"RepoTags":["app:v1", null]})).is_none());
+        assert_eq!(image_tags(&json!({"RepoTags":["app:v1", "app:v2"]})).unwrap().len(), 2);
+        assert!(image_tags(&json!({"RepoTags":null})).unwrap().is_empty());
+    }
 
     #[test]
     fn image_operands_cannot_be_cli_options_or_multiword() {

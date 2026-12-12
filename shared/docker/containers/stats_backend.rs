@@ -1,7 +1,7 @@
 //! Captures and parses selected container statistics on a cancellable worker.
 
 use crate::docker::{
-    parse_formatted_bytes, parse_formatted_percent, DockerCommand, Engine, FormattedValue,
+    parsers::parse_bytes_value, parse_formatted_percent, DockerCommand, Engine, FormattedValue,
 };
 use serde_json::Value;
 use std::{
@@ -26,10 +26,7 @@ pub(super) struct Sample {
 
 fn bytes_pair(raw: &str) -> FormattedValue<[u64; 2]> {
     let value = raw.split_once('/').and_then(|(left, right)| {
-        Some([
-            parse_formatted_bytes(left).value?,
-            parse_formatted_bytes(right).value?,
-        ])
+        Some([parse_bytes_value(left)?, parse_bytes_value(right)?])
     });
     FormattedValue {
         raw: raw.into(),

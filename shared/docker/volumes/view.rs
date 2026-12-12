@@ -75,16 +75,7 @@ impl Volumes {
                     !stale,
                     row_content,
                     |ui| {
-                        page::table_label(
-                            ui,
-                            name_width,
-                            egui::Label::new(
-                                RichText::new(&row.name)
-                                    .strong()
-                                    .color(page::theme(ui).text_primary),
-                            ),
-                        )
-                        .on_hover_text(&row.name);
+                        crate::docker::ui_kit::name_cell(ui, &row.name, name_width);
                         cell(
                             ui,
                             &row.driver,

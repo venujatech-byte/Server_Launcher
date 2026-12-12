@@ -201,6 +201,11 @@ pub(in crate::docker) fn status_dot(ui: &mut Ui, text: &str, color: egui::Color3
     );
 }
 
+pub(in crate::docker) fn name_cell(ui: &mut Ui, name: &str, width: f32) {
+    let label = RichText::new(name).strong().color(theme(ui).text_primary);
+    table_label(ui, width, egui::Label::new(label)).on_hover_text(name);
+}
+
 pub(in crate::docker) fn cell(ui: &mut Ui, text: &str, width: f32, color: egui::Color32) {
     table_label(ui, width, egui::Label::new(RichText::new(text).color(color)))
         .on_hover_text(text);

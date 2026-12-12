@@ -86,16 +86,7 @@ impl Networks {
                     true,
                     row_content,
                     |ui| {
-                        page::table_label(
-                            ui,
-                            name_width,
-                            egui::Label::new(
-                                RichText::new(&network.name)
-                                    .strong()
-                                    .color(page::theme(ui).text_primary),
-                            ),
-                        )
-                        .on_hover_text(&network.name);
+                        crate::docker::ui_kit::name_cell(ui, &network.name, name_width);
                         if driver > 0.0 {
                             cell(
                                 ui,

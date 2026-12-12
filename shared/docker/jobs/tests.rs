@@ -33,7 +33,12 @@ fn fixture_job(state: JobState) -> Job {
 #[test]
 fn cancel_queued_job_records_a_terminal_state() {
     let job = fixture_job(JobState::Queued);
+    let mut target = job.snapshot().target;
+    assert_eq!(job.state_on(&target), Some(JobState::Queued));
+    target.endpoint.push_str("-other");
+    assert_eq!(job.state_on(&target), None);
     job.cancel();
+    assert_eq!(job.state(), JobState::Canceled);
     let snapshot = job.snapshot();
     assert_eq!(snapshot.state, JobState::Canceled);
     assert_eq!(job.revision.load(Ordering::Acquire), 1);

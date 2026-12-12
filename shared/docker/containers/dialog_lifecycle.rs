@@ -48,10 +48,9 @@ impl Lifecycle {
         let target = engine.job_target();
         let mut completed = false;
         for record in &mut self.jobs {
-            let snapshot = record.job.snapshot();
-            if snapshot.target == target {
-                completed |= active(record.previous) && !active(snapshot.state);
-                record.previous = snapshot.state;
+            if let Some(state) = record.job.state_on(&target) {
+                completed |= active(record.previous) && !active(state);
+                record.previous = state;
             }
         }
         self.jobs
@@ -61,7 +60,7 @@ impl Lifecycle {
 
     pub(in crate::docker) fn take_notification(&mut self) -> Option<(String, bool)> {
         self.jobs.iter_mut().find_map(|record| {
-            let (status, is_error) = match record.job.snapshot().state {
+            let (status, is_error) = match record.job.state() {
                 JobState::Queued | JobState::Running => return None,
                 JobState::Succeeded => ("succeeded.", false),
                 JobState::Failed => ("failed. See Jobs for details.", true),
@@ -76,17 +75,11 @@ impl Lifecycle {
         })
     }
 
-    fn latest(&self, engine: &Engine) -> Option<crate::docker::jobs::JobSnapshot> {
-        let target = engine.job_target();
-        self.jobs
-            .iter()
-            .rev()
-            .map(|record| record.job.snapshot())
-            .find(|job| job.target == target)
-    }
-
     pub(super) fn busy(&self, engine: &Engine) -> bool {
-        self.latest(engine).is_some_and(|job| active(job.state))
+        let target = engine.job_target();
+        self.jobs.iter().rev()
+            .find_map(|record| record.job.state_on(&target))
+            .is_some_and(active)
     }
 
     pub(super) fn review_action(
@@ -124,7 +117,7 @@ impl Lifecycle {
         queue: &mut JobQueue,
         stale: bool,
     ) {
-        let busy = self.latest(engine).is_some_and(|job| active(job.state));
+        let busy = self.busy(engine);
         let Some(review) = self.review.as_mut() else {
             return;
         };

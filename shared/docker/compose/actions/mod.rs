@@ -95,7 +95,7 @@ impl Actions {
         let Some(projects) = self.records.get_mut(target) else { return false };
         let mut changed = false;
         for record in projects.values_mut().filter(|record| record.pending) {
-            if !matches!(record.job.snapshot().state, JobState::Queued | JobState::Running) {
+            if !matches!(record.job.state(), JobState::Queued | JobState::Running) {
                 record.pending = false;
                 changed = true;
             }

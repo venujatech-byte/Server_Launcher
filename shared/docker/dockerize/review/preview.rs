@@ -151,7 +151,7 @@ impl ProjectReview {
                 ));
                 let busy = self.last_build.as_ref().is_some_and(|build| {
                     matches!(
-                        build.job.snapshot().state,
+                        build.job.state(),
                         JobState::Queued | JobState::Running
                     )
                 });

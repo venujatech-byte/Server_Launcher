@@ -67,6 +67,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A47. SSH metadata read failures could appear as empty files. | dockerize/backend/remote.rs detect_remote piped head into base64 without checking the reader. | High | Bound a private copy, refuse symlinks on open and verify the file stamp before encoding. | Reject failed or unstable reads. | Failure injection compiled, not executed. |
 | A48. Container ports were formatted every frame. | containers/view.rs rebuilt port strings and parsed IPs in visible rows. | Medium | Cache scope and display text lazily per inventory row. | Reuse rendered values until inventory replacement. | Compiled, not executed. Before and after not measured. |
 | A49. Container controls lacked disabled explanations. | row_menu.rs show, tab_logs.rs and log_view/controls.rs download. | Low | Explain unavailable actions and empty log exports on hover. | Clarify when controls become available. | Compiled, desktop verification deferred. |
+| A50. State polls copied full job details. | dialog_lifecycle.rs busy and builds/mod.rs count_for cloned snapshots for state or target checks. | Medium | Read the state and compare targets inside a short lock. | Avoid cloning job details during polling. | Regression compiled, not executed. Before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

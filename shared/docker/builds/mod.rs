@@ -171,7 +171,7 @@ impl Builds {
     fn count_for(&self, target: &super::jobs::JobTarget) -> usize {
         self.history
             .iter()
-            .filter(|record| record.job.snapshot().target == *target)
+            .filter(|record| record.job.state_on(target).is_some())
             .count()
     }
 
@@ -200,7 +200,7 @@ impl Builds {
         let target = engine.job_target();
         if self
             .selected
-            .is_some_and(|index| self.history[index].job.snapshot().target != target)
+            .is_some_and(|index| self.history[index].job.state_on(&target).is_none())
         {
             self.selected = None;
         }

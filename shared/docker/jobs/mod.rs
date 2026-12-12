@@ -189,6 +189,15 @@ impl Job {
         self.data.lock().unwrap().clone()
     }
 
+    pub(super) fn state(&self) -> JobState {
+        self.data.lock().unwrap().state
+    }
+
+    pub(super) fn state_on(&self, target: &JobTarget) -> Option<JobState> {
+        let data = self.data.lock().unwrap();
+        (&data.target == target).then_some(data.state)
+    }
+
     fn change_state(&self, data: &mut JobSnapshot, state: JobState) {
         data.state = state;
         self.revision.fetch_add(1, Ordering::Release);
@@ -230,7 +239,7 @@ impl Job {
     }
 
     pub(super) fn built_image(&self) -> Option<String> {
-        if self.snapshot().state != JobState::Succeeded {
+        if self.state() != JobState::Succeeded {
             return None;
         }
         self.build.as_ref()?.lock().ok()?.image_id()

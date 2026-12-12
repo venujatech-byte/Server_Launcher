@@ -225,7 +225,7 @@ impl JobQueue {
     fn track(&mut self, job: Job) {
         while self.records.len() >= history::LIMIT {
             let Some(index) = self.records.iter().position(|job| {
-                !matches!(job.snapshot().state, JobState::Queued | JobState::Running)
+                !matches!(job.state(), JobState::Queued | JobState::Running)
             }) else {
                 break;
             };

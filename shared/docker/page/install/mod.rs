@@ -58,6 +58,7 @@ struct Run {
 
 impl Installer {
     pub(super) fn close_review(&mut self) {
+        self.scan = None;
         self.review = false;
         self.password.zeroize();
     }
@@ -71,7 +72,6 @@ impl Installer {
     ) -> bool {
         if self.binding != binding {
             self.close_review();
-            self.scan = None;
             self.facts = None;
             self.mode = Mode::Engine;
             self.binding = binding.to_owned();
@@ -286,4 +286,17 @@ impl Run {
         }
         false
     }
+}
+
+#[test]
+fn closing_setup_cancels_pending_scan_and_discards_late_results() {
+    let (send, result) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut installer = Installer {
+        scan: Some(Scan { result, cancel: cancel.clone() }),
+        ..Default::default()
+    };
+    installer.close_review();
+    assert!(cancel.load(Ordering::Acquire));
+    assert!(send.send(Err("late".into())).is_err());
 }

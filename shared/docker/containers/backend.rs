@@ -1,6 +1,10 @@
 //! Reads container records and interprets inspected ports and mounts.
 
-use crate::docker::{parsers::json_rows, valid_container_id, Engine};
+use crate::docker::{
+    engine::{bounded_batches, decode_read, read_failure},
+    parsers::{json_rows, resource_ids, verified_rows},
+    valid_container_id, Engine, ProbeFailure, SshDockerFailure,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::net::IpAddr;
@@ -67,10 +71,57 @@ const LIST_FORMAT: &str = concat!(
 );
 
 pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Vec<Container>, String> {
-    let output = engine.read_with_cancel(
-        "ps", &["--all", "--no-trunc", "--format", LIST_FORMAT], Some(cancel),
-    )?;
-    json_rows(&output).collect()
+    read_inventory(|args| engine.read_bytes("ps", args, Some(cancel)))
+}
+
+fn read_inventory(
+    mut read: impl FnMut(&[&str]) -> Result<Vec<u8>, SshDockerFailure>,
+) -> Result<Vec<Container>, String> {
+    let flags = ["--all", "--no-trunc", "--format", LIST_FORMAT];
+    match read(&flags) {
+        Err(SshDockerFailure::Docker(ProbeFailure::OutputLimit)) => {}
+        result => return json_rows(&decode_read(result.map_err(read_failure)?)?).collect(),
+    }
+    // Pin each page to full IDs. A disappearing container invalidates the snapshot.
+    let ids = read(&["--all", "--no-trunc", "--format", "{{json .ID}}"]).map_err(read_failure)?;
+    let ids = resource_ids(&decode_read(ids)?)?;
+    let mut rows = Vec::with_capacity(ids.len());
+    let mut remaining = 32 * 1024 * 1024usize;
+    for page in bounded_batches(&ids, 256, |batch| {
+        let filters = batch.iter().map(|id| format!("--filter=id={id}")).collect::<Vec<_>>();
+        let mut args = flags.to_vec();
+        args.extend(filters.iter().map(String::as_str));
+        read(&args)
+    }) {
+        let (batch, output) = page?;
+        remaining = remaining.checked_sub(output.len())
+            .ok_or("Container inventory exceeds the 32 MiB paged read limit.")?;
+        rows.extend(verified_rows(json_rows::<Container>(&output), batch, |row| &row.id,
+            "Container inventory changed while loading. Refresh and try again.")?);
+    }
+    Ok(rows)
+}
+
+#[test]
+fn oversized_container_lists_require_every_id_before_publication() {
+    let id = "a".repeat(64);
+    let row = serde_json::json!({"ID":id,"Names":"db","Image":"db","State":"running"});
+    for missing in [false, true] {
+        let mut calls = 0;
+        let result = read_inventory(|args| {
+            calls += 1;
+            match calls {
+                1 => Err(SshDockerFailure::Docker(ProbeFailure::OutputLimit)),
+                2 => Ok(serde_json::to_vec(&id).unwrap()),
+                _ => {
+                    assert_eq!(args[4], format!("--filter=id={id}"));
+                    Ok(if missing { Vec::new() } else { serde_json::to_vec(&row).unwrap() })
+                }
+            }
+        });
+        assert_eq!(calls, 3);
+        assert_eq!(result.is_err(), missing);
+    }
 }
 
 pub(super) fn inspect(engine: &Engine, id: &str, cancel: &AtomicBool) -> Result<Value, String> {

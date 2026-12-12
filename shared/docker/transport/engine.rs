@@ -57,7 +57,7 @@ impl Engine {
         self.read_bytes(operation, args, cancel).map_err(read_failure).and_then(decode_read)
     }
 
-    fn read_bytes(
+    pub(in crate::docker) fn read_bytes(
         &self, operation: &str, args: &[&str], cancel: Option<&AtomicBool>,
     ) -> Result<Vec<u8>, SshDockerFailure> {
         if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
@@ -94,7 +94,7 @@ impl Engine {
 }
 
 // Keep the reduced batch size for the remaining IDs. Never expose partial JSON.
-fn bounded_batches<'a>(
+pub(in crate::docker) fn bounded_batches<'a>(
     mut ids: &'a [String], mut limit: usize,
     mut read: impl FnMut(&[String]) -> Result<Vec<u8>, SshDockerFailure> + 'a,
 ) -> impl Iterator<Item = Result<(&'a [String], String), String>> + 'a {
@@ -114,7 +114,7 @@ fn bounded_batches<'a>(
     })
 }
 
-fn decode_read(bytes: Vec<u8>) -> Result<String, String> {
+pub(in crate::docker) fn decode_read(bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "Docker returned output that is not valid UTF-8.".into())
 }
 

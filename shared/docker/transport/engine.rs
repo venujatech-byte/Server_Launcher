@@ -2,7 +2,7 @@
 
 use crate::docker::{discovery::{probe_budget, run_probe_with_budget}, *};
 use std::{
-    io, process::{Child, ChildStdout, Command},
+    io::{self, BufReader}, process::{Child, ChildStdout, Command, Stdio},
     sync::{atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, SyncSender}},
     thread::JoinHandle,
 };
@@ -141,6 +141,33 @@ pub(in crate::docker) fn bounded_batches<'a>(
 
 pub(in crate::docker) fn decode_read(bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "Docker returned output that is not valid UTF-8.".into())
+}
+
+pub(in crate::docker) fn with_stream<T: Send + 'static, R>(
+    mut command: Command, name: &str, capacity: usize,
+    next: fn(&mut BufReader<ChildStdout>) -> io::Result<Option<T>>,
+    consume: impl FnOnce(&Receiver<T>) -> R,
+) -> io::Result<R> {
+    command.stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn()?;
+    let (receive, reader) = start_reader(&mut child, capacity, |stdout, send| {
+        std::thread::Builder::new().name(name.into()).spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            while let Ok(Some(item)) = next(&mut reader) {
+                if send.send(item).is_err() {
+                    break;
+                }
+            }
+        })
+    })?;
+    let result = consume(&receive);
+    // Release a blocked sender before stopping the process and joining the reader.
+    drop(receive);
+    stop_stream(&mut child);
+    let _ = reader.join();
+    Ok(result)
 }
 
 /// A stream without a reader cannot drain its pipe or report completion.

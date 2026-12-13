@@ -5,14 +5,11 @@ use record::{next_event, Event, Resource};
 
 use crate::docker::{DockerCommand, Engine};
 use std::{
-    io::{self, BufReader},
-    process::{ChildStdout, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::SyncSender,
         Arc, Mutex,
     },
-    thread::{Builder, JoinHandle},
+    thread::Builder,
     time::{Duration, Instant},
 };
 
@@ -127,22 +124,13 @@ impl Events {
                 let mut cursor = None;
                 while !worker_cancel.load(Ordering::Acquire) {
                     let docker = event_command(&engine, cursor);
-                    let mut command = match &engine {
+                    let command = match &engine {
                         Engine::Local(_) => engine.command(docker),
                         Engine::Remote(ssh) => {
                             crate::docker::remote_query_command(ssh, &crate::docker::remote_docker_command(&docker))
                         }
                     };
-                    command
-                        .stdout(Stdio::piped())
-                        .stderr(Stdio::null());
-                    #[cfg(unix)]
-                    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-
-                    if let Ok((mut child, receive, reader)) = command.spawn().and_then(|mut child| {
-                        let (receive, reader) = super::engine::start_reader(&mut child, 32, spawn_reader)?;
-                        Ok((child, receive, reader))
-                    }) {
+                    let _ = super::engine::with_stream(command, "docker-event-reader", 32, next_event, |receive| {
                         while !worker_cancel.load(Ordering::Acquire) {
                             match receive.recv_timeout(Duration::from_millis(250)) {
                                 Ok(event) => {
@@ -176,10 +164,7 @@ impl Events {
                                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                             }
                         }
-                        drop(receive);
-                        crate::docker::stop_stream(&mut child);
-                        let _ = reader.join();
-                    }
+                    });
                     let changed = worker_state.lock().unwrap().mark_unreachable();
                     if changed {
                         wake();
@@ -201,17 +186,6 @@ impl Events {
     pub fn state(&self) -> EventState {
         *self.state.lock().unwrap()
     }
-}
-
-fn spawn_reader(stdout: ChildStdout, send: SyncSender<Event>) -> io::Result<JoinHandle<()>> {
-    Builder::new().name("docker-event-reader".into()).spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        while let Ok(Some(event)) = next_event(&mut reader) {
-            if send.send(event).is_err() {
-                break;
-            }
-        }
-    })
 }
 
 fn event_command(engine: &Engine, cursor: Option<u64>) -> DockerCommand {

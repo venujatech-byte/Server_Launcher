@@ -6,7 +6,7 @@ use super::record::parse_event;
 #[cfg(unix)]
 #[test]
 fn reader_start_failure_reaps_the_event_process() {
-    use std::os::unix::process::CommandExt;
+    use std::{io, os::unix::process::CommandExt, process::Stdio};
     let mut child = std::process::Command::new("sleep")
         .arg("30")
         .stdout(Stdio::piped())

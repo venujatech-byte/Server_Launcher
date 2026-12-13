@@ -50,35 +50,7 @@ pub(in crate::docker) fn generate(
     if let Some(reason) = facts.manual_reason {
         return Err(reason.into());
     }
-    let version =
-        Version::parse(node).ok_or("Enter a numeric Node image version, such as 24 or 22.14.0.")?;
-    if facts
-        .node
-        .as_deref()
-        .is_some_and(|range| !supports_node(range, version))
-    {
-        return Err(format!(
-            "Node {node} could not be verified against engines.node ({}). Choose a compatible version or use a manual Dockerfile.",
-            facts.node.as_deref().unwrap_or_default()
-        ));
-    }
-
-    let (lock, install, warning) = match facts.lock {
-        LockStatus::Locked {
-            manager: PackageManager::Npm,
-            file,
-        } => (Some(file), "ci", None),
-        LockStatus::Unlocked if allow_unlocked => (None, "install", Some(INSTALL_WARNING)),
-        LockStatus::Unlocked => return Err(INSTALL_WARNING.into()),
-        _ => return Err("An unambiguous npm lockfile is required.".into()),
-    };
-    let package_files: Vec<&str> = std::iter::once("package.json")
-        .chain(lock)
-        .chain(["./"])
-        .collect();
-    let package_files = serde_json::to_string(&package_files).map_err(|error| error.to_string())?;
-    let setup = format!("WORKDIR /app\nCOPY {package_files}\nRUN npm {install}\nCOPY . .\n");
-
+    let (setup, warning) = node_setup(facts, node, allow_unlocked)?;
     let (dockerfile, container_port) = match mode {
         Mode::Production { output, spa } => {
             if facts.build_script.is_none() {
@@ -131,6 +103,45 @@ pub(in crate::docker) fn generate(
             )
         }
     };
+    finish(dockerfile, container_port, compose, warning)
+}
+
+fn node_setup(facts: &Facts, node: &str, allow_unlocked: bool) -> Result<(String, Option<&'static str>), String> {
+    let version =
+        Version::parse(node).ok_or("Enter a numeric Node image version, such as 24 or 22.14.0.")?;
+    if facts
+        .node
+        .as_deref()
+        .is_some_and(|range| !supports_node(range, version))
+    {
+        return Err(format!(
+            "Node {node} could not be verified against engines.node ({}). Choose a compatible version or use a manual Dockerfile.",
+            facts.node.as_deref().unwrap_or_default()
+        ));
+    }
+
+    let (lock, install, warning) = match facts.lock {
+        LockStatus::Locked {
+            manager: PackageManager::Npm,
+            file,
+        } => (Some(file), "ci", None),
+        LockStatus::Unlocked if allow_unlocked => (None, "install", Some(INSTALL_WARNING)),
+        LockStatus::Unlocked => return Err(INSTALL_WARNING.into()),
+        _ => return Err("An unambiguous npm lockfile is required.".into()),
+    };
+    let package_files: Vec<&str> = std::iter::once("package.json")
+        .chain(lock)
+        .chain(["./"])
+        .collect();
+    let package_files = serde_json::to_string(&package_files).map_err(|error| error.to_string())?;
+    let setup = format!("WORKDIR /app\nCOPY {package_files}\nRUN npm {install}\nCOPY . .\n");
+
+    Ok((setup, warning))
+}
+
+fn finish(
+    dockerfile: String, container_port: u16, compose: Option<Compose<'_>>, warning: Option<&'static str>,
+) -> Result<Recipe, String> {
     let compose = compose
         .map(|options| {
             if options.published_port == 0 || Destination::parse(options.image).is_none() {

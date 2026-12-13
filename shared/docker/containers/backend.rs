@@ -2,7 +2,7 @@
 
 use crate::docker::{
     engine::{bounded_batches, decode_read, read_failure},
-    parsers::{json_rows, resource_ids, verified_rows},
+    parsers::{json_rows, resource_ids, resource_rows, verified_rows},
     valid_container_id, Engine, ProbeFailure, SshDockerFailure,
 };
 use serde::Deserialize;
@@ -80,7 +80,10 @@ fn read_inventory(
     let flags = ["--all", "--no-trunc", "--format", LIST_FORMAT];
     match read(&flags) {
         Err(SshDockerFailure::Docker(ProbeFailure::OutputLimit)) => {}
-        result => return json_rows(&decode_read(result.map_err(read_failure)?)?).collect(),
+        result => {
+            let output = decode_read(result.map_err(read_failure)?)?;
+            return resource_rows(&output, |row: &Container| &row.id);
+        }
     }
     // Pin each page to full IDs. A disappearing container invalidates the snapshot.
     let ids = read(&["--all", "--no-trunc", "--format", "{{json .ID}}"]).map_err(read_failure)?;
@@ -100,6 +103,16 @@ fn read_inventory(
             "Container inventory changed while loading. Refresh and try again.")?);
     }
     Ok(rows)
+}
+
+#[test]
+fn direct_container_lists_require_unique_full_ids() {
+    let row = |id: &str| serde_json::json!({"ID":id,"Names":"db","Image":"db","State":"running"}).to_string();
+    let list = |text: &str| read_inventory(|_| Ok(text.as_bytes().to_vec()));
+    let valid = row(&"a".repeat(64));
+    assert_eq!(list(&valid).unwrap().len(), 1);
+    assert!(list(&row("short")).is_err());
+    assert!(list(&format!("{valid}\n{valid}")).is_err());
 }
 
 #[test]

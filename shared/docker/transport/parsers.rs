@@ -28,17 +28,25 @@ pub(in crate::docker) fn resource_names<'a>(
 }
 
 pub(in crate::docker) fn resource_ids(output: &str) -> Result<Vec<String>, String> {
-    let ids = json_rows::<String>(output).map(|id| {
-        let id = id?;
-        valid_container_id(&id).then_some(id)
-            .ok_or_else(|| "Docker returned an invalid resource ID.".to_owned())
-    }).collect::<Result<Vec<_>, _>>()?;
+    resource_rows(output, String::as_str)
+}
+
+pub(in crate::docker) fn resource_rows<T: serde::de::DeserializeOwned>(
+    output: &str, id: impl Fn(&T) -> &str,
+) -> Result<Vec<T>, String> {
+    let rows = json_rows(output).collect::<Result<Vec<_>, _>>()?;
     // A duplicate can straddle two independently verified inspect batches.
-    let mut seen = std::collections::HashSet::with_capacity(ids.len());
-    if ids.iter().any(|id| !seen.insert(id)) {
-        return Err("Docker returned duplicate resource IDs. Refresh and try again.".into());
+    let mut seen = std::collections::HashSet::with_capacity(rows.len());
+    for row in &rows {
+        let id = id(row);
+        if !valid_container_id(id) {
+            return Err("Docker returned an invalid resource ID.".into());
+        }
+        if !seen.insert(id) {
+            return Err("Docker returned duplicate resource IDs. Refresh and try again.".into());
+        }
     }
-    Ok(ids)
+    Ok(rows)
 }
 
 pub(in crate::docker) fn verified_rows<T>(

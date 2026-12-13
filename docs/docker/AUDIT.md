@@ -162,6 +162,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A142. Event and stats readers duplicated stream ownership. | transport/events.rs start and containers/stats_backend.rs start_stream repeated thread, pipe and shutdown code. | Low | Share bounded stdout delivery and cleanup while keeping event and stats policies local. | One shutdown order for both streams. | Consolidated, compile checked. |
 | A143. Container and Compose streams bypassed the cached SSH socket. | containers/logs_backend.rs container_logs, stats_backend.rs start_stream and compose/actions/preflight.rs logs_command selected independent connections. | Medium | Use the same read transport as events and Compose queries. Keep writes independent. | Allow reuse for logs and stats on Unix. | Implemented, before and after not measured. |
 | A144. Managed resource verification opens an independent SSH connection. | compose/actions/preflight.rs verify_managed_assets. | Medium | Use the query session for the read-only config command, leaving mutations isolated. | Reuse an available Unix master. | Implemented, before and after not measured. |
+| A145. Each Compose identity check copies both path lists. | compose/actions/preflight.rs same_project. | Low | Compare ordered paths directly and normalize separators only on local Windows. | Avoid temporary vectors and Unix path copies. | Implemented, before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

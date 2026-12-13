@@ -104,6 +104,9 @@ fn compose_name_match_alone_does_not_allow_mutation() {
         "/srv/fixture/override.yml,/srv/fixture/compose.yml"
     ));
     assert!(!same_project(&engine, &project, "/srv/fixture", ""));
+    let files = project.files.join(",");
+    assert!(!same_project(&engine, &project, "/srv/fixture", &format!("{files},extra")));
+    assert!(!same_project(&engine, &project, "/srv/fixture", &project.files[0]));
 }
 
 #[test]

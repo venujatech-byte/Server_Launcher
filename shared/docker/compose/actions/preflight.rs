@@ -26,34 +26,24 @@ impl Footprint {
     }
 }
 
-fn normalized(engine: &Engine, value: &str) -> String {
-    let windows = cfg!(windows) && matches!(engine, Engine::Local(_));
-    let path = if windows {
-        value.replace('\\', "/").to_ascii_lowercase()
+fn same_path(engine: &Engine, left: &str, right: &str) -> bool {
+    fn trim(path: &str) -> &str {
+        if path == "/" { path } else { path.trim_end_matches('/') }
+    }
+    if cfg!(windows) && matches!(engine, Engine::Local(_)) {
+        trim(&left.replace('\\', "/")).eq_ignore_ascii_case(trim(&right.replace('\\', "/")))
     } else {
-        value.to_owned()
-    };
-    if path == "/" {
-        path
-    } else {
-        path.trim_end_matches('/').into()
+        trim(left) == trim(right)
     }
 }
 
 pub(super) fn same_project(engine: &Engine, project: &Project, directory: &str, files: &str) -> bool {
-    if project.files.iter().any(|file| file.contains(',')) {
-        return false;
-    }
-    let expected = project
-        .files
-        .iter()
-        .map(|file| normalized(engine, file))
-        .collect::<Vec<_>>();
-    let actual = files
-        .split(',')
-        .map(|file| normalized(engine, file))
-        .collect::<Vec<_>>();
-    normalized(engine, &project.directory) == normalized(engine, directory) && expected == actual
+    let mut actual = files.split(',');
+    same_path(engine, &project.directory, directory)
+        && project.files.iter().all(|file| {
+            !file.contains(',') && actual.next().is_some_and(|path| same_path(engine, file, path))
+        })
+        && actual.next().is_none()
 }
 
 fn containers(engine: &Engine, project: &Project, cancel: Option<&AtomicBool>) -> Result<Vec<Container>, String> {

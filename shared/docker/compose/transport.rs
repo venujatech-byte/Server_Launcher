@@ -61,23 +61,13 @@ pub(super) fn capture_with_cancel(
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command.spawn().map_err(|_| failure.to_owned())?;
-    let stdout = child.stdout.take().expect("stdout is piped");
-    let (tx, rx) = mpsc::channel();
-    if std::thread::Builder::new()
-        .name("compose-output".into())
-        .spawn(move || {
+    let (rx, _reader) = crate::docker::engine::start_reader(&mut child, 1, |stdout, tx| {
+        std::thread::Builder::new().name("compose-output".into()).spawn(move || {
             let mut bytes = Zeroizing::new(Vec::new());
-            let result = stdout
-                .take(CONFIG_LIMIT + 1)
-                .read_to_end(&mut bytes)
-                .map(|_| bytes);
+            let result = stdout.take(CONFIG_LIMIT + 1).read_to_end(&mut bytes).map(|_| bytes);
             let _ = tx.send(result);
         })
-        .is_err()
-    {
-        super::super::stop_stream(&mut child);
-        return Err(failure.into());
-    }
+    }).map_err(|_| failure.to_owned())?;
     let start = Instant::now();
     let mut output = None;
     let status = loop {

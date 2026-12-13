@@ -176,6 +176,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A156. Compose file creation performs local writes and builds SSH commands in the dialog module. | compose/dialog_project.rs create. | Low | Move creation into projects.rs and use the existing bounded capture helper. | Keep filesystem and process handling out of rendering code. | Refactored, compiled only. |
 | A157. Optional flags allow future engine reads to bypass cancellation. | transport/engine.rs read, inspect, read_bytes and inventory.rs remote_batch. | Low | Require the worker flag at every read call site and remove the obsolete wrapper. | Catch omissions at compile time. | Refactored, compiled only. |
 | A158. Stats, events and preview repeat line limits and fragment draining. | transport/parsers.rs bounded_line and the three readers. | Low | Share the bounded reader while retaining per-stream handling of invalid records. | Keep record boundaries consistent. | Refactored, existing regressions compiled only. |
+| A159. Compose duplicates output reader startup and assumes its pipe exists. | compose/transport.rs capture_with_cancel. | Low | Reuse engine::start_reader with one bounded response. | Share startup error cleanup and remove the pipe assertion. | Refactored, compiled only. |
 
 ## Static CLI and SSH invocation counts
 

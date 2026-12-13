@@ -35,7 +35,7 @@ use std::{
     io::Read,
     path::Path,
     process::{Command, Stdio},
-    sync::mpsc::{self, TryRecvError},
+    sync::mpsc::TryRecvError,
     time::{Duration, Instant},
 };
 

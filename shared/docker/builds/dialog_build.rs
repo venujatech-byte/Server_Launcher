@@ -176,18 +176,15 @@ impl Builds {
                             }
                             _ => None,
                         };
-                        if ui
-                            .add_enabled(
-                                blocked.is_none(),
-                                page::focus_button(if check {
-                                    egui::Button::new(caption)
-                                } else {
-                                    page::primary(ui, caption)
-                                }),
-                            )
-                            .on_disabled_hover_text(blocked.unwrap_or_default())
-                            .clicked()
-                        {
+                        if page::action_clicked(
+                            ui, blocked.is_none(),
+                            page::focus_button(if check {
+                                egui::Button::new(caption)
+                            } else {
+                                page::primary(ui, caption)
+                            }),
+                            blocked.unwrap_or_default(),
+                        ) {
                             match self.submit(engine, engine_name, queue, check) {
                                 Ok(()) => close = true,
                                 Err(error) => self.error = Some(error),

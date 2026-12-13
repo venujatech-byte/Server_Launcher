@@ -13,17 +13,14 @@ pub struct Selection<'a> {
 
 impl ImageActions {
     pub(in crate::docker::images) fn create_button(&mut self, ui: &mut Ui, view: &Selection<'_>, stale: bool) {
-        if ui
-            .add_enabled(
-                validate_id(view.id).is_ok() && !stale,
-                page::focus_button(page::primary(
-                    ui,
-                    &format!("{}  Create Container", crate::lucide::BOX),
-                )),
-            )
-            .on_disabled_hover_text("A verified online image is required.")
-            .clicked()
-        {
+        if page::action_clicked(
+            ui, validate_id(view.id).is_ok() && !stale,
+            page::focus_button(page::primary(
+                ui,
+                &format!("{}  Create Container", crate::lucide::BOX),
+            )),
+            "A verified online image is required.",
+        ) {
             self.create_from_image = Some((
                 view.id.into(),
                 view.reference.unwrap_or(view.id).into(),
@@ -47,14 +44,11 @@ impl ImageActions {
             None
         };
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    id_ok && !stale,
-                    egui::Button::new(format!("{}  Tag", crate::lucide::TAG)),
-                )
-                .on_disabled_hover_text("A verified online image is required.")
-                .clicked()
-            {
+            if page::action_clicked(
+                ui, id_ok && !stale,
+                egui::Button::new(format!("{}  Tag", crate::lucide::TAG)),
+                "A verified online image is required.",
+            ) {
                 self.open_tag(
                     view.id.into(),
                     view.reference.unwrap_or(view.id).into(),
@@ -63,14 +57,11 @@ impl ImageActions {
             if let Some(reference) = view.reference.filter(|reference| {
                 crate::docker::registry::Destination::parse(reference).is_some()
             }) {
-                if ui
-                    .add_enabled(
-                        id_ok && !stale,
-                        egui::Button::new(format!("{}  Push", crate::lucide::UPLOAD)),
-                    )
-                    .on_disabled_hover_text("Wait for the engine connection.")
-                    .clicked()
-                {
+                if page::action_clicked(
+                    ui, id_ok && !stale,
+                    egui::Button::new(format!("{}  Push", crate::lucide::UPLOAD)),
+                    "Wait for the engine connection.",
+                ) {
                     self.open_push(view.id.into(), reference.into());
                 }
                 if ui
@@ -81,14 +72,11 @@ impl ImageActions {
                     self.open(Action::Login { destination: reference.into() });
                 }
             }
-            if ui
-                .add_enabled(
-                    id_ok && !stale,
-                    egui::Button::new(format!("{}  Export", crate::lucide::DOWNLOAD)),
-                )
-                .on_disabled_hover_text("A verified online image is required.")
-                .clicked()
-            {
+            if page::action_clicked(
+                ui, id_ok && !stale,
+                egui::Button::new(format!("{}  Export", crate::lucide::DOWNLOAD)),
+                "A verified online image is required.",
+            ) {
                 if let Some(path) = rfd::FileDialog::new()
                     .set_file_name("image.tar")
                     .add_filter("Docker image archive", &["tar"])
@@ -101,18 +89,15 @@ impl ImageActions {
                     });
                 }
             }
-            if ui
-                .add_enabled(
-                    remove_block.is_none(),
-                    egui::Button::new(
-                        RichText::new(format!("{}  {}", crate::lucide::TRASH, Action::removal_label(tag_only)))
-                            .color(page::theme(ui).danger),
-                    )
-                    .fill(page::theme(ui).danger_subtle),
+            if page::action_clicked(
+                ui, remove_block.is_none(),
+                egui::Button::new(
+                    RichText::new(format!("{}  {}", crate::lucide::TRASH, Action::removal_label(tag_only)))
+                        .color(page::theme(ui).danger),
                 )
-                .on_disabled_hover_text(remove_block.unwrap_or_default())
-                .clicked()
-            {
+                .fill(page::theme(ui).danger_subtle),
+                remove_block.unwrap_or_default(),
+            ) {
                 self.open(Action::Remove {
                     id: view.id.into(),
                     reference: view.reference.map(str::to_owned),

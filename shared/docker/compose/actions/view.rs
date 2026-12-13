@@ -44,11 +44,7 @@ impl Actions {
             .fill(fill)
             .stroke(egui::Stroke::NONE)
             .rounding(100.0);
-            if ui
-                .add_enabled(reason.is_none(), page::focus_button(button))
-                .on_disabled_hover_text(reason.unwrap_or_default())
-                .clicked()
-            {
+            if page::action_clicked(ui, reason.is_none(), page::focus_button(button), reason.unwrap_or_default()) {
                 if let Some(effective_digest) = reviewed {
                     let probe = project.clone();
                     self.confirm = Some(Confirm {

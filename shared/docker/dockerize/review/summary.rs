@@ -132,25 +132,19 @@ impl ProjectReview {
             |ui| {
                 let recipe_error = recipe.as_ref().err().map(String::as_str);
                 let blocked = recipe_error.or_else(|| self.target_allowed(hosts).err());
-                if ui
-                    .add_enabled(
-                        recipe.is_ok(),
-                        page::focus_button(page::primary(ui, "Review Dockerfile")),
-                    )
-                    .on_disabled_hover_text(recipe_error.unwrap_or_default())
-                    .clicked()
-                {
+                if page::action_clicked(
+                    ui, recipe.is_ok(),
+                    page::focus_button(page::primary(ui, "Review Dockerfile")),
+                    recipe_error.unwrap_or_default(),
+                ) {
                     self.preview = Some(Preview::Dockerfile);
                     self.reveal_preview = true;
                 }
-                if ui
-                    .add_enabled(
-                        blocked.is_none(),
-                        page::focus_button(egui::Button::new("Preview build steps")),
-                    )
-                    .on_disabled_hover_text(blocked.unwrap_or_default())
-                    .clicked()
-                {
+                if page::action_clicked(
+                    ui, blocked.is_none(),
+                    page::focus_button(egui::Button::new("Preview build steps")),
+                    blocked.unwrap_or_default(),
+                ) {
                     self.preview = Some(Preview::Steps);
                     self.reveal_preview = true;
                     if self.plan.is_none() && self.preparing.is_none() {

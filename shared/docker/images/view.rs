@@ -111,13 +111,10 @@ impl Images {
                             if !show_size {
                                 ui.label(format!("Size: {size}"));
                             }
-                            if ui
-                                .add_enabled(!stale, egui::Button::new("View overview"))
-                                .on_disabled_hover_text(
-                                    "Wait for the engine connection.",
-                                )
-                                .clicked()
-                            {
+                            if page::action_clicked(
+                                ui, !stale, egui::Button::new("View overview"),
+                                "Wait for the engine connection.",
+                            ) {
                                 self.tab = Tab::Overview;
                                 chosen = Some((
                                     image.id.clone(),

@@ -79,14 +79,11 @@ impl Create {
                     egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
-                        if ui
-                            .add_enabled(
-                                !stale,
-                                page::focus_button(page::primary(ui, "Create container")),
-                            )
-                            .on_disabled_hover_text("Wait for the engine connection.")
-                            .clicked()
-                        {
+                        if page::action_clicked(
+                            ui, !stale,
+                            page::focus_button(page::primary(ui, "Create container")),
+                            "Wait for the engine connection.",
+                        ) {
                             let windows_local = cfg!(windows) && matches!(engine, Engine::Local(_));
                             match self.flags(windows_local).and_then(|(args, environment)| {
                                 queue

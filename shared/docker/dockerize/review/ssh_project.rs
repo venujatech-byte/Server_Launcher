@@ -42,14 +42,11 @@ impl SshProject {
                     self.directory.clone()
                 });
             }
-            if ui
-                .add_enabled(
-                    review.is_none(),
-                    button(crate::lucide::PACKAGE, "Dockerize"),
-                )
-                .on_disabled_hover_text("Close the current Dockerize review first.")
-                .clicked()
-            {
+            if crate::docker::ui_kit::action_clicked(
+                ui, review.is_none(),
+                button(crate::lucide::PACKAGE, "Dockerize"),
+                "Close the current Dockerize review first.",
+            ) {
                 *review = Some(ProjectReview::new(
                     machine.into(),
                     self.directory.clone(),

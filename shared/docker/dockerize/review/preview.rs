@@ -89,14 +89,11 @@ impl ProjectReview {
                                     "Replace this file with the reviewed version",
                                 );
                             }
-                            if ui
-                                .add_enabled(
-                                    !busy && (diff.is_none() || file.approved),
-                                    egui::Button::new("Save file"),
-                                )
-                                .on_disabled_hover_text(if busy { waiting } else { "Approve the file changes first." })
-                                .clicked()
-                            {
+                            if page::action_clicked(
+                                ui, !busy && (diff.is_none() || file.approved),
+                                egui::Button::new("Save file"),
+                                if busy { waiting } else { "Approve the file changes first." },
+                            ) {
                                 self.error = None;
                                 match &file.review {
                                     FileReview::Local(review) => match review.apply(file.approved) {

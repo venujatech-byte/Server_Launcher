@@ -65,17 +65,14 @@ impl Compose {
                             self.pending_validation.is_some(),
                             "Validation is running.",
                         );
-                        if ui
-                            .add_enabled(
-                                blocked.is_none(),
-                                page::focus_button(egui::Button::new(format!(
-                                    "{}  Validate config",
-                                    crate::lucide::SHIELD
-                                ))),
-                            )
-                            .on_disabled_hover_text(blocked.unwrap_or_default())
-                            .clicked()
-                        {
+                        if page::action_clicked(
+                            ui, blocked.is_none(),
+                            page::focus_button(egui::Button::new(format!(
+                                "{}  Validate config",
+                                crate::lucide::SHIELD
+                            ))),
+                            blocked.unwrap_or_default(),
+                        ) {
                             self.validation = None;
                             let project = project.clone();
                             self.pending_validation = Some(PendingRead::start(ui, engine, move |engine, cancel| {
@@ -89,17 +86,14 @@ impl Compose {
                             self.pending_review.is_some(),
                             "A config review is running.",
                         );
-                        if ui
-                            .add_enabled(
-                                blocked.is_none(),
-                                page::focus_button(egui::Button::new(format!(
-                                    "{}  Review config",
-                                    crate::lucide::EYE
-                                ))),
-                            )
-                            .on_disabled_hover_text(blocked.unwrap_or_default())
-                            .clicked()
-                        {
+                        if page::action_clicked(
+                            ui, blocked.is_none(),
+                            page::focus_button(egui::Button::new(format!(
+                                "{}  Review config",
+                                crate::lucide::EYE
+                            ))),
+                            blocked.unwrap_or_default(),
+                        ) {
                             review_clicked = true;
                         }
                     }

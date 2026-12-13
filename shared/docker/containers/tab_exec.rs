@@ -150,14 +150,11 @@ impl Exec {
             };
             ui.colored_label(p.text_muted, help);
             let label = format!("{}  Open shell in terminal", crate::lucide::TERMINAL);
-            if ui
-                .add_enabled(
-                    blocked.is_none() && command.is_ok(),
-                    page::focus_button(page::primary(ui, &label)),
-                )
-                .on_disabled_hover_text(blocked.unwrap_or("Check the shell options."))
-                .clicked()
-            {
+            if page::action_clicked(
+                ui, blocked.is_none() && command.is_ok(),
+                page::focus_button(page::primary(ui, &label)),
+                blocked.unwrap_or("Check the shell options."),
+            ) {
                 self.shell_error = command.and_then(|command| open(engine, command)).err();
             }
         });

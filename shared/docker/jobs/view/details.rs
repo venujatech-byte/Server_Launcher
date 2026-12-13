@@ -76,17 +76,14 @@ impl JobsView {
                     }
                 }
                 let has_output = !report.trim().is_empty();
-                if ui
-                    .add_enabled(
-                        has_output,
-                        page::focus_button(egui::Button::new(format!(
-                            "{}  Save log",
-                            crate::lucide::DOWNLOAD
-                        ))),
-                    )
-                    .on_disabled_hover_text("No job output is available to save.")
-                    .clicked()
-                {
+                if page::action_clicked(
+                    ui, has_output,
+                    page::focus_button(egui::Button::new(format!(
+                        "{}  Save log",
+                        crate::lucide::DOWNLOAD
+                    ))),
+                    "No job output is available to save.",
+                ) {
                     if let Some(path) = rfd::FileDialog::new()
                         .set_file_name("docker-job.log")
                         .save_file()
@@ -272,14 +269,11 @@ impl JobsView {
             );
         }
         let engine = connected.filter(|engine| engine.job_target() == snapshot.target);
-        if ui
-            .add_enabled(
-                engine.is_some() && check.pending.is_none(),
-                egui::Button::new("Recheck engine state"),
-            )
-            .on_disabled_hover_text("Connect to this job’s engine to check its current state.")
-            .clicked()
-        {
+        if page::action_clicked(
+            ui, engine.is_some() && check.pending.is_none(),
+            egui::Button::new("Recheck engine state"),
+            "Connect to this job’s engine to check its current state.",
+        ) {
             if let Some(engine) = engine {
                 start_check(
                     ui,

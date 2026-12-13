@@ -279,3 +279,9 @@ pub(in crate::docker) fn action_footer(
         },
     ).inner
 }
+
+pub(in crate::docker) fn action_clicked(
+    ui: &mut Ui, enabled: bool, widget: impl egui::Widget, reason: impl Into<egui::WidgetText>,
+) -> bool {
+    ui.add_enabled(enabled, widget).on_disabled_hover_text(reason).clicked()
+}

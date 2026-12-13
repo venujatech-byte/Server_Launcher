@@ -62,30 +62,24 @@ impl Networks {
                         } else {
                             crate::lucide::TRASH
                         };
-                        if ui
-                            .add_enabled(
-                                remove_reason.is_none(),
-                                page::focus_button(
-                                    egui::Button::new(format!("{icon}  Remove"))
-                                        .fill(p.danger_subtle),
-                                ),
-                            )
-                            .on_disabled_hover_text(remove_reason.unwrap_or_default())
-                            .clicked()
-                        {
+                        if page::action_clicked(
+                            ui, remove_reason.is_none(),
+                            page::focus_button(
+                                egui::Button::new(format!("{icon}  Remove"))
+                                    .fill(p.danger_subtle),
+                            ),
+                            remove_reason.unwrap_or_default(),
+                        ) {
                             action = Some(Action::Remove {
                                 network: network.clone(),
                             });
                         }
                         let label = format!("{}  Connect container", crate::lucide::PLUS);
-                        if ui
-                            .add_enabled(
-                                connect_reason.is_none(),
-                                page::focus_button(page::primary(ui, &label)),
-                            )
-                            .on_disabled_hover_text(connect_reason.unwrap_or_default())
-                            .clicked()
-                        {
+                        if page::action_clicked(
+                            ui, connect_reason.is_none(),
+                            page::focus_button(page::primary(ui, &label)),
+                            connect_reason.unwrap_or_default(),
+                        ) {
                             action = Some(Action::Connect {
                                 network: network.clone(),
                                 container: None,

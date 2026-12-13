@@ -112,14 +112,11 @@ impl Preview {
             if ui.button("Close tunnel").clicked() {
                 self.close();
             }
-        } else if ui
-            .add_enabled(
-                !stale,
-                egui::Button::new(format!("{}  Open via tunnel", crate::lucide::EXTERNAL_LINK)),
-            )
-            .on_disabled_hover_text("Wait for the engine connection.")
-            .clicked()
-        {
+        } else if crate::docker::ui_kit::action_clicked(
+            ui, !stale,
+            egui::Button::new(format!("{}  Open via tunnel", crate::lucide::EXTERNAL_LINK)),
+            "Wait for the engine connection.",
+        ) {
             self.close();
             let ctx = ui.ctx().clone();
             match backend::start(engine, remote, move || ctx.request_repaint()) {

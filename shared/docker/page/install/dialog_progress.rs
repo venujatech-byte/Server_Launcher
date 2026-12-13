@@ -53,18 +53,15 @@ impl Run {
                     close = ui.button("Close").clicked();
                 } else {
                     let canceled = self.cancel.load(Ordering::Acquire);
-                    if ui
-                        .add_enabled(
-                            !canceled,
-                            egui::Button::new(if canceled {
-                                "Stop requested"
-                            } else {
-                                "Stop after current step"
-                            }),
-                        )
-                        .on_disabled_hover_text("The installer will stop after the current step.")
-                        .clicked()
-                    {
+                    if crate::docker::ui_kit::action_clicked(
+                        ui, !canceled,
+                        egui::Button::new(if canceled {
+                            "Stop requested"
+                        } else {
+                            "Stop after current step"
+                        }),
+                        "The installer will stop after the current step.",
+                    ) {
                         self.cancel.store(true, Ordering::Release);
                     }
                 }

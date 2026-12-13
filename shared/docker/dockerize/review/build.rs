@@ -88,13 +88,10 @@ impl ProjectReview {
                 ("Tag", ImageHandoff::Tag),
                 ("Push", ImageHandoff::Push),
             ] {
-                if ui
-                    .add_enabled(available, egui::Button::new(label))
-                    .on_disabled_hover_text(
-                        "The original SSH profile is unavailable or has changed.",
-                    )
-                    .clicked()
-                {
+                if page::action_clicked(
+                    ui, available, egui::Button::new(label),
+                    "The original SSH profile is unavailable or has changed.",
+                ) {
                     docker.queue_image_handoff(BuiltImageHandoff {
                         machine: build.machine.clone(),
                         binding: build.binding.clone(),

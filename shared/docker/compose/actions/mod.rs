@@ -31,14 +31,15 @@ enum Action {
 }
 
 impl Action {
-    fn label(self) -> &'static str {
+    fn presentation(self) -> (&'static str, &'static str) {
+        use crate::lucide;
         match self {
-            Self::Build => "Build",
-            Self::Pull => "Pull",
-            Self::Up => "Up",
-            Self::Stop => "Stop",
-            Self::Restart => "Restart",
-            Self::Down => "Down",
+            Self::Build => ("Build", lucide::BOX),
+            Self::Pull => ("Pull", lucide::DOWNLOAD),
+            Self::Up => ("Up", lucide::PLAY_FILLED),
+            Self::Stop => ("Stop", lucide::STOP_FILLED),
+            Self::Restart => ("Restart", lucide::REFRESH_CW),
+            Self::Down => ("Down", lucide::POWER),
         }
     }
 

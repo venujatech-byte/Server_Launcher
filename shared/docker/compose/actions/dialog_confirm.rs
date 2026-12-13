@@ -4,7 +4,6 @@ use super::*;
 use super::backend::enqueue;
 use crate::docker::page;
 use egui::{RichText, Ui};
-use crate::lucide;
 
 impl Actions {
     pub fn show_confirm(
@@ -23,16 +22,8 @@ impl Actions {
         }
 
         let action = confirm.action;
-        let label = action.label();
+        let (label, icon) = action.presentation();
         let title = format!("{label} Compose project");
-        let icon = match action {
-            Action::Up => lucide::PLAY_FILLED,
-            Action::Stop => lucide::STOP_FILLED,
-            Action::Restart => lucide::REFRESH_CW,
-            Action::Down => lucide::POWER,
-            Action::Build => lucide::BOX,
-            Action::Pull => lucide::DOWNLOAD,
-        };
         let p = page::theme(ui);
         let destructive = matches!(action, Action::Stop | Action::Down);
         let ctx = ui.ctx();

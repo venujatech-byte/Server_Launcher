@@ -68,7 +68,7 @@ pub(super) fn enqueue(engine: &Engine, queue: &mut JobQueue, confirm: &Confirm) 
         .submit_compose(
             engine,
             command,
-            &format!("Compose {}", action.label()),
+            &format!("Compose {}", action.presentation().0),
             &confirm.project,
             Duration::from_secs(
                 if matches!(action, Action::Build | Action::Pull | Action::Up) {

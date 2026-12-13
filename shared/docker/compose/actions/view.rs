@@ -26,20 +26,15 @@ impl Actions {
         };
         let p = page::theme(ui);
         let mut action_button = |ui: &mut Ui, action: Action| {
-            let (icon, fill, color) = match action {
-                Action::Up => (crate::lucide::PLAY_FILLED, p.accent, p.accent_text),
-                Action::Stop => (
-                    crate::lucide::STOP_FILLED,
-                    p.bg_button.lerp_to_gamma(p.warning, 0.14),
-                    p.warning,
-                ),
-                Action::Restart => (crate::lucide::REFRESH_CW, p.bg_button, p.text_primary),
-                Action::Down => (crate::lucide::POWER, p.danger_subtle, p.danger),
-                Action::Build => (crate::lucide::BOX, p.bg_button, p.text_primary),
-                Action::Pull => (crate::lucide::DOWNLOAD, p.bg_button, p.text_primary),
+            let (label, icon) = action.presentation();
+            let (fill, color) = match action {
+                Action::Up => (p.accent, p.accent_text),
+                Action::Stop => (p.bg_button.lerp_to_gamma(p.warning, 0.14), p.warning),
+                Action::Down => (p.danger_subtle, p.danger),
+                Action::Restart | Action::Build | Action::Pull => (p.bg_button, p.text_primary),
             };
             let button = egui::Button::new(
-                RichText::new(format!("{icon}  {}", action.label())).color(color),
+                RichText::new(format!("{icon}  {label}")).color(color),
             )
             .fill(fill)
             .stroke(egui::Stroke::NONE)

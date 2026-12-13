@@ -136,6 +136,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A116. Build detail layout held the progress writer lock. | builds/details.rs build_details retained a guard across the scroll area and selectable text layout. | Medium | Share the Dockerfile preview and log by reference count and release the mutex before drawing. | Allow worker updates during expensive text layout. | Implemented, before and after not measured. |
 | A117. Build tail lost private key headers before masking. | builds/progress.rs capture_progress discarded earlier records before decoding. | High | Decode new records in order and carry job masking state across polls. | Prevent key bodies leaking after header eviction. | Implemented, regression compiled only. |
 | A118. Container confirmation survived a tab switch. | page/workspace.rs pause_resources omitted lifecycle cleanup on select_tab. | Medium | Clear reviews when leaving the resource tab without affecting queued jobs. | Prevent stale confirmations on return. | Implemented, regression compiled only. |
+| A119. Job state rendering was duplicated. | builds/history.rs history_panel and jobs/view/mod.rs state_badge repeated palette selection. | Low | Share state colors and job chip rendering. | One mapping for both views. | Consolidated, compile checked. |
 
 ## Static CLI and SSH invocation counts
 

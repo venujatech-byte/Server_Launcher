@@ -186,8 +186,7 @@ impl JobsView {
                                     },
                                 );
                                 page::column(ui, status_width, small_height + 4.0, |ui| {
-                                    let (label, color) = state_badge(ui, snapshot.state);
-                                    chip(ui, &job_badge_label(snapshot.state, label), color);
+                                    job_badge(ui, snapshot.state);
                                 });
                                 if show_started {
                                     let show_elapsed = snapshot.started_at.is_some()

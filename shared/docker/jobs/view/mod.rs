@@ -157,23 +157,13 @@ impl JobsView {
     }
 }
 
-fn state_badge(ui: &Ui, state: JobState) -> (&'static str, egui::Color32) {
-    let p = page::theme(ui);
-    let color = match state {
-        JobState::Queued | JobState::Canceled => p.text_muted,
-        JobState::Running => p.info,
-        JobState::Succeeded => p.success,
-        JobState::Failed => p.danger,
-        JobState::Unknown => p.warning,
-    };
-    (state.label("Unknown"), color)
-}
-
-fn job_badge_label(state: JobState, label: &str) -> String {
+fn job_badge(ui: &mut Ui, state: JobState) {
+    let color = state.color(&page::theme(ui));
+    let label = state.label("Unknown");
     match state {
-        JobState::Failed => format!("{}  {label}", crate::lucide::X),
-        JobState::Succeeded => format!("{}  {label}", crate::lucide::CHECK),
-        _ => label.to_owned(),
+        JobState::Failed => chip(ui, &format!("{}  {label}", crate::lucide::X), color),
+        JobState::Succeeded => chip(ui, &format!("{}  {label}", crate::lucide::CHECK), color),
+        _ => chip(ui, label, color),
     }
 }
 

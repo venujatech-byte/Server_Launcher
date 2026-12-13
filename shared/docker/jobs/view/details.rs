@@ -29,14 +29,13 @@ impl JobsView {
                 (snapshot.details.label.as_str(), None),
                 |(operation, subject)| (operation, Some(subject)),
             );
-            let (status, color) = state_badge(ui, snapshot.state);
             ui.horizontal_wrapped(|ui| {
                 ui.heading(RichText::new(operation).strong());
                 if let Some(subject) = subject {
                     chip(ui, subject, p.info);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    chip(ui, &job_badge_label(snapshot.state, status), color);
+                    job_badge(ui, snapshot.state);
                 });
             });
 

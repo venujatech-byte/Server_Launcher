@@ -1,6 +1,7 @@
 //! Render the build list and its filter controls.
 
 use super::*;
+use crate::docker::ui_kit::cell;
 
 impl Builds {
     pub(super) fn history_panel(&mut self, ui: &mut Ui, target: &super::super::jobs::JobTarget, revision: u64) {
@@ -59,42 +60,12 @@ impl Builds {
                 let queued: chrono::DateTime<chrono::Local> = job.queued_at.into();
                 let active = self.selected == Some(index);
                 if page::table_row(ui, index, project, index, active, true, 24.0, |ui| {
-                    super::super::containers::cell(
-                        ui,
-                        project,
-                        width * columns[0].0,
-                        p.text_primary,
-                    );
-                    super::super::containers::cell(
-                        ui,
-                        &record.spec.tag,
-                        width * columns[1].0,
-                        p.text_primary,
-                    );
-                    let color = match job.state {
-                        JobState::Succeeded => p.success,
-                        JobState::Running => p.info,
-                        JobState::Failed => p.danger,
-                        JobState::Unknown => p.warning,
-                        _ => p.text_muted,
-                    };
-                    let status = if record.check {
-                        format!("Check · {}", state(job.state))
-                    } else {
-                        state(job.state).into()
-                    };
-                    super::super::containers::cell(
-                        ui,
-                        &status,
-                        width * columns[2].0,
-                        color,
-                    );
-                    super::super::containers::cell(
-                        ui,
-                        &queued.format("%H:%M").to_string(),
-                        width * columns[3].0,
-                        p.text_muted,
-                    );
+                    cell(ui, project, width * columns[0].0, p.text_primary);
+                    cell(ui, &record.spec.tag, width * columns[1].0, p.text_primary);
+                    let status = state(job.state);
+                    let check = record.check.then(|| format!("Check · {status}"));
+                    cell(ui, check.as_deref().unwrap_or(status), width * columns[2].0, job.state.color(&p));
+                    cell(ui, &queued.format("%H:%M").to_string(), width * columns[3].0, p.text_muted);
                 }) {
                     self.selected = Some(index);
                 }

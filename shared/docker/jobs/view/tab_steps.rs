@@ -1,6 +1,6 @@
 //! Show grouped BuildKit steps and the progress summary for a job.
 
-use super::{chip, page, state_badge, JobState};
+use super::{chip, page, JobState};
 use super::super::build_steps::{instruction, Group, Step};
 use crate::{docker::ui_kit::detail_card, lucide};
 use egui::{RichText, Ui};
@@ -11,7 +11,7 @@ pub(super) fn summary(ui: &mut Ui, steps: &[Step], state: JobState) {
         let (label, color) = if state == JobState::Running {
             ("● Building", p.info)
         } else {
-            state_badge(ui, state)
+            (state.label("Unknown"), state.color(&p))
         };
         let groups = [
             ("Done", "done", p.success),

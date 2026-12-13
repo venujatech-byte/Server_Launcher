@@ -267,3 +267,15 @@ pub(in crate::docker) fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
     });
     ui.add_space(2.0);
 }
+
+impl crate::docker::jobs::JobState {
+    pub(in crate::docker) fn color(self, p: &crate::theme::ThemePalette) -> egui::Color32 {
+        match self {
+            Self::Queued | Self::Canceled => p.text_muted,
+            Self::Running => p.info,
+            Self::Succeeded => p.success,
+            Self::Failed => p.danger,
+            Self::Unknown => p.warning,
+        }
+    }
+}

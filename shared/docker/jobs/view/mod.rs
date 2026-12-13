@@ -42,7 +42,6 @@ struct Check {
 pub struct JobsView {
     filter: Filter,
     history: list::History,
-    selected: Option<u64>,
     connection: Option<(JobTarget, u64)>,
     epoch: u64,
     checks: HashMap<u64, Check>,

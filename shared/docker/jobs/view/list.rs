@@ -5,6 +5,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct History {
     machine: String,
+    pub(super) selected: Option<usize>,
     revision: Option<u64>,
     pub(super) entries: Vec<(usize, std::sync::Arc<JobSnapshot>)>,
     pub(super) rows: [Vec<usize>; 5],
@@ -18,6 +19,8 @@ impl History {
         }
         self.revision = Some(revision);
         machine.clone_into(&mut self.machine);
+        // Rebind the selection by stable job ID only when the cached rows change.
+        let selected_id = self.selected.take().map(|offset| self.entries[offset].1.id);
         self.entries.clear();
         for rows in &mut self.rows {
             rows.clear();
@@ -33,6 +36,9 @@ impl History {
                 JobState::Succeeded | JobState::Canceled => Filter::Done,
                 JobState::Unknown => Filter::Unknown,
             };
+            if selected_id == Some(data.id) {
+                self.selected = Some(self.entries.len());
+            }
             self.rows[Filter::All as usize].push(self.entries.len());
             self.rows[group as usize].push(self.entries.len());
             self.entries.push((index, data.clone()));
@@ -106,12 +112,8 @@ impl JobsView {
 
             let rows = &self.history.rows[self.filter as usize];
             let entries = &self.history.entries;
-            let row_id = |index: usize| entries[index].1.id;
-            if !rows
-                .iter()
-                .any(|&offset| self.selected == Some(row_id(offset)))
-            {
-                self.selected = rows.first().map(|&offset| row_id(offset));
+            if !self.history.selected.is_some_and(|offset| rows.binary_search(&offset).is_ok()) {
+                self.history.selected = rows.first().copied();
             }
             if rows.is_empty() {
                 ui.label(if entries.is_empty() {
@@ -131,7 +133,7 @@ impl JobsView {
                 .show_rows(ui, row_content + 8.0, rows.len(), |ui, range| {
                     for index in range {
                         let snapshot = &entries[rows[index]].1;
-                        let selected = self.selected == Some(snapshot.id);
+                        let selected = self.history.selected == Some(rows[index]);
                         if page::table_row(
                             ui,
                             snapshot.id,
@@ -237,7 +239,7 @@ impl JobsView {
                                 }
                             },
                         ) {
-                            self.selected = Some(snapshot.id);
+                            self.history.selected = Some(rows[index]);
                         }
                     }
                 });

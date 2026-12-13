@@ -129,10 +129,15 @@ fn job_rows_follow_machine_and_history_changes() {
     assert!(history.rows[Filter::Done as usize].is_empty());
     assert_eq!(history.rows[Filter::Failed as usize], [0]);
     assert_eq!(history.entries[0].0, 1);
+    history.selected = Some(0);
+    queue.record_engine_restart("second".into(), SystemTime::now(), Ok("newer"));
+    history.refresh(&queue, "second");
+    assert_eq!(history.selected, Some(1));
     queue.clear_finished("first");
     history.refresh(&queue, "second");
-    assert_eq!(history.entries[0].0, 0);
+    assert_eq!(history.entries[history.selected.unwrap()].0, 0);
     queue.clear_finished("second");
     history.refresh(&queue, "second");
+    assert!(history.selected.is_none());
     assert!(history.entries.is_empty() && history.rows.iter().all(Vec::is_empty));
 }

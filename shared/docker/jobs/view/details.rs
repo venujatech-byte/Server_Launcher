@@ -14,11 +14,11 @@ impl JobsView {
     ) -> Option<u64> {
         let mut rebuild = None;
         page::panel(ui, |ui| {
-            let job = self.history.entries.iter()
-                .find(|(_, row)| self.selected == Some(row.id) && row.target.machine == machine)
+            let job = self.history.selected.and_then(|offset| self.history.entries.get(offset))
+                .filter(|(_, row)| row.target.machine == machine)
                 .and_then(|(index, _)| queue.records().get(*index));
             let Some(job) = job else {
-                self.selected = None;
+                self.history.selected = None;
                 self.output_report = None;
                 ui.label("Select a job to see its details.");
                 return;

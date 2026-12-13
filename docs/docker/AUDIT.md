@@ -163,6 +163,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A143. Container and Compose streams bypassed the cached SSH socket. | containers/logs_backend.rs container_logs, stats_backend.rs start_stream and compose/actions/preflight.rs logs_command selected independent connections. | Medium | Use the same read transport as events and Compose queries. Keep writes independent. | Allow reuse for logs and stats on Unix. | Implemented, before and after not measured. |
 | A144. Managed resource verification opens an independent SSH connection. | compose/actions/preflight.rs verify_managed_assets. | Medium | Use the query session for the read-only config command, leaving mutations isolated. | Reuse an available Unix master. | Implemented, before and after not measured. |
 | A145. Each Compose identity check copies both path lists. | compose/actions/preflight.rs same_project. | Low | Compare ordered paths directly and normalize separators only on local Windows. | Avoid temporary vectors and Unix path copies. | Implemented, before and after not measured. |
+| A146. SSH batch policy and the validated ID loop are tied to inventory views. | inventory.rs remote_snapshot and snapshot_script. | Low | Extract remote_batch and inspection_script, keeping partial attachment handling specific to inventory. | Share timeout, credential and ID safeguards. | Refactored, compiled only. |
 
 ## Static CLI and SSH invocation counts
 

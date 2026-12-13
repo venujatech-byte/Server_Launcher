@@ -19,6 +19,14 @@ pub(super) fn remote_snapshot(
     inspect_format: &str,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<String>, String> {
+    remote_batch(engine, cancel, || snapshot_script(engine, list, inspect_list, inspect_format))
+}
+
+pub(super) fn remote_batch(
+    engine: &Engine,
+    cancel: Option<&AtomicBool>,
+    script: impl FnOnce() -> String,
+) -> Result<Option<String>, String> {
     let Engine::Remote(ssh) = engine else {
         return Ok(None);
     };
@@ -26,7 +34,7 @@ pub(super) fn remote_snapshot(
     if matches!(engine.target().access, Access::Password(_)) {
         return Ok(None);
     }
-    let command = snapshot_script(engine, list, inspect_list, inspect_format);
+    let command = script();
     snapshot_result(ssh.probe_script(&command, cancel))
 }
 
@@ -50,12 +58,6 @@ fn snapshot_script(
         "--no-trunc",
         "--format",
         "{{json .ID}}",
-    ]);
-    let inspect = DockerCommand::new(engine.target(), "container").args([
-        "inspect",
-        "--format",
-        inspect_format,
-        "--",
     ]);
     let list = if let Some(inspect_list) = inspect_list {
         format!(
@@ -93,6 +95,20 @@ esac"#,
             list.to_posix_shell(),
         )
     };
+    let mut script = inspection_script(engine, &list, ps, inspect_format);
+    script.push_str(r" || printf '\036failed\n'");
+    script
+}
+
+pub(super) fn inspection_script(
+    engine: &Engine, list: &str, ps: DockerCommand, inspect_format: &str,
+) -> String {
+    let inspect = DockerCommand::new(engine.target(), "container").args([
+        "inspect",
+        "--format",
+        inspect_format,
+        "--",
+    ]);
     format!(
         r#"unset {}
 set -f
@@ -124,8 +140,7 @@ read_attachments() {{
     printf '%s\n\036\n' "$ids"
     inspect_ids 64 inspect_container
 }}
-read_attachments || printf '\036failed\n'
-"#,
+read_attachments"#,
         CLEARED_DOCKER_ENV.join(" "),
         inspect.to_posix_shell(),
         ps.to_posix_shell(),

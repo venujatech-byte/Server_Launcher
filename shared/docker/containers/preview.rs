@@ -71,37 +71,23 @@ impl Preview {
         let Some(remote) = loopback_binding(ip, port, container_port) else {
             return;
         };
-        let mut failed = false;
-        if self
-            .tunnel
-            .as_ref()
-            .is_some_and(|tunnel| tunnel.remote == remote)
-        {
-            let tunnel = self.tunnel.as_mut().unwrap();
-            match tunnel.updates.try_recv() {
+        if let Some(tunnel) = self.tunnel.as_mut().filter(|tunnel| tunnel.remote == remote) {
+            let error = match tunnel.updates.try_recv() {
                 Ok(Ok(port)) => {
                     tunnel.port = Some(port);
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url(port)));
+                    None
                 }
-                Ok(Err(error)) => {
-                    self.error = Some(error);
-                    failed = true;
-                }
-                Err(TryRecvError::Disconnected) => {
-                    self.error = Some("SSH preview disconnected.".into());
-                    failed = true;
-                }
-                Err(TryRecvError::Empty) => {}
+                Ok(Err(error)) => Some(error),
+                Err(TryRecvError::Disconnected) => Some("SSH preview disconnected.".into()),
+                Err(TryRecvError::Empty) => None,
+            };
+            if error.is_some() {
+                self.error = error;
+                self.tunnel = None;
             }
         }
-        if failed {
-            self.tunnel = None;
-        }
-        if let Some(tunnel) = self
-            .tunnel
-            .as_ref()
-            .filter(|tunnel| tunnel.remote == remote)
-        {
+        if let Some(tunnel) = self.tunnel.as_ref().filter(|tunnel| tunnel.remote == remote) {
             if let Some(port) = tunnel.port {
                 if ui.button("Open preview").clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url(port)));

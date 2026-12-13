@@ -77,14 +77,14 @@ fn verify_action(
     selected: Option<&str>,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(), String> {
-    let networks = inspect_networks(engine, &[id.to_owned()], Some(cancel))?;
+    let networks = inspect_networks(engine, &[id.to_owned()], cancel)?;
     let network = networks
         .first()
         .ok_or("The selected network no longer exists.")?;
     if let Some(reason) = network.protected() {
         return Err(reason.into());
     }
-    let containers = inspect_containers(engine, Some(cancel))?;
+    let containers = inspect_containers(engine, cancel)?;
     let attached = attachments(network, &containers);
     if operation == "rm" {
         if !attached.is_empty() {

@@ -71,7 +71,7 @@ pub(super) fn list(engine: Engine, cancel: &AtomicBool) -> Result<Inventory, Str
         Some(cancel),
     );
     if output.is_err()
-        && engine.read_with_cancel("compose", &["version"], Some(cancel)).is_err_and(|error| missing_compose(&error))
+        && engine.read("compose", &["version"], cancel).is_err_and(|error| missing_compose(&error))
     {
         return Ok(Inventory::PluginUnavailable);
     }

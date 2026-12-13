@@ -194,7 +194,7 @@ cat -- "$stage/metadata.json"
             .as_str()
             .unwrap_or(iid);
         super::super::images::validate_id(expected).map_err(invalid)?;
-        let image = self.engine.inspect_with_cancel("image", self.spec.tag.trim(), Some(cancel))
+        let image = self.engine.inspect("image", self.spec.tag.trim(), cancel)
             .map_err(|_| if cancel.load(Ordering::Acquire) {
                 io::Error::from(io::ErrorKind::Interrupted)
             } else {

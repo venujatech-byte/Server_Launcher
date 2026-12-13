@@ -4,7 +4,7 @@ use super::*;
 
 impl BuildxFeatures {
     pub(in crate::docker) fn probe(engine: &Engine, cancel: &AtomicBool) -> Result<Self, String> {
-        let help = engine.read_with_cancel("buildx", &["build", "--help"], Some(cancel))?;
+        let help = engine.read("buildx", &["build", "--help"], cancel)?;
         Self::from_help(&help).ok_or_else(|| {
             "Buildx is unavailable on this machine. Install the Docker Buildx plugin.".into()
         })

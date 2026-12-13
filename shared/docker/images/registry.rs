@@ -91,7 +91,7 @@ pub fn push(
             Duration::from_secs(900),
             JobOutput::Redact(Vec::new()),
             Some(Box::new(move |cancel| {
-                let info = target.inspect_with_cancel("image", &reviewed, Some(cancel))?;
+                let info = target.inspect("image", &reviewed, cancel)?;
                 if info["Id"].as_str() == Some(&expected) {
                     Ok(())
                 } else {

@@ -6,12 +6,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::atomic::AtomicBool};
 
-pub(in crate::docker) fn effective_config_digest(engine: &Engine, project: &Project, cancel: Option<&AtomicBool>) -> Result<[u8; 32], String> {
+pub(in crate::docker) fn effective_config_digest(engine: &Engine, project: &Project, cancel: &AtomicBool) -> Result<[u8; 32], String> {
     use sha2::{Digest, Sha256};
     let resolved = capture_with_cancel(
         compose_query(engine, project.docker(engine, "config").args(["--format", "json"])),
         "Could not verify the effective Compose config. Validate it and review again.",
-        cancel,
+        Some(cancel),
     )?;
     Ok(Sha256::digest(resolved.as_bytes()).into())
 }
@@ -19,13 +19,12 @@ pub(in crate::docker) fn effective_config_digest(engine: &Engine, project: &Proj
 pub(super) fn review(engine: Engine, project: &Project, cancel: &AtomicBool) -> Result<Review, String> {
     project.validate(&engine)?;
     // Bind the redacted display to one stable effective config without retaining its contents.
-    let cancel = Some(cancel);
     let digest_before = effective_config_digest(&engine, project, cancel).ok();
     let options = ["--no-interpolate", "--no-env-resolution"];
     let output = capture_with_cancel(
         compose_query(&engine, project.docker(&engine, "config").args(["--format", "json"]).args(options)),
         "Compose could not review this project. Check the file paths and Compose syntax. Raw diagnostics can include secrets.",
-        cancel,
+        Some(cancel),
     );
     let output = match output {
         Ok(output) => output,
@@ -33,7 +32,7 @@ pub(super) fn review(engine: Engine, project: &Project, cancel: &AtomicBool) -> 
             let help = capture_with_cancel(
                 compose_query(&engine, project.docker(&engine, "config").arg("--help")),
                 "Could not check Compose config support.",
-                cancel,
+                Some(cancel),
             );
             if help.is_ok_and(|help| options.iter().any(|flag| !help.contains(flag))) {
                 return Err("Update Docker Compose to a version that supports review without interpolation and env-file resolution.".into());
@@ -56,7 +55,7 @@ pub(super) fn review(engine: Engine, project: &Project, cancel: &AtomicBool) -> 
         let images = capture_with_cancel(
             compose_query(&engine, project.docker(&engine, "config").args(options).arg("--images")),
             "Compose image summary unavailable.",
-            cancel,
+            Some(cancel),
         );
         review.summary[1] = images.ok().and_then(|output| {
             let images = output.lines().map(str::trim).filter(|image| !image.is_empty())
@@ -74,7 +73,7 @@ pub(super) fn review(engine: Engine, project: &Project, cancel: &AtomicBool) -> 
 fn verified_service_status(
     engine: &Engine,
     project: &Project,
-    cancel: Option<&AtomicBool>,
+    cancel: &AtomicBool,
 ) -> Result<Vec<ServiceStatus>, String> {
     let output = capture_with_cancel(
         compose_query(
@@ -84,7 +83,7 @@ fn verified_service_status(
                 .args(["--all", "--no-trunc", "--format", "json"]),
         ),
         "Compose service status is unavailable.",
-        cancel,
+        Some(cancel),
     )?;
     let status = rows::<ServiceStatus>(&output)
         .map_err(|_| "Compose returned unreadable service status.".to_owned())?;
@@ -110,7 +109,7 @@ pub(in crate::docker) fn observed_project_status(
     project: &Project,
     cancel: &AtomicBool,
 ) -> Result<String, String> {
-    let status = verified_service_status(engine, project, Some(cancel))?;
+    let status = verified_service_status(engine, project, cancel)?;
     let running = status.iter().filter(|row| row.state == "running").count();
     Ok(format!(
         "Current project inventory: {running} running of {} containers.",

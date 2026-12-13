@@ -176,8 +176,8 @@ impl Volumes {
         self.inspecting = Some(Read::start(ui, engine, move |engine, cancel| {
             // Only the inventory that triggered this refresh may supply attachments.
             match attachments {
-                Some(attachments) => Ok(Inspection { volume: inspect_details(&engine, &name, Some(cancel))?, attachments }),
-                None => inspect(engine, &name, Some(cancel)),
+                Some(attachments) => Ok(Inspection { volume: inspect_details(&engine, &name, cancel)?, attachments }),
+                None => inspect(engine, &name, cancel),
             }
         }));
     }

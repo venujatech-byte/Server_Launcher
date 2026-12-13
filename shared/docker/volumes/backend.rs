@@ -81,7 +81,6 @@ const LIST_FORMAT: &str = r#"{"Name":{{json .Name}},"Driver":{{json .Driver}}}"#
 const LIST_FLAGS: &[&str] = &["ls", "--format", LIST_FORMAT];
 
 pub(super) fn read_inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory, String> {
-    let cancel = Some(cancel);
     let list = crate::docker::DockerCommand::new(engine.target(), "volume").args(LIST_FLAGS.iter().copied());
     if let Some(output) = crate::docker::inventory::remote_snapshot(&engine, list, None, MOUNT_FORMAT, cancel)? {
         let snapshot = crate::docker::inventory::split_snapshot(&output)?;
@@ -98,7 +97,7 @@ pub(super) fn read_inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inve
         };
         return Ok(Inventory { rows, attachments });
     }
-    let rows = volume_rows(&engine.read_with_cancel("volume", LIST_FLAGS, cancel)?)?;
+    let rows = volume_rows(&engine.read("volume", LIST_FLAGS, cancel)?)?;
     let attachments = if rows.is_empty() {
         Ok(HashMap::new())
     } else {
@@ -112,13 +111,13 @@ fn volume_rows(output: &str) -> Result<Vec<Volume>, String> {
         .collect()
 }
 
-fn read_attachments(engine: &Engine, volume: Option<&str>, cancel: Option<&AtomicBool>) -> Result<AttachmentIndex, String> {
+fn read_attachments(engine: &Engine, volume: Option<&str>, cancel: &AtomicBool) -> Result<AttachmentIndex, String> {
     let filter = volume.map(|name| format!("volume={name}"));
     let mut args = vec!["--all", "--no-trunc", "--format", "{{json .ID}}"];
     if let Some(filter) = &filter {
         args.extend(["--filter", filter]);
     }
-    let output = engine.read_with_cancel("ps", &args, cancel)
+    let output = engine.read("ps", &args, cancel)
         .map_err(|error| format!("Could not verify volume attachments: {error}"))?;
     let ids = resource_ids(&output)
         .map_err(|error| format!("Could not verify volume attachments: {error}"))?;
@@ -163,12 +162,12 @@ pub(super) fn add_attachments(index: &mut AttachmentIndex, container: Container)
     Ok(())
 }
 
-pub(super) fn inspect_details(engine: &Engine, name: &str, cancel: Option<&AtomicBool>) -> Result<Details, String> {
+pub(super) fn inspect_details(engine: &Engine, name: &str, cancel: &AtomicBool) -> Result<Details, String> {
     if !valid_name(name) {
         return Err("Enter a valid Docker volume name.".into());
     }
     let format = r#"{"name":{{json .Name}},"driver":{{json .Driver}},"scope":{{json .Scope}},"created":{{json .CreatedAt}},"mountpoint":{{json .Mountpoint}},"compose":{{if .Labels}}{{json (index .Labels "com.docker.compose.project")}}{{else}}null{{end}},"size":{{if .UsageData}}{{json .UsageData.Size}}{{else}}null{{end}}}"#;
-    let output = engine.read_with_cancel("volume", &["inspect", "--format", format, "--", name], cancel)?;
+    let output = engine.read("volume", &["inspect", "--format", format, "--", name], cancel)?;
     let details: Details = serde_json::from_str(&output)
         .map_err(|_| "Docker returned unreadable volume details.".to_owned())?;
     if details.name != name {
@@ -177,7 +176,7 @@ pub(super) fn inspect_details(engine: &Engine, name: &str, cancel: Option<&Atomi
     Ok(details)
 }
 
-pub(super) fn inspect(engine: Engine, name: &str, cancel: Option<&AtomicBool>) -> Result<Inspection, String> {
+pub(super) fn inspect(engine: Engine, name: &str, cancel: &AtomicBool) -> Result<Inspection, String> {
     let volume = inspect_details(&engine, name, cancel)?;
     let attachments = read_attachments(&engine, Some(name), cancel)?
         .remove(name)
@@ -208,10 +207,10 @@ pub(super) fn measure_size(
     cancel: &AtomicBool,
 ) -> Result<FormattedValue<u64>, String> {
     let format = r#"{{range .Volumes}}[{{json .Name}},{{json .Size}}]{{println}}{{end}}"#;
-    let output = engine.read_with_cancel(
+    let output = engine.read(
         "system",
         &["df", "--verbose", "--format", format],
-        Some(cancel),
+        cancel,
     )?;
     measured_size(&output, name)
 }

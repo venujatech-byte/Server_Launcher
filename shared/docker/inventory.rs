@@ -17,14 +17,14 @@ pub(super) fn remote_snapshot(
     list: DockerCommand,
     inspect_list: Option<DockerCommand>,
     inspect_format: &str,
-    cancel: Option<&AtomicBool>,
+    cancel: &AtomicBool,
 ) -> Result<Option<String>, String> {
     remote_batch(engine, cancel, || snapshot_script(engine, list, inspect_list, inspect_format))
 }
 
 pub(super) fn remote_batch(
     engine: &Engine,
-    cancel: Option<&AtomicBool>,
+    cancel: &AtomicBool,
     script: impl FnOnce() -> String,
 ) -> Result<Option<String>, String> {
     let Engine::Remote(ssh) = engine else {
@@ -35,7 +35,7 @@ pub(super) fn remote_batch(
         return Ok(None);
     }
     let command = script();
-    snapshot_result(ssh.probe_script(&command, cancel))
+    snapshot_result(ssh.probe_script(&command, Some(cancel)))
 }
 
 fn snapshot_result(result: Result<Vec<u8>, SshDockerFailure>) -> Result<Option<String>, String> {

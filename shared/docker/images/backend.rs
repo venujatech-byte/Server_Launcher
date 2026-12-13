@@ -42,7 +42,6 @@ const LIST_FLAGS: &[&str] = &["--no-trunc", "--format", LIST_FORMAT];
 const USE_FORMAT: &str = r#"{"id":{{json .Id}},"image":{{json .Image}},"name":{{json .Name}}}"#;
 
 pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory, String> {
-    let cancel = Some(cancel);
     let list = DockerCommand::new(engine.target(), "images").args(LIST_FLAGS.iter().copied());
     if let Some(output) = crate::docker::inventory::remote_snapshot(&engine, list, None, USE_FORMAT, cancel)? {
         let snapshot = crate::docker::inventory::split_snapshot(&output)?;
@@ -59,7 +58,7 @@ pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory
         };
         return Ok(Inventory { images, dependents });
     }
-    let images = image_rows(&engine.read_with_cancel("images", LIST_FLAGS, cancel)?)?;
+    let images = image_rows(&engine.read("images", LIST_FLAGS, cancel)?)?;
     let dependents = if images.is_empty() {
         Some(HashMap::new())
     } else {
@@ -82,8 +81,8 @@ fn add_uses(result: &mut HashMap<String, Vec<String>>, uses: Vec<Use>) {
     }
 }
 
-pub(in crate::docker) fn dependents(engine: &Engine, cancel: Option<&AtomicBool>) -> Result<HashMap<String, Vec<String>>, String> {
-    let rows = engine.read_with_cancel("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"], cancel)?;
+pub(in crate::docker) fn dependents(engine: &Engine, cancel: &AtomicBool) -> Result<HashMap<String, Vec<String>>, String> {
+    let rows = engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"], cancel)?;
     let ids = resource_ids(&rows)?;
     let mut result: HashMap<String, Vec<String>> = HashMap::new();
     for read in engine.inspect_batches("container", &ids, 64, USE_FORMAT, cancel) {
@@ -115,10 +114,10 @@ pub(in crate::docker) fn validate_id(id: &str) -> Result<(), String> {
 pub(super) fn history(engine: &Engine, id: &str, cancel: &AtomicBool) -> Result<Vec<Value>, String> {
     validate_id(id)?;
     const FORMAT: &str = r#"{"CreatedSince":{{json .CreatedSince}},"CreatedBy":{{json .CreatedBy}}}"#;
-    history_rows(engine.read_with_cancel(
+    history_rows(engine.read(
         "image",
         &["history", "--no-trunc", "--format", FORMAT, "--", id],
-        Some(cancel),
+        cancel,
     )?)
 }
 

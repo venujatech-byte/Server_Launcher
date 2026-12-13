@@ -48,7 +48,7 @@ pub(super) fn same_project(engine: &Engine, project: &Project, directory: &str, 
 }
 
 fn read_project(
-    engine: &Engine, project: &Project, cancel: Option<&AtomicBool>, include_resources: bool,
+    engine: &Engine, project: &Project, cancel: &AtomicBool, include_resources: bool,
 ) -> Result<Footprint, String> {
     project.validate(engine)?;
     if project.files.iter().any(|file| file.contains(',')) {
@@ -77,7 +77,7 @@ printf '\035\n'
     let mut result = if let Some(output) = snapshot {
         parse_snapshot(&output, include_resources)?
     } else {
-        let output = engine.read_with_cancel("ps", &ps, cancel)
+        let output = engine.read("ps", &ps, cancel)
             .map_err(|_| "Could not verify the project’s existing containers.")?;
         let ids = resource_ids(&output)?;
         let mut containers = Vec::new();
@@ -128,7 +128,7 @@ fn checked_project_containers(output: &str, requested: &[String]) -> Result<Vec<
 pub(in crate::docker) fn verified_container_ids(
     engine: &Engine,
     project: &Project,
-    cancel: Option<&AtomicBool>,
+    cancel: &AtomicBool,
 ) -> Result<std::collections::HashSet<String>, String> {
     Ok(read_project(engine, project, cancel, false)?.containers
         .into_iter()
@@ -137,10 +137,10 @@ pub(in crate::docker) fn verified_container_ids(
 }
 
 fn resource_names(
-    engine: &Engine, kind: &str, args: &[&str], cancel: Option<&AtomicBool>,
+    engine: &Engine, kind: &str, args: &[&str], cancel: &AtomicBool,
 ) -> Result<Vec<String>, String> {
     let output = engine
-        .read_with_cancel(kind, args, cancel)
+        .read(kind, args, cancel)
         .map_err(|_| format!("Could not verify the project’s existing {kind} resources."))?;
     sorted_names(&output, kind)
 }
@@ -152,7 +152,7 @@ fn sorted_names(output: &str, kind: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-pub(super) fn footprint(engine: &Engine, project: &Project, cancel: Option<&AtomicBool>) -> Result<Footprint, String> {
+pub(super) fn footprint(engine: &Engine, project: &Project, cancel: &AtomicBool) -> Result<Footprint, String> {
     read_project(engine, project, cancel, true)
 }
 
@@ -187,7 +187,7 @@ pub(super) fn verify_managed_assets(
         if managed.peek().is_none() {
             continue;
         }
-        let existing = resource_names(engine, kind, &["ls", "--format", "{{json .Name}}"], Some(cancel))?;
+        let existing = resource_names(engine, kind, &["ls", "--format", "{{json .Name}}"], cancel)?;
         for (key, definition) in managed {
             let name = definition["name"]
                 .as_str()
@@ -252,7 +252,7 @@ pub(in crate::docker) fn logs_command(
     if cancel.load(std::sync::atomic::Ordering::Acquire) {
         return Err("Log request canceled.".into());
     }
-    if read_project(engine, project, Some(cancel), false)?.containers.is_empty() {
+    if read_project(engine, project, cancel, false)?.containers.is_empty() {
         return Err("This Compose project has no containers with logs yet.".into());
     }
     let mut docker =

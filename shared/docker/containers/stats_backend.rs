@@ -46,8 +46,8 @@ impl Sample {
 }
 
 pub(super) fn snapshot(engine: Engine, id: &str, cancel: &AtomicBool) -> Result<Sample, String> {
-    let output = engine.read_with_cancel(
-        "stats", &["--no-stream", "--format", "json", "--", id], Some(cancel),
+    let output = engine.read(
+        "stats", &["--no-stream", "--format", "json", "--", id], cancel,
     )?;
     read_sample(&mut output.as_bytes())
         .map_err(|err| err.to_string())?

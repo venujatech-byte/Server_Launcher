@@ -43,13 +43,9 @@ impl Engine {
         }
     }
 
-    pub(in crate::docker) fn read(&self, operation: &str, args: &[&str]) -> Result<String, String> {
-        self.read_with_cancel(operation, args, None)
-    }
-
     pub(in crate::docker) fn inspect_batches<'a>(
         &'a self, resource: &'a str, ids: &'a [String], limit: usize,
-        format: &'a str, cancel: Option<&'a AtomicBool>,
+        format: &'a str, cancel: &'a AtomicBool,
     ) -> impl Iterator<Item = Result<(&'a [String], String), String>> + 'a {
         bounded_batches(ids, limit, move |batch| {
             let mut args = vec!["inspect", "--format", format, "--"];
@@ -58,8 +54,8 @@ impl Engine {
         })
     }
 
-    pub(in crate::docker) fn inspect_with_cancel(
-        &self, resource: &str, selector: &str, cancel: Option<&AtomicBool>,
+    pub(in crate::docker) fn inspect(
+        &self, resource: &str, selector: &str, cancel: &AtomicBool,
     ) -> Result<serde_json::Value, String> {
         let (format, expected) = match resource {
             "container" => (CONTAINER_INSPECT, Some(selector)),
@@ -68,20 +64,20 @@ impl Engine {
             _ => return Err("Unsupported Docker inspection resource.".into()),
         };
         let args = ["inspect", "--format", format, "--", selector];
-        let output = self.read_with_cancel(resource, &args, cancel)?;
+        let output = self.read(resource, &args, cancel)?;
         parsers::single_inspect(&output, expected)
     }
 
-    pub(in crate::docker) fn read_with_cancel(
-        &self, operation: &str, args: &[&str], cancel: Option<&AtomicBool>,
+    pub(in crate::docker) fn read(
+        &self, operation: &str, args: &[&str], cancel: &AtomicBool,
     ) -> Result<String, String> {
         self.read_bytes(operation, args, cancel).map_err(read_failure).and_then(decode_read)
     }
 
     pub(in crate::docker) fn read_bytes(
-        &self, operation: &str, args: &[&str], cancel: Option<&AtomicBool>,
+        &self, operation: &str, args: &[&str], cancel: &AtomicBool,
     ) -> Result<Vec<u8>, SshDockerFailure> {
-        if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        if cancel.load(Ordering::Acquire) {
             return Err(SshDockerFailure::Docker(ProbeFailure::CommandFailed("Docker read canceled.".into())));
         }
         match self {
@@ -90,10 +86,10 @@ impl Engine {
                     .args(args.iter().copied())
                     .to_command(),
                 probe_budget(operation, args),
-                cancel,
+                Some(cancel),
             )
             .map_err(SshDockerFailure::Docker),
-            Self::Remote(engine) => engine.probe_with_cancel(operation, args, cancel),
+            Self::Remote(engine) => engine.probe_with_cancel(operation, args, Some(cancel)),
         }
     }
 
@@ -274,6 +270,6 @@ fn detail_inspection_excludes_raw_configuration_and_health_commands() {
 fn canceled_image_verification_stops_before_launch() {
     let engine = Engine::Local(EngineTarget::new("fixture").unwrap());
     let canceled = AtomicBool::new(true);
-    let result = engine.inspect_with_cancel("image", "fixture:latest", Some(&canceled));
+    let result = engine.inspect("image", "fixture:latest", &canceled);
     assert_eq!(result.unwrap_err(), "Docker read canceled.");
 }

@@ -17,7 +17,7 @@ pub(super) fn installed_images(
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<Vec<String>, String> {
     let format = r#"{{json (printf "%s:%s" .Repository .Tag)}}"#;
-    let output = engine.read_with_cancel("image", &["ls", "--format", format], Some(cancel))?;
+    let output = engine.read("image", &["ls", "--format", format], cancel)?;
     tagged_images(&output)
 }
 

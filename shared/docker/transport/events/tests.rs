@@ -23,7 +23,7 @@ fn dropped_subscription_can_cancel_verification_before_launch() {
     let engine = Engine::Local(crate::docker::EngineTarget::new("default").unwrap());
     let canceled = AtomicBool::new(true);
     assert_eq!(
-        engine.read_with_cancel("version", &["--format", "{{with .Server}}{{json .Os}}{{end}}"], Some(&canceled)),
+        engine.read("version", &["--format", "{{with .Server}}{{json .Os}}{{end}}"], &canceled),
         Err("Docker read canceled.".into())
     );
 }

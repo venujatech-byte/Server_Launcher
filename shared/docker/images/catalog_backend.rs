@@ -69,10 +69,10 @@ impl Tag {
 
 pub(super) fn search_hub(engine: &Engine, query: &str, cancel: &AtomicBool) -> Result<Vec<Repository>, String> {
     let output = engine
-        .read_with_cancel(
+        .read(
             "search",
             &["--limit", "20", "--format", "{{json .}}", "--", query],
-            Some(cancel),
+            cancel,
         )
         .map_err(|_| {
             "Could not search Docker Hub from this engine. You can still enter an image reference."
@@ -163,10 +163,10 @@ pub(super) fn load_tags(engine: &Engine, repository: &str, exact: Option<&str>, 
     // SSH discovery already used Server.Arch. Local info may use host names like x86_64.
     let platform = match engine {
         Engine::Remote(ssh) => ssh.platform.as_deref().cloned(),
-        Engine::Local(_) => engine.read_with_cancel(
+        Engine::Local(_) => engine.read(
             "version",
             &["--format", r#"{"os":{{json .Server.Os}},"architecture":{{json .Server.Arch}}}"#],
-            Some(cancel),
+            cancel,
         ).ok().and_then(|server| engine_platform(&server)),
     };
     Ok(tags.map(|tag| tag.choice(&repository, platform.as_ref())).collect())

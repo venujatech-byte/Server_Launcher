@@ -145,7 +145,7 @@ impl Events {
                                     if !reachable {
                                         // An idle subscription emits no acknowledgment. A separate
                                         // Docker read verifies reachability without claiming events work.
-                                        if !engine.read_with_cancel("version", &["--format", "{{with .Server}}{{json .Os}}{{end}}"], Some(&worker_cancel))
+                                        if !engine.read("version", &["--format", "{{with .Server}}{{json .Os}}{{end}}"], &worker_cancel)
                                             .ok().and_then(|os| serde_json::from_str::<String>(&os).ok())
                                             .is_some_and(|os| os == "linux")
                                         {

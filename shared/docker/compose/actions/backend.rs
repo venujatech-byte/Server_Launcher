@@ -45,7 +45,7 @@ pub(super) fn enqueue(engine: &Engine, queue: &mut JobQueue, confirm: &Confirm) 
     let remove_volumes = confirm.options.volumes;
     let effective_digest = confirm.effective_digest;
     let check: crate::docker::jobs::Preflight = Box::new(move |cancel| {
-        let current = footprint(&target, &project, Some(cancel))?;
+        let current = footprint(&target, &project, cancel)?;
         if current != reviewed {
             return Err(
                 "The project’s resources changed. Refresh and review the action again.".into(),
@@ -56,7 +56,7 @@ pub(super) fn enqueue(engine: &Engine, queue: &mut JobQueue, confirm: &Confirm) 
             Action::Up => verify_managed_assets(&target, &project, &current, true, cancel)?,
             _ => {}
         }
-        if effective_config_digest(&target, &project, Some(cancel))? != effective_digest {
+        if effective_config_digest(&target, &project, cancel)? != effective_digest {
             return Err(
                 "The effective Compose config changed. Review it again before running this action."
                     .into(),

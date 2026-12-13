@@ -102,7 +102,7 @@ fn verify_removal(
 ) -> Result<(), String> {
     validate_id(id)?;
     if !tag_only {
-        let uses = dependents(engine, Some(cancel))
+        let uses = dependents(engine, cancel)
             .map_err(|_| "Could not verify the image’s container dependencies.".to_owned())?;
         if let Some(names) = uses.get(id) {
             return Err(format!("Image is in use by {}.", names.join(", ")));
@@ -113,7 +113,7 @@ fn verify_removal(
     } else {
         id
     };
-    let image = engine.inspect_with_cancel("image", selector, Some(cancel))?;
+    let image = engine.inspect("image", selector, cancel)?;
     if image["Id"].as_str() != Some(id) {
         return Err("The tag changed. Refresh and review the image again.".into());
     }

@@ -8,7 +8,7 @@ pub(in crate::docker) fn unused_name(
     let expected = name.to_owned();
     Box::new(move |cancel| {
         let filter = format!("name={expected}");
-        let output = engine.read_with_cancel(kind, &["ls", "--filter", &filter, "--format", "{{json .Name}}"], Some(cancel))?;
+        let output = engine.read(kind, &["ls", "--filter", &filter, "--format", "{{json .Name}}"], cancel)?;
         for name in crate::docker::parsers::resource_names(&output, kind) {
             if name? == expected {
                 return Err(conflict.into());

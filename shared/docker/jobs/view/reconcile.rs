@@ -10,7 +10,7 @@ pub(super) fn start_check(ui: &Ui, engine: &Engine, probe: Probe, check: &mut Ch
         if let Probe::Compose(project) = &probe {
             return crate::docker::compose::observed_project_status(&engine, project, cancel);
         }
-        observe(&probe, |operation, args| engine.read_with_cancel(operation, args, Some(cancel)))
+        observe(&probe, |operation, args| engine.read(operation, args, cancel))
     }));
 }
 

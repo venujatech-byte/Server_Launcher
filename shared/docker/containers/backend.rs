@@ -71,7 +71,7 @@ const LIST_FORMAT: &str = concat!(
 );
 
 pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Vec<Container>, String> {
-    read_inventory(|args| engine.read_bytes("ps", args, Some(cancel)))
+    read_inventory(|args| engine.read_bytes("ps", args, cancel))
 }
 
 fn read_inventory(
@@ -141,7 +141,7 @@ pub(super) fn inspect(engine: &Engine, id: &str, cancel: &AtomicBool) -> Result<
     if !valid_container_id(id) {
         return Err("Docker returned an invalid container ID.".into());
     }
-    engine.inspect_with_cancel("container", id, Some(cancel))
+    engine.inspect("container", id, cancel)
 }
 
 pub(super) fn public_summary(ports: &str) -> bool {

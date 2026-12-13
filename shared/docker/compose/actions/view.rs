@@ -52,7 +52,7 @@ impl Actions {
                         project: project.clone(),
                         effective_digest,
                         check: Some(Read::start(ui, engine, move |engine, cancel| {
-                            footprint(&engine, &probe, Some(cancel))
+                            footprint(&engine, &probe, cancel)
                         })),
                         result: None,
                         options: Options::default(),

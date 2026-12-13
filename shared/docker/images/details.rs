@@ -21,7 +21,7 @@ impl Images {
                 let id = id.clone();
                 self.inspect_pending = Some(Read::start(ui, engine, move |engine, cancel| {
                     backend::validate_id(&id)?;
-                    engine.inspect_with_cancel("image", &id, Some(cancel))
+                    engine.inspect("image", &id, cancel)
                 }));
             }
             let dependents = self

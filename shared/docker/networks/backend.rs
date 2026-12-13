@@ -181,7 +181,6 @@ const CONTAINER_FORMAT: &str = concat!(
 );
 
 pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory, String> {
-    let cancel = Some(cancel);
     const LIST: &[&str] = &["ls", "--no-trunc", "--format", "{{json .ID}}"];
     let list = DockerCommand::new(engine.target(), "network").args(LIST.iter().copied());
     let inspect = DockerCommand::new(engine.target(), "network")
@@ -194,7 +193,7 @@ pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory
             .and_then(|(ids, rows)| checked_containers(rows, &resource_ids(ids)?));
         (checked_network_snapshot(snapshot.rows)?, Some(containers))
     } else {
-        let ids = resource_ids(&engine.read_with_cancel("network", LIST, cancel)?)?;
+        let ids = resource_ids(&engine.read("network", LIST, cancel)?)?;
         (inspect_networks(&engine, &ids, cancel)?, None)
     };
     let containers = if networks.is_empty() {
@@ -213,7 +212,7 @@ pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory
     })
 }
 
-pub(super) fn inspect_networks(engine: &Engine, ids: &[String], cancel: Option<&AtomicBool>) -> Result<Vec<Network>, String> {
+pub(super) fn inspect_networks(engine: &Engine, ids: &[String], cancel: &AtomicBool) -> Result<Vec<Network>, String> {
     let mut networks = Vec::new();
     if ids.iter().any(|id| !super::super::valid_container_id(id)) {
         return Err("Docker returned an invalid network ID.".into());
@@ -237,8 +236,8 @@ fn checked_networks(output: &str, requested: &[String]) -> Result<Vec<Network>, 
     verified_rows(rows, requested, |row| &row.id, "The inspected networks do not match the inventory. Refresh and try again.")
 }
 
-pub(super) fn inspect_containers(engine: &Engine, cancel: Option<&AtomicBool>) -> Result<Vec<Container>, String> {
-    let output = engine.read_with_cancel("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"], cancel)?;
+pub(super) fn inspect_containers(engine: &Engine, cancel: &AtomicBool) -> Result<Vec<Container>, String> {
+    let output = engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"], cancel)?;
     let ids = resource_ids(&output)?;
     let mut containers = Vec::new();
     for result in engine.inspect_batches("container", &ids, 48, CONTAINER_FORMAT, cancel) {

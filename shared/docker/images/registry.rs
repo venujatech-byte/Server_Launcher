@@ -6,21 +6,21 @@ use crate::docker::{
     Engine,
 };
 use std::{
+    borrow::Cow,
     io,
     process::{Command, Output},
     time::Duration,
 };
 use zeroize::Zeroizing;
 
-pub struct Destination {
-    pub reference: String,
-    pub registry: String,
-    pub repository: String,
-    pub tag: String,
+pub struct Destination<'a> {
+    pub registry: &'a str,
+    pub repository: Cow<'a, str>,
+    pub tag: &'a str,
 }
 
-impl Destination {
-    pub fn parse(input: &str) -> Option<Self> {
+impl<'a> Destination<'a> {
+    pub fn parse(input: &'a str) -> Option<Self> {
         if !valid_reference(input) || input.contains('@') {
             return None;
         }
@@ -39,11 +39,11 @@ impl Destination {
         {
             return None;
         }
-        let (registry, mut repository) = match name.split_once('/') {
+        let (registry, repository) = match name.split_once('/') {
             Some((first, rest)) if first.contains(['.', ':']) || first == "localhost" => {
-                (first, rest.to_owned())
+                (first, rest)
             }
-            _ => ("docker.io", name.to_owned()),
+            _ => ("docker.io", name),
         };
         if !registry
             .bytes()
@@ -59,15 +59,16 @@ impl Destination {
         }) {
             return None;
         }
-        if registry == "docker.io" && !repository.contains('/') {
-            repository = format!("library/{repository}");
-        }
-        Some(Self {
-            reference: format!("{registry}/{repository}:{tag}"),
-            registry: registry.to_owned(),
-            repository,
-            tag: tag.to_owned(),
-        })
+        let repository = if registry == "docker.io" && !repository.contains('/') {
+            Cow::Owned(format!("library/{repository}"))
+        } else {
+            Cow::Borrowed(repository)
+        };
+        Some(Self { registry, repository, tag })
+    }
+
+    fn reference(&self) -> String {
+        format!("{}/{}:{}", self.registry, self.repository, self.tag)
     }
 }
 
@@ -75,21 +76,22 @@ pub fn push(
     engine: &Engine,
     queue: &mut JobQueue,
     id: &str,
-    destination: &Destination,
+    destination: &Destination<'_>,
 ) -> Result<Job, String> {
     crate::docker::images::validate_id(id)?;
     let target = engine.clone();
     let expected = id.to_owned();
-    let reference = destination.reference.clone();
+    let reference = destination.reference();
+    let reviewed = reference.clone();
     queue
         .submit_checked(
             engine.job_engine(),
             "image",
-            &["push", "--", &destination.reference],
+            &["push", "--", &reference],
             Duration::from_secs(900),
             JobOutput::Redact(Vec::new()),
             Some(Box::new(move || {
-                let info = crate::docker::images::inspect_image(&target, &reference)?;
+                let info = crate::docker::images::inspect_image(&target, &reviewed)?;
                 if info["Id"].as_str() == Some(&expected) {
                     Ok(())
                 } else {
@@ -106,7 +108,7 @@ pub fn push(
 pub fn login(
     engine: &Engine,
     queue: &mut JobQueue,
-    destination: &Destination,
+    destination: &Destination<'_>,
     username: &str,
     secret: Zeroizing<String>,
 ) -> Result<Job, String> {
@@ -126,7 +128,7 @@ pub fn login(
         username,
         "--password-stdin",
         "--",
-        &destination.registry,
+        destination.registry,
     ];
     queue
         .submit_login(engine.job_engine(), &args, secret)
@@ -168,10 +170,10 @@ mod tests {
     fn destinations_keep_registry_ports_and_exact_tags() {
         let destination = Destination::parse("registry.example:5000/team/image:dev").unwrap();
         assert_eq!(destination.registry, "registry.example:5000");
-        assert_eq!(destination.repository, "team/image");
+        assert!(matches!(destination.repository, Cow::Borrowed("team/image")));
         assert_eq!(destination.tag, "dev");
         assert_eq!(
-            Destination::parse("ubuntu").unwrap().reference,
+            Destination::parse("ubuntu").unwrap().reference(),
             "docker.io/library/ubuntu:latest"
         );
         assert!(Destination::parse("example.com/path@sha256:abcdef").is_none());

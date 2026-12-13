@@ -20,8 +20,7 @@ impl ProjectReview {
                     self.output = facts.output.clone().unwrap_or_default();
                     self.image = facts.name.as_ref().map_or_else(String::new, |name| {
                         let tag = format!("{}:dev", name.trim_start_matches('@'));
-                        crate::docker::registry::Destination::parse(&tag)
-                            .map_or(String::new(), |_| tag)
+                        if crate::docker::registry::Destination::parse(&tag).is_some() { tag } else { String::new() }
                     });
                     self.facts = Some(facts);
                 }

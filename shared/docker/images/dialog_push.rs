@@ -11,9 +11,9 @@ pub(super) fn render(ui: &mut Ui, destination: &str) {
                 .spacing([16.0, 5.0])
                 .show(ui, |ui| {
                     for (label, value) in [
-                        ("Registry", target.registry.as_str()),
-                        ("Repository", target.repository.as_str()),
-                        ("Tag", target.tag.as_str()),
+                        ("Registry", target.registry),
+                        ("Repository", target.repository.as_ref()),
+                        ("Tag", target.tag),
                     ] {
                         form_label(ui, label);
                         ui.add(Label::new(RichText::new(value).monospace()).truncate())

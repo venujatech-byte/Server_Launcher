@@ -19,13 +19,8 @@ fn columns(available: f32, spacing: f32) -> [f32; 4] {
     };
     let image = if width >= 290.0 { width * 0.25 } else { 0.0 };
     let ports = if width >= 435.0 { width * 0.28 } else { 0.0 };
-    let name = width
-        - [status, image, ports]
-            .into_iter()
-            .filter(|width| *width > 0.0)
-            .map(|width| width + spacing)
-            .sum::<f32>();
-    [name.max(0.0), status, image, ports]
+    let name = crate::docker::ui_kit::name_width(width, spacing, &[status, image, ports]);
+    [name, status, image, ports]
 }
 
 impl Containers {

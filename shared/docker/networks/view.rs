@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn columns(available: f32, spacing: f32) -> [(&'static str, f32); 5] {
+fn columns(available: f32, spacing: f32) -> [f32; 5] {
     // Reserve room for the row margins and scroll bar.
     let width = (available - 26.0).max(0.0);
     let (driver, subnet) = if width >= 440.0 {
@@ -12,18 +12,8 @@ fn columns(available: f32, spacing: f32) -> [(&'static str, f32); 5] {
     };
     let badge = if width >= 225.0 { 60.0 } else { 0.0 };
     let count = 84.0_f32.min(width / 3.0);
-    let reserved = [driver, subnet, count, badge]
-        .into_iter()
-        .filter(|width| *width > 0.0)
-        .map(|width| width + spacing)
-        .sum::<f32>();
-    [
-        ("Network", (width - reserved).max(0.0)),
-        ("Driver", driver),
-        ("Subnet", subnet),
-        ("Containers", count),
-        ("", badge),
-    ]
+    let name = crate::docker::ui_kit::name_width(width, spacing, &[driver, subnet, count, badge]);
+    [name, driver, subnet, count, badge]
 }
 
 impl Networks {
@@ -43,10 +33,12 @@ impl Networks {
                 ui.label("No networks on this engine.");
                 return;
             }
-            let columns = columns(ui.available_width(), ui.spacing().item_spacing.x);
-            let [(_, name_width), (_, driver), (_, subnet), (_, count), (_, badge)] = columns;
-            page::table_header(ui, columns.map(|(label, width)| if width > 0.0 { label } else { "" }),
-                columns.map(|(_, width)| width));
+            let widths = columns(ui.available_width(), ui.spacing().item_spacing.x);
+            let [name_width, driver, subnet, count, badge] = widths;
+            let labels = ["Network", "Driver", "Subnet", "Containers", ""];
+            page::table_header(ui, std::array::from_fn(|i| {
+                if widths[i] > 0.0 { labels[i] } else { "" }
+            }), widths);
             self.visible.update(
                 &self.search,
                 self.filter,
@@ -119,11 +111,11 @@ impl Networks {
 fn narrow_columns_reserve_space_for_names_and_counts() {
     for available in [160.0, 220.0, 251.0, 280.0, 465.0, 466.0, 600.0] {
         let columns = columns(available, 8.0);
-        let used = columns.iter().filter(|(_, width)| *width > 0.0).count();
-        let width = columns.iter().map(|(_, width)| width).sum::<f32>();
+        let used = columns.iter().filter(|width| **width > 0.0).count();
+        let width = columns.iter().sum::<f32>();
         assert!(width + (used - 1) as f32 * 8.0 + 26.0 <= available + 0.01);
-        assert!(columns[0].1 >= 72.0);
-        assert!(columns[3].1 >= 40.0);
+        assert!(columns[0] >= 72.0);
+        assert!(columns[3] >= 40.0);
     }
 }
 

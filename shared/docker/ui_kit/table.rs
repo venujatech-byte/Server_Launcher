@@ -250,6 +250,12 @@ pub(in crate::docker) fn chip(ui: &mut Ui, text: &str, color: egui::Color32) {
         });
 }
 
+/// The name takes the space left by visible columns and their leading gaps.
+pub(in crate::docker) fn name_width(width: f32, spacing: f32, others: &[f32]) -> f32 {
+    let reserved = others.iter().copied().filter(|w| *w > 0.0).map(|w| w + spacing).sum::<f32>();
+    (width - reserved).max(0.0)
+}
+
 pub(in crate::docker) fn table_header<const N: usize>(ui: &mut Ui, labels: [&str; N], widths: [f32; N]) {
     ui.scope(|ui| {
         ui.style_mut().override_text_style = Some(egui::TextStyle::Small);

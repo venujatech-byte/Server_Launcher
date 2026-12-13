@@ -17,7 +17,7 @@ use backend::*;
 use super::{
     containers::{cell, chip},
     ui_kit::requests::{refresh_due, Read},
-    jobs::{Job, JobOutput, JobQueue, JobState, JobTarget, Mutations, Preflight},
+    jobs::{Job, JobOutput, JobQueue, JobTarget, Mutations, Preflight},
     page, Engine,
 };
 use egui::{RichText, Ui};
@@ -134,13 +134,8 @@ impl Networks {
         let update = self.records.poll(&target);
         let busy = update.busy;
         if let Some(job) = update.latest {
-            let state = job.state.label("Outcome unknown. Refresh before trying again.");
-            ui.label(format!("Network {} · {state}", job.operation));
-            if job.state == JobState::Failed {
-                ui.colored_label(page::theme(ui).danger, if job.output.trim().is_empty() {
-                    "Docker refused the network operation. Refresh and check the selected network and container."
-                } else { job.output.trim() });
-            }
+            job.show_operation(ui, "Network", "Outcome unknown. Refresh before trying again.",
+                "Docker refused the network operation. Refresh and check the selected network and container.");
         }
         if update.changed {
             self.invalidate();

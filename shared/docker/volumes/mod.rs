@@ -15,7 +15,7 @@ use backend::*;
 use super::{
     containers::{cell, chip},
     ui_kit::{requests::{refresh_due, Read}, UsageFilter},
-    jobs::{Job, JobQueue, JobState, JobTarget, Mutations, Preflight},
+    jobs::{Job, JobQueue, JobTarget, Mutations, Preflight},
     page, Engine, FormattedValue,
 };
 use egui::{RichText, Ui};
@@ -101,13 +101,8 @@ impl Volumes {
         let update = self.records.poll(&target);
         let busy = update.busy;
         if let Some(job) = update.latest {
-            let state = job.state.label("Outcome unknown. Refresh before retrying.");
-            ui.label(format!("Volume {} · {state}", job.operation));
-            if job.state == JobState::Failed {
-                ui.colored_label(page::theme(ui).danger, if job.output.trim().is_empty() {
-                    "Docker refused the volume operation. Refresh and check the volume and its attachments."
-                } else { job.output.trim() });
-            }
+            job.show_operation(ui, "Volume", "Outcome unknown. Refresh before retrying.",
+                "Docker refused the volume operation. Refresh and check the volume and its attachments.");
         }
         if update.changed {
             self.invalidate();

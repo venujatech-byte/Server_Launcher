@@ -186,3 +186,13 @@ fn draw_panes(
         show(&mut child, pane);
     }
 }
+
+impl crate::docker::jobs::JobSnapshot {
+    pub(in crate::docker) fn show_operation(&self, ui: &mut Ui, resource: &str, unknown: &'static str, failure: &str) {
+        ui.label(format!("{resource} {} · {}", self.operation, self.state.label(unknown)));
+        if self.state == crate::docker::jobs::JobState::Failed {
+            let text = self.output.trim();
+            ui.colored_label(theme(ui).danger, if text.is_empty() { failure } else { text });
+        }
+    }
+}

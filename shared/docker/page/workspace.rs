@@ -5,19 +5,28 @@ use super::*;
 use crate::docker::ui_kit;
 
 impl DockerPage {
+    pub(super) fn pause_resources(&mut self) {
+        self.maintenance.close();
+        self.builds.reset_editor();
+        self.compose.pause_reads();
+        self.volumes.close_form();
+        self.volumes.pause_reads();
+        self.networks.close_form();
+        self.networks.pause_reads();
+        self.image_actions.close_review();
+        self.images.pause_reads();
+        self.containers.close_streams();
+        self.containers.pause_reads();
+        self.create = Default::default();
+    }
+
     pub(super) fn select_tab(&mut self, view: View) {
         if self.view == view {
             return;
         }
         self.view = view;
-        self.containers.close_streams();
-        self.create = Default::default();
-        self.image_actions.close_review();
-        self.builds.reset_editor();
-        self.compose.close_editor();
-        self.volumes.close_form();
-        self.networks.close_form();
-        self.maintenance.close();
+        self.jobs_view.pause_reads();
+        self.pause_resources();
     }
 
     fn tabs(&mut self, ui: &mut Ui) -> Option<egui::Rect> {
@@ -81,23 +90,6 @@ impl DockerPage {
         if let (Some(tabs), Some(Connection::Online(_, engine))) = (self.tabs(ui), &self.connection) {
             if stale {
                 self.jobs_view.disconnected();
-            } else if self.view != View::Jobs {
-                self.jobs_view.pause_reads();
-            }
-            if self.view != View::Containers {
-                self.containers.pause_reads();
-            }
-            if self.view != View::Images {
-                self.images.pause_reads();
-            }
-            if self.view != View::Volumes {
-                self.volumes.pause_reads();
-            }
-            if self.view != View::Networks {
-                self.networks.pause_reads();
-            }
-            if self.view != View::Compose {
-                self.compose.pause_reads();
             }
             ui.add_space(3.0);
             use super::super::events::Inventory;

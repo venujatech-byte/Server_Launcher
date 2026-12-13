@@ -279,20 +279,9 @@ impl DockerPage {
         self.recheck |= self.pending.take().is_some();
         self.events = None;
         self.jobs_view.disconnected();
-        self.maintenance.close();
         self.restart_confirm = false;
         self.installer.close_review();
-        self.builds.reset_editor();
-        self.compose.pause_reads();
-        self.volumes.close_form();
-        self.volumes.pause_reads();
-        self.networks.close_form();
-        self.networks.pause_reads();
         self.lifecycle.clear_review();
-        self.image_actions.close_review();
-        self.images.pause_reads();
-        self.containers.close_streams();
-        self.containers.pause_reads();
-        self.create = Default::default();
+        self.pause_resources();
     }
 }

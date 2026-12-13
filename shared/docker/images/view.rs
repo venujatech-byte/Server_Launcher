@@ -85,13 +85,8 @@ impl Images {
                         page::column(ui, repo_width, 20.0, |ui| {
                             ui.horizontal(|ui| {
                                 ui.colored_label(p.info, crate::lucide::BOX);
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(&image.repository).strong(),
-                                    )
-                                    .truncate(),
-                                )
-                                .on_hover_text(&image.repository);
+                                page::truncated(ui, RichText::new(&image.repository).strong())
+                                    .on_hover_text(&image.repository);
                             });
                         });
                         page::column(ui, tag_width, 20.0, |ui| {

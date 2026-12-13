@@ -143,13 +143,9 @@ impl Catalog {
                                             }
                                         });
                                         if !repository.description.trim().is_empty() {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&repository.description)
-                                                        .small()
-                                                        .color(p.text_muted),
-                                                )
-                                                .truncate(),
+                                            page::truncated(
+                                                ui,
+                                                RichText::new(&repository.description).small().color(p.text_muted),
                                             )
                                             .on_hover_text(&repository.description);
                                         }

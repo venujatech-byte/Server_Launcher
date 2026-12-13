@@ -1,6 +1,7 @@
 //! Read and display the one-shot resource summary in Container Overview.
 
 use super::*;
+use crate::docker::page;
 
 fn display<T>(field: &FormattedValue<T>) -> &str {
     if field.value.is_some() {
@@ -31,7 +32,7 @@ impl Stats {
     }
 
     fn metrics(&self, ui: &mut Ui) {
-        let p = crate::docker::page::theme(ui);
+        let p = page::theme(ui);
         let sample = self.history.back().map(|(_, sample)| sample);
         let cpu = sample.and_then(|sample| sample.cpu.value);
         let memory = sample
@@ -90,11 +91,8 @@ impl Stats {
                             ui.label(RichText::new(*label).small().color(p.text_muted));
                             ui.add(egui::Label::new(RichText::new(value).strong()).truncate())
                                 .on_hover_text(value);
-                            ui.add(
-                                egui::Label::new(RichText::new(note).small().color(p.text_muted))
-                                    .truncate(),
-                            )
-                            .on_hover_text(note);
+                            page::truncated(ui, RichText::new(note).small().color(p.text_muted))
+                                .on_hover_text(note);
                             let (track, _) = ui.allocate_exact_size(
                                 egui::vec2(ui.available_width(), 3.0),
                                 egui::Sense::hover(),

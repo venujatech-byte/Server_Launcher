@@ -151,6 +151,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A131. Mixed-case IDs could evade exact attachment comparisons. | transport/parsers.rs valid_container_id and inventory.rs remote batching allowed uppercase. | Medium | Require canonical lowercase IDs for inventories and share validation with attachments and digest checks. Preserve exact inspection matching for explicit selectors. | Avoid case aliases across resource maps. | Implemented, regression compiled only. |
 | A132. Attachment links repeated the transition into Containers. | page/workspace.rs render_workspace duplicated navigation and lifecycle cleanup. | Low | Share the transition and preserve source-specific form and worker cancellation. | One path for opening an attached container. | Consolidated, compile checked. |
 | A133. Volume and network jobs repeated failure rendering. | volumes/mod.rs and networks/mod.rs render formatted the same state and diagnostic. | Low | Share the status renderer and keep resource-specific fallback messages. | Single error rendering path. | Consolidated, compile checked. |
+| A134. Repeated label construction obscured table and detail content. | Container, image, network, volume, Compose, maintenance and job views built the same truncated label. | Low | Share the widget and return its response for existing tooltips. | Keep text styling and hover content local. | Consolidated, compile checked. |
 
 ## Static CLI and SSH invocation counts
 

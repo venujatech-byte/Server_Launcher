@@ -116,18 +116,10 @@ pub(super) fn render(
                     .show(column, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(RichText::new(metric.label).color(p.text_muted));
-                        ui.add(
-                            egui::Label::new(RichText::new(&metric.value).heading().strong())
-                                .truncate(),
-                        )
-                        .on_hover_text(&metric.value);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&metric.note).small().color(p.text_muted),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(&metric.note);
+                        page::truncated(ui, RichText::new(&metric.value).heading().strong())
+                            .on_hover_text(&metric.value);
+                        page::truncated(ui, RichText::new(&metric.note).small().color(p.text_muted))
+                            .on_hover_text(&metric.note);
                         plot(ui, &points, metric, plot_height);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().interact_size.y = small;

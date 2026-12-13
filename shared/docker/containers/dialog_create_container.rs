@@ -72,10 +72,8 @@ impl Create {
                         p.warning,
                     )));
                 if let Some((message, color)) = status {
-                    ui.add(
-                        egui::Label::new(RichText::new(message).small().color(color)).truncate(),
-                    )
-                    .on_hover_text(message);
+                    page::truncated(ui, RichText::new(message).small().color(color))
+                        .on_hover_text(message);
                 }
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
@@ -109,15 +107,9 @@ impl Create {
                             ui.with_layout(
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(
-                                                "Start it from Containers after creation.",
-                                            )
-                                            .small()
-                                            .color(p.text_muted),
-                                        )
-                                        .truncate(),
+                                    page::truncated(
+                                        ui,
+                                        RichText::new("Start it from Containers after creation.").small().color(p.text_muted),
                                     );
                                 },
                             );

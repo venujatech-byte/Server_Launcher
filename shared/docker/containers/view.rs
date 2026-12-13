@@ -133,24 +133,10 @@ impl Containers {
                                     };
                                     page::column(ui, name_width, name_height, |ui| {
                                         ui.spacing_mut().item_spacing.y = 2.0;
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&row.name)
-                                                    .strong()
-                                                    .color(p.text_primary),
-                                            )
-                                            .truncate(),
-                                        )
-                                        .on_hover_text(&row.name);
+                                        page::truncated(ui, RichText::new(&row.name).strong().color(p.text_primary))
+                                            .on_hover_text(&row.name);
                                         if !row.status.is_empty() {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&row.status)
-                                                        .small()
-                                                        .color(p.text_muted),
-                                                )
-                                                .truncate(),
-                                            );
+                                            page::truncated(ui, RichText::new(&row.status).small().color(p.text_muted));
                                         }
                                     });
                                     let color = match row.state.as_str() {
@@ -185,25 +171,12 @@ impl Containers {
                                         };
                                         page::column(ui, ports_width, ports_height, |ui| {
                                             ui.spacing_mut().item_spacing.y = 2.0;
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(row.port_text()).monospace().color(color),
-                                                )
-                                                .truncate(),
-                                            )
-                                            .on_hover_text(&row.ports);
+                                            page::truncated(ui, RichText::new(row.port_text()).monospace().color(color))
+                                                .on_hover_text(&row.ports);
                                             if let Some(label) = label {
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(label).small().color(
-                                                            if public {
-                                                                p.warning
-                                                            } else {
-                                                                p.text_muted
-                                                            },
-                                                        ),
-                                                    )
-                                                    .truncate(),
+                                                page::truncated(
+                                                    ui,
+                                                    RichText::new(label).small().color(if public { p.warning } else { p.text_muted }),
                                                 );
                                             }
                                         });

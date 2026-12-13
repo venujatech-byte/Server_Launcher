@@ -33,10 +33,8 @@ impl Volumes {
                 ui,
                 |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(&name).heading().strong()).truncate(),
-                        )
-                        .on_hover_text(&name);
+                        page::truncated(ui, RichText::new(&name).heading().strong())
+                            .on_hover_text(&name);
                         if inspection.is_some() {
                             let (label, color) = if used {
                                 ("● In use", p.info)

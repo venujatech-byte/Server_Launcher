@@ -53,11 +53,8 @@ fn summary(ui: &mut Ui, review: &Review) {
             for (column, (label, value, note)) in columns.iter_mut().zip(row) {
                 detail_card(column, |ui| {
                     ui.set_min_height(52.0);
-                    ui.add(
-                        egui::Label::new(RichText::new(*label).small().color(p.text_muted))
-                            .truncate(),
-                    )
-                    .on_hover_text(*label);
+                    page::truncated(ui, RichText::new(*label).small().color(p.text_muted))
+                        .on_hover_text(*label);
                     ui.label(RichText::new(value).strong());
                     if *label == "Running" {
                         if let Some((running, total)) = counts.filter(|&(_, total)| total > 0) {
@@ -72,11 +69,8 @@ fn summary(ui: &mut Ui, review: &Review) {
                         }
                     }
                     if !note.is_empty() {
-                        ui.add(
-                            egui::Label::new(RichText::new(*note).small().color(p.text_muted))
-                                .truncate(),
-                        )
-                        .on_hover_text(*note);
+                        page::truncated(ui, RichText::new(*note).small().color(p.text_muted))
+                            .on_hover_text(*note);
                     }
                 });
             }

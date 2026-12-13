@@ -164,20 +164,11 @@ impl JobsView {
                                         }
                                         ui.vertical(|ui| {
                                             ui.spacing_mut().item_spacing.y = 2.0;
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&snapshot.details.label).strong(),
-                                                )
-                                                .truncate(),
-                                            )
-                                            .on_hover_text(&snapshot.details.label);
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&snapshot.target.machine)
-                                                        .small()
-                                                        .color(p.text_muted),
-                                                )
-                                                .truncate(),
+                                            page::truncated(ui, RichText::new(&snapshot.details.label).strong())
+                                                .on_hover_text(&snapshot.details.label);
+                                            page::truncated(
+                                                ui,
+                                                RichText::new(&snapshot.target.machine).small().color(p.text_muted),
                                             )
                                             .on_hover_text(snapshot.target.label());
                                         });
@@ -200,26 +191,16 @@ impl JobsView {
                                         },
                                         |ui| {
                                             ui.spacing_mut().item_spacing.y = 2.0;
-                                            ui.add(
-                                                egui::Label::new(stamp(snapshot.started_at))
-                                                    .truncate(),
-                                            );
+                                            page::truncated(ui, stamp(snapshot.started_at));
                                             if show_elapsed {
                                                 let prefix = if snapshot.finished_at.is_some() {
                                                     "Took"
                                                 } else {
                                                     "Running for"
                                                 };
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(format!(
-                                                            "{prefix} {}",
-                                                            elapsed(snapshot)
-                                                        ))
-                                                        .small()
-                                                        .color(p.text_muted),
-                                                    )
-                                                    .truncate(),
+                                                page::truncated(
+                                                    ui,
+                                                    RichText::new(format!("{prefix} {}", elapsed(snapshot))).small().color(p.text_muted),
                                                 );
                                             }
                                         },

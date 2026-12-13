@@ -162,17 +162,12 @@ impl Lifecycle {
                     .inner_margin(6.0)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.add(
-                            egui::Label::new(RichText::new(&review.name).monospace()).truncate(),
-                        )
-                        .on_hover_text(&review.name);
+                        page::truncated(ui, RichText::new(&review.name).monospace())
+                            .on_hover_text(&review.name);
                     });
                 for dependency in &review.dependencies {
-                    ui.add(
-                        egui::Label::new(RichText::new(dependency).small().color(p.text_muted))
-                            .truncate(),
-                    )
-                    .on_hover_text(dependency);
+                    page::truncated(ui, RichText::new(dependency).small().color(p.text_muted))
+                        .on_hover_text(dependency);
                 }
                 let valid = match review.action {
                     Action::Remove => {

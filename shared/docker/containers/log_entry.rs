@@ -62,15 +62,8 @@ pub(super) fn render(ui: &mut Ui, index: usize, line: &Line, show_context: bool,
                                     (ui.available_width() * 0.25).min(112.0)
                                 };
                                 page::column(ui, context_width, 0.0, |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&line.context)
-                                                .monospace()
-                                                .color(p.text_muted),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(&line.context);
+                                    page::truncated(ui, RichText::new(&line.context).monospace().color(p.text_muted))
+                                        .on_hover_text(&line.context);
                                 });
                             }
                             ui.add(

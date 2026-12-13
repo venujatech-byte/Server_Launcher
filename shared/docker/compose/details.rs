@@ -11,10 +11,8 @@ impl Compose {
             };
             let p = page::theme(ui);
             ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(&project.name).heading().strong()).truncate(),
-                )
-                .on_hover_text(&project.name);
+                page::truncated(ui, RichText::new(&project.name).heading().strong())
+                    .on_hover_text(&project.name);
                 if let Some(review) = self.review.as_ref().and_then(|result| result.as_ref().ok()) {
                     if review.container_counts.is_some() {
                         tab_services::status_chip(ui, review.container_counts, &p);

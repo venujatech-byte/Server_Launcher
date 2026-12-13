@@ -140,11 +140,8 @@ pub(super) fn table(ui: &mut Ui, rows: &[Usage]) {
                                 |ui| {
                                     ui.set_min_width(widths[0]);
                                     ui.colored_label(category_color(&row.kind, &p), "●");
-                                    ui.add(
-                                        egui::Label::new(RichText::new(&row.kind).strong())
-                                            .truncate(),
-                                    )
-                                    .on_hover_text(&row.kind);
+                                    page::truncated(ui, RichText::new(&row.kind).strong())
+                                        .on_hover_text(&row.kind);
                                 },
                             );
                             page::cell(ui, &count(&row.total_count), widths[1], p.text_primary);

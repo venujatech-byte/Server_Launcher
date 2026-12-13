@@ -14,7 +14,7 @@ mod tests;
 pub use widgets::set_theme;
 pub(super) use connection::discover_build_engine;
 pub(super) use widgets::{cell, code, column, detail_header, detail_tab, dialog, dialog_style, filter, focus_button, inventory_status, match_widgets, panel, primary,
-    resource_panes, row_menu, search, status_dot, table_header, table_label, table_row, theme, theme_for, tile, FilteredIndex, Pane};
+    resource_panes, row_menu, search, status_dot, table_header, table_label, table_row, theme, theme_for, tile, truncated, FilteredIndex, Pane};
 
 use connection::{Connection, PendingProbe};
 use super::{events::{EventState, Events}, ssh_engine::QuerySession, sudo::Secret, Engine};

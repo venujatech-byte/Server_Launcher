@@ -34,11 +34,8 @@ impl Networks {
                 ui,
                 |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(&network.name).heading().strong())
-                                .truncate(),
-                        )
-                        .on_hover_text(&network.name);
+                        page::truncated(ui, RichText::new(&network.name).heading().strong())
+                            .on_hover_text(&network.name);
                         chip(ui, &network.driver, p.info);
                         chip(ui, scope, p.text_muted);
                         if network.system() {

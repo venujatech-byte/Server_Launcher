@@ -89,6 +89,10 @@ pub(in crate::docker) fn column<R>(
     ).inner
 }
 
+pub(in crate::docker) fn truncated(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    ui.add(egui::Label::new(text).truncate())
+}
+
 pub(in crate::docker) fn table_label(ui: &mut Ui, width: f32, label: egui::Label) -> egui::Response {
     ui.allocate_ui_with_layout(
         egui::vec2(width, 20.0),

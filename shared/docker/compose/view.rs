@@ -63,13 +63,9 @@ impl Compose {
                                 .truncate();
                                 ui.add(name).on_hover_text(&project.name);
                             });
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(&project.directory)
-                                        .small()
-                                        .color(page::theme(ui).text_muted),
-                                )
-                                .truncate(),
+                            page::truncated(
+                                ui,
+                                RichText::new(&project.directory).small().color(page::theme(ui).text_muted),
                             )
                             .on_hover_text(&project.directory);
                         });

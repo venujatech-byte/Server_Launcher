@@ -244,9 +244,7 @@ impl JobsView {
                             for (column, (label, value, note)) in columns.iter_mut().zip(row) {
                                 detail_card(column, |ui| {
                                     ui.colored_label(p.text_muted, *label);
-                                    ui.add(
-                                        egui::Label::new(RichText::new(value).strong()).truncate(),
-                                    );
+                                    page::truncated(ui, RichText::new(value).strong());
                                     ui.label(RichText::new(note).small().color(p.text_muted));
                                 });
                             }

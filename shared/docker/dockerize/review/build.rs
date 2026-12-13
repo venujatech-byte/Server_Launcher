@@ -54,7 +54,7 @@ impl ProjectReview {
         let Some(build) = &self.last_build else {
             return;
         };
-        let snapshot = build.job.snapshot();
+        let snapshot = build.job.shared_snapshot();
         ui.heading("Build result");
         ui.label(format!(
             "{} · {} · {}",

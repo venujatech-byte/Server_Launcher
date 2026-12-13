@@ -6,7 +6,7 @@ use super::*;
 pub(super) struct History {
     machine: String,
     revision: Option<u64>,
-    pub(super) entries: Vec<(usize, JobSnapshot)>,
+    pub(super) entries: Vec<(usize, std::sync::Arc<JobSnapshot>)>,
     pub(super) rows: [Vec<usize>; 5],
 }
 

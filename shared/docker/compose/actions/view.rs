@@ -84,7 +84,7 @@ impl Actions {
 
     pub fn show_status(&self, ui: &mut Ui, engine: &Engine, project: &Project) {
         if let Some(record) = self.records.get(&engine.job_target()).and_then(|jobs| jobs.get(project)) {
-            let job = record.job.snapshot();
+            let job = record.job.shared_snapshot();
             let state = job.state.label("Outcome unknown. Refresh and check the project before retrying.");
             ui.label(format!("{} · {state}", job.operation));
             if job.state == JobState::Failed {

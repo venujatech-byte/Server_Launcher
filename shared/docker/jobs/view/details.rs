@@ -23,7 +23,7 @@ impl JobsView {
                 ui.label("Select a job to see its details.");
                 return;
             };
-            let snapshot = job.snapshot();
+            let snapshot = job.shared_snapshot();
             let p = page::theme(ui);
             let (operation, subject) = snapshot.details.label.split_once(" · ").map_or(
                 (snapshot.details.label.as_str(), None),

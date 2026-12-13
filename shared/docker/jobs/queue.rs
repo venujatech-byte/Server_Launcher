@@ -5,7 +5,7 @@ use super::*;
 impl Job {
     pub(super) fn from_snapshot(data: JobSnapshot, revision: Arc<AtomicU64>, history_key: Option<u64>) -> Self {
         Self {
-            data: Arc::new(Mutex::new(data)),
+            data: Arc::new(Mutex::new(Arc::new(data))),
             revision,
             history_key,
             wake: None,

@@ -160,7 +160,7 @@ pub struct Job {
     wake: Option<Wake>,
     history_key: Option<u64>,
     revision: Arc<AtomicU64>,
-    data: Arc<Mutex<JobSnapshot>>,
+    data: Arc<Mutex<Arc<JobSnapshot>>>,
     cancel: Arc<AtomicBool>,
     live: Arc<Mutex<Live>>,
     build: Option<Arc<Mutex<super::builds::Progress>>>,
@@ -189,7 +189,11 @@ impl Job {
     }
 
     pub fn snapshot(&self) -> JobSnapshot {
-        self.data.lock().unwrap().clone()
+        self.data.lock().unwrap().as_ref().clone()
+    }
+
+    pub(super) fn shared_snapshot(&self) -> Arc<JobSnapshot> {
+        Arc::clone(&self.data.lock().unwrap())
     }
 
     pub(super) fn state(&self) -> JobState {
@@ -255,13 +259,14 @@ impl Job {
     }
 
     pub fn cancel(&self) {
-        let mut data = self.data.lock().unwrap();
-        match data.state {
+        let mut guard = self.data.lock().unwrap();
+        match guard.state {
             JobState::Queued => {
-                self.change_state(&mut data, JobState::Canceled);
+                let data = Arc::make_mut(&mut guard);
+                self.change_state(data, JobState::Canceled);
                 data.finished_at = Some(SystemTime::now());
                 // Release the state lock before removing the queued payload.
-                drop(data);
+                drop(guard);
                 if let Some(queue) = self.queue.upgrade() {
                     queue.lock().unwrap().retain(|pending| !Arc::ptr_eq(&pending.job.data, &self.data));
                 }

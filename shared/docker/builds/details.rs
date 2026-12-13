@@ -6,7 +6,7 @@ impl Builds {
     pub(super) fn build_details(&mut self, ui: &mut Ui) {
         let Some(index) = self.selected else { return };
         let record = &self.history[index];
-        let job = record.job.snapshot();
+        let job = record.job.shared_snapshot();
         egui::Frame::none().fill(page::theme(ui).bg_card).rounding(12.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(&record.spec.tag).text_style(egui::TextStyle::Heading).strong().color(page::theme(ui).text_primary));

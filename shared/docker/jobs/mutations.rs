@@ -9,7 +9,7 @@ pub(in crate::docker) struct Mutations(HashMap<JobTarget, Actions>);
 #[derive(Default)]
 struct Actions {
     pending: Vec<Job>,
-    latest: Option<JobSnapshot>,
+    latest: Option<std::sync::Arc<JobSnapshot>>,
 }
 
 #[derive(Default)]
@@ -29,7 +29,7 @@ impl Mutations {
     }
 
     pub(in crate::docker) fn push(&mut self, job: Job) {
-        let snapshot = job.snapshot();
+        let snapshot = job.shared_snapshot();
         let actions = self.0.entry(snapshot.target.clone()).or_default();
         actions.latest = Some(snapshot);
         actions.pending.push(job);
@@ -55,7 +55,7 @@ impl Mutations {
         Update {
             busy: !actions.pending.is_empty(),
             changed,
-            latest: actions.latest.as_ref(),
+            latest: actions.latest.as_deref(),
         }
     }
 }

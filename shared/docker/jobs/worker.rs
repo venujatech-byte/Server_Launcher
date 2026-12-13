@@ -14,7 +14,8 @@ impl Pending {
             if data.state == JobState::Canceled {
                 return;
             }
-            self.job.change_state(&mut data, JobState::Running);
+            let data = Arc::make_mut(&mut data);
+            self.job.change_state(data, JobState::Running);
             data.started_at = Some(SystemTime::now());
             self.job.build.as_ref().map(|_| data.target.label())
         };
@@ -49,7 +50,8 @@ impl Pending {
             }
         };
         let dispatched = self.job.live.lock().unwrap().dispatched;
-        let mut data = self.job.data.lock().unwrap();
+        let mut guard = self.job.data.lock().unwrap();
+        let data = Arc::make_mut(&mut guard);
         data.finished_at = Some(SystemTime::now());
         let (state, output) = match result {
             Ok(output) => {
@@ -116,9 +118,9 @@ impl Pending {
                 (JobState::Unknown, text)
             }
         };
-        self.job.change_state(&mut data, state);
+        self.job.change_state(data, state);
         data.output = output.into();
-        drop(data);
+        drop(guard);
         self.job.mirror_build(crate::docker::builds::state(state));
         self.job.persist_history();
         self.job.wake();

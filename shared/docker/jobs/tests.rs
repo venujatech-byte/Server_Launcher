@@ -27,7 +27,11 @@ fn cancel_queued_job_records_a_terminal_state() {
     assert_eq!(job.state_on(&target), Some(JobState::Queued));
     target.endpoint.push_str("-other");
     assert_eq!(job.state_on(&target), None);
+    let queued = job.shared_snapshot();
+    assert!(Arc::ptr_eq(&queued, &job.shared_snapshot()));
     job.cancel();
+    assert_eq!(queued.state, JobState::Queued);
+    assert_eq!(job.shared_snapshot().state, JobState::Canceled);
     assert_eq!(job.state(), JobState::Canceled);
     let snapshot = job.snapshot();
     assert_eq!(snapshot.state, JobState::Canceled);
@@ -111,17 +115,19 @@ fn json_history_restores_jobs_without_resuming_them() {
     let (store, _) = history::History::open(&path, &Arc::default()).unwrap();
     let failed = fixture_job(JobState::Failed);
     {
-        let mut data = failed.data.lock().unwrap();
+        let mut guard = failed.data.lock().unwrap();
+        let data = Arc::make_mut(&mut guard);
         data.id = 5;
         data.output = "Operation failed\nPassword: fixture-secret".into();
     }
     let running = fixture_job(JobState::Running);
-    running.data.lock().unwrap().id = 6;
+    Arc::make_mut(&mut running.data.lock().unwrap()).id = 6;
     let queued = fixture_job(JobState::Queued);
-    queued.data.lock().unwrap().id = 7;
+    Arc::make_mut(&mut queued.data.lock().unwrap()).id = 7;
     let other_pc = fixture_job(JobState::Succeeded);
     {
-        let mut data = other_pc.data.lock().unwrap();
+        let mut guard = other_pc.data.lock().unwrap();
+        let data = Arc::make_mut(&mut guard);
         data.id = 8;
         data.target.machine = "fixture@host:22".into();
     }
@@ -165,7 +171,7 @@ fn overlapping_launchers_merge_jobs_after_a_busy_history_lock() {
     let (second, restored) = history::History::open(&path, &Arc::default()).unwrap();
     assert_eq!(restored.len(), 1);
     let next = fixture_job(JobState::Failed);
-    next.data.lock().unwrap().queued_at = prior.snapshot().queued_at + Duration::from_secs(1);
+    Arc::make_mut(&mut next.data.lock().unwrap()).queued_at = prior.snapshot().queued_at + Duration::from_secs(1);
     second.record(&next);
     assert!(second.error().unwrap().contains("history lock"));
 
@@ -209,10 +215,10 @@ fn resource_actions_release_finished_jobs_once_per_target() {
     let older = fixture_job(JobState::Running);
     let target = older.snapshot().target;
     let latest = fixture_job(JobState::Canceled);
-    latest.data.lock().unwrap().id = 1;
+    Arc::make_mut(&mut latest.data.lock().unwrap()).id = 1;
     let released = Arc::downgrade(&latest.data);
     let other = fixture_job(JobState::Succeeded);
-    other.data.lock().unwrap().target.endpoint = "other".into();
+    Arc::make_mut(&mut other.data.lock().unwrap()).target.endpoint = "other".into();
     let second = other.snapshot().target;
     actions.push(older.clone());
     actions.push(latest);
@@ -223,7 +229,7 @@ fn resource_actions_release_finished_jobs_once_per_target() {
     assert_eq!(update.latest.unwrap().state, JobState::Canceled);
     assert!(released.upgrade().is_none());
     assert!(!actions.poll(&target).changed);
-    older.data.lock().unwrap().state = JobState::Succeeded;
+    Arc::make_mut(&mut older.data.lock().unwrap()).state = JobState::Succeeded;
     let update = actions.poll(&target);
     assert!(update.changed && !update.busy);
     assert_eq!(update.latest.unwrap().state, JobState::Canceled);

@@ -152,7 +152,7 @@ impl Builds {
 
     fn rebuild_spec(&self, id: u64, target: &super::jobs::JobTarget) -> Option<&BuildSpec> {
         self.history.iter().find_map(|record| {
-            let snapshot = record.job.snapshot();
+            let snapshot = record.job.shared_snapshot();
             (snapshot.id == id && snapshot.target == *target && !record.check
                 && matches!(snapshot.state, JobState::Succeeded | JobState::Failed | JobState::Canceled))
                 .then_some(&record.spec)

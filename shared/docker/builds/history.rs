@@ -51,7 +51,7 @@ impl Builds {
             }
             self.visible.show_rows(ui, "docker-build-history", 24.0, |ui, _, index| {
                 let record = &self.history[index];
-                let job = record.job.snapshot();
+                let job = record.job.shared_snapshot();
                 let project = Path::new(&record.spec.directory)
                     .file_name()
                     .and_then(|name| name.to_str())

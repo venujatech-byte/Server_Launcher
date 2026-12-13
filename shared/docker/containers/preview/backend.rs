@@ -4,7 +4,7 @@ use super::{SshEngine, Tunnel};
 use std::{
     io::{BufRead, BufReader, Read},
     net::{IpAddr, TcpListener},
-    process::Stdio,
+    process::{Child, Stdio},
     sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc},
     time::{Duration, Instant},
 };
@@ -38,31 +38,15 @@ pub(super) fn start(
             wake();
             return;
         };
-        let stderr = child.stderr.take().expect("stderr is piped");
         let (ready, receive_ready) = mpsc::sync_channel(1);
-        let reader = std::thread::spawn(move || {
-            let mut stderr = BufReader::new(stderr);
-            let mut confirmed = false;
-            let mut addressed = false;
-            let check = format!("Local forwarding listening on 127.0.0.1 port {local}.");
-            loop {
-                let mut line = Vec::new();
-                match (&mut stderr).take(16 * 1024).read_until(b'\n', &mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) if !confirmed => {
-                        let line = String::from_utf8_lossy(&line);
-                        if line.starts_with("debug1: Local forwarding listening") {
-                            addressed = line.trim_end().ends_with(&check);
-                        } else if addressed && line.starts_with("debug1: channel ")
-                            && line.contains("new port-listener [port listener]") {
-                            confirmed = true;
-                            let _ = ready.try_send(());
-                        }
-                    }
-                    _ => {}
-                }
+        let reader = match start_reader(&mut child, local, ready) {
+            Ok(reader) => reader,
+            Err(error) => {
+                let _ = send.send(Err(format!("Could not monitor the SSH preview: {error}")));
+                wake();
+                return;
             }
-        });
+        };
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut confirmed = false;
         let error = loop {
@@ -105,4 +89,46 @@ pub(super) fn start(
         port: None,
         remote,
     })
+}
+
+fn start_reader(
+    child: &mut Child, local: u16, ready: mpsc::SyncSender<()>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    child.stderr.take()
+        .ok_or_else(|| std::io::Error::other("SSH diagnostic pipe missing"))
+        .and_then(|stderr| std::thread::Builder::new().name("docker-tunnel-reader".into()).spawn(move || {
+            let mut stderr = BufReader::new(stderr);
+            let mut confirmed = false;
+            let mut addressed = false;
+            let check = format!("Local forwarding listening on 127.0.0.1 port {local}.");
+            loop {
+                let mut line = Vec::new();
+                match (&mut stderr).take(16 * 1024).read_until(b'\n', &mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) if !confirmed => {
+                        let line = String::from_utf8_lossy(&line);
+                        if line.starts_with("debug1: Local forwarding listening") {
+                            addressed = line.trim_end().ends_with(&check);
+                        } else if addressed && line.starts_with("debug1: channel ")
+                            && line.contains("new port-listener [port listener]") {
+                            confirmed = true;
+                            let _ = ready.try_send(());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }))
+        .inspect_err(|_| crate::docker::stop_stream(child))
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_preview_reader_reaps_ssh_child() {
+    use std::os::unix::process::CommandExt;
+    let mut child = std::process::Command::new("sleep").arg("30")
+        .stderr(Stdio::null()).process_group(0).spawn().unwrap();
+    let (send, _) = mpsc::sync_channel(1);
+    assert!(start_reader(&mut child, 8080, send).is_err());
+    assert!(child.try_wait().unwrap().is_some());
 }

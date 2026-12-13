@@ -114,7 +114,13 @@ pub(in crate::docker) fn primary_line(ui: &mut Ui, draw: impl FnOnce(&mut Ui)) {
     });
 }
 
-pub(in crate::docker) fn loading_rows(ui: &mut Ui, label: &str) {
+pub(in crate::docker) fn inventory_status(ui: &mut Ui, error: Option<&str>, loading: bool, label: &str) {
+    if let Some(error) = error {
+        ui.colored_label(theme(ui).danger, error);
+    }
+    if !loading {
+        return;
+    }
     let palette = theme(ui);
     ui.colored_label(palette.text_muted, label);
     let height = ui.spacing().interact_size.y;

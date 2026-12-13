@@ -68,13 +68,10 @@ impl Containers {
                         );
                     },
                 );
-                if let Some(error) = &self.inventory_error {
-                    ui.colored_label(page::theme(ui).danger, error);
-                }
+                let loading = self.rows.is_empty() && self.inventory.is_some();
+                page::inventory_status(ui, self.inventory_error.as_deref(), loading, "Loading containers…");
                 if self.rows.is_empty() {
-                    if self.inventory.is_some() {
-                        page::loading_rows(ui, "Loading containers…");
-                    } else if self.inventory_error.is_none() {
+                    if !loading && self.inventory_error.is_none() {
                         ui.label("No containers on this engine.");
                     }
                     return;

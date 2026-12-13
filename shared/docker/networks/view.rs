@@ -36,15 +36,9 @@ impl Networks {
                 page::filter(ui, &mut self.filter, Filter::Compose, "Compose");
                 page::filter(ui, &mut self.filter, Filter::System, "System");
             });
-            if let Some(error) = &self.error {
-                ui.colored_label(page::theme(ui).danger, error);
-            }
-            let Some(inventory) = &self.inventory else {
-                if self.pending.is_some() {
-                    page::loading_rows(ui, "Loading networks…");
-                }
-                return;
-            };
+            let loading = self.inventory.is_none() && self.pending.is_some();
+            page::inventory_status(ui, self.error.as_deref(), loading, "Loading networks…");
+            let Some(inventory) = &self.inventory else { return };
             if inventory.networks.is_empty() {
                 ui.label("No networks on this engine.");
                 return;

@@ -7,15 +7,9 @@ impl Volumes {
         let mut chosen = None;
         page::panel(ui, |ui| {
             self.filter.show(ui, &mut self.search, "Search volumes");
-            if let Some(error) = &self.list_error {
-                ui.colored_label(page::theme(ui).danger, error);
-            }
-            let Some(inventory) = &self.current else {
-                if self.pending.is_some() {
-                    page::loading_rows(ui, "Loading volumes…");
-                }
-                return;
-            };
+            let loading = self.current.is_none() && self.pending.is_some();
+            page::inventory_status(ui, self.list_error.as_deref(), loading, "Loading volumes…");
+            let Some(inventory) = &self.current else { return };
             if let Err(error) = &inventory.attachments {
                 ui.colored_label(page::theme(ui).warning, error);
             }

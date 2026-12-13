@@ -129,6 +129,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A109. Workspace tab names and order were maintained separately. | page/mod.rs VIEWS and page/workspace.rs render_workspace enumerated each resource twice. | Low | Keep each label beside its view and extract the tab bar from resource dispatch. | Single ordered table of tab names. | Consolidated, compile checked. |
 | A110. Clicking the current resource tab discarded active work. | page/workspace.rs tabs reset editors and closed streams on every click. | Medium | Run tab cleanup only when selection changes. | Preserve open drafts and streams on repeated clicks. | Implemented, regression compiled only. |
 | A111. Hidden resource cleanup ran every frame. | page/workspace.rs render_workspace repeated pause_reads for each hidden tab, including closing inactive Compose logs. | Medium | Pause resources on tab changes and workspace exit. Explicit attachment, image and job handoffs already pause their source and Dockerize rechecks the target first. | Avoid repeated hidden-tab cleanup during rendering. | Implemented, before and after not measured. |
+| A112. Loading and refresh errors were rendered separately in four lists. | containers, images, networks and volumes view.rs list repeated the same conditions around loading_rows. | Low | Share inventory_status with explicit initial-loading and error inputs. | Keep previous rows visible on refresh and show placeholders only before data arrives. | Consolidated, compile checked. |
 
 ## Static CLI and SSH invocation counts
 

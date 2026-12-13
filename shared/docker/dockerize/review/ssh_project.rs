@@ -3,14 +3,16 @@
 use super::*;
 
 pub struct SshProject {
+    launch: dockerize::Launch,
     pub(super) directory: String,
     pub(super) logs: Arc<Mutex<VecDeque<crate::service::LogEntry>>>,
 }
 
 impl SshProject {
-    pub fn new(directory: String) -> Self {
+    pub fn new(directory: String, command: &str, port: u16) -> Self {
         Self {
             directory,
+            launch: dockerize::Launch::new(command, port),
             logs: Default::default(),
         }
     }
@@ -47,11 +49,13 @@ impl SshProject {
                 button(crate::lucide::PACKAGE, "Dockerize"),
                 "Close the current Dockerize review first.",
             ) {
-                *review = Some(ProjectReview::new(
+                let mut project = ProjectReview::new(
                     machine.into(),
                     self.directory.clone(),
                     Arc::downgrade(&self.logs),
-                ));
+                );
+                project.launch = self.launch;
+                *review = Some(project);
             }
         });
         if let Ok(logs) = self.logs.lock() {

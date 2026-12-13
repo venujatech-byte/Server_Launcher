@@ -72,6 +72,7 @@ struct BuildResult {
 }
 
 pub struct ProjectReview {
+    launch: dockerize::Launch,
     source: String,
     directory: String,
     target: String,
@@ -104,6 +105,10 @@ pub struct ProjectReview {
 }
 
 impl ProjectReview {
+    pub fn for_server(directory: String, console: ServerConsole, command: &str, port: u16) -> Self {
+        Self { launch: dockerize::Launch::new(command, port), ..Self::new("local".into(), directory, console) }
+    }
+
     pub fn new(source: String, directory: String, console: ServerConsole) -> Self {
         let directory = if source == "local" && !directory.is_empty() {
             std::path::absolute(&directory)
@@ -115,6 +120,7 @@ impl ProjectReview {
         };
         Self {
             target: source.clone(),
+            launch: dockerize::Launch::default(),
             source,
             directory,
             source_binding: None,

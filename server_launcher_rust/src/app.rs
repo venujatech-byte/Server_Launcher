@@ -3897,7 +3897,7 @@ impl eframe::App for LauncherApp {
                     if let Some(port) = req.port {
                         self.ssh_dockerize_projects.insert(
                             (host.id.clone(), port),
-                            crate::docker::dockerize_review::SshProject::new(req.cwd.clone()),
+                            crate::docker::dockerize_review::SshProject::new(req.cwd.clone(), &req.command, port),
                         );
                         if let Ok(mut map) = self.remote_stopped_servers.lock() {
                             let list = map.entry(host.id.clone()).or_default();

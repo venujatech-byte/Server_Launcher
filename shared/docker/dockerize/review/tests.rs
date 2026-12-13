@@ -9,7 +9,7 @@ fn review_prefills_the_owner_machine_and_saved_folder() {
     assert!(Path::new(&local.directory).is_absolute());
     assert_eq!(local.target, local.source);
 
-    let remote = SshProject::new("~/workspace/my app".into());
+    let remote = SshProject::new("~/workspace/my app".into(), "redis-server", 6379);
     let mut review = ProjectReview::new(
         "saved-ssh".into(),
         remote.directory.clone(),
@@ -24,4 +24,12 @@ fn review_prefills_the_owner_machine_and_saved_folder() {
 
     drop(remote);
     assert!(!review.render(&Context::default(), &[], &mut DockerPage::default()));
+}
+
+#[test]
+fn server_launch_keeps_only_recognized_commands_and_ports() {
+    let local = ProjectReview::for_server(".".into(), Default::default(), "npm run dev", 4321);
+    assert_eq!(local.launch.preset, Some("npm run dev"));
+    assert_eq!(local.launch.port, 4321);
+    assert_eq!(dockerize::Launch::new("redis-server --requirepass example", 6379).preset, None);
 }

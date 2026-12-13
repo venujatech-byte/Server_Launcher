@@ -57,6 +57,7 @@ impl ProjectReview {
                 )
                 .changed();
             if source_changed || directory_changed {
+                self.launch = dockerize::Launch::default();
                 self.source_binding = hosts
                     .iter()
                     .find(|host| host.id == self.source)

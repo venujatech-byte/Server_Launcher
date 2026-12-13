@@ -4,7 +4,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 
 | Finding | Evidence | Severity | Change needed | Status |
 | --- | --- | --- | --- | --- |
-| D1. Server identity is lost | Both editions, server_detail.rs and app.rs, ProjectReview::new and SshProject::new | High | Carry a recognized launch profile and port from local and SSH entries. Discard hints on folder or source changes. | Confirmed |
+| D1. Server identity is lost | Both editions, server_detail.rs and app.rs, ProjectReview::new and SshProject::new | High | Carry a recognized launch profile and port from local and SSH entries. Discard hints on folder or source changes. | Implemented, regression compiled only |
 | D2. Detection assumes npm and Vite | dockerize/backend.rs detect and backend/remote.rs detect_remote | High | Read bounded project manifests as data on both machines, with matching pre-build checks. | Confirmed |
 | D3. Generation only supports Vite | dockerize/templates.rs generate and review/recipe.rs recipe | High | Generate reviewed per-runtime Dockerfiles, ignores and optional Compose mappings. Keep state and credentials outside images. | Confirmed |
 | D4. Review assumes Node, npm and a static web server | review/form/setup.rs detected_setup and review/form.rs mode_tabs | Medium | Present actual runtime, start command, prerequisites and container port. | Confirmed |

@@ -319,10 +319,10 @@ impl LauncherApp {
                             button(crate::lucide::PACKAGE, "Dockerize", p.bg_button, p.text_secondary),
                         ).hover_tip("Review this project for Dockerize").clicked() {
                             if let Some(server) = self.find_service(key) {
-                                self.dockerize_review = Some(crate::docker::dockerize_review::ProjectReview::new(
-                                    "local".into(),
+                                self.dockerize_review = Some(crate::docker::dockerize_review::ProjectReview::for_server(
                                     cwd.clone(),
                                     Arc::downgrade(&server.logs),
+                                    &server.config.command, server.config.port,
                                 ));
                             }
                         }

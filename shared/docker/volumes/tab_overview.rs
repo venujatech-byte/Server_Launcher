@@ -26,16 +26,7 @@ impl Volumes {
                 .as_ref()
                 .and_then(|result| result.as_ref().ok());
             let used = inspection.is_some_and(|entry| !entry.attachments.is_empty());
-            let reason = if blocked {
-                Some("Wait for the engine connection and any volume job to finish.")
-            } else if self.inspecting.is_some() || self.list_error.is_some() || inspection.is_none()
-            {
-                Some("Verify volume details and attachments before removing it.")
-            } else if used {
-                Some("Attached containers must be removed before the volume can be removed.")
-            } else {
-                None
-            };
+            let reason = self.removal_blocker(blocked);
             let mut refresh = false;
             let mut remove = false;
             page::detail_header(

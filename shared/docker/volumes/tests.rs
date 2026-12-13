@@ -63,6 +63,11 @@ fn a_recreated_volume_is_not_the_prior_volume() {
     let mut volumes = Volumes::default();
     let inspect = |volume| Ok(Inspection { volume, attachments: vec![] });
     volumes.accept_inspection(inspect(first.clone()));
+    volumes.form = Some(Form::Remove(first.clone()));
+    assert!(volumes.removal_blocker(false).is_none());
+    volumes.list_error = Some("disconnected".into());
+    assert!(volumes.removal_blocker(false).is_some());
+    volumes.list_error = None;
     volumes.measured = Some(Ok(crate::docker::parse_formatted_bytes("1MB")));
     volumes.accept_inspection(inspect(other.clone()));
     assert!(volumes.measured.is_some());
@@ -73,6 +78,8 @@ fn a_recreated_volume_is_not_the_prior_volume() {
     assert!(send.send(Err("late".into())).is_err());
     other.created = Some("later".into());
     assert!(!same_identity(&first, &other));
+    volumes.accept_inspection(inspect(other));
+    assert!(volumes.removal_blocker(false).is_some());
 }
 
 #[test]

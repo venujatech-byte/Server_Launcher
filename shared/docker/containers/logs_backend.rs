@@ -131,31 +131,37 @@ fn collect(
                 read_output.lock().unwrap().append(&block[..len]);
                 wake();
             }
-        });
+        })
+        .inspect_err(|_| crate::docker::stop_stream(&mut child))
+        .map_err(open)?;
+    let mut closed = None;
     let started = Instant::now();
     let status = loop {
         if cancel.load(Ordering::Acquire)
             || (!follow && started.elapsed() >= Duration::from_secs(15))
-            || drain.is_err()
         {
             crate::docker::stop_stream(&mut child);
             break Err("Reading recent logs timed out or was interrupted.".into());
         }
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
-            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Ok(None) => {
+                // EOF can precede normal process exit. Allow a short grace period for cleanup.
+                if drain.is_finished() && closed.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(1) {
+                    crate::docker::stop_stream(&mut child);
+                    break Err("Docker closed the log stream without exiting.".into());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
             Err(error) => {
                 crate::docker::stop_stream(&mut child);
                 break Err(open(error));
             }
         }
     };
-    if let Ok(drain) = drain {
-        drain
-            .join()
-            .map_err(|_| "The log reader stopped unexpectedly.".to_owned())?
-            .map_err(open)?;
-    }
+    drain.join()
+        .map_err(|_| "The log reader stopped unexpectedly.".to_owned())?
+        .map_err(open)?;
     if status?.success() {
         return Ok(());
     }
@@ -172,6 +178,15 @@ fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn follow_stops_when_the_child_closes_both_streams() {
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "exec >/dev/null 2>&1; exec sleep 5"]);
+        let result = collect(command, &Arc::default(), &AtomicBool::new(false), || {}, true);
+        assert_eq!(result.unwrap_err(), "Docker closed the log stream without exiting.");
+    }
 
     #[test]
     fn log_buffer_keeps_only_the_latest_bytes() {

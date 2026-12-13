@@ -143,6 +143,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A123. Resource headers allocated formatted titles on every frame. | ui_kit/table.rs table_header and Images and Networks list builders copied static headings. | Low | Pass final labels with equal-length width arrays and skip hidden headings. | Avoid per-frame formatting and temporary vectors. | Implemented, before and after not measured. |
 | A124. Responsive tables repeated name width calculation. | containers/view.rs and networks/view.rs columns reserved identical leading gaps. | Low | Share the available width calculation and leave each breakpoint in its view. | Keep hidden column spacing consistent. | Consolidated, compile checked. |
 | A125. Job selection scanned history twice per repaint. | jobs/view/list.rs list and details.rs details both searched by ID. | Low | Rebind the selection by ID at index refresh and binary search ordered filter offsets. | Avoid full history scans on unchanged frames. | Implemented, before and after not measured. |
+| A126. A late worker save could restore cleared jobs. | jobs/worker.rs Pending::run published terminal state before jobs/history.rs record. | Medium | Mark cleared jobs under the same history lock that orders writes and ignore late records. | Keep cleared jobs out of restored history. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

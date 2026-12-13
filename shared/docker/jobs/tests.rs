@@ -236,3 +236,18 @@ fn resource_actions_release_finished_jobs_once_per_target() {
     assert!(actions.poll(&second).changed);
     assert!(!actions.poll(&second).changed);
 }
+
+#[test]
+fn late_worker_save_cannot_restore_a_cleared_job() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("docker-jobs.json");
+    let (store, _) = history::History::open(&path, &Arc::default()).unwrap();
+    let job = fixture_job(JobState::Succeeded);
+    let worker = job.clone();
+    store.record(&job);
+    store.remove(&[job]);
+    store.record(&worker);
+    assert!(store.error().is_none());
+    let (_, restored) = history::History::open(&path, &Arc::default()).unwrap();
+    assert!(restored.is_empty());
+}

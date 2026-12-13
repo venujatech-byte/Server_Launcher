@@ -118,6 +118,10 @@ impl History {
 
     pub(super) fn record(&self, job: &Job) {
         let mut pending = self.pending.lock().unwrap();
+        // A job can become clearable before its worker reaches this final save.
+        if job.live.lock().unwrap().history_removed {
+            return;
+        }
         let entry = Entry::capture(job);
         pending.changes.insert(entry.key.clone(), Some(entry));
         self.save(&mut pending);
@@ -126,6 +130,7 @@ impl History {
     pub(super) fn remove(&self, jobs: &[Job]) {
         let mut pending = self.pending.lock().unwrap();
         for job in jobs {
+            job.live.lock().unwrap().history_removed = true;
             pending.changes.insert(Entry::capture(job).key, None);
         }
         self.save(&mut pending);

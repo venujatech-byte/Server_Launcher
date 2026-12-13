@@ -170,6 +170,7 @@ pub struct Job {
 
 #[derive(Default)]
 struct Live {
+    history_removed: bool,
     stage: &'static str,
     dispatched: bool,
     output: Arc<str>,
@@ -279,7 +280,6 @@ impl Job {
         }
     }
 }
-
 pub(super) type Preflight = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
 enum Task {

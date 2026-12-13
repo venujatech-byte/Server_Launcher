@@ -134,29 +134,22 @@ impl Containers {
         if lifecycle.take_completed(engine) {
             self.invalidate();
         }
-        if let Some(result) = Read::poll(&mut self.inventory) {
-            match result {
-                Ok(rows) => {
-                    self.running_count = rows.iter().filter(|row| row.state == "running").count();
-                    self.stopped_count = rows.iter().filter(|row| row.is_stopped()).count();
-                    self.rows = rows;
-                    self.visible.invalidate();
-                    self.inventory_error = None;
-                    if let Some(id) = self.selected.clone() {
-                        if self.rows.iter().any(|row| row.id == id) {
-                            if !stale && self.detail.is_none() {
-                                self.select(ui, engine, id);
-                            }
-                        } else {
-                            self.close_streams();
-                            self.selected = None;
-                            self.detail = None;
-                            self.resume_detail = false;
-                            self.overview = None;
-                        }
+        if let Some(rows) = Read::poll_inventory(&mut self.inventory, &mut self.inventory_error, &mut self.visible) {
+            self.running_count = rows.iter().filter(|row| row.state == "running").count();
+            self.stopped_count = rows.iter().filter(|row| row.is_stopped()).count();
+            self.rows = rows;
+            if let Some(id) = self.selected.clone() {
+                if self.rows.iter().any(|row| row.id == id) {
+                    if !stale && self.detail.is_none() {
+                        self.select(ui, engine, id);
                     }
+                } else {
+                    self.close_streams();
+                    self.selected = None;
+                    self.detail = None;
+                    self.resume_detail = false;
+                    self.overview = None;
                 }
-                Err(error) => self.inventory_error = Some(error),
             }
         }
         if !stale && std::mem::take(&mut self.resume_detail) {

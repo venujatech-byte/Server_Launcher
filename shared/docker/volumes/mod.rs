@@ -112,33 +112,26 @@ impl Volumes {
         if update.changed {
             self.invalidate();
         }
-        if let Some(result) = Read::poll(&mut self.pending) {
-            match result {
-                Ok(inventory) => {
-                    if let Some(name) = self.selected.clone() {
-                        if inventory.rows.iter().any(|row| row.name == name) {
-                            if !stale && self.inspecting.is_none() {
-                                let attachments = inventory.attachments_for(&name).map(<[_]>::to_vec);
-                                self.select(ui, engine, name, attachments);
-                            }
-                        } else {
-                            self.selected = None;
-                            self.inspected = None;
-                            self.inspecting = None;
-                            self.resume_inspection = false;
-                            self.measure = None;
-                            self.measured = None;
-                            if matches!(self.form, Some(Form::Remove(_))) {
-                                self.close_form();
-                            }
-                        }
+        if let Some(inventory) = Read::poll_inventory(&mut self.pending, &mut self.list_error, &mut self.visible) {
+            if let Some(name) = self.selected.clone() {
+                if inventory.rows.iter().any(|row| row.name == name) {
+                    if !stale && self.inspecting.is_none() {
+                        let attachments = inventory.attachments_for(&name).map(<[_]>::to_vec);
+                        self.select(ui, engine, name, attachments);
                     }
-                    self.current = Some(inventory);
-                    self.visible.invalidate();
-                    self.list_error = None;
+                } else {
+                    self.selected = None;
+                    self.inspected = None;
+                    self.inspecting = None;
+                    self.resume_inspection = false;
+                    self.measure = None;
+                    self.measured = None;
+                    if matches!(self.form, Some(Form::Remove(_))) {
+                        self.close_form();
+                    }
                 }
-                Err(error) => self.list_error = Some(error),
             }
+            self.current = Some(inventory);
         }
         if !stale && std::mem::take(&mut self.resume_inspection) {
             if let Some(name) = self.selected.clone() {

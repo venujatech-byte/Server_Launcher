@@ -80,6 +80,23 @@ impl<T: Send + 'static> Read<T> {
         (Self { receiver, canceled }, started.map(drop))
     }
 
+    /// A failed refresh leaves the previous inventory and its filtered indexes intact.
+    pub(in crate::docker) fn poll_inventory<F: Copy + PartialEq>(
+        slot: &mut Option<Self>, error: &mut Option<String>, visible: &mut super::FilteredIndex<F>,
+    ) -> Option<T> {
+        match Self::poll(slot)? {
+            Ok(rows) => {
+                *error = None;
+                visible.invalidate();
+                Some(rows)
+            }
+            Err(message) => {
+                *error = Some(message);
+                None
+            }
+        }
+    }
+
     pub(in crate::docker) fn poll(slot: &mut Option<Self>) -> Option<Result<T, String>> {
         Self::poll_with(slot, DISCONNECTED)
     }

@@ -91,37 +91,30 @@ impl Images {
         stale: bool,
         tabs: Option<egui::Rect>,
     ) {
-        if let Some(result) = Read::poll(&mut self.pending) {
-            match result {
-                Ok(inventory) => {
-                    self.reconcile_selection(&inventory);
-                    self.error = None;
-                    let focus = if stale { None } else { self.focus.take() };
-                    if let Some((id, tag)) = focus {
-                        let mut matching = inventory.images.iter().filter(|image| image.id == id);
-                        let preferred = matching
-                            .clone()
-                            .find(|image| format!("{}:{}", image.repository, image.tag) == tag)
-                            .or_else(|| matching.next());
-                        self.select(
-                            preferred.map(|image| {
-                                (
-                                    image.id.clone(),
-                                    image.repository.clone(),
-                                    image.tag.clone(),
-                                )
-                            }),
-                        );
-                        if preferred.is_none() {
-                            self.error =
-                                Some(format!("Built image {id} is unavailable on this engine."));
-                        }
-                    }
-                    self.current = Some(inventory);
-                    self.visible.invalidate();
+        if let Some(inventory) = Read::poll_inventory(&mut self.pending, &mut self.error, &mut self.visible) {
+            self.reconcile_selection(&inventory);
+            let focus = if stale { None } else { self.focus.take() };
+            if let Some((id, tag)) = focus {
+                let mut matching = inventory.images.iter().filter(|image| image.id == id);
+                let preferred = matching
+                    .clone()
+                    .find(|image| format!("{}:{}", image.repository, image.tag) == tag)
+                    .or_else(|| matching.next());
+                self.select(
+                    preferred.map(|image| {
+                        (
+                            image.id.clone(),
+                            image.repository.clone(),
+                            image.tag.clone(),
+                        )
+                    }),
+                );
+                if preferred.is_none() {
+                    self.error =
+                        Some(format!("Built image {id} is unavailable on this engine."));
                 }
-                Err(error) => self.error = Some(error),
             }
+            self.current = Some(inventory);
         }
         if let Some(result) = Read::poll(&mut self.inspect_pending) {
             self.tag_review = self.selected.as_ref().and_then(|(_, repo, tag)| {

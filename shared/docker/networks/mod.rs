@@ -145,21 +145,14 @@ impl Networks {
         if update.changed {
             self.invalidate();
         }
-        if let Some(result) = Read::poll(&mut self.pending) {
-            match result {
-                Ok(inventory) => {
-                    if self.selected.as_ref().is_some_and(|id| {
-                        !inventory.networks.iter().any(|network| &network.id == id)
-                    }) {
-                        self.selected = None;
-                        self.close_form();
-                    }
-                    self.inventory = Some(inventory);
-                    self.visible.invalidate();
-                    self.error = None;
-                }
-                Err(error) => self.error = Some(error),
+        if let Some(inventory) = Read::poll_inventory(&mut self.pending, &mut self.error, &mut self.visible) {
+            if self.selected.as_ref().is_some_and(|id| {
+                !inventory.networks.iter().any(|network| &network.id == id)
+            }) {
+                self.selected = None;
+                self.close_form();
             }
+            self.inventory = Some(inventory);
         }
         if !stale && self.pending.is_none()
             && refresh_due(ui, &mut self.refreshed, revision, Duration::from_secs(2))

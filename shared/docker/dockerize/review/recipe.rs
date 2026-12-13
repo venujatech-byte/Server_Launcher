@@ -3,6 +3,31 @@
 use super::*;
 
 impl ProjectReview {
+    pub(super) fn apply_detection(&mut self, facts: Facts) {
+        self.profile = services::resolve(&facts, self.launch);
+        self.production = self.profile.is_none() && facts.build_script.is_some()
+            && !(self.launch.preset == Some("npm run dev") && facts.dev_script.is_some());
+        self.output = facts.output.clone().unwrap_or_default();
+        self.container_port = match self.profile {
+            Some(profile) if profile.setup == Setup::Service || self.launch.port == 0 => profile.port,
+            _ if self.launch.port != 0 => self.launch.port,
+            _ => 5173,
+        };
+        self.startup = self.default_startup();
+        let fallback = self.profile.map_or("app", |profile| profile.name);
+        let name = facts.name.as_deref().or(facts.manifests.project.as_deref()).unwrap_or(fallback);
+        let name = name.trim_start_matches('@').to_ascii_lowercase().replace(' ', "-");
+        self.image = format!("{name}:dev");
+        if crate::docker::registry::Destination::parse(&self.image).is_none() {
+            self.image = "app:dev".into();
+        }
+        self.facts = Some(facts);
+    }
+
+    pub(super) fn default_startup(&self) -> String {
+        self.profile.map_or_else(|| dev_command_json(self.container_port), |p| p.startup(self.container_port))
+    }
+
     pub(super) fn needs_upload(&self) -> bool {
         self.source == "local" && self.target != "local"
     }
@@ -21,11 +46,19 @@ impl ProjectReview {
 
     pub(super) fn recipe(&self) -> Result<Recipe, String> {
         let facts = self.facts.as_ref().ok_or("Detect the project first.")?;
-        if let Some(reason) = facts.manual_reason {
+        if let Some(reason) = facts.manual_reason.filter(|_| self.profile.is_none()) {
             return Err(reason.into());
         }
         if crate::docker::registry::Destination::parse(&self.image).is_none() {
             return Err("Enter an image tag such as my-app:dev.".into());
+        }
+        let compose = self.compose.then_some(Compose {
+            image: &self.image,
+            published_port: self.published_port,
+            expose_on_network: self.exposed,
+        });
+        if let Some(profile) = self.profile {
+            return profile.generate(facts, self.container_port, &self.startup, &self.node, self.allow_unlocked, compose);
         }
         let startup: Vec<String>;
         let mode = if self.production {
@@ -41,17 +74,7 @@ impl ProjectReview {
                 port: self.container_port,
             }
         };
-        templates::generate(
-            facts,
-            mode,
-            &self.node,
-            self.allow_unlocked,
-            self.compose.then_some(Compose {
-                image: &self.image,
-                published_port: self.published_port,
-                expose_on_network: self.exposed,
-            }),
-        )
+        templates::generate(facts, mode, &self.node, self.allow_unlocked, compose)
     }
 }
 

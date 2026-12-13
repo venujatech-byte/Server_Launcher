@@ -11,6 +11,7 @@ mod ssh_project;
 #[cfg(test)]
 mod tests;
 
+use super::services::{self, Profile, Setup};
 use files::{FileReview, SaveFile};
 use recipe::dev_command_json;
 pub use ssh_project::SshProject;
@@ -73,6 +74,8 @@ struct BuildResult {
 
 pub struct ProjectReview {
     launch: dockerize::Launch,
+    profile: Option<Profile>,
+    first_open: bool,
     source: String,
     directory: String,
     target: String,
@@ -121,6 +124,8 @@ impl ProjectReview {
         Self {
             target: source.clone(),
             launch: dockerize::Launch::default(),
+            profile: None,
+            first_open: true,
             source,
             directory,
             source_binding: None,
@@ -178,6 +183,7 @@ impl ProjectReview {
     fn clear_detection(&mut self) {
         self.detecting = None;
         self.facts = None;
+        self.profile = None;
         self.allow_unlocked = false;
         self.clear_preview();
     }

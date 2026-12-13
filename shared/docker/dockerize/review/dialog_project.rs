@@ -13,16 +13,14 @@ impl ProjectReview {
             return false;
         }
         self.invalidate_for_host_change(hosts);
+        if std::mem::take(&mut self.first_open) && !self.directory.trim().is_empty() {
+            self.error = self.detect(ctx, hosts).err();
+        }
         if let Some(result) = poll_review(&mut self.detecting) {
             match result {
                 Ok((directory, facts)) => {
                     self.directory = directory;
-                    self.output = facts.output.clone().unwrap_or_default();
-                    self.image = facts.name.as_ref().map_or_else(String::new, |name| {
-                        let tag = format!("{}:dev", name.trim_start_matches('@'));
-                        if crate::docker::registry::Destination::parse(&tag).is_some() { tag } else { String::new() }
-                    });
-                    self.facts = Some(facts);
+                    self.apply_detection(facts);
                 }
                 Err(error) => self.error = Some(error),
             }

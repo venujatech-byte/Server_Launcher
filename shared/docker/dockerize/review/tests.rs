@@ -33,3 +33,21 @@ fn server_launch_keeps_only_recognized_commands_and_ports() {
     assert_eq!(local.launch.port, 4321);
     assert_eq!(dockerize::Launch::new("redis-server --requirepass example", 6379).preset, None);
 }
+
+#[test]
+fn server_review_routes_redis_and_flask_through_the_build_recipe() {
+    for (command, port, expected) in [
+        ("redis-server", 6380, "FROM redis:"),
+        ("flask run --port 5000 --debug", 5050, "FROM python:"),
+    ] {
+        let mut review = ProjectReview::for_server(".".into(), Default::default(), command, port);
+        review.apply_detection(dockerize::detect(|_| Ok(false), |_, _| Ok(None)).unwrap());
+        review.compose = true;
+        let recipe = review.recipe().unwrap();
+        assert!(recipe.dockerfile.starts_with(expected));
+        let internal = if port == 6380 { 6379 } else { port };
+        assert!(recipe.compose.unwrap().contains(&format!("127.0.0.1:8080:{internal}")));
+        assert!(!review.production);
+        assert!(!recipe.dockerfile.contains("--debug"));
+    }
+}

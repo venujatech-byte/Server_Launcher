@@ -90,7 +90,7 @@ impl ProjectReview {
             if let Some(facts) = self
                 .facts
                 .as_ref()
-                .filter(|f| f.manual_reason.is_some() || f.existing_dockerfile)
+                .filter(|f| (self.profile.is_none() && f.manual_reason.is_some()) || f.existing_dockerfile)
             {
                 let label = if facts.existing_dockerfile {
                     "Use existing Dockerfile in Builds"

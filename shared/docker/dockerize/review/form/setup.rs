@@ -7,52 +7,75 @@ impl ProjectReview {
         let p = page::theme(ui);
         ui.horizontal_wrapped(|ui| {
             ui.strong("Detected setup");
-            if self.facts.is_some() {
+            if let Some(profile) = self.profile {
+                crate::docker::ui_kit::chip(ui, profile.name, p.info);
+            } else if self.facts.is_some() {
                 crate::docker::ui_kit::chip(ui, "Read from package.json", p.text_muted);
             }
         });
         let mut changed = false;
         let facts = self.facts.as_ref();
-        let can_opt_in_without_lock =
-            facts.is_some_and(|f| f.lock == LockStatus::Unlocked && f.manual_reason.is_none());
-        // Keep the first three fields aligned as a group, with a stacked layout at narrow widths.
-        field_row(ui, 3, 410.0, |index, ui| match index {
-            0 => {
-                field_label(ui, "Framework");
-                ui.label(facts.map_or("Awaiting detection", |f| {
-                    f.framework.unwrap_or("Unrecognized")
-                }));
-            }
-            1 => {
-                field_label(ui, "Lock file");
-                match facts.map(|f| &f.lock) {
-                    Some(LockStatus::Locked { manager, file }) => {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(*file);
-                            if *manager == dockerize::PackageManager::Npm {
-                                crate::docker::ui_kit::chip(ui, "npm ci", p.success);
-                            }
-                        });
-                    }
-                    Some(LockStatus::Unlocked) => {
-                        ui.label("No lockfile");
-                    }
-                    Some(LockStatus::Conflicting) => {
-                        ui.label("Conflicting lockfiles");
-                    }
-                    None => {
-                        ui.label("Awaiting detection");
-                    }
-                }
-            }
-            _ => {
-                field_label(ui, "Node version");
-                changed |= text_field(ui, &mut self.node, "");
-                if let Some(range) = facts.and_then(|f| f.node.as_deref()) {
-                    field_label(ui, &format!("engines.node  {range}"));
-                }
-            }
+        let npm = self.profile.is_none_or(|profile| profile.setup == Setup::Npm);
+        let can_opt_in_without_lock = npm && facts.is_some_and(|f| {
+            f.lock == LockStatus::Unlocked && (self.profile.is_some() || f.manual_reason.is_none())
         });
+        if let Some(profile) = self.profile {
+            if !profile.note.is_empty() {
+                ui.colored_label(p.warning, profile.note);
+            }
+            if profile.setup == Setup::Stack { return false; }
+            if profile.setup == Setup::Service {
+                ui.monospace(format!("{} · port {}", profile.base, profile.port));
+                ui.label("Uses a clean service image. Host files, data and credentials are excluded.");
+                return false;
+            }
+            if let Some(facts) = facts {
+                ui.label(format!("Detected files  {}", facts.manifests.files.join(", ")));
+                if let Some(range) = &facts.manifests.python {
+                    ui.label(format!("Project Python requirement  {range}"));
+                }
+            }
+        }
+        if npm {
+            // Keep the first three fields aligned as a group, with a stacked layout at narrow widths.
+            field_row(ui, 3, 410.0, |index, ui| match index {
+                0 => {
+                    field_label(ui, "Framework");
+                    ui.label(facts.map_or("Awaiting detection", |f| {
+                        self.profile.map(|profile| profile.name).or(f.framework).unwrap_or("Unrecognized")
+                    }));
+                }
+                1 => {
+                    field_label(ui, "Lock file");
+                    match facts.map(|f| &f.lock) {
+                        Some(LockStatus::Locked { manager, file }) => {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(*file);
+                                if *manager == dockerize::PackageManager::Npm {
+                                    crate::docker::ui_kit::chip(ui, "npm ci", p.success);
+                                }
+                            });
+                        }
+                        Some(LockStatus::Unlocked) => {
+                            ui.label("No lockfile");
+                        }
+                        Some(LockStatus::Conflicting) => {
+                            ui.label("Conflicting lockfiles");
+                        }
+                        None => {
+                            ui.label("Awaiting detection");
+                        }
+                    }
+                }
+                _ => {
+                    field_label(ui, "Node version");
+                    changed |= text_field(ui, &mut self.node, "");
+                    if let Some(range) = facts.and_then(|f| f.node.as_deref()) {
+                        field_label(ui, &format!("engines.node  {range}"));
+                    }
+                }
+            });
+        }
         if self.production {
             field_row(ui, 3, 410.0, |index, ui| match index {
                 0 => {
@@ -74,10 +97,10 @@ impl ProjectReview {
             });
         } else {
             let port = |ui: &mut Ui, review: &mut Self| {
-                field_label(ui, "Vite port");
+                field_label(ui, "Container port");
                 let changed = port_field(ui, &mut review.container_port);
                 if changed {
-                    review.startup = dev_command_json(review.container_port);
+                    review.startup = review.default_startup();
                 }
                 changed
             };

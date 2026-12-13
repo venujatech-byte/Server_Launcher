@@ -6,6 +6,14 @@ use super::*;
 
 impl ProjectReview {
     pub(super) fn mode_tabs(&mut self, ui: &mut Ui) {
+        if let Some(profile) = self.profile {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(profile.name);
+                field_label(ui, profile.base);
+            });
+            return;
+        }
+        if self.facts.is_none() { return; }
         let was_production = self.production;
         ui.horizontal_wrapped(|ui| {
             card(page::theme(ui).bg_input)
@@ -170,7 +178,7 @@ impl ProjectReview {
         changed
     }
 
-    fn detect(&mut self, ctx: &Context, hosts: &[SshRemoteHost]) -> Result<(), String> {
+    pub(super) fn detect(&mut self, ctx: &Context, hosts: &[SshRemoteHost]) -> Result<(), String> {
         let directory = self.directory.clone();
         let host = if self.source == "local" {
             if !Path::new(&directory).is_absolute() {

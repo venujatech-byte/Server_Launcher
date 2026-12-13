@@ -167,6 +167,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A147. Compose identity and footprint checks start SSH for each command. | compose/actions/preflight.rs read_project. | Medium | Batch filtered names, IDs and exact label inspections. Verify all sections before accepting the result. | One SSH invocation per successful eligible check. | Implemented, regressions compiled only. Before and after not measured. |
 | A148. SSH preview can treat a diagnostic fragment as listener confirmation. | containers/preview/backend.rs start_reader. | Medium | Drain oversized lines and require a complete address and channel record. | Avoid premature readiness. | Implemented, regression compiled only. |
 | A149. Follow can outlive a failed log reader indefinitely. | containers/logs_backend.rs collect. | Medium | Reap on reader startup failure and bound the wait for child exit after the reader finishes. | Prevent a stranded follow worker. | Implemented, Unix regression compiled only. |
+| A150. Preview accepts an invalid container port if the key ends in /tcp. | containers/preview.rs loopback_binding. | Medium | Validate both ports as positive decimal u16 values. | Reject malformed bindings during rendering and reconciliation. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

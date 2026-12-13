@@ -138,12 +138,15 @@ fn url(port: u16) -> String {
 }
 
 fn loopback_binding(ip: &str, port: &str, container_port: &str) -> Option<(IpAddr, u16)> {
-    if container_port.split_once('/')?.1 != "tcp" {
-        return None;
+    fn parse(value: &str) -> Option<u16> {
+        if !value.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        value.parse().ok().filter(|p| *p != 0)
     }
+    parse(container_port.strip_suffix("/tcp")?)?;
     let ip: IpAddr = ip.parse().ok()?;
-    let port = port.parse::<u16>().ok()?;
-    (ip.is_loopback() && port > 0).then_some((ip, port))
+    ip.is_loopback().then_some((ip, parse(port)?))
 }
 
 #[cfg(test)]
@@ -154,6 +157,10 @@ mod tests {
     #[test]
     fn previews_accept_loopback_published_ports_only() {
         assert!(loopback_binding("127.0.0.1", "8080", "80/tcp").is_some());
+        for bad in ["", "0", "65536", "x", "+80"] {
+            assert!(loopback_binding("127.0.0.1", "80", &format!("{bad}/tcp")).is_none());
+            assert!(loopback_binding("127.0.0.1", bad, "80/tcp").is_none());
+        }
         assert!(loopback_binding("::1", "80", "80/tcp").is_some());
         assert!(loopback_binding("0.0.0.0", "80", "80/tcp").is_none());
         assert!(loopback_binding("::", "80", "80/tcp").is_none());

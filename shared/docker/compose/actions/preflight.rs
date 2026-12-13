@@ -1,7 +1,7 @@
 //! Recheck project identity, resource ownership, and logs against the selected engine.
 
 use super::*;
-use crate::docker::compose::config_model::ConfigModel;
+use crate::docker::compose::{compose_query, config_model::ConfigModel};
 use crate::docker::parsers::{json_rows, resource_ids, verified_rows};
 use std::sync::atomic::AtomicBool;
 
@@ -160,7 +160,7 @@ pub(super) fn verify_managed_assets(
         "--no-env-resolution",
     ]);
     let bytes = capture(
-        compose_command(engine, command),
+        compose_query(engine, command),
         "Could not verify the project’s named resource scope.",
     )?;
     let config = ConfigModel::parse(&bytes, "Could not read the project’s named resource scope.")?;
@@ -251,7 +251,7 @@ pub(in crate::docker) fn logs_command(
     if follow {
         docker = docker.arg("--follow");
     }
-    Ok(crate::docker::compose::compose_query(engine, docker))
+    Ok(compose_query(engine, docker))
 }
 
 #[cfg(test)]

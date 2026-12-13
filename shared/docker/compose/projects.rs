@@ -1,6 +1,8 @@
-//! Validate project identity and read the Compose project inventory.
+//! Validate, list and create Compose projects on the selected engine.
 
 use super::*;
+use crate::docker::image_actions::valid_reference;
+use std::io::Write;
 use super::transport::capture_with_cancel;
 use std::sync::atomic::AtomicBool;
 
@@ -157,7 +159,7 @@ fn absolute(engine: &Engine, path: &str) -> bool {
         }
 }
 
-pub(super) fn parent(engine: &Engine, path: &str) -> Option<String> {
+fn parent(engine: &Engine, path: &str) -> Option<String> {
     match engine {
         Engine::Local(_) => Some(Path::new(path).parent()?.to_str()?.to_owned()),
         Engine::Remote(_) => Some(path.rsplit_once('/')?.0.to_owned()).map(|parent| {
@@ -168,4 +170,54 @@ pub(super) fn parent(engine: &Engine, path: &str) -> Option<String> {
             }
         }),
     }
+}
+
+pub(super) fn create(
+    engine: Engine,
+    project: Project,
+    service: String,
+    image: String,
+) -> Result<Project, String> {
+    project.validate(&engine)?;
+    if !valid_name(&service, true) || !valid_reference(&image) {
+        return Err("Enter a valid service name and image reference.".into());
+    }
+    let file = project.files.first().ok_or("Enter the new file path.")?;
+    let directory = parent(&engine, file).ok_or("Choose an existing folder for the new file.")?;
+    if directory != project.directory {
+        return Err("Create the file directly inside the chosen project directory.".into());
+    }
+    let content = format!("services:\n  {service:?}:\n    image: {image:?}\n");
+    match &engine {
+        Engine::Local(_) => {
+            let mut temporary =
+                tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
+            temporary
+                .write_all(content.as_bytes())
+                .and_then(|()| temporary.as_file().sync_all())
+                .map_err(|error| error.to_string())?;
+            temporary.persist_noclobber(file).map_err(|_| {
+                "Could not create the Compose file. The destination may already exist.".to_owned()
+            })?;
+        }
+        Engine::Remote(ssh) => {
+            let temp = super::super::quote_posix(&format!(
+                "{directory}/.server-launcher-compose.XXXXXXXX"
+            ));
+            let script = format!(
+                r#"umask 077
+temp=$(mktemp -- {temp}) || exit 1
+trap 'rm -f -- "$temp"' 0
+trap 'exit 125' HUP INT TERM
+printf '%s' {} > "$temp" || exit 1
+ln -T -- "$temp" {}
+"#,
+                super::super::quote_posix(&content),
+                super::super::quote_posix(file)
+            );
+            capture_with_cancel(crate::docker::ssh_engine::build_docker_binary_ssh_command(&ssh.host, &script),
+                "Could not confirm creation of the remote Compose file. Check the path and whether the file already exists.", None)?;
+        }
+    }
+    Ok(project)
 }

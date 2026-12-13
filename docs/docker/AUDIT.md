@@ -173,6 +173,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A153. Job prerequisites have no access to the job cancellation signal. | jobs/mod.rs Preflight and jobs/worker.rs run. | Medium | Pass the existing atomic flag to every prerequisite callback. | Allow checks to use cancellable reads without another shared flag. | Interface refactored, callback behavior unchanged. |
 | A154. Canceling during job prerequisites leaves the queue waiting on Docker and SSH. | jobs/worker.rs run and all Preflight callbacks. | Medium | Pass the job flag through identity, usage, config, capability and name checks. | Interrupt pending reads before dispatch. | Implemented, cancellation regression compiled only. |
 | A155. Export and Buildx image verification ignore cancellation during inspection. | images/archives.rs export and builds/runner.rs verify_image. | Medium | Route both through cancellable inspection and preserve an uncertain outcome after build dispatch. | Stop pending verification on cancellation. | Implemented, regression compiled only. |
+| A156. Compose file creation performs local writes and builds SSH commands in the dialog module. | compose/dialog_project.rs create. | Low | Move creation into projects.rs and use the existing bounded capture helper. | Keep filesystem and process handling out of rendering code. | Refactored, compiled only. |
 
 ## Static CLI and SSH invocation counts
 

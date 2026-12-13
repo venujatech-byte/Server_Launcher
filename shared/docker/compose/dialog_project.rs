@@ -3,56 +3,6 @@
 use super::*;
 use crate::docker::ui_kit::{form_dialog, form_header, form_label, form_section, form_text};
 
-fn create(
-    engine: Engine,
-    project: Project,
-    service: String,
-    image: String,
-) -> Result<Project, String> {
-    project.validate(&engine)?;
-    if !valid_name(&service, true) || !valid_reference(&image) {
-        return Err("Enter a valid service name and image reference.".into());
-    }
-    let file = project.files.first().ok_or("Enter the new file path.")?;
-    let directory = parent(&engine, file).ok_or("Choose an existing folder for the new file.")?;
-    if directory != project.directory {
-        return Err("Create the file directly inside the chosen project directory.".into());
-    }
-    let content = format!("services:\n  {service:?}:\n    image: {image:?}\n");
-    match &engine {
-        Engine::Local(_) => {
-            let mut temporary =
-                tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
-            temporary
-                .write_all(content.as_bytes())
-                .and_then(|()| temporary.as_file().sync_all())
-                .map_err(|error| error.to_string())?;
-            temporary.persist_noclobber(file).map_err(|_| {
-                "Could not create the Compose file. The destination may already exist.".to_owned()
-            })?;
-        }
-        Engine::Remote(ssh) => {
-            let temp = super::super::quote_posix(&format!(
-                "{directory}/.server-launcher-compose.XXXXXXXX"
-            ));
-            let script = format!(
-                r#"umask 077
-temp=$(mktemp -- {temp}) || exit 1
-trap 'rm -f -- "$temp"' 0
-trap 'exit 125' HUP INT TERM
-printf '%s' {} > "$temp" || exit 1
-ln -T -- "$temp" {}
-"#,
-                super::super::quote_posix(&content),
-                super::super::quote_posix(file)
-            );
-            capture(crate::docker::ssh_engine::build_docker_binary_ssh_command(&ssh.host, &script),
-                "Could not confirm creation of the remote Compose file. Check the path and whether the file already exists.")?;
-        }
-    }
-    Ok(project)
-}
-
 impl Compose {
     pub(super) fn render_editor(
         &mut self,
@@ -130,7 +80,7 @@ impl Compose {
                             editor.error = None;
                             // Once dispatched, a file creation must finish even if the view closes.
                             self.pending_create = Some(PendingRead::start(ui, engine, move |engine, _| {
-                                create(engine, project, service, image)
+                                projects::create(engine, project, service, image)
                             }));
                         } else {
                             opened = Some(project);

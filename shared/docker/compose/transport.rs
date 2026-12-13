@@ -48,10 +48,6 @@ fn compose_transport(
 }
 
 // Compose errors can contain interpolated values, so discard stderr and hold bounded stdout in memory.
-pub(in crate::docker) fn capture(command: Command, failure: &str) -> Result<Zeroizing<String>, String> {
-    capture_with_cancel(command, failure, None)
-}
-
 pub(super) fn capture_with_cancel(
     mut command: Command, failure: &str, cancel: Option<&AtomicBool>,
 ) -> Result<Zeroizing<String>, String> {

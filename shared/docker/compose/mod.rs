@@ -16,15 +16,14 @@ mod transport;
 mod tests;
 
 pub(super) use review::{effective_config_digest, observed_project_status};
-pub(super) use transport::{capture, compose_command};
+pub(super) use transport::compose_command;
 
-use projects::{list, parent, rows, valid_name, Inventory, ProjectRow};
+use projects::{list, rows, valid_name, Inventory, ProjectRow};
 use review::{review, Review};
 use transport::compose_query;
 
 use super::{
     containers::chip,
-    image_actions::valid_reference,
     jobs::JobTarget,
     page, DockerCommand, Engine,
     ui_kit::requests::{refresh_due, Read as PendingRead},
@@ -33,7 +32,7 @@ use egui::{RichText, Ui};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
-    io::{Read, Write},
+    io::Read,
     path::Path,
     process::{Command, Stdio},
     sync::mpsc::{self, TryRecvError},

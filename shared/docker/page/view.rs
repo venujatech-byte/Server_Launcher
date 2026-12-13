@@ -73,9 +73,13 @@ impl DockerPage {
                 if handoff.machine == selected
                     && handoff.binding == host.map(crate::docker::ssh_engine::profile_binding)
                 {
-                    self.view = View::Builds;
-                    self.builds
-                        .open_existing(handoff.directory, handoff.image, handoff.upload);
+                    if let Some(file) = handoff.compose_file {
+                        self.view = View::Compose;
+                        self.compose.review_folder(engine, handoff.directory, file);
+                    } else {
+                        self.view = View::Builds;
+                        self.builds.open_existing(handoff.directory, handoff.image, handoff.upload);
+                    }
                 } else {
                     ui.colored_label(
                         p.warning,

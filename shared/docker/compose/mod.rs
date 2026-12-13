@@ -134,6 +134,39 @@ impl Compose {
         }
     }
 
+    fn switch_target(&mut self, target: &JobTarget) {
+        if self.target.as_ref() != Some(target) {
+            let opened = std::mem::take(&mut self.opened);
+            self.actions.close();
+            let actions = std::mem::take(&mut self.actions);
+            *self = Self {
+                target: Some(target.clone()),
+                opened,
+                actions,
+                ..Self::default()
+            };
+        }
+    }
+
+    pub(super) fn review_folder(&mut self, engine: &Engine, directory: String, file: &str) {
+        self.switch_target(&engine.job_target());
+        if self.pending_create.is_some() { return; }
+        self.close_editor();
+        let folder = directory.trim_end_matches(['/', '\\']);
+        let name = folder.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+        let files = if file.is_empty() {
+            String::new()
+        } else if matches!(engine, Engine::Local(_)) {
+            Path::new(&directory).join(file).to_string_lossy().into_owned()
+        } else {
+            format!("{folder}/{file}")
+        };
+        self.editor = Some(Editor {
+            name: if valid_name(&name, false) { name } else { String::new() },
+            directory, files, ..Editor::default()
+        });
+    }
+
     pub fn render(
         &mut self,
         ui: &mut Ui,
@@ -145,17 +178,7 @@ impl Compose {
         tabs: Option<egui::Rect>,
     ) {
         let target = engine.job_target();
-        if self.target.as_ref() != Some(&target) {
-            let opened = std::mem::take(&mut self.opened);
-            self.actions.close();
-            let actions = std::mem::take(&mut self.actions);
-            *self = Self {
-                target: Some(target.clone()),
-                opened,
-                actions,
-                ..Self::default()
-            };
-        }
+        self.switch_target(&target);
         if let Some(result) = PendingRead::poll(&mut self.list_request) {
             match result {
                 Ok(Inventory::Available(projects)) => {

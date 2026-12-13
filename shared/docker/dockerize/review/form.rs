@@ -41,7 +41,9 @@ impl ProjectReview {
         let p = page::theme(ui);
         section(ui, p.bg_card, |ui| self.project_folder(ui, hosts));
         let mut changed = section(ui, p.bg_card, |ui| self.detected_setup(ui));
-        changed |= section(ui, p.bg_card, |ui| self.image_and_port(ui));
+        if !self.is_stack() {
+            changed |= section(ui, p.bg_card, |ui| self.image_and_port(ui));
+        }
         if changed {
             self.clear_preview();
         }

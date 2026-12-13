@@ -8,7 +8,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D2. Detection assumes npm and Vite | dockerize/backend.rs detect and backend/remote.rs detect_remote | High | Read bounded project manifests as data on both machines, with matching pre-build checks. | Bounded manifest scan implemented, routing added |
 | D3. Generation only supports Vite | dockerize/templates.rs generate and review/recipe.rs recipe | High | Generate reviewed per-runtime Dockerfiles, ignores and optional Compose mappings. Keep state and credentials outside images. | Connected to the reviewed Buildx path, compiled only |
 | D4. Review assumes Node, npm and a static web server | review/form/setup.rs detected_setup and review/form.rs mode_tabs | Medium | Present actual runtime, start command, prerequisites and container port. | Runtime-specific forms and automatic detection implemented, compiled only |
-| D5. Multi-service launchers cannot be represented by one application image | modals.rs Supabase and Docker Compose presets | High | Hand off to Compose on the source machine, with explicit configuration review. | Confirmed |
+| D5. Multi-service launchers cannot be represented by one application image | modals.rs Supabase and Docker Compose presets | High | Hand off to Compose on the source machine, with explicit configuration review. | Source-bound editor handoff implemented, regression compiled only. Supabase requires self-hosted Compose files. |
 | D6. No regression checks cover the entire menu | dockerize/tests.rs and templates/tests.rs | High | Enumerate the real presets and exercise generation or stack routing in both editions. | Catalog regression compiled only |
 
 ## Verification scope

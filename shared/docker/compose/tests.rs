@@ -234,3 +234,17 @@ fn project_totals_require_status_and_include_containers_from_removed_services() 
     review.set_service_status(&[]);
     assert_eq!(review.container_counts, Some((0, 0)));
 }
+
+#[test]
+fn dockerize_stack_opens_review_without_dispatching_or_inventing_a_file() {
+    let engine = Engine::Local(crate::docker::EngineTarget::new("fixture").unwrap());
+    let mut view = Compose::default();
+    view.review_folder(&engine, "MyApp".into(), "compose.yml");
+    let editor = view.editor.as_ref().unwrap();
+    assert!(!editor.create);
+    assert_eq!(editor.name, "myapp");
+    assert_eq!(Path::new(&editor.files), Path::new("MyApp").join("compose.yml"));
+    assert!(view.pending_create.is_none() && view.pending_review.is_none());
+    view.review_folder(&engine, "other".into(), "");
+    assert!(view.editor.unwrap().files.is_empty());
+}

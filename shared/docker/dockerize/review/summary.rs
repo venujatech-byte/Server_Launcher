@@ -4,6 +4,10 @@ use super::*;
 use super::form::{field_label, section};
 
 impl ProjectReview {
+    pub(super) fn is_stack(&self) -> bool {
+        self.profile.is_some_and(|p| p.setup == Setup::Stack)
+    }
+
     pub(super) fn summary(
         &mut self,
         ui: &mut Ui,
@@ -13,6 +17,13 @@ impl ProjectReview {
     ) {
         let p = page::theme(ui);
         section(ui, p.bg_card, |ui| {
+            if self.is_stack() {
+                ui.heading("Compose project");
+                let file = self.facts.as_ref().and_then(|f| f.manifests.compose_file());
+                ui.label(file.unwrap_or("Select a Compose file in the project editor."));
+                ui.label("Review the project name and config before pulling or building service images.");
+                return;
+            }
             ui.heading("What will happen");
             ui.add_space(4.0);
             summary_step(
@@ -103,6 +114,7 @@ impl ProjectReview {
                     .clicked()
                 {
                     docker.queue_existing_build(ExistingBuildHandoff {
+                        compose_file: None,
                         machine: self.target.clone(),
                         binding: self.target_binding.clone(),
                         directory: self.directory.clone(),
@@ -130,6 +142,21 @@ impl ProjectReview {
             egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
             egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
             |ui| {
+                if self.is_stack() {
+                    let allowed = self.target == self.source && self.target_allowed(hosts).is_ok();
+                    if page::action_clicked(ui, allowed, page::focus_button(page::primary(ui, "Review in Compose")),
+                        "Select the source machine as the build target.") {
+                        let file = self.facts.as_ref().and_then(|f| f.manifests.compose_file());
+                        docker.queue_existing_build(ExistingBuildHandoff {
+                            compose_file: Some(file.unwrap_or_default()),
+                            machine: self.source.clone(), binding: self.source_binding.clone(),
+                            directory: self.directory.clone(), image: String::new(), upload: false,
+                        });
+                        self.handoff_machine = Some(self.source.clone());
+                    }
+                    cancel = ui.button("Cancel").clicked();
+                    return;
+                }
                 let recipe_error = recipe.as_ref().err().map(String::as_str);
                 let blocked = recipe_error.or_else(|| self.target_allowed(hosts).err());
                 if page::action_clicked(

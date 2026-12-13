@@ -116,6 +116,7 @@ struct CachedInventory {
 }
 
 pub(super) struct ExistingBuildHandoff {
+    pub(super) compose_file: Option<&'static str>,
     pub(super) machine: String,
     pub(super) binding: Option<String>,
     pub(super) directory: String,

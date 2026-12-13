@@ -154,6 +154,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A134. Repeated label construction obscured table and detail content. | Container, image, network, volume, Compose, maintenance and job views built the same truncated label. | Low | Share the widget and return its response for existing tooltips. | Keep text styling and hover content local. | Consolidated, compile checked. |
 | A135. Header buttons repeated the online check for each resource. | page/header.rs header_actions duplicated connection checks and button setup. | Low | Dispatch once by view and share creation and secondary button setup. | Keep disabled states and hints consistent. | Consolidated, compile checked. |
 | A136. Refresh only requested another repaint on healthy queue views. | page/header.rs header_actions did no inventory work for Builds and Jobs. | Low | Disable the no-op with an automatic-update hint and retain engine recovery. | Make button availability reflect the action. | Implemented, regression compiled only. |
+| A137. Image controls copied the selected ID and tag before any click. | images/dialog_actions/controls.rs controls built a removal action each frame. | Low | Borrow the validated title and construct the owned review only on click. | Avoid repeated formatting and copying. | Implemented, before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

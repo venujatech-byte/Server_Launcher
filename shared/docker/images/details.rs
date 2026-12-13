@@ -30,19 +30,17 @@ impl Images {
                 .and_then(|inventory| inventory.dependents.as_ref())
                 .map(|deps| deps.get(id).map_or(&[][..], Vec::as_slice));
             let blocked = stale || self.error.is_some();
+            let title = format!("{repo}:{tag}");
             let view = image_actions::Selection {
                 id,
-                repository: repo,
-                tag,
+                reference: image_actions::valid_reference(&title).then_some(&title),
                 tags: self.tag_review,
                 dependents,
             };
             page::detail_header(
                 ui,
                 |ui| {
-                    let title = format!("{repo}:{tag}");
-                    ui.add(egui::Label::new(RichText::new(&title).heading().strong()).truncate())
-                        .on_hover_text(title);
+                    page::truncated(ui, RichText::new(&title).heading().strong()).on_hover_text(&title);
                     let p = page::theme(ui);
                     crate::docker::containers::chip(ui, "Image", p.info);
                 },

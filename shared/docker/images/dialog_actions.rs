@@ -47,6 +47,10 @@ pub(super) enum Action {
 }
 
 impl Action {
+    fn removal_label(tag_only: bool) -> &'static str {
+        if tag_only { "Remove tag only" } else { "Remove Image" }
+    }
+
     fn label(&self) -> &'static str {
         match self {
             Self::Pull => "Pull Image",
@@ -55,8 +59,7 @@ impl Action {
             Self::Push { .. } => "Push Image",
             Self::Login { .. } => "Registry Login",
             Self::Tag { .. } => "Tag Image",
-            Self::Remove { tag_only: true, .. } => "Remove tag only",
-            Self::Remove { .. } => "Remove Image",
+            Self::Remove { tag_only, .. } => Self::removal_label(*tag_only),
         }
     }
 }

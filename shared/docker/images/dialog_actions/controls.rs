@@ -1,26 +1,14 @@
 //! Action buttons and availability checks for the selected image.
 
-use super::{valid_reference, Action, ImageActions};
+use super::{Action, ImageActions};
 use crate::docker::{images::{mutation::TagReview, validate_id}, page};
 use egui::{RichText, Ui};
 
 pub struct Selection<'a> {
     pub id: &'a str,
-    pub repository: &'a str,
-    pub tag: &'a str,
+    pub reference: Option<&'a str>,
     pub(in crate::docker::images) tags: Option<TagReview>,
     pub dependents: Option<&'a [String]>,
-}
-
-impl Selection<'_> {
-    fn reference(&self) -> Option<String> {
-        let reference = format!("{}:{}", self.repository, self.tag);
-        if valid_reference(&reference) {
-            Some(reference)
-        } else {
-            None
-        }
-    }
 }
 
 impl ImageActions {
@@ -38,21 +26,15 @@ impl ImageActions {
         {
             self.create_from_image = Some((
                 view.id.into(),
-                view.reference().unwrap_or_else(|| view.id.into()),
+                view.reference.unwrap_or(view.id).into(),
             ));
         }
     }
 
     pub fn controls(&mut self, ui: &mut Ui, view: Selection<'_>, stale: bool) {
         let id_ok = validate_id(view.id).is_ok();
-        let reference = view.reference();
         let tag_only = view.tags.is_some_and(|review| review.tag_only);
         let in_use = view.dependents.is_some_and(|names| !names.is_empty());
-        let action = Action::Remove {
-            id: view.id.into(),
-            reference: reference.clone(),
-            tag_only,
-        };
         let remove_block = if stale {
             Some("Wait for the engine connection.")
         } else if !id_ok || view.tags.is_none() || view.dependents.is_none() {
@@ -75,10 +57,10 @@ impl ImageActions {
             {
                 self.open_tag(
                     view.id.into(),
-                    reference.clone().unwrap_or_else(|| view.id.into()),
+                    view.reference.unwrap_or(view.id).into(),
                 );
             }
-            if let Some(reference) = reference.filter(|reference| {
+            if let Some(reference) = view.reference.filter(|reference| {
                 crate::docker::registry::Destination::parse(reference).is_some()
             }) {
                 if ui
@@ -89,14 +71,14 @@ impl ImageActions {
                     .on_disabled_hover_text("Wait for the engine connection.")
                     .clicked()
                 {
-                    self.open_push(view.id.into(), reference.clone());
+                    self.open_push(view.id.into(), reference.into());
                 }
                 if ui
                     .add_enabled(!stale, egui::Button::new("Registry login"))
                     .on_disabled_hover_text("Wait for the engine connection.")
                     .clicked()
                 {
-                    self.open(Action::Login { destination: reference });
+                    self.open(Action::Login { destination: reference.into() });
                 }
             }
             if ui
@@ -115,7 +97,7 @@ impl ImageActions {
                     self.open(Action::Export {
                         path,
                         id: view.id.into(),
-                        reference: view.reference().unwrap_or_else(|| view.id.into()),
+                        reference: view.reference.unwrap_or(view.id).into(),
                     });
                 }
             }
@@ -123,7 +105,7 @@ impl ImageActions {
                 .add_enabled(
                     remove_block.is_none(),
                     egui::Button::new(
-                        RichText::new(format!("{}  {}", crate::lucide::TRASH, action.label()))
+                        RichText::new(format!("{}  {}", crate::lucide::TRASH, Action::removal_label(tag_only)))
                             .color(page::theme(ui).danger),
                     )
                     .fill(page::theme(ui).danger_subtle),
@@ -131,7 +113,11 @@ impl ImageActions {
                 .on_disabled_hover_text(remove_block.unwrap_or_default())
                 .clicked()
             {
-                self.open(action);
+                self.open(Action::Remove {
+                    id: view.id.into(),
+                    reference: view.reference.map(str::to_owned),
+                    tag_only,
+                });
             }
         });
     }

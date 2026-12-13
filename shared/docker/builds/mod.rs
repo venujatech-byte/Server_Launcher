@@ -111,6 +111,7 @@ enum Tab {
 }
 
 struct Record {
+    id: u64,
     spec: BuildSpec,
     engine_name: String,
     job: Job,
@@ -151,12 +152,11 @@ impl Builds {
     }
 
     fn rebuild_spec(&self, id: u64, target: &super::jobs::JobTarget) -> Option<&BuildSpec> {
-        self.history.iter().find_map(|record| {
-            let snapshot = record.job.shared_snapshot();
-            (snapshot.id == id && snapshot.target == *target && !record.check
-                && matches!(snapshot.state, JobState::Succeeded | JobState::Failed | JobState::Canceled))
-                .then_some(&record.spec)
-        })
+        let index = self.history.binary_search_by_key(&id, |record| record.id).ok()?;
+        let record = &self.history[index];
+        let state = record.job.state_on(target)?;
+        (!record.check && matches!(state, JobState::Succeeded | JobState::Failed | JobState::Canceled))
+            .then_some(&record.spec)
     }
 
     pub(super) fn open_existing(&mut self, directory: String, tag: String, upload: bool) {
@@ -265,7 +265,11 @@ impl Builds {
         let job = queue.submit_build(request, check)
             .map_err(|error| error.to_string())?;
         self.selected = Some(self.history.len());
+        // The page owns one queue with increasing IDs, including non-build jobs.
+        let id = job.shared_snapshot().id;
+        debug_assert!(self.history.last().is_none_or(|last| last.id < id));
         self.history.push(Record {
+            id,
             spec,
             engine_name: engine_name.into(),
             job: job.clone(),

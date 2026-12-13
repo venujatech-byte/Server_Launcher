@@ -36,14 +36,14 @@ enum View {
     Jobs,
 }
 
-const VIEWS: &[View] = &[
-    View::Containers,
-    View::Images,
-    View::Builds,
-    View::Compose,
-    View::Volumes,
-    View::Networks,
-    View::Jobs,
+const VIEWS: &[(View, &str)] = &[
+    (View::Containers, "Containers"),
+    (View::Images, "Images"),
+    (View::Builds, "Builds"),
+    (View::Compose, "Compose"),
+    (View::Volumes, "Volumes"),
+    (View::Networks, "Networks"),
+    (View::Jobs, "Jobs"),
 ];
 
 #[derive(Clone, Copy)]

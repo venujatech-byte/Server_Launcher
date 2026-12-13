@@ -5,6 +5,64 @@ use super::*;
 use crate::docker::ui_kit;
 
 impl DockerPage {
+    fn tabs(&mut self, ui: &mut Ui) -> Option<egui::Rect> {
+        if !matches!(self.connection, Some(Connection::Online(..))) {
+            return None;
+        }
+        let p = theme(ui);
+        ui.add_space(3.0);
+        let available = ui.available_width();
+        let tab_width = if available >= 790.0 {
+            ((available - 14.0) * 0.5 - 2.0).min(550.0)
+        } else {
+            available.min(550.0)
+        };
+        Some(ui_kit::column(ui, tab_width, 0.0, |ui| {
+            Frame::none()
+                .fill(p.bg_input)
+                .rounding(9.0)
+                .inner_margin(3.0)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.spacing_mut().button_padding.x = 6.0;
+                    let width = (ui.available_width() - 13.0).max(0.0) / VIEWS.len() as f32;
+                    ui.horizontal_wrapped(|ui| {
+                        for &(view, label) in VIEWS {
+                            let active = self.view == view;
+                            let color = if active {
+                                p.accent_text
+                            } else {
+                                p.text_secondary
+                            };
+                            let button = egui::Button::new(RichText::new(label).color(color))
+                                .fill(if active {
+                                    p.accent
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                })
+                                .stroke(egui::Stroke::NONE)
+                                .rounding(8.0)
+                                .selected(active)
+                                .min_size(egui::vec2(width, ui.spacing().interact_size.y));
+                            if ui.add(focus_button(button)).clicked() {
+                                self.view = view;
+                                self.containers.close_streams();
+                                self.create = Default::default();
+                                self.image_actions.close_review();
+                                self.builds.reset_editor();
+                                self.compose.close_editor();
+                                self.volumes.close_form();
+                                self.networks.close_form();
+                                self.maintenance.close();
+                            }
+                        }
+                    });
+                })
+                .response
+                .rect
+        }))
+    }
+
     pub(super) fn render_workspace(
         &mut self,
         ui: &mut Ui,
@@ -12,69 +70,8 @@ impl DockerPage {
         host: Option<&SshRemoteHost>,
         event_state: EventState,
     ) {
-        let p = theme(ui);
         let stale = !event_state.reachable;
-        if let Some(Connection::Online(_, engine)) = &self.connection {
-            ui.add_space(3.0);
-            let available = ui.available_width();
-            let tab_width = if available >= 790.0 {
-                ((available - 14.0) * 0.5 - 2.0).min(550.0)
-            } else {
-                available.min(550.0)
-            };
-            let tabs = ui_kit::column(ui, tab_width, 0.0, |ui| {
-                Frame::none()
-                    .fill(p.bg_input)
-                    .rounding(9.0)
-                    .inner_margin(3.0)
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        ui.spacing_mut().button_padding.x = 6.0;
-                        let width = (ui.available_width() - 13.0).max(0.0) / VIEWS.len() as f32;
-                        ui.horizontal_wrapped(|ui| {
-                            for view in VIEWS {
-                                let label = match view {
-                                    View::Containers => "Containers",
-                                    View::Images => "Images",
-                                    View::Builds => "Builds",
-                                    View::Compose => "Compose",
-                                    View::Volumes => "Volumes",
-                                    View::Networks => "Networks",
-                                    View::Jobs => "Jobs",
-                                };
-                                let active = self.view == *view;
-                                let color = if active {
-                                    p.accent_text
-                                } else {
-                                    p.text_secondary
-                                };
-                                let button = egui::Button::new(RichText::new(label).color(color))
-                                    .fill(if active {
-                                        p.accent
-                                    } else {
-                                        egui::Color32::TRANSPARENT
-                                    })
-                                    .stroke(egui::Stroke::NONE)
-                                    .rounding(8.0)
-                                    .selected(active)
-                                    .min_size(egui::vec2(width, ui.spacing().interact_size.y));
-                                if ui.add(focus_button(button)).clicked() {
-                                    self.view = *view;
-                                    self.containers.close_streams();
-                                    self.create = Default::default();
-                                    self.image_actions.close_review();
-                                    self.builds.reset_editor();
-                                    self.compose.close_editor();
-                                    self.volumes.close_form();
-                                    self.networks.close_form();
-                                    self.maintenance.close();
-                                }
-                            }
-                        });
-                    })
-                    .response
-                    .rect
-            });
+        if let (Some(tabs), Some(Connection::Online(_, engine))) = (self.tabs(ui), &self.connection) {
             if stale {
                 self.jobs_view.disconnected();
             } else if self.view != View::Jobs {

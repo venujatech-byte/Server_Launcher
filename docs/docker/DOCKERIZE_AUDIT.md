@@ -12,6 +12,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D6. No regression checks cover the entire menu | dockerize/tests.rs and templates/tests.rs | High | Enumerate the real presets and exercise generation or stack routing in both editions. | Catalog regression compiled only |
 | D7. Service builds still scan arbitrary project folders | review/form.rs detect and review/build.rs prepare_build | High | Generate an isolated two-file context for local and SSH services even without a working directory. | Implemented, regression compiled only |
 | D8. Packaged services could overwrite shared build exclusions | review/files.rs prepare_save and remote_files.rs prepare_script | High | Scope the service exclusion to Dockerfile.dockerignore on both machines. | Implemented, regression compiled only |
+| D9. Custom launchers have no generated recipe | review/form.rs mode_tabs and services.rs generate | Medium | Offer an explicit base image and reviewed exec arguments for projects whose dependencies are already installed in the image. | Implemented, regression compiled only |
 
 ## Verification scope
 

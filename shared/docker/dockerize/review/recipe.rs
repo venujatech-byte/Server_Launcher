@@ -13,7 +13,7 @@ impl ProjectReview {
             _ if self.launch.port != 0 => self.launch.port,
             _ => 5173,
         };
-        self.startup = self.default_startup();
+        self.startup = self.default_startup_for(self.container_port);
         let fallback = self.profile.map_or("app", |profile| profile.name);
         let name = facts.name.as_deref().or(facts.manifests.project.as_deref()).unwrap_or(fallback);
         let name = name.trim_start_matches('@').to_ascii_lowercase().replace(' ', "-");
@@ -24,8 +24,8 @@ impl ProjectReview {
         self.facts = Some(facts);
     }
 
-    pub(super) fn default_startup(&self) -> String {
-        self.profile.map_or_else(|| dev_command_json(self.container_port), |p| p.startup(self.container_port))
+    pub(super) fn default_startup_for(&self, port: u16) -> String {
+        self.profile.map_or_else(|| dev_command_json(port), |p| p.startup(port))
     }
 
     pub(super) fn needs_upload(&self) -> bool {
@@ -58,7 +58,8 @@ impl ProjectReview {
             expose_on_network: self.exposed,
         });
         if let Some(profile) = self.profile {
-            return profile.generate(facts, self.container_port, &self.startup, &self.node, self.allow_unlocked, compose);
+            let runtime = if profile.setup == Setup::Custom { &self.custom_base } else { &self.node };
+            return profile.generate(facts, self.container_port, &self.startup, runtime, self.allow_unlocked, compose);
         }
         let startup: Vec<String>;
         let mode = if self.production {

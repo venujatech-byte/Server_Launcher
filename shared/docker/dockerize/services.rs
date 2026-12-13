@@ -9,6 +9,7 @@ use super::{Facts, Launch, LockStatus, PackageManager, templates::{self, Compose
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Setup {
+    Custom,
     Npm,
     Python,
     Source(&'static str),
@@ -27,6 +28,11 @@ pub(super) struct Profile {
 }
 
 impl Profile {
+    pub fn custom() -> Self {
+        Self::new("Custom runtime", "", 8080, Setup::Custom, "")
+            .note("Use an image containing your dependencies. Files are copied to /app. Enter a JSON command without secrets.")
+    }
+
     fn new(name: &'static str, base: &'static str, port: u16, setup: Setup, command: &'static str) -> Self {
         Self { name, base, port, setup, command, note: "" }
     }
@@ -42,7 +48,7 @@ impl Profile {
     }
 
     pub fn generate(
-        self, facts: &Facts, port: u16, startup: &str, node: &str, unlocked: bool, compose: Option<Compose<'_>>,
+        self, facts: &Facts, port: u16, startup: &str, runtime: &str, unlocked: bool, compose: Option<Compose<'_>>,
     ) -> Result<Recipe, String> {
         if self.setup == Setup::Stack {
             return Err(self.note.into());
@@ -52,7 +58,14 @@ impl Profile {
         }
         let mut warning = None;
         let mut dockerfile = match self.setup {
+            Setup::Custom => {
+                if crate::docker::registry::Destination::parse(runtime).is_none() || runtime == "scratch" {
+                    return Err("Enter a runtime image such as python:3.12-slim.".into());
+                }
+                format!("FROM {runtime}\nWORKDIR /app\nCOPY . .\n")
+            }
             Setup::Npm => {
+                let node = runtime;
                 if facts.manager != Some(PackageManager::Npm) || facts.manifests.workspace
                     || matches!(facts.lock, LockStatus::Conflicting) || facts.manifests.bad_lock {
                     return Err("Review the npm project, workspace settings and lockfile before building.".into());
@@ -70,7 +83,7 @@ impl Profile {
             dockerfile.push_str(&format!("ENV PORT={port} HOST=0.0.0.0\n"));
         }
         dockerfile.push_str(&format!("EXPOSE {port}\n"));
-        if !self.command.is_empty() {
+        if self.setup == Setup::Custom || !self.command.is_empty() {
             let args: Vec<String> = serde_json::from_str(startup)
                 .map_err(|_| "Enter the startup command as a JSON string array.")?;
             if args.is_empty() || args.iter().any(|a| a.is_empty() || a.chars().any(char::is_control))

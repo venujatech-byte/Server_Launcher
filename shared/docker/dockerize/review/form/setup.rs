@@ -23,6 +23,10 @@ impl ProjectReview {
             if !profile.note.is_empty() {
                 ui.colored_label(p.warning, profile.note);
             }
+            if profile.setup == Setup::Custom {
+                field_label(ui, "Base image");
+                changed |= text_field(ui, &mut self.custom_base, "python:3.12-slim");
+            }
             if profile.setup == Setup::Stack { return false; }
             if profile.setup == Setup::Service {
                 ui.monospace(format!("{} · port {}", profile.base, profile.port));
@@ -98,9 +102,10 @@ impl ProjectReview {
         } else {
             let port = |ui: &mut Ui, review: &mut Self| {
                 field_label(ui, "Container port");
+                let old_port = review.container_port;
                 let changed = port_field(ui, &mut review.container_port);
-                if changed {
-                    review.startup = review.default_startup();
+                if changed && review.startup == review.default_startup_for(old_port) {
+                    review.startup = review.default_startup_for(review.container_port);
                 }
                 changed
             };

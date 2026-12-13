@@ -35,6 +35,22 @@ fn server_launch_keeps_only_recognized_commands_and_ports() {
 }
 
 #[test]
+fn custom_runtime_requires_explicit_image_and_command() {
+    let mut review = ProjectReview::for_server(".".into(), Default::default(), "run --token private", 9000);
+    review.apply_detection(dockerize::detect(|_| Ok(false), |_, _| Ok(None)).unwrap());
+    review.profile = Some(Profile::custom());
+    review.custom_base = "python:3.12-slim".into();
+    review.startup = "[]".into();
+    assert!(review.recipe().is_err());
+    review.startup = r#"["python","app.py"]"#.into();
+    let file = review.recipe().unwrap().dockerfile;
+    assert!(file.contains("EXPOSE 9000\nCMD [\"python\",\"app.py\"]"));
+    assert!(!file.contains("private"));
+    review.custom_base.push_str("\nRUN echo bad");
+    assert!(review.recipe().is_err());
+}
+
+#[test]
 fn packaged_service_needs_no_project_or_host_files() {
     let mut review = ProjectReview::for_server(String::new(), Default::default(), "redis-server", 6379);
     review.detect(&Context::default(), &[]).unwrap();

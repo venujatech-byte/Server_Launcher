@@ -6,6 +6,20 @@ use super::*;
 
 impl ProjectReview {
     pub(super) fn mode_tabs(&mut self, ui: &mut Ui) {
+        if self.facts.is_some() && !self.profile.is_some_and(|p| matches!(p.setup, Setup::Stack | Setup::Service)) {
+            let mut custom = self.profile.is_some_and(|p| p.setup == Setup::Custom);
+            if ui.checkbox(&mut custom, "Use a custom runtime image").changed() {
+                self.clear_preview();
+                if custom {
+                    self.profile = Some(Profile::custom());
+                    self.production = false;
+                    self.custom_base.clear();
+                    self.startup.clear();
+                } else if let Some(facts) = self.facts.take() {
+                    self.apply_detection(facts);
+                }
+            }
+        }
         if let Some(profile) = self.profile {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(profile.name);

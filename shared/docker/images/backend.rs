@@ -1,5 +1,6 @@
 //! Reads image inventory, dependencies, inspection and history.
 
+use crate::docker::inventory::{remote_containers, CONTAINER_IDS};
 use crate::docker::{parse_json_lines, parsers::{json_rows, resource_ids, verified_rows}, DockerCommand, Engine, FormattedValue};
 use serde::Deserialize;
 use serde_json::Value;
@@ -62,7 +63,7 @@ pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory
     let dependents = if images.is_empty() {
         Some(HashMap::new())
     } else {
-        dependents(&engine, cancel).ok()
+        read_dependents(&engine, cancel).ok()
     };
     Ok(Inventory { images, dependents })
 }
@@ -82,7 +83,16 @@ fn add_uses(result: &mut HashMap<String, Vec<String>>, uses: Vec<Use>) {
 }
 
 pub(in crate::docker) fn dependents(engine: &Engine, cancel: &AtomicBool) -> Result<HashMap<String, Vec<String>>, String> {
-    let rows = engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"], cancel)?;
+    if let Some(rows) = remote_containers(engine, cancel, &CONTAINER_IDS, USE_FORMAT, verified_uses)? {
+        let mut result = HashMap::new();
+        add_uses(&mut result, rows);
+        return Ok(result);
+    }
+    read_dependents(engine, cancel)
+}
+
+fn read_dependents(engine: &Engine, cancel: &AtomicBool) -> Result<HashMap<String, Vec<String>>, String> {
+    let rows = engine.read("ps", &CONTAINER_IDS, cancel)?;
     let ids = resource_ids(&rows)?;
     let mut result: HashMap<String, Vec<String>> = HashMap::new();
     for read in engine.inspect_batches("container", &ids, 64, USE_FORMAT, cancel) {

@@ -12,6 +12,30 @@ pub(super) struct InventoryRead<'a> {
     pub attachments: Option<(&'a str, &'a str)>,
 }
 
+pub(super) const CONTAINER_IDS: [&str; 4] = ["--all", "--no-trunc", "--format", "{{json .ID}}"];
+
+pub(super) fn remote_containers<T>(
+    engine: &Engine, cancel: &AtomicBool, args: &[&str], format: &str,
+    verify: impl FnOnce(&str, &[String]) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    let output = remote_batch(engine, cancel, || {
+        let ps = DockerCommand::new(engine.target(), "ps").args(args.iter().copied());
+        inspection_script(engine, "", ps, format)
+    })?;
+    output.map(|output| {
+        let (ids, rows) = container_sections(&output)?;
+        verify(rows, &super::parsers::resource_ids(ids)?)
+    }).transpose()
+}
+
+fn container_sections(output: &str) -> Result<(&str, &str), String> {
+    let snapshot = split_snapshot(output)?;
+    if !snapshot.rows.is_empty() {
+        return Err("Unexpected output before the container inventory.".into());
+    }
+    snapshot.attachments.ok_or_else(|| "Incomplete container inspection.".into())
+}
+
 pub(super) fn remote_snapshot(
     engine: &Engine,
     list: DockerCommand,
@@ -53,12 +77,7 @@ fn snapshot_script(
     inspect_list: Option<DockerCommand>,
     inspect_format: &str,
 ) -> String {
-    let ps = DockerCommand::new(engine.target(), "ps").args([
-        "--all",
-        "--no-trunc",
-        "--format",
-        "{{json .ID}}",
-    ]);
+    let ps = DockerCommand::new(engine.target(), "ps").args(CONTAINER_IDS);
     let list = if let Some(inspect_list) = inspect_list {
         format!(
             r#"inspect_list() {{ {} "$@"; }}
@@ -262,4 +281,12 @@ mod tests {
         assert_eq!(snapshot.rows.split_once(LIST_SEPARATOR), Some(("\n", "")));
         assert_eq!(snapshot.attachments, Some(("", "")));
     }
+}
+
+#[test]
+fn standalone_inspection_requires_a_complete_snapshot() {
+    assert_eq!(container_sections("\x1e\n\n\x1e\n").unwrap(), ("\n", ""));
+    assert!(container_sections("prefix\x1e\n\n\x1e\n").is_err());
+    assert!(container_sections("\x1e\nids\x1e\npartial\x1efailed\n").is_err());
+    assert!(container_sections("\x1e\nids").is_err());
 }

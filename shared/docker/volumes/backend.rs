@@ -113,9 +113,18 @@ fn volume_rows(output: &str) -> Result<Vec<Volume>, String> {
 
 fn read_attachments(engine: &Engine, volume: Option<&str>, cancel: &AtomicBool) -> Result<AttachmentIndex, String> {
     let filter = volume.map(|name| format!("volume={name}"));
-    let mut args = vec!["--all", "--no-trunc", "--format", "{{json .ID}}"];
+    let mut args = crate::docker::inventory::CONTAINER_IDS.to_vec();
     if let Some(filter) = &filter {
         args.extend(["--filter", filter]);
+        if let Some(index) = crate::docker::inventory::remote_containers(
+            engine, cancel, &args, MOUNT_FORMAT, |rows, ids| {
+                let mut index = HashMap::new();
+                verified_attachments(rows, ids, &mut index)?;
+                Ok(index)
+            },
+        )? {
+            return Ok(index);
+        }
     }
     let output = engine.read("ps", &args, cancel)
         .map_err(|error| format!("Could not verify volume attachments: {error}"))?;

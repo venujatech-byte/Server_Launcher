@@ -1,5 +1,6 @@
 //! Read Docker resource details and reconcile container attachments.
 
+use crate::docker::inventory::{remote_containers, CONTAINER_IDS};
 use super::*;
 use std::sync::atomic::AtomicBool;
 use crate::docker::{inventory::{remote_snapshot, LIST_SEPARATOR}, parsers::{json_rows, resource_ids, verified_rows}, DockerCommand};
@@ -199,7 +200,7 @@ pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory
     let containers = if networks.is_empty() {
         Ok(Vec::new())
     } else {
-        batched_containers.unwrap_or_else(|| inspect_containers(&engine, cancel))
+        batched_containers.unwrap_or_else(|| read_containers(&engine, cancel))
     };
     let counts = containers
         .as_ref()
@@ -237,7 +238,14 @@ fn checked_networks(output: &str, requested: &[String]) -> Result<Vec<Network>, 
 }
 
 pub(super) fn inspect_containers(engine: &Engine, cancel: &AtomicBool) -> Result<Vec<Container>, String> {
-    let output = engine.read("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"], cancel)?;
+    if let Some(rows) = remote_containers(engine, cancel, &CONTAINER_IDS, CONTAINER_FORMAT, checked_containers)? {
+        return Ok(rows);
+    }
+    read_containers(engine, cancel)
+}
+
+fn read_containers(engine: &Engine, cancel: &AtomicBool) -> Result<Vec<Container>, String> {
+    let output = engine.read("ps", &CONTAINER_IDS, cancel)?;
     let ids = resource_ids(&output)?;
     let mut containers = Vec::new();
     for result in engine.inspect_batches("container", &ids, 48, CONTAINER_FORMAT, cancel) {

@@ -68,8 +68,12 @@ pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory
     Ok(Inventory { images, dependents })
 }
 
-fn image_rows(output: &str) -> Result<Vec<Image>, String> {
-    json_rows(output).collect()
+pub(super) fn image_rows(output: &str) -> Result<Vec<Image>, String> {
+    json_rows::<Image>(output).map(|row| {
+        let image = row?;
+        validate_id(&image.id)?;
+        Ok(image)
+    }).collect()
 }
 
 fn add_uses(result: &mut HashMap<String, Vec<String>>, uses: Vec<Use>) {

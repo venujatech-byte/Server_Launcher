@@ -120,3 +120,15 @@ fn history_masks_the_whole_sensitive_instruction() {
     assert_eq!(rows[1]["CreatedSince"], "yesterday");
     assert_eq!(rows[1]["CreatedBy"], "[redacted]");
 }
+
+#[test]
+fn image_inventory_rejects_partial_digests_but_allows_multiple_tags() {
+    let row = |id: &str, tag: &str| serde_json::json!({
+        "ID": id, "Repository": "app", "Tag": tag, "Size": "1MB"
+    }).to_string();
+    let id = format!("sha256:{}", "a".repeat(64));
+    let first = row(&id, "v1");
+    let rows = |other: &str| super::backend::image_rows(&format!("{first}\n{}", row(other, "latest")));
+    assert_eq!(rows(&id).unwrap().len(), 2);
+    assert!(rows("sha256:abc").is_err());
+}

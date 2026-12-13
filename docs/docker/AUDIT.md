@@ -146,6 +146,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A126. A late worker save could restore cleared jobs. | jobs/worker.rs Pending::run published terminal state before jobs/history.rs record. | Medium | Mark cleared jobs under the same history lock that orders writes and ignore late records. | Keep cleared jobs out of restored history. | Implemented, regression compiled only. |
 | A127. Clearing jobs rebuilt and redacted every output. | jobs/history.rs remove used Entry::capture for the key alone. | Medium | Derive identity from shared snapshots without reading build output or copying probes. | Skip unnecessary log processing during clear. | Implemented, before and after not measured. |
 | A128. Repaints waited for job history disk writes. | jobs/history.rs error locked pending updates during sync_all. | Medium | Store the last error separately and skip a retry while a writer owns pending changes. | Read status independently of disk sync. | Implemented, before and after not measured. |
+| A129. Invalid image digests reached inventory rows before validation. | images/backend.rs image_rows deserialized IDs without checking full digest syntax. | Medium | Validate each ID before publishing local or batched inventory and preserve multiple tags. | Prevent malformed IDs appearing unused or selectable. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

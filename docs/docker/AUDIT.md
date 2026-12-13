@@ -127,6 +127,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A107. A selected volume repeated container queries on refresh. | volumes/mod.rs render called select after a complete attachment inventory. | Medium | Use the just-verified attachments for automatic detail refresh only. Select, explicit refresh and removal preflight still check independently. | One extra volume inspect instead of inspect, filtered ps and container batches when the inventory succeeds. | Implemented, before and after not measured. |
 | A108. Four resource views duplicated inventory completion handling. | containers, images, networks and volumes mod.rs render each matched a read and invalidated the filter on success. | Low | Use Read::poll_inventory to preserve cached rows on failure and invalidate their index only on success. | Share the refresh contract across views. | Consolidated, compile checked. |
 | A109. Workspace tab names and order were maintained separately. | page/mod.rs VIEWS and page/workspace.rs render_workspace enumerated each resource twice. | Low | Keep each label beside its view and extract the tab bar from resource dispatch. | Single ordered table of tab names. | Consolidated, compile checked. |
+| A110. Clicking the current resource tab discarded active work. | page/workspace.rs tabs reset editors and closed streams on every click. | Medium | Run tab cleanup only when selection changes. | Preserve open drafts and streams on repeated clicks. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

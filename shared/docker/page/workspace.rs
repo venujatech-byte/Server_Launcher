@@ -5,6 +5,21 @@ use super::*;
 use crate::docker::ui_kit;
 
 impl DockerPage {
+    pub(super) fn select_tab(&mut self, view: View) {
+        if self.view == view {
+            return;
+        }
+        self.view = view;
+        self.containers.close_streams();
+        self.create = Default::default();
+        self.image_actions.close_review();
+        self.builds.reset_editor();
+        self.compose.close_editor();
+        self.volumes.close_form();
+        self.networks.close_form();
+        self.maintenance.close();
+    }
+
     fn tabs(&mut self, ui: &mut Ui) -> Option<egui::Rect> {
         if !matches!(self.connection, Some(Connection::Online(..))) {
             return None;
@@ -45,15 +60,7 @@ impl DockerPage {
                                 .selected(active)
                                 .min_size(egui::vec2(width, ui.spacing().interact_size.y));
                             if ui.add(focus_button(button)).clicked() {
-                                self.view = view;
-                                self.containers.close_streams();
-                                self.create = Default::default();
-                                self.image_actions.close_review();
-                                self.builds.reset_editor();
-                                self.compose.close_editor();
-                                self.volumes.close_form();
-                                self.networks.close_form();
-                                self.maintenance.close();
+                                self.select_tab(view);
                             }
                         }
                     });

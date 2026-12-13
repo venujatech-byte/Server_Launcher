@@ -256,7 +256,7 @@ pub(super) fn checked_containers(output: &str, requested: &[String]) -> Result<V
         // Stopped containers can retain only a name. Never treat a damaged ID as a different network.
         let id = &configured.id;
         if name.trim().is_empty() || name.chars().any(char::is_control)
-            || (!id.is_empty() && (!super::super::valid_container_id(id) || id.bytes().any(|b| b.is_ascii_uppercase())))
+            || (!id.is_empty() && !super::super::valid_container_id(id))
         {
             return Err("Docker returned an invalid network attachment. Refresh and try again.".into());
         }

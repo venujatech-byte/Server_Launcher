@@ -104,7 +104,7 @@ inspect_ids() {{
         case "$record" in '"'*'"') ;; *) return 1 ;; esac
         id=${{record#\"}}
         id=${{id%\"}}
-        case "$id" in *[!0-9A-Fa-f]*) return 1 ;; esac
+        case "$id" in *[!0-9a-f]*) return 1 ;; esac
         [ "${{#id}}" -eq 64 ] || return 1
         set -- "$@" "$id"
         if [ "$#" -eq "$limit" ]; then
@@ -198,7 +198,7 @@ mod tests {
             "{{json .}}",
         );
         assert!(script.contains("'--host' 'unix:///path with spaces/docker.sock'"));
-        assert!(script.contains(r#"case "$id" in *[!0-9A-Fa-f]*) return 1 ;; esac"#));
+        assert!(script.contains(r#"case "$id" in *[!0-9a-f]*) return 1 ;; esac"#));
     }
 
     #[cfg(unix)]

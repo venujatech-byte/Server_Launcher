@@ -148,6 +148,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A128. Repaints waited for job history disk writes. | jobs/history.rs error locked pending updates during sync_all. | Medium | Store the last error separately and skip a retry while a writer owns pending changes. | Read status independently of disk sync. | Implemented, before and after not measured. |
 | A129. Invalid image digests reached inventory rows before validation. | images/backend.rs image_rows deserialized IDs without checking full digest syntax. | Medium | Validate each ID before publishing local or batched inventory and preserve multiple tags. | Prevent malformed IDs appearing unused or selectable. | Implemented, regression compiled only. |
 | A130. Direct container lists accepted invalid or duplicate IDs. | containers/backend.rs read_inventory verified only paged results. | Medium | Share resource ID checks with the direct typed list. | Reject ambiguous rows before selection and event refresh. | Implemented, regression compiled only. |
+| A131. Mixed-case IDs could evade exact attachment comparisons. | transport/parsers.rs valid_container_id and inventory.rs remote batching allowed uppercase. | Medium | Require canonical lowercase IDs for inventories and share validation with attachments and digest checks. Preserve exact inspection matching for explicit selectors. | Avoid case aliases across resource maps. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

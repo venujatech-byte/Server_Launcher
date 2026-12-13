@@ -64,7 +64,7 @@ impl Engine {
         let (format, expected) = match resource {
             "container" => (CONTAINER_INSPECT, Some(selector)),
             "image" => (IMAGE_INSPECT, selector.strip_prefix("sha256:")
-                .is_some_and(valid_container_id).then_some(selector)),
+                .is_some_and(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(selector)),
             _ => return Err("Unsupported Docker inspection resource.".into()),
         };
         let args = ["inspect", "--format", format, "--", selector];

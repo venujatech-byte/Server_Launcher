@@ -163,5 +163,5 @@ pub(in crate::docker) fn valid_resource_name(name: &str) -> bool {
 }
 
 pub(in crate::docker) fn valid_container_id(id: &str) -> bool {
-    id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+    id.len() == 64 && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }

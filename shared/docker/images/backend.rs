@@ -116,14 +116,8 @@ pub(super) fn matches_key(image: &Image, key: &(String, String, String)) -> bool
 }
 
 pub(in crate::docker) fn validate_id(id: &str) -> Result<(), String> {
-    if id
-        .strip_prefix("sha256:")
-        .is_some_and(|hex| crate::docker::valid_container_id(hex) && !hex.bytes().any(|b| b.is_ascii_uppercase()))
-    {
-        Ok(())
-    } else {
-        Err("Docker returned an invalid image ID.".into())
-    }
+    id.strip_prefix("sha256:").filter(|hex| crate::docker::valid_container_id(hex))
+        .map(|_| ()).ok_or_else(|| "Docker returned an invalid image ID.".into())
 }
 
 pub(super) fn history(engine: &Engine, id: &str, cancel: &AtomicBool) -> Result<Vec<Value>, String> {

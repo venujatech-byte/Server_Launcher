@@ -102,7 +102,9 @@ fn a_malformed_name_list_cannot_confirm_availability() {
 }
 
 #[test]
-fn resource_lists_require_full_hexadecimal_ids() {
+fn resource_lists_require_full_lowercase_hexadecimal_ids() {
+    let upper = "A".repeat(64);
+    assert!(parsers::resource_ids(&serde_json::to_string(&upper).unwrap()).is_err());
     let id = "a".repeat(64);
     assert_eq!(parsers::resource_ids(&format!("\"{id}\"\n")).unwrap(), [id]);
     for invalid in ["12", "\"--force\"", "\"abc\"", "\"\u{ff41}bc\""] {

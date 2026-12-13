@@ -181,6 +181,10 @@ impl ProjectReview {
     }
 
     pub(super) fn detect(&mut self, ctx: &Context, hosts: &[SshRemoteHost]) -> Result<(), String> {
+        if services::packaged(self.launch) {
+            self.apply_detection(dockerize::detect(|_| Ok(false), |_, _| Ok(None))?);
+            return Ok(());
+        }
         let directory = self.directory.clone();
         let host = if self.source == "local" {
             if !Path::new(&directory).is_absolute() {

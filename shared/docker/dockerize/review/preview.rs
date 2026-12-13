@@ -21,7 +21,7 @@ impl ProjectReview {
                     } else {
                         "Review files to save on This PC"
                     };
-                    if self.source != "local" {
+                    if self.source != "local" && self.directory.starts_with('/') {
                         if let Some(host) = hosts.iter().find(|host| host.id == self.source) {
                             if ui
                                 .add_enabled(!busy, egui::Button::new("Review files to save on SSH"))
@@ -44,7 +44,7 @@ impl ProjectReview {
                         }
                     }
                     if ui.add_enabled(!busy, egui::Button::new(caption)).on_disabled_hover_text(waiting).clicked() {
-                        let root = if self.source == "local" {
+                        let root = if self.source == "local" && !self.directory.is_empty() {
                             Some(std::path::PathBuf::from(&self.directory))
                         } else {
                             rfd::FileDialog::new().pick_folder()
@@ -116,11 +116,11 @@ impl ProjectReview {
             }
             Some(Preview::Steps) => {
                 ui.heading("Build steps");
-                ui.label(format!(
-                    "Read {} on {}.",
-                    self.directory,
-                    machine_name(&self.source, hosts)
-                ));
+                if self.profile.is_some_and(|p| p.setup == Setup::Service) {
+                    ui.label("Build from the generated files only.");
+                } else {
+                    ui.label(format!("Read {} on {}.", self.directory, machine_name(&self.source, hosts)));
+                }
                 if self.preparing.is_some() {
                     ui.spinner();
                     ui.label("Checking the build engine and reviewing the context.");
@@ -157,7 +157,8 @@ impl ProjectReview {
                 {
                     match docker.submit_dockerize(
                         plan.engine.clone(),
-                        self.directory.clone(),
+                        plan.service_root.as_ref().map_or_else(|| self.directory.clone(),
+                            |root| root.path().to_string_lossy().into_owned()),
                         self.image.clone(),
                         plan.context.clone(),
                         (self.console.clone(), ui.ctx().clone()),

@@ -60,6 +60,7 @@ enum Preview {
 }
 
 struct BuildPlan {
+    service_root: Option<tempfile::TempDir>,
     engine: Engine,
     context: ReviewedContext,
 }

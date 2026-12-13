@@ -12,6 +12,7 @@ impl ProjectReview {
     ) -> Result<(), String> {
         self.target_allowed(hosts)?;
         let directory = self.directory.clone();
+        let packaged = self.profile.is_some_and(|p| p.setup == Setup::Service);
         let local_source = self.source == "local";
         let host = hosts.iter().find(|host| host.id == self.target).cloned();
         let facts = self.facts.clone().ok_or("Detect the project again.")?;
@@ -23,7 +24,11 @@ impl ProjectReview {
             if cancel.load(Ordering::Acquire) {
                 return Err("Build review canceled.".into());
             }
-            let context = if local_source {
+            // A database directory may be live, huge or unreadable. Never walk it, even over SSH.
+            let service_root = packaged.then(tempfile::tempdir).transpose().map_err(|e| e.to_string())?;
+            let context = if let Some(root) = &service_root {
+                ReviewedContext::Snapshot(Arc::new(Manifest::review_recipe(root.path(), &recipe, cancel)?))
+            } else if local_source {
                 let root = Path::new(&directory);
                 let context = Manifest::review_recipe(root, &recipe, cancel)?;
                 if dockerize::detect_local(root)? != facts {
@@ -45,7 +50,7 @@ impl ProjectReview {
             if cancel.load(Ordering::Acquire) {
                 return Err("Build review canceled.".into());
             }
-            Ok(BuildPlan { engine, context })
+            Ok(BuildPlan { engine, context, service_root })
         })?);
         Ok(())
     }

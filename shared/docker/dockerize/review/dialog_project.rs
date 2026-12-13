@@ -13,7 +13,7 @@ impl ProjectReview {
             return false;
         }
         self.invalidate_for_host_change(hosts);
-        if std::mem::take(&mut self.first_open) && !self.directory.trim().is_empty() {
+        if std::mem::take(&mut self.first_open) && (!self.directory.trim().is_empty() || services::packaged(self.launch)) {
             self.error = self.detect(ctx, hosts).err();
         }
         if let Some(result) = poll_review(&mut self.detecting) {

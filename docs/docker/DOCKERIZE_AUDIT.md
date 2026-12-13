@@ -10,6 +10,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D4. Review assumes Node, npm and a static web server | review/form/setup.rs detected_setup and review/form.rs mode_tabs | Medium | Present actual runtime, start command, prerequisites and container port. | Runtime-specific forms and automatic detection implemented, compiled only |
 | D5. Multi-service launchers cannot be represented by one application image | modals.rs Supabase and Docker Compose presets | High | Hand off to Compose on the source machine, with explicit configuration review. | Source-bound editor handoff implemented, regression compiled only. Supabase requires self-hosted Compose files. |
 | D6. No regression checks cover the entire menu | dockerize/tests.rs and templates/tests.rs | High | Enumerate the real presets and exercise generation or stack routing in both editions. | Catalog regression compiled only |
+| D7. Service builds still scan arbitrary project folders | review/form.rs detect and review/build.rs prepare_build | High | Generate an isolated two-file context for local and SSH services even without a working directory. | Implemented, regression compiled only |
 
 ## Verification scope
 

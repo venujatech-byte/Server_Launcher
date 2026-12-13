@@ -91,6 +91,10 @@ impl Profile {
     }
 }
 
+pub(super) fn packaged(launch: Launch) -> bool {
+    launch.preset.and_then(infrastructure::profile).is_some_and(|p| p.setup == Setup::Service)
+}
+
 pub(super) fn resolve(facts: &Facts, launch: Launch) -> Option<Profile> {
     let hints = &facts.manifests;
     let command = launch.preset.unwrap_or_default();

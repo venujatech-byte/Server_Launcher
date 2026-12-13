@@ -35,6 +35,15 @@ fn server_launch_keeps_only_recognized_commands_and_ports() {
 }
 
 #[test]
+fn packaged_service_needs_no_project_or_host_files() {
+    let mut review = ProjectReview::for_server(String::new(), Default::default(), "redis-server", 6379);
+    review.detect(&Context::default(), &[]).unwrap();
+    assert_eq!(review.image, "redis:dev");
+    assert_eq!(review.recipe().unwrap().ignore, "**\n");
+    assert!(review.detecting.is_none());
+}
+
+#[test]
 fn server_review_routes_redis_and_flask_through_the_build_recipe() {
     for (command, port, expected) in [
         ("redis-server", 6380, "FROM redis:"),

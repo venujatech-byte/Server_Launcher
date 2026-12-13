@@ -68,6 +68,18 @@ fn standalone_scripts_do_not_require_a_package_manager() {
 }
 
 #[test]
+fn poetry_lock_takes_priority_over_unlocked_project_install() {
+    let facts = detect(|name| Ok(name == "poetry.lock"), |name, _| Ok(
+        (name == "pyproject.toml").then(|| "[project]\ndependencies=['fastapi']".into())
+    )).unwrap();
+    let profile = resolve(&facts, Launch::default()).unwrap();
+    let steps = applications::python_setup(&facts, profile);
+    assert!(steps.contains("poetry install --no-root --only main"));
+    assert!(steps.contains("PATH=/app/.venv/bin:$PATH"));
+    assert!(steps.contains("pip install --no-cache-dir uvicorn"));
+}
+
+#[test]
 fn python_manifest_selects_an_api_without_a_saved_command() {
     let facts = detect(|file| Ok(file == "main.py"), |file, _| Ok(
         (file == "requirements.txt").then(|| "fastapi==0.115.0\nuvicorn".into())

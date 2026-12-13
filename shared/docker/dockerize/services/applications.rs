@@ -113,10 +113,14 @@ pub(super) fn python_setup(facts: &Facts, profile: Profile) -> String {
     let files = &facts.manifests;
     let install = if files.has("requirements.txt") {
         "-r requirements.txt"
+    } else if files.has("pyproject.toml") && files.has("poetry.lock") {
+        let mut steps = String::from("ENV POETRY_VIRTUALENVS_IN_PROJECT=true\nRUN python -m pip install --no-cache-dir poetry && poetry install --no-root --only main\nENV PATH=/app/.venv/bin:$PATH\n");
+        if profile.name == "FastAPI" && !files.dependencies.contains(&"uvicorn") {
+            steps.push_str("RUN python -m pip install --no-cache-dir uvicorn\n");
+        }
+        return steps;
     } else if files.pep621 {
         "."
-    } else if files.has("pyproject.toml") && files.has("poetry.lock") {
-        return "RUN pip install --no-cache-dir poetry && poetry config virtualenvs.create false && poetry install --no-root --only main\n".into();
     } else { "" };
     let runtime = match profile.name {
         "FastAPI" => "fastapi uvicorn",

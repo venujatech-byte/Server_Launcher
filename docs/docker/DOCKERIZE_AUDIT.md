@@ -15,6 +15,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D9. Custom launchers have no generated recipe | review/form.rs mode_tabs and services.rs generate | Medium | Offer an explicit base image and reviewed exec arguments for projects whose dependencies are already installed in the image. | Implemented, regression compiled only |
 | D10. Standalone Node scripts attempted npm installs without a manifest | services/applications.rs profile and Launch::new | Medium | Separate bare Node entry points from npm and recognize common fixed Flask and Uvicorn commands. | Implemented, regression compiled only |
 | D11. Fixed language versions could conflict with project manifests | review/form/setup.rs detected_setup and services.rs generate | Medium | Allow reviewed source image overrides without losing the install steps. Keep packaged service images fixed. | Implemented, regression compiled only |
+| D12. Poetry projects with project metadata could bypass the lockfile or miss Uvicorn | services/applications.rs python_setup | High | Prefer Poetry when no requirements file takes precedence. Use the project virtual environment and add Uvicorn if undeclared for FastAPI. | Implemented, regression compiled only |
 
 ## Verification scope
 

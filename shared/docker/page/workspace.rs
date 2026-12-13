@@ -158,36 +158,23 @@ impl DockerPage {
                     stale,
                     Some(tabs),
                 ),
-                View::Volumes => {
-                    if let Some(id) = self.volumes.render(
-                        ui,
-                        engine,
-                        &engine_name,
-                        event_state.revision(Inventory::Volumes),
-                        &mut self.jobs,
-                        stale,
-                        Some(tabs),
-                    ) {
-                        self.volumes.close_form();
-                        self.volumes.pause_reads();
-                        self.view = View::Containers;
-                        self.lifecycle.clear_review();
-                        self.containers.view_container(ui, engine, id);
-                        ui.ctx().request_repaint();
-                    }
-                }
-                View::Networks => {
-                    if let Some(id) = self.networks.render(
-                        ui,
-                        engine,
-                        &engine_name,
-                        event_state.revision(Inventory::Networks),
-                        &mut self.jobs,
-                        stale,
-                        Some(tabs),
-                    ) {
-                        self.networks.close_form();
-                        self.networks.pause_reads();
+                View::Volumes | View::Networks => {
+                    let volume = self.view == View::Volumes;
+                    let focus = if volume {
+                        self.volumes.render(ui, engine, &engine_name, event_state.revision(Inventory::Volumes),
+                            &mut self.jobs, stale, Some(tabs))
+                    } else {
+                        self.networks.render(ui, engine, &engine_name, event_state.revision(Inventory::Networks),
+                            &mut self.jobs, stale, Some(tabs))
+                    };
+                    if let Some(id) = focus {
+                        if volume {
+                            self.volumes.close_form();
+                            self.volumes.pause_reads();
+                        } else {
+                            self.networks.close_form();
+                            self.networks.pause_reads();
+                        }
                         self.view = View::Containers;
                         self.lifecycle.clear_review();
                         self.containers.view_container(ui, engine, id);

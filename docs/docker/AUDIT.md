@@ -152,6 +152,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A132. Attachment links repeated the transition into Containers. | page/workspace.rs render_workspace duplicated navigation and lifecycle cleanup. | Low | Share the transition and preserve source-specific form and worker cancellation. | One path for opening an attached container. | Consolidated, compile checked. |
 | A133. Volume and network jobs repeated failure rendering. | volumes/mod.rs and networks/mod.rs render formatted the same state and diagnostic. | Low | Share the status renderer and keep resource-specific fallback messages. | Single error rendering path. | Consolidated, compile checked. |
 | A134. Repeated label construction obscured table and detail content. | Container, image, network, volume, Compose, maintenance and job views built the same truncated label. | Low | Share the widget and return its response for existing tooltips. | Keep text styling and hover content local. | Consolidated, compile checked. |
+| A135. Header buttons repeated the online check for each resource. | page/header.rs header_actions duplicated connection checks and button setup. | Low | Dispatch once by view and share creation and secondary button setup. | Keep disabled states and hints consistent. | Consolidated, compile checked. |
 
 ## Static CLI and SSH invocation counts
 

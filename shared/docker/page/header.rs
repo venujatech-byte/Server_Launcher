@@ -161,89 +161,50 @@ impl DockerPage {
         stale: bool,
     ) {
         let p = theme(ui);
-        if self.view == View::Containers
-            && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add_enabled(!stale, focus_button(primary(ui, &format!("{}  New Container", crate::lucide::PLUS))))
-                .on_disabled_hover_text("Wait for the engine connection.").clicked()
-        {
-            self.create.open = true;
-        }
-        if self.view == View::Images
-            && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add_enabled(!stale, focus_button(primary(ui, &format!("{}  Pull Image", crate::lucide::PLUS))))
-                .on_disabled_hover_text("Wait for the engine connection.").clicked()
-        {
-            self.image_actions.open_pull();
-        }
-        if self.view == View::Images
-            && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add_enabled(!stale, egui::Button::new("Import Image"))
-                .on_disabled_hover_text("Wait for the engine connection.").clicked()
-        {
-            self.image_actions.open_import();
-        }
-        if self.view == View::Builds
-            && matches!(&self.connection, Some(Connection::Online(..)))
-            && ui.add_enabled(!stale, focus_button(primary(ui, &format!("{}  New Build", crate::lucide::PLUS))))
-                .on_disabled_hover_text("Wait for the engine connection.").clicked()
-        {
-            self.builds.open = true;
-        }
-        if self.view == View::Compose {
-            if let Some(Connection::Online(_, engine)) = &self.connection {
-                let ready = self.compose.available(engine);
-                for (label, create) in [("Open Project", false), ("New", true)] {
-                    if ui
-                        .add_enabled(
-                            ready && !stale,
-                            focus_button(if create {
-                                egui::Button::new(label)
-                            } else {
-                                primary(ui, label)
-                            }),
-                        )
-                        .on_disabled_hover_text(
-                            if stale { "Wait for the engine connection." } else {
-                                "Docker Compose must be available on the selected machine."
-                            },
-                        )
-                        .clicked()
-                    {
-                        self.compose.open_editor(create);
+        if let Some(Connection::Online(_, engine)) = &self.connection {
+            const WAIT: &str = "Wait for the engine connection.";
+            let create = |ui: &mut Ui, label: &str| {
+                let label = format!("{}  {label}", crate::lucide::PLUS);
+                ui.add_enabled(!stale, focus_button(primary(ui, &label)))
+                    .on_disabled_hover_text(WAIT).clicked()
+            };
+            let secondary = |ui: &mut Ui, label: &str| {
+                ui.add_enabled(!stale, egui::Button::new(label))
+                    .on_disabled_hover_text(WAIT).clicked()
+            };
+            match self.view {
+                View::Containers => {
+                    if create(ui, "New Container") { self.create.open = true; }
+                }
+                View::Images => {
+                    if create(ui, "Pull Image") { self.image_actions.open_pull(); }
+                    if secondary(ui, "Import Image") { self.image_actions.open_import(); }
+                }
+                View::Builds => {
+                    if create(ui, "New Build") { self.builds.open = true; }
+                }
+                View::Compose => {
+                    let ready = self.compose.available(engine);
+                    let reason = if stale { WAIT } else {
+                        "Docker Compose must be available on the selected machine."
+                    };
+                    for (label, new) in [("Open Project", false), ("New", true)] {
+                        let button = if new { egui::Button::new(label) } else { primary(ui, label) };
+                        if ui.add_enabled(ready && !stale, focus_button(button))
+                            .on_disabled_hover_text(reason).clicked()
+                        {
+                            self.compose.open_editor(new);
+                        }
                     }
                 }
-            }
-        }
-        if self.view == View::Volumes {
-            if let Some(Connection::Online(_, engine)) = &self.connection {
-                if ui
-                    .add_enabled(!stale, focus_button(primary(ui, &format!("{}  Create Volume", crate::lucide::PLUS))))
-                    .on_disabled_hover_text("Wait for the engine connection.")
-                    .clicked()
-                {
-                    self.volumes.open_create(engine);
+                View::Volumes => {
+                    if create(ui, "Create Volume") { self.volumes.open_create(engine); }
                 }
-            }
-        }
-        if self.view == View::Networks {
-            if let Some(Connection::Online(_, engine)) = &self.connection {
-                if ui
-                    .add_enabled(!stale, focus_button(primary(ui, &format!("{}  Create Network", crate::lucide::PLUS))))
-                    .on_disabled_hover_text("Wait for the engine connection.")
-                    .clicked()
-                {
-                    self.networks.open_create(engine);
+                View::Networks => {
+                    if create(ui, "Create Network") { self.networks.open_create(engine); }
                 }
-            }
-        }
-        if self.view == View::Jobs {
-            if let Some(Connection::Online(_, engine)) = &self.connection {
-                if ui
-                    .add_enabled(!stale, egui::Button::new("Disk Usage"))
-                    .on_disabled_hover_text("Wait for the engine connection.")
-                    .clicked()
-                {
-                    self.maintenance.open(ui, engine);
+                View::Jobs => {
+                    if secondary(ui, "Disk Usage") { self.maintenance.open(ui, engine); }
                 }
             }
         }

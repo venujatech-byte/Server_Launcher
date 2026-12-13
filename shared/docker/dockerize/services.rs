@@ -1,0 +1,115 @@
+//! Resolve saved server commands and root manifests without evaluating project code.
+
+mod applications;
+mod infrastructure;
+#[cfg(test)]
+mod tests;
+
+use super::{Facts, Launch, LockStatus, PackageManager, templates::{self, Compose, Recipe}};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Setup {
+    Npm,
+    Python,
+    Source(&'static str),
+    Service,
+    Stack,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Profile {
+    pub name: &'static str,
+    pub base: &'static str,
+    pub port: u16,
+    pub setup: Setup,
+    pub command: &'static str,
+    pub note: &'static str,
+}
+
+impl Profile {
+    fn new(name: &'static str, base: &'static str, port: u16, setup: Setup, command: &'static str) -> Self {
+        Self { name, base, port, setup, command, note: "" }
+    }
+
+    fn note(mut self, note: &'static str) -> Self {
+        self.note = note;
+        self
+    }
+
+    pub fn startup(self, port: u16) -> String {
+        let command = self.command.replace("@port", &port.to_string());
+        serde_json::to_string(&command.split_ascii_whitespace().collect::<Vec<_>>()).unwrap_or_default()
+    }
+
+    pub fn generate(
+        self, facts: &Facts, port: u16, startup: &str, node: &str, unlocked: bool, compose: Option<Compose<'_>>,
+    ) -> Result<Recipe, String> {
+        if self.setup == Setup::Stack {
+            return Err(self.note.into());
+        }
+        if port == 0 || (self.setup == Setup::Service && port != self.port) {
+            return Err("Use the service’s internal port and change the published port instead.".into());
+        }
+        let mut warning = None;
+        let mut dockerfile = match self.setup {
+            Setup::Npm => {
+                if facts.manager != Some(PackageManager::Npm) || facts.manifests.workspace
+                    || matches!(facts.lock, LockStatus::Conflicting) || facts.manifests.bad_lock {
+                    return Err("Review the npm project, workspace settings and lockfile before building.".into());
+                }
+                let (setup, notice) = templates::node_setup(facts, node, unlocked)?;
+                warning = notice;
+                format!("FROM node:{node}-bookworm-slim\n{setup}")
+            }
+            Setup::Python => applications::python_setup(facts, self),
+            Setup::Source(steps) => format!("FROM {}\nWORKDIR /app\nCOPY . .\n{steps}", self.base),
+            Setup::Service => infrastructure::setup(self),
+            Setup::Stack => return Err(self.note.into()),
+        };
+        if self.setup != Setup::Service {
+            dockerfile.push_str(&format!("ENV PORT={port} HOST=0.0.0.0\n"));
+        }
+        dockerfile.push_str(&format!("EXPOSE {port}\n"));
+        if !self.command.is_empty() {
+            let args: Vec<String> = serde_json::from_str(startup)
+                .map_err(|_| "Enter the startup command as a JSON string array.")?;
+            if args.is_empty() || args.iter().any(|a| a.is_empty() || a.chars().any(char::is_control))
+                || (self.setup == Setup::Service && startup != self.startup(port)) {
+                return Err("Check the startup arguments before building.".into());
+            }
+            let cmd = serde_json::to_string(&args).map_err(|e| e.to_string())?;
+            dockerfile.push_str(&format!("CMD {cmd}\n"));
+        }
+        let mut recipe = templates::finish(dockerfile, port, compose, warning)?;
+        if self.setup == Setup::Service {
+            // Base images must never receive project files or existing database contents.
+            recipe.ignore = "**\n".into();
+        } else {
+            recipe.ignore.push_str("**/.venv\n**/venv\n**/__pycache__\n**/.aws\n**/.docker\n**/.kube\n**/secrets\n**/credentials\n**/pip.conf\n**/auth.json\n**/*.sqlite*\n**/target\n**/.next\n**/.nuxt\n**/vendor\n**/bin/Debug\n**/obj\n");
+        }
+        Ok(recipe)
+    }
+}
+
+pub(super) fn resolve(facts: &Facts, launch: Launch) -> Option<Profile> {
+    let hints = &facts.manifests;
+    let command = launch.preset.unwrap_or_default();
+    if let Some(service) = infrastructure::profile(command) {
+        return Some(service);
+    }
+    if let Some(project) = applications::profile(command, facts) {
+        return Some(project);
+    }
+    if facts.vite || facts.manager.is_some() || !command.is_empty() {
+        return None;
+    }
+    if hints.has("redis.conf") {
+        infrastructure::profile("redis-server")
+    } else if hints.has("Caddyfile") {
+        infrastructure::profile("caddy run --config ./Caddyfile")
+    } else if facts.existing_compose {
+        infrastructure::profile("docker compose up")
+    } else {
+        None
+    }
+}

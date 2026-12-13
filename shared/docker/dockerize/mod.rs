@@ -6,6 +6,7 @@ pub(super) mod templates;
 pub mod review;
 
 mod backend;
+mod services;
 #[cfg(test)]
 mod tests;
 

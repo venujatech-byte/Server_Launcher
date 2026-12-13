@@ -1,0 +1,66 @@
+//! Check the real Add Server catalog and the generated build inputs without launching projects.
+
+use super::*;
+use crate::docker::dockerize::detect;
+
+fn project(package: &str) -> Facts {
+    detect(
+        |name| Ok(name == "package-lock.json"),
+        |name, _| Ok(match name {
+            "package.json" => Some(package.into()),
+            "package-lock.json" => Some(r#"{"lockfileVersion":3}"#.into()),
+            _ => None,
+        }),
+    ).unwrap()
+}
+
+#[test]
+fn all_add_server_presets_have_a_recipe_or_a_stack_handoff() {
+    for preset in crate::modals::SERVER_TEMPLATES {
+        let dependency = match preset.name {
+            "Next.js" => "next", "Nuxt" => "nuxt", "Astro" => "astro",
+            "SvelteKit" => "@sveltejs/kit", _ => "vite",
+        };
+        let package = serde_json::json!({
+            "name":"fixture", "dependencies":{(dependency):"1"},
+            "scripts":{"dev":"vite","develop":"strapi develop","start:dev":"nest start","storybook":"storybook dev"}
+        });
+        let facts = project(&package.to_string());
+        let launch = Launch::new(preset.command, preset.port);
+        let Some(profile) = resolve(&facts, launch) else {
+            assert!(matches!(preset.name, "React (Vite)" | "Vue (Vite)"), "{}", preset.name);
+            templates::generate(&facts, templates::Mode::Development {
+                startup: &templates::development_startup(preset.port), port: preset.port,
+            }, templates::DEFAULT_NODE, false, None).unwrap();
+            continue;
+        };
+        if profile.setup == Setup::Stack {
+            assert!(matches!(preset.command, "npx supabase start" | "docker compose up"));
+            continue;
+        }
+        assert_eq!(profile.port, preset.port, "{}", preset.name);
+        let recipe = profile.generate(&facts, preset.port, &profile.startup(preset.port),
+            templates::DEFAULT_NODE, false, Some(Compose {
+                image: "fixture:dev", published_port: 8080, expose_on_network: false,
+            })).unwrap();
+        assert!(recipe.dockerfile.starts_with("FROM "));
+        assert!(recipe.dockerfile.contains(&format!("EXPOSE {}\n", preset.port)));
+        assert!(recipe.compose.unwrap().contains(&format!("127.0.0.1:8080:{}", preset.port)));
+        if profile.setup == Setup::Service {
+            assert_eq!(recipe.ignore, "**\n");
+            assert!(!recipe.dockerfile.contains("COPY "));
+        }
+    }
+}
+
+#[test]
+fn python_manifest_selects_an_api_without_a_saved_command() {
+    let facts = detect(|file| Ok(file == "main.py"), |file, _| Ok(
+        (file == "requirements.txt").then(|| "fastapi==0.115.0\nuvicorn".into())
+    )).unwrap();
+    let profile = resolve(&facts, Launch::default()).unwrap();
+    let recipe = profile.generate(&facts, 8123, &profile.startup(8123), "", false, None).unwrap();
+    assert!(recipe.dockerfile.contains("-r requirements.txt"));
+    assert!(recipe.dockerfile.contains(r#"CMD ["uvicorn","main:app","--host","0.0.0.0","--port","8123"]"#));
+    assert!(profile.generate(&facts, 8123, r#"["oops\nFROM bad"]"#, "", false, None).is_err());
+}

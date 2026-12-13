@@ -1,0 +1,122 @@
+//! Application profiles use fixed launch arguments and install from reviewed project files.
+
+use super::{Facts, Profile, Setup::*};
+
+pub(super) fn profile(command: &str, facts: &Facts) -> Option<Profile> {
+    let m = &facts.manifests;
+    let has = |dep| m.dependencies.contains(&dep);
+    let npm = |name, port, cmd| Profile::new(name, "node", port, Npm, cmd);
+    let python = |name, port, cmd| Profile::new(name, "python:3.12-slim", port, Python, cmd);
+    let source = |name, image, port, steps, cmd| Profile::new(name, image, port, Source(steps), cmd);
+    let dev = || {
+        if has("next") {
+            Some(npm("Next.js", 3000, "npm run dev -- --hostname 0.0.0.0 --port @port"))
+        } else if has("nuxt") {
+            Some(npm("Nuxt", 3000, "npx --no-install nuxi dev --host 0.0.0.0 --port @port"))
+        } else if has("astro") {
+            Some(npm("Astro", 4321, "npm run dev -- --host 0.0.0.0 --port @port"))
+        } else if has("@sveltejs/kit") {
+            Some(npm("SvelteKit", 5173, "npm run dev -- --host 0.0.0.0 --port @port"))
+        } else if facts.vite {
+            None
+        } else if facts.dev_script.is_some() {
+            Some(npm("npm development server", 3000, "npm run dev"))
+        } else {
+            None
+        }
+    };
+    let command = if command.is_empty() {
+        if m.has("manage.py") || has("django") { "django" }
+        else if has("fastapi") { "fastapi" }
+        else if has("flask") { "flask" }
+        else if m.has("artisan") || has("laravel") { "laravel" }
+        else if m.has("pom.xml") { "maven" }
+        else if m.has("go.mod") { "air" }
+        else if m.has("Cargo.toml") { "cargo watch -x run" }
+        else if m.has("mix.exs") { "mix phx.server" }
+        else if m.has("Gemfile") { "rails" }
+        else if m.has("global.json") { "dotnet watch run" }
+        else if m.has("firebase.json") { "firebase emulators:start" }
+        else if has("@angular/core") { "ng serve" }
+        else if has("@nestjs/core") { "npm run start:dev" }
+        else if has("@strapi/strapi") { "npm run develop" }
+        else if has("expo") { "npx expo start" }
+        else if has("react-native") { "npx react-native start" }
+        else if facts.dev_script.is_some() { "npm run dev" }
+        else if m.scripts.contains(&"start") { "npm start" }
+        else if m.has("server.js") { "node server.js" }
+        else if m.has("index.js") { "node index.js" }
+        else { return None }
+    } else { command };
+    Some(match command {
+        "npm run dev" => return dev(),
+        "npm start" => npm("Node.js", 3000, "npm start"),
+        "npx nuxi dev" => npm("Nuxt", 3000, "npx --no-install nuxi dev --host 0.0.0.0 --port @port"),
+        "ng serve" => npm("Angular", 4200, "npx --no-install ng serve --host 0.0.0.0 --port @port"),
+        "npm run storybook" => npm("Storybook", 6006, "npm run storybook -- --host 0.0.0.0 --port @port --ci"),
+        "node server.js" => npm("Node / Express", 3000, "node server.js"),
+        "node index.js" => npm("Node / Express", 3000, "node index.js"),
+        "npm run start:dev" => npm("NestJS", 3000, "npm run start:dev"),
+        "npm run develop" => npm("Strapi", 1337, "npm run develop"),
+        "npx react-native start" => npm("React Native Metro", 8081, "npx --no-install react-native start --host 0.0.0.0 --port @port"),
+        "npx expo start" => npm("Expo", 8081, "npx --no-install expo start --lan --port @port"),
+        "fastapi" | "uvicorn main:app --reload --port 8000" => {
+            let cmd = if m.has("app.py") && !m.has("main.py") {
+                "uvicorn app:app --host 0.0.0.0 --port @port"
+            } else {
+                "uvicorn main:app --host 0.0.0.0 --port @port"
+            };
+            python("FastAPI", 8000, cmd)
+        }
+        "flask" | "flask run --port 5000 --debug" => {
+            let cmd = if m.has("main.py") && !m.has("app.py") {
+                "flask --app main run --host 0.0.0.0 --port @port"
+            } else {
+                "flask run --host 0.0.0.0 --port @port"
+            };
+            python("Flask", 5000, cmd)
+        }
+        "django" | "python manage.py runserver 0.0.0.0:8000" =>
+            python("Django", 8000, "python manage.py runserver 0.0.0.0:@port --noreload")
+                .note("Configure Django allowed hosts and database settings at runtime."),
+        "maven" | "./mvnw spring-boot:run" => source("Spring Boot", "maven:3-eclipse-temurin-21", 8080,
+            "RUN mvn -B -DskipTests package\n", "mvn spring-boot:run -Dspring-boot.run.arguments=--server.port=@port"),
+        "air" => source("Go", "golang:bookworm", 8080, "RUN go build -o /usr/local/bin/server .\n", "/usr/local/bin/server")
+            .note("Builds the root Go package. Air and host file watching are omitted."),
+        "cargo watch -x run" => source("Rust", "rust:bookworm", 8080, "RUN cargo build --release\n", "cargo run --release")
+            .note("Runs the compiled default binary without Cargo Watch."),
+        "laravel" | "php artisan serve --port 8000" => source("Laravel", "php:8.3-cli", 8000,
+            "COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer\nRUN apt-get update && apt-get install -y unzip libonig-dev && docker-php-ext-install mbstring pdo_mysql && composer install --no-interaction --prefer-dist\n",
+            "php artisan serve --host=0.0.0.0 --port=@port").note("Provide APP_KEY and database settings at runtime."),
+        "rails" | "bin/rails server -p 3000" => source("Ruby on Rails", "ruby:3.3", 3000,
+            "RUN bundle install\n", "bundle exec rails server -b 0.0.0.0 -p @port"),
+        "dotnet watch run" => source("ASP.NET Core", "mcr.microsoft.com/dotnet/sdk:8.0", 5000,
+            "RUN dotnet publish -o /publish\n", "dotnet run --no-launch-profile --urls http://0.0.0.0:@port"),
+        "mix phx.server" => source("Phoenix", "elixir:1.18", 4000,
+            "RUN mix local.hex --force && mix local.rebar --force && mix deps.get && mix compile\n", "mix phx.server")
+            .note("Configure the Phoenix endpoint to listen on all container interfaces."),
+        "firebase emulators:start" => source("Firebase Emulator Suite", "node:22-bookworm", 4000,
+            "COPY --from=eclipse-temurin:21-jre /opt/java/openjdk /opt/java/openjdk\nENV PATH=/opt/java/openjdk/bin:$PATH\nRUN npm install -g firebase-tools\n",
+            "firebase emulators:start").note("Set emulator hosts to 0.0.0.0 in firebase.json and publish additional ports as needed."),
+        "caddy run --config ./Caddyfile" => source("Caddy", "caddy:2", 80, "",
+            "caddy run --config /app/Caddyfile").note("Review the Caddyfile listener and content root."),
+        _ => return None,
+    })
+}
+
+pub(super) fn python_setup(facts: &Facts, profile: Profile) -> String {
+    let files = &facts.manifests;
+    let install = if files.has("requirements.txt") {
+        "-r requirements.txt"
+    } else if files.pep621 {
+        "."
+    } else if files.has("pyproject.toml") && files.has("poetry.lock") {
+        return format!("FROM {}\nWORKDIR /app\nCOPY . .\nRUN pip install --no-cache-dir poetry && poetry config virtualenvs.create false && poetry install --no-root --only main\n", profile.base);
+    } else { "" };
+    let runtime = match profile.name {
+        "FastAPI" => "fastapi uvicorn",
+        "Flask" => "flask",
+        _ => "django",
+    };
+    format!("FROM {}\nWORKDIR /app\nCOPY . .\nRUN python -m pip install --no-cache-dir {install} {runtime}\n", profile.base)
+}

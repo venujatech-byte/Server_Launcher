@@ -256,7 +256,9 @@ pub(in crate::docker) fn detect(
     } else {
         None
     };
-    let manifests = manifests::Manifests::scan(metadata, &mut exists, read)?;
+    let mut manifests = manifests::Manifests::scan(metadata, &mut exists, read)?;
+    manifests.workspace = metadata.get("workspaces").is_some();
+    manifests.bad_lock = bad_npm_lock;
     Ok(Facts {
         name: string(&metadata["name"]),
         manager,

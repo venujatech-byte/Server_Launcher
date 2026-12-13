@@ -23,6 +23,8 @@ pub(in crate::docker) struct Manifests {
     pub project: Option<String>,
     pub python: Option<String>,
     pub pep621: bool,
+    pub workspace: bool,
+    pub bad_lock: bool,
     digest: [u8; 32],
 }
 

@@ -106,7 +106,7 @@ pub(in crate::docker) fn generate(
     finish(dockerfile, container_port, compose, warning)
 }
 
-fn node_setup(facts: &Facts, node: &str, allow_unlocked: bool) -> Result<(String, Option<&'static str>), String> {
+pub(super) fn node_setup(facts: &Facts, node: &str, allow_unlocked: bool) -> Result<(String, Option<&'static str>), String> {
     let version =
         Version::parse(node).ok_or("Enter a numeric Node image version, such as 24 or 22.14.0.")?;
     if facts
@@ -139,7 +139,7 @@ fn node_setup(facts: &Facts, node: &str, allow_unlocked: bool) -> Result<(String
     Ok((setup, warning))
 }
 
-fn finish(
+pub(super) fn finish(
     dockerfile: String, container_port: u16, compose: Option<Compose<'_>>, warning: Option<&'static str>,
 ) -> Result<Recipe, String> {
     let compose = compose

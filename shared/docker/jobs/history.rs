@@ -23,18 +23,12 @@ struct Entry {
 
 impl Entry {
     fn capture(job: &Job) -> Self {
-        let snapshot = job.snapshot();
+        let snapshot = job.shared_snapshot();
         let text = output::combined_output(job.build_output().as_ref(), &snapshot.output);
         let output = redact(text.as_bytes(), &[]);
         Self {
             id: snapshot.id,
-            key: JobKey {
-                history_key: job.history_key,
-                queued_at: snapshot.queued_at,
-                target: snapshot.target,
-                operation: snapshot.operation,
-                label: snapshot.details.label,
-            },
+            key: JobKey::from_snapshot(job, &snapshot),
             state: snapshot.state,
             started_at: snapshot.started_at,
             finished_at: snapshot.finished_at,
@@ -80,6 +74,18 @@ struct JobKey {
     target: JobTarget,
     operation: String,
     label: String,
+}
+
+impl JobKey {
+    fn from_snapshot(job: &Job, snapshot: &JobSnapshot) -> Self {
+        Self {
+            history_key: job.history_key,
+            queued_at: snapshot.queued_at,
+            target: snapshot.target.clone(),
+            operation: snapshot.operation.clone(),
+            label: snapshot.details.label.clone(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -131,7 +137,8 @@ impl History {
         let mut pending = self.pending.lock().unwrap();
         for job in jobs {
             job.live.lock().unwrap().history_removed = true;
-            pending.changes.insert(Entry::capture(job).key, None);
+            let key = JobKey::from_snapshot(job, &job.shared_snapshot());
+            pending.changes.insert(key, None);
         }
         self.save(&mut pending);
     }

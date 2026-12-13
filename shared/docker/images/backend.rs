@@ -63,7 +63,7 @@ pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory
     let dependents = if images.is_empty() {
         Some(HashMap::new())
     } else {
-        read_dependents(&engine, cancel).ok()
+        dependents(&engine, cancel).ok()
     };
     Ok(Inventory { images, dependents })
 }
@@ -82,11 +82,7 @@ fn add_uses(result: &mut HashMap<String, Vec<String>>, uses: Vec<Use>) {
     }
 }
 
-pub(in crate::docker) fn dependents(engine: &Engine) -> Result<HashMap<String, Vec<String>>, String> {
-    read_dependents(engine, None)
-}
-
-fn read_dependents(engine: &Engine, cancel: Option<&AtomicBool>) -> Result<HashMap<String, Vec<String>>, String> {
+pub(in crate::docker) fn dependents(engine: &Engine, cancel: Option<&AtomicBool>) -> Result<HashMap<String, Vec<String>>, String> {
     let rows = engine.read_with_cancel("ps", &["--all", "--no-trunc", "--format", "{{json .ID}}"], cancel)?;
     let ids = resource_ids(&rows)?;
     let mut result: HashMap<String, Vec<String>> = HashMap::new();

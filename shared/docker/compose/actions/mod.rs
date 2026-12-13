@@ -12,7 +12,7 @@ use preflight::{footprint, verify_managed_assets, Footprint};
 pub(in crate::docker) use preflight::{logs_command, verified_container_ids};
 
 use crate::docker::{
-    compose::{capture, compose_command, Project},
+    compose::{transport::capture_with_cancel, compose_command, Project},
     ui_kit::requests::Read,
     jobs::{Job, JobQueue, JobState, JobTarget},
     Engine,

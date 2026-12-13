@@ -171,6 +171,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A151. Button activation and disabled hints repeat across views. | ui_kit/forms.rs and Docker action controls. | Low | Share action_clicked while keeping each widget, condition and hint at its call site. | Reduce repeated control code. | Refactored, compiled only. |
 | A152. Preview looks up the active tunnel again with unwrap after matching it. | containers/preview.rs render. | Low | Borrow the matching tunnel and handle both error paths together. | Remove redundant lookup and failure flag. | Refactored, compiled only. |
 | A153. Job prerequisites have no access to the job cancellation signal. | jobs/mod.rs Preflight and jobs/worker.rs run. | Medium | Pass the existing atomic flag to every prerequisite callback. | Allow checks to use cancellable reads without another shared flag. | Interface refactored, callback behavior unchanged. |
+| A154. Canceling during job prerequisites leaves the queue waiting on Docker and SSH. | jobs/worker.rs run and all Preflight callbacks. | Medium | Pass the job flag through identity, usage, config, capability and name checks. | Interrupt pending reads before dispatch. | Implemented, cancellation regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

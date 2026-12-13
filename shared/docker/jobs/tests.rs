@@ -51,10 +51,11 @@ fn canceling_pending_jobs_releases_capacity_while_the_worker_is_busy() {
     });
     let (entered, busy) = mpsc::channel();
     let (release, wait) = mpsc::channel::<()>();
-    queue.submit_checked(JobEngine::Local(&engine), "version", &[], Duration::from_secs(1),
-        JobOutput::Hidden, Some(Box::new(move |_| {
-            entered.send(()).unwrap();
+    let running = queue.submit_checked(JobEngine::Local(&engine), "version", &[], Duration::from_secs(1),
+        JobOutput::Hidden, Some(Box::new(move |cancel| {
+            entered.send(false).unwrap();
             let _ = wait.recv();
+            entered.send(cancel.load(Ordering::Acquire)).unwrap();
             Err("Fixture stopped before dispatch".into())
         }))).unwrap();
     busy.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -77,7 +78,9 @@ fn canceling_pending_jobs_releases_capacity_while_the_worker_is_busy() {
     assert!(submit().is_err());
     jobs[0].cancel();
     assert!(submit().is_ok());
+    running.cancel();
     drop(release);
+    assert!(busy.recv_timeout(Duration::from_secs(2)).unwrap());
 }
 
 #[test]

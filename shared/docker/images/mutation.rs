@@ -1,7 +1,7 @@
 //! Submits approved image actions and rechecks removal against the engine.
 
 use crate::docker::{
-    images::{dependents, inspect_image, validate_id},
+    images::{dependents, validate_id},
     jobs::{Job, JobOutput, JobQueue, Preflight},
     Engine,
 };
@@ -60,12 +60,12 @@ pub(super) fn submit(
             let selected_id = id.clone();
             let selected_reference = reference.clone();
             let tag_only = *tag_only;
-            check = Some(Box::new(move |_| {
+            check = Some(Box::new(move |cancel| {
                 verify_removal(
                     &engine,
                     &selected_id,
                     selected_reference.as_deref(),
-                    tag_only,
+                    tag_only, cancel,
                 )
             }));
             vec![
@@ -98,10 +98,11 @@ fn verify_removal(
     id: &str,
     reference: Option<&str>,
     tag_only: bool,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(), String> {
     validate_id(id)?;
     if !tag_only {
-        let uses = dependents(engine)
+        let uses = dependents(engine, Some(cancel))
             .map_err(|_| "Could not verify the image’s container dependencies.".to_owned())?;
         if let Some(names) = uses.get(id) {
             return Err(format!("Image is in use by {}.", names.join(", ")));
@@ -112,7 +113,7 @@ fn verify_removal(
     } else {
         id
     };
-    let image = inspect_image(engine, selector)?;
+    let image = engine.inspect_with_cancel("image", selector, Some(cancel))?;
     if image["Id"].as_str() != Some(id) {
         return Err("The tag changed. Refresh and review the image again.".into());
     }

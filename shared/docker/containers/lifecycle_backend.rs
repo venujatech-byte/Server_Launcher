@@ -66,9 +66,9 @@ pub(super) fn submit(
     }
     let target = engine.clone();
     let expected = review.clone();
-    let check: crate::docker::jobs::Preflight = Box::new(move |_| {
+    let check: crate::docker::jobs::Preflight = Box::new(move |cancel| {
         let details = target
-            .inspect("container", &expected.id)
+            .inspect_with_cancel("container", &expected.id, Some(cancel))
             .map_err(|_| {
                 "Could not verify the reviewed container. Refresh and try again.".to_owned()
             })?;

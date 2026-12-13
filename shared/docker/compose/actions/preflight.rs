@@ -161,6 +161,7 @@ pub(super) fn verify_managed_assets(
     project: &Project,
     seen: &Footprint,
     check_volumes: bool,
+    cancel: &AtomicBool,
 ) -> Result<(), String> {
     let command = project.docker(engine, "config").args([
         "--format",
@@ -168,9 +169,10 @@ pub(super) fn verify_managed_assets(
         "--no-interpolate",
         "--no-env-resolution",
     ]);
-    let bytes = capture(
+    let bytes = capture_with_cancel(
         compose_query(engine, command),
         "Could not verify the project’s named resource scope.",
+        Some(cancel),
     )?;
     let config = ConfigModel::parse(&bytes, "Could not read the project’s named resource scope.")?;
     drop(bytes);
@@ -185,7 +187,7 @@ pub(super) fn verify_managed_assets(
         if managed.peek().is_none() {
             continue;
         }
-        let existing = resource_names(engine, kind, &["ls", "--format", "{{json .Name}}"], None)?;
+        let existing = resource_names(engine, kind, &["ls", "--format", "{{json .Name}}"], Some(cancel))?;
         for (key, definition) in managed {
             let name = definition["name"]
                 .as_str()

@@ -6,11 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::atomic::AtomicBool};
 
-pub(in crate::docker) fn effective_config_digest(engine: &Engine, project: &Project) -> Result<[u8; 32], String> {
-    config_digest(engine, project, None)
-}
-
-fn config_digest(engine: &Engine, project: &Project, cancel: Option<&AtomicBool>) -> Result<[u8; 32], String> {
+pub(in crate::docker) fn effective_config_digest(engine: &Engine, project: &Project, cancel: Option<&AtomicBool>) -> Result<[u8; 32], String> {
     use sha2::{Digest, Sha256};
     let resolved = capture_with_cancel(
         compose_query(engine, project.docker(engine, "config").args(["--format", "json"])),
@@ -24,7 +20,7 @@ pub(super) fn review(engine: Engine, project: &Project, cancel: &AtomicBool) -> 
     project.validate(&engine)?;
     // Bind the redacted display to one stable effective config without retaining its contents.
     let cancel = Some(cancel);
-    let digest_before = config_digest(&engine, project, cancel).ok();
+    let digest_before = effective_config_digest(&engine, project, cancel).ok();
     let options = ["--no-interpolate", "--no-env-resolution"];
     let output = capture_with_cancel(
         compose_query(&engine, project.docker(&engine, "config").args(["--format", "json"]).args(options)),
@@ -50,7 +46,7 @@ pub(super) fn review(engine: Engine, project: &Project, cancel: &AtomicBool) -> 
     let mut review = Review::from_model(&model.0);
     drop(model);
     if let Some(digest) = digest_before {
-        if config_digest(&engine, project, cancel)? != digest {
+        if effective_config_digest(&engine, project, cancel)? != digest {
             return Err("The effective Compose config changed during review. Review it again.".into());
         }
         review.effective_digest = Some(digest);

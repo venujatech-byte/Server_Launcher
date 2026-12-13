@@ -50,7 +50,7 @@ pub(super) fn submit(engine: &Engine, queue: &mut JobQueue, form: &Action) -> Re
             let expected = network.id.clone();
             let selected = container.cloned();
             preflight =
-                Box::new(move |_| verify_action(&target, &expected, operation, selected.as_deref()));
+                Box::new(move |cancel| verify_action(&target, &expected, operation, selected.as_deref(), cancel));
             let mut args = vec![operation, "--", &network.id];
             if let Some(id) = container {
                 args.push(id);
@@ -75,15 +75,16 @@ fn verify_action(
     id: &str,
     operation: &str,
     selected: Option<&str>,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(), String> {
-    let networks = inspect_networks(engine, &[id.to_owned()], None)?;
+    let networks = inspect_networks(engine, &[id.to_owned()], Some(cancel))?;
     let network = networks
         .first()
         .ok_or("The selected network no longer exists.")?;
     if let Some(reason) = network.protected() {
         return Err(reason.into());
     }
-    let containers = inspect_containers(engine, None)?;
+    let containers = inspect_containers(engine, Some(cancel))?;
     let attached = attachments(network, &containers);
     if operation == "rm" {
         if !attached.is_empty() {

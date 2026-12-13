@@ -80,7 +80,7 @@ pub(super) fn prune_args(filter: &str) -> [&str; 6] {
 pub(super) fn submit(queue: &mut JobQueue, engine: &Engine, days: u16) -> Result<Job, String> {
     let filter = cache_filter(days).ok_or("Choose a cache age from 1 to 365 days.")?;
     let target = engine.clone();
-    let check: crate::docker::jobs::Preflight = Box::new(move |_| require_filtered_prune(&target, None));
+    let check: crate::docker::jobs::Preflight = Box::new(move |cancel| require_filtered_prune(&target, Some(cancel)));
     queue
         .submit_checked(
             engine.job_engine(),

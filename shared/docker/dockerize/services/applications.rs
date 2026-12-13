@@ -54,6 +54,11 @@ pub(super) fn profile(command: &str, facts: &Facts) -> Option<Profile> {
         "npx nuxi dev" => npm("Nuxt", 3000, "npx --no-install nuxi dev --host 0.0.0.0 --port @port"),
         "ng serve" => npm("Angular", 4200, "npx --no-install ng serve --host 0.0.0.0 --port @port"),
         "npm run storybook" => npm("Storybook", 6006, "npm run storybook -- --host 0.0.0.0 --port @port --ci"),
+        "node server.js" | "node index.js" if !m.has("package.json") => {
+                let cmd = if command == "node server.js" { "node server.js" } else { "node index.js" };
+                source("Node.js", "node:24-bookworm-slim", 3000, "", cmd)
+                    .note("No package.json found. Only built-in Node modules are available.")
+            }
         "node server.js" => npm("Node / Express", 3000, "node server.js"),
         "node index.js" => npm("Node / Express", 3000, "node index.js"),
         "npm run start:dev" => npm("NestJS", 3000, "npm run start:dev"),

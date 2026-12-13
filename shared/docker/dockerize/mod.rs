@@ -12,7 +12,7 @@ mod tests;
 
 pub(super) use backend::{detect, detect_local, detect_remote, Facts, LockStatus, PackageManager};
 
-/// Only retain catalog identifiers. A saved command can contain credentials or shell syntax.
+/// Only retain known runtime identifiers. A saved command can contain credentials or shell syntax.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct Launch {
     preset: Option<&'static str>,
@@ -24,7 +24,14 @@ impl Launch {
         let command = command.trim();
         let preset = crate::modals::SERVER_TEMPLATES.iter()
             .find(|template| template.command == command)
-            .map(|template| template.command);
+            .map(|template| template.command)
+            .or(match command {
+                "flask run" | "python -m flask run" => Some("flask"),
+                "uvicorn main:app" | "uvicorn main:app --reload" => Some("fastapi"),
+                "node index.js" => Some("node index.js"),
+                "npm start" => Some("npm start"),
+                _ => None,
+            });
         Self { preset, port }
     }
 }

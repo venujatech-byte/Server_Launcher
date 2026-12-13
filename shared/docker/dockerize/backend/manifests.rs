@@ -44,6 +44,9 @@ impl Manifests {
         mut read: impl FnMut(&str, u64) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
         let mut result = Self::default();
+        if package.is_object() {
+            result.files.push("package.json");
+        }
         let mut digest = Sha256::new();
         for &marker in MARKERS {
             if exists(marker)? {

@@ -54,6 +54,20 @@ fn all_add_server_presets_have_a_recipe_or_a_stack_handoff() {
 }
 
 #[test]
+fn standalone_scripts_do_not_require_a_package_manager() {
+    let facts = detect(|file| Ok(file == "index.js"), |_, _| Ok(None)).unwrap();
+    for (command, expected) in [
+        ("node index.js", "node:24"), ("node server.js", "node:24"),
+        ("python -m flask run", "python:"), ("uvicorn main:app", "python:"),
+    ] {
+        let profile = resolve(&facts, Launch::new(command, 8080)).unwrap();
+        let file = profile.generate(&facts, 8080, &profile.startup(8080), "", false, None).unwrap().dockerfile;
+        assert!(file.starts_with(&format!("FROM {expected}")));
+        assert!(!file.contains("RUN npm"));
+    }
+}
+
+#[test]
 fn python_manifest_selects_an_api_without_a_saved_command() {
     let facts = detect(|file| Ok(file == "main.py"), |file, _| Ok(
         (file == "requirements.txt").then(|| "fastapi==0.115.0\nuvicorn".into())

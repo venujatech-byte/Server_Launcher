@@ -132,7 +132,7 @@ fn export(
     if reference != id && !valid_reference(reference) {
         return Err(invalid("Select a valid image tag or ID."));
     }
-    let info = crate::docker::images::inspect_image(engine, reference).map_err(invalid)?;
+    let info = engine.inspect_with_cancel("image", reference, Some(job.cancel_flag())).map_err(invalid)?;
     if info["Id"].as_str() != Some(id) {
         return Err(invalid(
             "The selected image changed. Refresh and review it again.",

@@ -58,10 +58,6 @@ impl Engine {
         })
     }
 
-    pub(in crate::docker) fn inspect(&self, resource: &str, selector: &str) -> Result<serde_json::Value, String> {
-        self.inspect_with_cancel(resource, selector, None)
-    }
-
     pub(in crate::docker) fn inspect_with_cancel(
         &self, resource: &str, selector: &str, cancel: Option<&AtomicBool>,
     ) -> Result<serde_json::Value, String> {
@@ -272,4 +268,12 @@ fn detail_inspection_excludes_raw_configuration_and_health_commands() {
     }
     assert!(CONTAINER_INSPECT.contains("com.docker.compose.project"));
     assert!(IMAGE_INSPECT.contains("{{json .RepoTags}}"));
+}
+
+#[test]
+fn canceled_image_verification_stops_before_launch() {
+    let engine = Engine::Local(EngineTarget::new("fixture").unwrap());
+    let canceled = AtomicBool::new(true);
+    let result = engine.inspect_with_cancel("image", "fixture:latest", Some(&canceled));
+    assert_eq!(result.unwrap_err(), "Docker read canceled.");
 }

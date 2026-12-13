@@ -194,8 +194,12 @@ cat -- "$stage/metadata.json"
             .as_str()
             .unwrap_or(iid);
         super::super::images::validate_id(expected).map_err(invalid)?;
-        let image = super::super::images::inspect_image(&self.engine, self.spec.tag.trim())
-            .map_err(|_| invalid("The build finished, but its image could not be verified on the selected engine."))?;
+        let image = self.engine.inspect_with_cancel("image", self.spec.tag.trim(), Some(cancel))
+            .map_err(|_| if cancel.load(Ordering::Acquire) {
+                io::Error::from(io::ErrorKind::Interrupted)
+            } else {
+                invalid("The build finished, but its image could not be verified on the selected engine.")
+            })?;
         if image["Id"].as_str() != Some(expected) {
             return Err(invalid("The build finished, but the tag does not match its image ID on the selected engine."));
         }

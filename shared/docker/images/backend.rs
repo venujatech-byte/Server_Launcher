@@ -103,10 +103,6 @@ pub(super) fn verified_uses(lines: &str, requested: &[impl AsRef<str>]) -> Resul
         "Container inventory changed while checking image dependencies. Refresh and try again.")
 }
 
-pub(in crate::docker) fn inspect_image(engine: &Engine, selector: &str) -> Result<Value, String> {
-    engine.inspect("image", selector)
-}
-
 pub(super) fn matches_key(image: &Image, key: &(String, String, String)) -> bool {
     image.id == key.0 && image.repository == key.1 && image.tag == key.2
 }

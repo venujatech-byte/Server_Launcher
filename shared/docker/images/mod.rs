@@ -23,7 +23,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-pub(super) use backend::{dependents, inspect_image, validate_id};
+pub(super) use backend::{dependents, validate_id};
 use super::{page, Engine};
 use super::ui_kit::{requests::{refresh_due, Read}, UsageFilter};
 use backend::{inventory, matches_key, Inventory};

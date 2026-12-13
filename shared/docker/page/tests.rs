@@ -223,3 +223,14 @@ fn selecting_the_active_tab_preserves_the_open_editor() {
     assert!(!page.create.open);
     assert!(page.view == View::Images);
 }
+
+#[test]
+fn leaving_containers_discards_an_unsubmitted_removal() {
+    let mut page = DockerPage::default();
+    page.lifecycle.review_fixture_removal();
+    page.select_tab(View::Containers);
+    assert!(page.lifecycle.has_review());
+    page.select_tab(View::Images);
+    page.select_tab(View::Containers);
+    assert!(!page.lifecycle.has_review());
+}

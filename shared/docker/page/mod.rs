@@ -281,7 +281,6 @@ impl DockerPage {
         self.jobs_view.disconnected();
         self.restart_confirm = false;
         self.installer.close_review();
-        self.lifecycle.clear_review();
         self.pause_resources();
     }
 }

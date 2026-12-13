@@ -50,3 +50,16 @@ fn lifecycle_completion_is_consumed_once_by_its_engine() {
     );
     assert!(lifecycle.take_notification().is_none());
 }
+
+impl Lifecycle {
+    pub(in crate::docker) fn review_fixture_removal(&mut self) {
+        let details = serde_json::json!({
+            "Id": "a".repeat(64), "Name": "/fixture", "State": {"Status": "exited"}
+        });
+        self.review_action(&details, Action::Remove).unwrap();
+    }
+
+    pub(in crate::docker) fn has_review(&self) -> bool {
+        self.review.is_some()
+    }
+}

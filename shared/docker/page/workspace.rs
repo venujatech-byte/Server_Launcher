@@ -15,6 +15,7 @@ impl DockerPage {
         self.networks.pause_reads();
         self.image_actions.close_review();
         self.images.pause_reads();
+        self.lifecycle.clear_review();
         self.containers.close_streams();
         self.containers.pause_reads();
         self.create = Default::default();

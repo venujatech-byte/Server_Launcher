@@ -170,6 +170,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A150. Preview accepts an invalid container port if the key ends in /tcp. | containers/preview.rs loopback_binding. | Medium | Validate both ports as positive decimal u16 values. | Reject malformed bindings during rendering and reconciliation. | Implemented, regression compiled only. |
 | A151. Button activation and disabled hints repeat across views. | ui_kit/forms.rs and Docker action controls. | Low | Share action_clicked while keeping each widget, condition and hint at its call site. | Reduce repeated control code. | Refactored, compiled only. |
 | A152. Preview looks up the active tunnel again with unwrap after matching it. | containers/preview.rs render. | Low | Borrow the matching tunnel and handle both error paths together. | Remove redundant lookup and failure flag. | Refactored, compiled only. |
+| A153. Job prerequisites have no access to the job cancellation signal. | jobs/mod.rs Preflight and jobs/worker.rs run. | Medium | Pass the existing atomic flag to every prerequisite callback. | Allow checks to use cancellable reads without another shared flag. | Interface refactored, callback behavior unchanged. |
 
 ## Static CLI and SSH invocation counts
 

@@ -6,7 +6,7 @@ pub(in crate::docker) fn unused_name(
     engine: crate::docker::Engine, kind: &'static str, name: &str, conflict: &'static str,
 ) -> Preflight {
     let expected = name.to_owned();
-    Box::new(move || {
+    Box::new(move |_| {
         let filter = format!("name={expected}");
         let output = engine.read(kind, &["ls", "--filter", &filter, "--format", "{{json .Name}}"])?;
         for name in crate::docker::parsers::resource_names(&output, kind) {

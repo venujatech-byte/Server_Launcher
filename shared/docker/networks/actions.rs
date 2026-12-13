@@ -50,7 +50,7 @@ pub(super) fn submit(engine: &Engine, queue: &mut JobQueue, form: &Action) -> Re
             let expected = network.id.clone();
             let selected = container.cloned();
             preflight =
-                Box::new(move || verify_action(&target, &expected, operation, selected.as_deref()));
+                Box::new(move |_| verify_action(&target, &expected, operation, selected.as_deref()));
             let mut args = vec![operation, "--", &network.id];
             if let Some(id) = container {
                 args.push(id);

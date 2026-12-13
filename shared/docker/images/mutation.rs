@@ -60,7 +60,7 @@ pub(super) fn submit(
             let selected_id = id.clone();
             let selected_reference = reference.clone();
             let tag_only = *tag_only;
-            check = Some(Box::new(move || {
+            check = Some(Box::new(move |_| {
                 verify_removal(
                     &engine,
                     &selected_id,

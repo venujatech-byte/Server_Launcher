@@ -25,7 +25,7 @@ impl Pending {
         self.job.live.lock().unwrap().stage = "Checking prerequisites";
         self.job.persist_history();
         self.job.wake();
-        let failure = self.preflight.and_then(|check| check().err());
+        let failure = self.preflight.and_then(|check| check(self.job.cancel_flag()).err());
         let mut policy = None;
         let result = if failure.is_some() || self.job.cancel_requested() {
             Err(io::Error::from(io::ErrorKind::Interrupted))

@@ -22,7 +22,7 @@ fn lifecycle_completion_is_consumed_once_by_its_engine() {
             &["stop", "--", &"a".repeat(64)],
             Duration::from_secs(1),
             JobOutput::Hidden,
-            Some(Box::new(|| {
+            Some(Box::new(|_| {
                 Err("Fixture stops before running Docker.".into())
             })),
         )

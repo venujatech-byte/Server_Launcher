@@ -52,7 +52,7 @@ fn canceling_pending_jobs_releases_capacity_while_the_worker_is_busy() {
     let (entered, busy) = mpsc::channel();
     let (release, wait) = mpsc::channel::<()>();
     queue.submit_checked(JobEngine::Local(&engine), "version", &[], Duration::from_secs(1),
-        JobOutput::Hidden, Some(Box::new(move || {
+        JobOutput::Hidden, Some(Box::new(move |_| {
             entered.send(()).unwrap();
             let _ = wait.recv();
             Err("Fixture stopped before dispatch".into())
@@ -70,7 +70,7 @@ fn canceling_pending_jobs_releases_capacity_while_the_worker_is_busy() {
     assert_eq!(snapshot.details.probe, Probe::ContainerName("fixture".into()));
     let mut submit = || queue.submit_checked(JobEngine::Local(&engine), "version", &[],
         Duration::from_secs(1), JobOutput::Hidden,
-        Some(Box::new(|| Err("Fixture stopped before dispatch".into()))));
+        Some(Box::new(|_| Err("Fixture stopped before dispatch".into()))));
     let wakes_before_enqueue = wakes.load(Ordering::Relaxed);
     let jobs = (0..16).map(|_| submit().unwrap()).collect::<Vec<_>>();
     assert_eq!(wakes.load(Ordering::Relaxed), wakes_before_enqueue + 16);

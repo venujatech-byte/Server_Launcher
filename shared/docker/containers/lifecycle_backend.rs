@@ -66,7 +66,7 @@ pub(super) fn submit(
     }
     let target = engine.clone();
     let expected = review.clone();
-    let check = Box::new(move || {
+    let check: crate::docker::jobs::Preflight = Box::new(move |_| {
         let details = target
             .inspect("container", &expected.id)
             .map_err(|_| {

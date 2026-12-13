@@ -90,7 +90,7 @@ pub fn push(
             &["push", "--", &reference],
             Duration::from_secs(900),
             JobOutput::Redact(Vec::new()),
-            Some(Box::new(move || {
+            Some(Box::new(move |_| {
                 let info = crate::docker::images::inspect_image(&target, &reviewed)?;
                 if info["Id"].as_str() == Some(&expected) {
                     Ok(())

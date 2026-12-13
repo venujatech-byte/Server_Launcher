@@ -280,7 +280,7 @@ impl Job {
         }
     }
 }
-pub(super) type Preflight = Box<dyn FnOnce() -> Result<(), String> + Send>;
+pub(super) type Preflight = Box<dyn FnOnce(&AtomicBool) -> Result<(), String> + Send>;
 
 enum Task {
     Command(Command),

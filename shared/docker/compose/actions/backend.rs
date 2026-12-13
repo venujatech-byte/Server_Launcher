@@ -44,7 +44,7 @@ pub(super) fn enqueue(engine: &Engine, queue: &mut JobQueue, confirm: &Confirm) 
     let action = confirm.action;
     let remove_volumes = confirm.options.volumes;
     let effective_digest = confirm.effective_digest;
-    let check = Box::new(move || {
+    let check: crate::docker::jobs::Preflight = Box::new(move |_| {
         let current = footprint(&target, &project, None)?;
         if current != reviewed {
             return Err(

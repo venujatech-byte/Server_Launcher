@@ -94,7 +94,7 @@ impl Progress {
 }
 
 pub struct Request {
-    engine: Engine,
+    pub(in crate::docker) engine: Engine,
     spec: BuildSpec,
     progress: Arc<Mutex<Progress>>,
     check: bool,
@@ -237,7 +237,7 @@ impl Builds {
             console: Some((console, engine_name.clone())),
             ..Default::default()
         };
-        let job = self.enqueue(
+        self.enqueue(
             &engine_name,
             queue,
             Request {
@@ -248,8 +248,7 @@ impl Builds {
                 upload,
                 recipe,
             },
-        )?;
-        Ok(job)
+        )
     }
 
     fn enqueue(
@@ -259,21 +258,11 @@ impl Builds {
         request: Request,
     ) -> Result<Job, String> {
         request.spec.validate(&request.engine)?;
-        let Request {
-            engine,
-            spec,
-            progress,
-            check,
-            upload,
-            ..
-        } = &request;
-        let totals = upload
-            .as_ref()
-            .map(|manifest| (manifest.files.len(), manifest.bytes));
-        let engine = engine.clone();
-        let (spec, progress, check) = (spec.clone(), progress.clone(), *check);
-        let job = queue
-            .submit_build(engine.job_engine(), request, check)
+        let totals = request.upload.as_ref().map(|manifest| (manifest.files.len(), manifest.bytes));
+        let spec = request.spec.clone();
+        let progress = Arc::clone(&request.progress);
+        let check = request.check;
+        let job = queue.submit_build(request, check)
             .map_err(|error| error.to_string())?;
         self.selected = Some(self.history.len());
         self.history.push(Record {

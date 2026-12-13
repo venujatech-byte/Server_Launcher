@@ -160,7 +160,7 @@ impl JobQueue {
 
     pub(super) fn enqueue_prepared(
         &mut self,
-        engine: &JobEngine<'_>,
+        (target, remote): (JobTarget, bool),
         operation: &str,
         details: JobDetails,
         timeout: Duration,
@@ -168,7 +168,6 @@ impl JobQueue {
         preflight: Option<Preflight>,
         task: Task,
     ) -> io::Result<Job> {
-        let target = engine.job_target();
         let worker = match self.workers.entry(target.clone()) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Worker::start()?),
@@ -187,7 +186,7 @@ impl JobQueue {
             _ => None,
         };
         let mut job = Job::from_snapshot(JobSnapshot {
-            target: target.clone(),
+            target,
             operation: operation.into(),
             id,
             details,
@@ -211,7 +210,7 @@ impl JobQueue {
         pending.push_back(Pending {
             job: job.clone(),
             timeout,
-            remote: matches!(engine, JobEngine::Ssh(_)),
+            remote,
             output,
             preflight,
             task,

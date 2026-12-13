@@ -107,14 +107,10 @@ impl Containers {
                 let p = page::theme(ui);
                 let widths = columns(ui.available_width(), ui.spacing().item_spacing.x);
                 let [name_width, status_width, image_width, ports_width] = widths;
-                let column_count = 1 + widths[1..].iter().filter(|width| **width > 0.0).count();
-                let headers = [
-                    ("CONTAINER", name_width),
-                    ("STATUS", status_width),
-                    ("IMAGE", image_width),
-                    ("PORTS", ports_width),
-                ];
-                page::table_header(ui, &headers[..column_count]);
+                let labels = ["Container", "Status", "Image", "Ports"];
+                page::table_header(ui, std::array::from_fn(|i| {
+                    if i == 0 || widths[i] > 0.0 { labels[i] } else { "" }
+                }), widths);
                 let label_height = ui.text_style_height(&egui::TextStyle::Body);
                 let small_height = ui.text_style_height(&egui::TextStyle::Small);
                 let two_lines = (label_height + small_height + 2.0).ceil();

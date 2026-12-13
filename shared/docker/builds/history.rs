@@ -18,17 +18,9 @@ impl Builds {
                     page::filter(ui, &mut self.filter, state, label);
                 }
             });
-            let columns = [
-                (0.30, "PROJECT"),
-                (0.28, "TAG"),
-                (0.24, "STATUS"),
-                (0.12, "WHEN"),
-            ];
             let width = (ui.available_width() - 26.0).max(0.0);
-            page::table_header(
-                ui,
-                &columns.map(|(fraction, heading)| (heading, width * fraction)),
-            );
+            let widths = [0.30, 0.28, 0.24, 0.12].map(|fraction| width * fraction);
+            page::table_header(ui, ["Project", "Tag", "Status", "When"], widths);
             if self.history_target.as_ref() != Some(target) {
                 self.history_target = Some(target.clone());
                 self.visible.invalidate();
@@ -60,12 +52,12 @@ impl Builds {
                 let queued: chrono::DateTime<chrono::Local> = job.queued_at.into();
                 let active = self.selected == Some(index);
                 if page::table_row(ui, index, project, index, active, true, 24.0, |ui| {
-                    cell(ui, project, width * columns[0].0, p.text_primary);
-                    cell(ui, &record.spec.tag, width * columns[1].0, p.text_primary);
+                    cell(ui, project, widths[0], p.text_primary);
+                    cell(ui, &record.spec.tag, widths[1], p.text_primary);
                     let status = state(job.state);
                     let check = record.check.then(|| format!("Check · {status}"));
-                    cell(ui, check.as_deref().unwrap_or(status), width * columns[2].0, job.state.color(&p));
-                    cell(ui, &queued.format("%H:%M").to_string(), width * columns[3].0, p.text_muted);
+                    cell(ui, check.as_deref().unwrap_or(status), widths[2], job.state.color(&p));
+                    cell(ui, &queued.format("%H:%M").to_string(), widths[3], p.text_muted);
                 }) {
                     self.selected = Some(index);
                 }

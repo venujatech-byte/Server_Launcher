@@ -124,16 +124,7 @@ pub(super) fn table(ui: &mut Ui, rows: &[Usage]) {
             let p = page::theme(ui);
             let content = width - 20.0 - 4.0 * ui.spacing().item_spacing.x;
             let widths = [0.32, 0.11, 0.11, 0.17, 0.29].map(|fraction| content * fraction);
-            page::table_header(
-                ui,
-                &[
-                    ("Type", widths[0]),
-                    ("Total", widths[1]),
-                    ("Active", widths[2]),
-                    ("Size", widths[3]),
-                    ("Reclaimable", widths[4]),
-                ],
-            );
+            page::table_header(ui, ["Type", "Total", "Active", "Size", "Reclaimable"], widths);
             let centered = egui::Layout::left_to_right(egui::Align::Center);
             let label_height = ui.text_style_height(&egui::TextStyle::Body);
             let reclaim_height = label_height + ui.spacing().item_spacing.y + 4.0;

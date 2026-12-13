@@ -38,12 +38,9 @@ impl Images {
             let tag_width = width * if show_size { 0.21 } else { 0.31 };
             let size_width = if show_size { width * 0.24 } else { 0.0 };
             let repo_width = width - tag_width - size_width;
-            let mut columns = vec![("REPOSITORY", repo_width), ("TAG", tag_width)];
-            if show_size {
-                columns.push(("SIZE", size_width));
-            }
-            columns.push(("IN USE", in_use_width));
-            page::table_header(ui, &columns);
+            let size = if show_size { "Size" } else { "" };
+            page::table_header(ui, ["Repository", "Tag", size, "In use"],
+                [repo_width, tag_width, size_width, in_use_width]);
             self.visible.update(
                 &self.query,
                 self.filter,

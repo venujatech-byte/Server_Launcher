@@ -18,10 +18,10 @@ fn columns(available: f32, spacing: f32) -> [(&'static str, f32); 5] {
         .map(|width| width + spacing)
         .sum::<f32>();
     [
-        ("NETWORK", (width - reserved).max(0.0)),
-        ("DRIVER", driver),
-        ("SUBNET", subnet),
-        ("CONTAINERS", count),
+        ("Network", (width - reserved).max(0.0)),
+        ("Driver", driver),
+        ("Subnet", subnet),
+        ("Containers", count),
         ("", badge),
     ]
 }
@@ -45,11 +45,8 @@ impl Networks {
             }
             let columns = columns(ui.available_width(), ui.spacing().item_spacing.x);
             let [(_, name_width), (_, driver), (_, subnet), (_, count), (_, badge)] = columns;
-            let headers: Vec<_> = columns
-                .into_iter()
-                .filter(|(label, width)| !label.is_empty() && *width > 0.0)
-                .collect();
-            page::table_header(ui, &headers);
+            page::table_header(ui, columns.map(|(label, width)| if width > 0.0 { label } else { "" }),
+                columns.map(|(_, width)| width));
             self.visible.update(
                 &self.search,
                 self.filter,

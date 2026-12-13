@@ -21,14 +21,7 @@ impl Volumes {
             let name_width = width * 0.39;
             let driver_width = width * 0.19;
             let used_width = width - name_width - driver_width;
-            page::table_header(
-                ui,
-                &[
-                    ("VOLUME", name_width),
-                    ("DRIVER", driver_width),
-                    ("USED BY", used_width),
-                ],
-            );
+            page::table_header(ui, ["Volume", "Driver", "Used by"], [name_width, driver_width, used_width]);
             self.visible.update(
                 &self.search,
                 self.filter,

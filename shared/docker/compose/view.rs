@@ -26,7 +26,7 @@ impl Compose {
             }
             let name_width = ui.available_width() * 0.59;
             let status_width = (ui.available_width() - name_width - 26.0).max(0.0);
-            page::table_header(ui, &[("PROJECT", name_width), ("STATUS", status_width)]);
+            page::table_header(ui, ["Project", "Status"], [name_width, status_width]);
             self.filter_projects(target);
             if self.visible.rows.is_empty() {
                 if self.list_loaded {

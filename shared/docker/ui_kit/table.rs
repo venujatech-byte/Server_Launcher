@@ -250,18 +250,16 @@ pub(in crate::docker) fn chip(ui: &mut Ui, text: &str, color: egui::Color32) {
         });
 }
 
-pub(in crate::docker) fn table_header(ui: &mut Ui, columns: &[(&str, f32)]) {
+pub(in crate::docker) fn table_header<const N: usize>(ui: &mut Ui, labels: [&str; N], widths: [f32; N]) {
     ui.scope(|ui| {
         ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
         let p = theme(ui);
         ui.horizontal(|ui| {
             ui.add_space(10.0);
-            for &(label, width) in columns {
-                let mut title = label.to_ascii_lowercase();
-                if let Some(first) = title.get_mut(..1) {
-                    first.make_ascii_uppercase();
+            for (label, width) in labels.into_iter().zip(widths) {
+                if !label.is_empty() {
+                    cell(ui, label, width, p.text_muted);
                 }
-                cell(ui, &title, width, p.text_muted);
             }
         });
     });

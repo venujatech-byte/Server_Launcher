@@ -140,6 +140,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A120. Open volume confirmation ignored failed refreshes. | volumes/dialog_confirm.rs confirm only checked connection and job state. | Medium | Repeat overview eligibility in the dialog and compare the reviewed identity. Retain the backend preflight. | Prevent submitting a stale removal. | Implemented, regression compiled only. |
 | A121. Build submission cloned its engine solely for queue routing. | builds/mod.rs enqueue passed a duplicate engine to submit_build. | Medium | Derive the queue target and SSH flag from the request before moving it. | Avoid a redundant engine and credential copy. | Implemented, before and after not measured. |
 | A122. Rebuild eligibility locked every earlier job on repaint. | builds/mod.rs rebuild_spec walked history and fetched one snapshot per candidate. | Medium | Binary search append-only queue IDs and check state only on the matching job. | Limit locking to a single record. | Implemented, before and after not measured. |
+| A123. Resource headers allocated formatted titles on every frame. | ui_kit/table.rs table_header and Images and Networks list builders copied static headings. | Low | Pass final labels with equal-length width arrays and skip hidden headings. | Avoid per-frame formatting and temporary vectors. | Implemented, before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

@@ -101,12 +101,8 @@ impl JobsView {
             let status_width = if width >= 280.0 { 108.0 } else { 80.0 };
             let time_width = if show_started { width * 0.28 } else { 0.0 };
             let operation_width = (width - status_width - time_width).max(36.0);
-            let columns = [
-                ("OPERATION", operation_width),
-                ("STATUS", status_width),
-                ("STARTED", time_width),
-            ];
-            page::table_header(ui, &columns[..if show_started { 3 } else { 2 }]);
+            let started = if show_started { "Started" } else { "" };
+            page::table_header(ui, ["Operation", "Status", started], [operation_width, status_width, time_width]);
 
             let rows = &self.history.rows[self.filter as usize];
             let entries = &self.history.entries;

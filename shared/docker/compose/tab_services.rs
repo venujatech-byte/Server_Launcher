@@ -111,15 +111,7 @@ fn service_table(ui: &mut Ui, services: &[Service], table_width: f32) {
     let p = page::theme(ui);
     let width = table_width - 54.0;
     let widths = [width * 0.19, width * 0.28, width * 0.25, width * 0.28];
-    page::table_header(
-        ui,
-        &[
-            ("Service", widths[0]),
-            ("Image", widths[1]),
-            ("Status", widths[2]),
-            ("Ports", widths[3]),
-        ],
-    );
+    page::table_header(ui, ["Service", "Image", "Status", "Ports"], widths);
     let row_height = ui.spacing().interact_size.y;
     let badge_height = ui.text_style_height(&egui::TextStyle::Small) + 4.0;
     let centered = egui::Layout::left_to_right(egui::Align::Center);

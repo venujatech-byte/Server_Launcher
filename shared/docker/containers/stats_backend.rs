@@ -72,7 +72,7 @@ pub(super) fn start_stream(
     wake: impl Fn() + Send + 'static,
 ) -> io::Result<Pending> {
     let command = engine
-        .command(DockerCommand::new(engine.target(), "stats").args(["--format", "json", "--", id]));
+        .stream_command(DockerCommand::new(engine.target(), "stats").args(["--format", "json", "--", id]));
     let (done, receive) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let latest = Arc::new(Mutex::new(None));

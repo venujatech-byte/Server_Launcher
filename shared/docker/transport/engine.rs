@@ -101,6 +101,14 @@ impl Engine {
         }
     }
 
+    /// Read-only streams may share the profile socket. Keep mutations on their own connection.
+    pub(in crate::docker) fn stream_command(&self, docker: DockerCommand) -> Command {
+        match self {
+            Self::Local(_) => self.command(docker),
+            Self::Remote(ssh) => remote_query_command(ssh, &remote_docker_command(&docker)),
+        }
+    }
+
     pub(in crate::docker) fn command(&self, docker: DockerCommand) -> Command {
         match self {
             Self::Local(_) => {

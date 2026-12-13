@@ -247,3 +247,19 @@ pub(in crate::docker) fn remote_query_command(engine: &SshEngine, script: &str) 
         ssh_query_command(&engine.host, request, socket.as_deref())
     })
 }
+
+#[cfg(unix)]
+#[test]
+fn streams_reuse_the_private_socket_while_writes_stay_independent() {
+    let host = crate::remote::parse_ssh_config_str(
+        "Host fixture\n HostName fixture.invalid\n User deploy\n", std::path::Path::new("/tmp"),
+    ).remove(0);
+    let query = QuerySession::new();
+    let socket = query.path().unwrap();
+    let engine = Engine::Remote(SshEngine {
+        host, query, platform: None, endpoint: EngineTarget::endpoint("unix:///var/run/docker.sock").unwrap(),
+    });
+    let uses_socket = |command: Command| command.get_args().any(|arg| arg == socket.as_os_str());
+    assert!(uses_socket(engine.stream_command(DockerCommand::new(engine.target(), "stats"))));
+    assert!(!uses_socket(engine.command(DockerCommand::new(engine.target(), "start"))));
+}

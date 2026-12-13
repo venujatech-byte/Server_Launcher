@@ -160,6 +160,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A140. Tunnel reader startup could panic after SSH launch. | containers/preview/backend.rs start used thread::spawn and expected piped stderr. | High | Use fallible reader startup, reap SSH on failure and report the cause. | Avoid unattended forwards. | Implemented, regression compiled only. |
 | A141. Stats startup lost reader errors. | containers/stats_backend.rs start_stream expected stdout and reported thread failure as an ended stream. | Medium | Reuse the event reader startup guard in transport/engine.rs to reap the child and propagate failures. | Preserve the startup cause and prevent orphaned workers. | Implemented, regression compiled only. |
 | A142. Event and stats readers duplicated stream ownership. | transport/events.rs start and containers/stats_backend.rs start_stream repeated thread, pipe and shutdown code. | Low | Share bounded stdout delivery and cleanup while keeping event and stats policies local. | One shutdown order for both streams. | Consolidated, compile checked. |
+| A143. Container and Compose streams bypassed the cached SSH socket. | containers/logs_backend.rs container_logs, stats_backend.rs start_stream and compose/actions/preflight.rs logs_command selected independent connections. | Medium | Use the same read transport as events and Compose queries. Keep writes independent. | Allow reuse for logs and stats on Unix. | Implemented, before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

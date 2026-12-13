@@ -123,13 +123,7 @@ impl Events {
             .spawn(move || {
                 let mut cursor = None;
                 while !worker_cancel.load(Ordering::Acquire) {
-                    let docker = event_command(&engine, cursor);
-                    let command = match &engine {
-                        Engine::Local(_) => engine.command(docker),
-                        Engine::Remote(ssh) => {
-                            crate::docker::remote_query_command(ssh, &crate::docker::remote_docker_command(&docker))
-                        }
-                    };
+                    let command = engine.stream_command(event_command(&engine, cursor));
                     let _ = super::engine::with_stream(command, "docker-event-reader", 32, next_event, |receive| {
                         while !worker_cancel.load(Ordering::Acquire) {
                             match receive.recv_timeout(Duration::from_millis(250)) {

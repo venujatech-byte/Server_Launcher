@@ -251,7 +251,7 @@ pub(in crate::docker) fn logs_command(
     if follow {
         docker = docker.arg("--follow");
     }
-    Ok(compose_command(engine, docker))
+    Ok(crate::docker::compose::compose_query(engine, docker))
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@ pub(super) fn container_logs(engine: &Engine, id: &str, tail: &str, follow: bool
         args.push("--follow");
     }
     args.extend(["--", id]);
-    engine.command(DockerCommand::new(engine.target(), "container").args(args))
+    engine.stream_command(DockerCommand::new(engine.target(), "container").args(args))
 }
 
 #[derive(Default)]

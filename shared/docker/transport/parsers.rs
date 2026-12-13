@@ -1,5 +1,21 @@
 //! Parse Docker JSON and display units without treating formatted values as exact.
 
+use std::io::{self, BufRead, Read};
+
+/// False means EOF. A discarded record leaves an empty buffer, distinct from a blank line.
+pub(in crate::docker) fn bounded_line(reader: &mut impl BufRead, limit: u64, line: &mut Vec<u8>) -> io::Result<bool> {
+    line.clear();
+    if (&mut *reader).take(limit).read_until(b'\n', line)? == 0 {
+        return Ok(false);
+    }
+    if !line.ends_with(b"\n") {
+        // Never parse the tail of an oversized diagnostic or JSON record as a new line.
+        reader.skip_until(b'\n')?;
+        line.clear();
+    }
+    Ok(true)
+}
+
 pub fn bound_output(bytes: &[u8], max_bytes: usize) -> Vec<u8> {
     bytes[..bytes.len().min(max_bytes)].to_vec()
 }

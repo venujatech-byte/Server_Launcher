@@ -1,6 +1,6 @@
 //! Decode bounded Docker event records and identify affected resource types.
 
-use std::io::{self, BufRead, Read};
+use std::io::{self, BufRead};
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Event {
@@ -24,24 +24,15 @@ pub(super) enum Resource {
 
 pub(super) fn next_event(reader: &mut impl BufRead) -> io::Result<Option<Event>> {
     let mut line = Vec::new();
-    loop {
-        line.clear();
-        if (&mut *reader)
-            .take(64 * 1024)
-            .read_until(b'\n', &mut line)?
-            == 0
-        {
-            return Ok(None);
-        }
-        if line.last() != Some(&b'\n') {
-            // Drain the unread part without growing the parse buffer.
-            reader.skip_until(b'\n')?;
+    while crate::docker::parsers::bounded_line(reader, 64 * 1024, &mut line)? {
+        if line.is_empty() {
             return Ok(Some(Event::Gap));
         }
         if !line.iter().all(u8::is_ascii_whitespace) {
             return Ok(Some(parse_event(&line).unwrap_or(Event::Gap)));
         }
     }
+    Ok(None)
 }
 
 pub(super) fn parse_event(line: &[u8]) -> Option<Event> {

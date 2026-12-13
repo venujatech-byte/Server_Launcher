@@ -5,7 +5,7 @@ use crate::docker::{
 };
 use serde_json::Value;
 use std::{
-    io::{self, BufRead, Read},
+    io::{self, BufRead},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
@@ -117,27 +117,17 @@ pub(super) fn start_stream(
 
 fn read_sample(reader: &mut impl BufRead) -> io::Result<Option<Sample>> {
     let mut line = Vec::new();
-    loop {
-        line.clear();
-        if (&mut *reader).take(8 * 1024).read_until(b'\n', &mut line)? == 0 {
-            return Ok(None);
-        }
-        if line.last() != Some(&b'\n') {
-            reader.skip_until(b'\n')?;
-            continue;
-        }
+    while crate::docker::parsers::bounded_line(reader, 8 * 1024, &mut line)? {
         // Docker CLI can prefix streamed rows with terminal cursor and clear sequences.
-        if let Some(start) = line.iter().position(|&byte| byte == b'{') {
-            let json = &line[start..];
-            if let Some(end) = json.iter().rposition(|&byte| byte == b'}') {
-                if let Ok(value) = serde_json::from_slice::<Value>(&json[..=end]) {
-                    if value["CPUPerc"].is_string() {
-                        return Ok(Some(Sample::from_json(&value)));
-                    }
-                }
-            }
+        let Some(start) = line.iter().position(|&byte| byte == b'{') else { continue };
+        let json = &line[start..];
+        let Some(end) = json.iter().rposition(|&byte| byte == b'}') else { continue };
+        let Ok(value) = serde_json::from_slice::<Value>(&json[..=end]) else { continue };
+        if value["CPUPerc"].is_string() {
+            return Ok(Some(Sample::from_json(&value)));
         }
     }
+    Ok(None)
 }
 
 #[cfg(test)]

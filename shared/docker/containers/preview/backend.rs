@@ -2,7 +2,7 @@
 
 use super::{SshEngine, Tunnel};
 use std::{
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader},
     net::{IpAddr, TcpListener},
     process::{Child, Stdio},
     sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc},
@@ -121,14 +121,8 @@ fn listener_ready(reader: &mut impl BufRead, local: u16) -> std::io::Result<bool
     let check = format!("debug1: Local forwarding listening on 127.0.0.1 port {local}.");
     let mut addressed = false;
     let mut line = Vec::new();
-    loop {
-        line.clear();
-        if (&mut *reader).take(16 * 1024).read_until(b'\n', &mut line)? == 0 {
-            return Ok(false);
-        }
-        if !line.ends_with(b"\n") {
-            // A tail fragment must never count as a fresh SSH diagnostic.
-            reader.skip_until(b'\n')?;
+    while crate::docker::parsers::bounded_line(reader, 16 * 1024, &mut line)? {
+        if line.is_empty() {
             addressed = false;
             continue;
         }
@@ -140,6 +134,7 @@ fn listener_ready(reader: &mut impl BufRead, local: u16) -> std::io::Result<bool
             return Ok(true);
         }
     }
+    Ok(false)
 }
 
 #[test]

@@ -95,7 +95,7 @@ impl Volumes {
                 }
             }
             if refresh {
-                self.select(ui, engine, name.clone());
+                self.select(ui, engine, name.clone(), None);
             }
             let mut measure_clicked = false;
             egui::ScrollArea::vertical()

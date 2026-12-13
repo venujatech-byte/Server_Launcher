@@ -35,13 +35,12 @@ impl Volumes {
                     ("USED BY", used_width),
                 ],
             );
-            let attachments = inventory.attachments.as_ref().ok();
             self.visible.update(
                 &self.search,
                 self.filter,
                 &inventory.rows,
                 |row, filter, query| {
-                    let used = attachments.map(|index| index.get(&row.name).is_some_and(|items| !items.is_empty()));
+                    let used = inventory.attachments_for(&row.name).map(|items| !items.is_empty());
                     filter.matches(used) && row.name.to_lowercase().contains(query)
                 },
             );
@@ -52,8 +51,7 @@ impl Volumes {
             let row_content = ui.spacing().interact_size.y.max(20.0);
             self.visible.show_rows(ui, "docker-volume-list", row_content, |ui, visible, source| {
                 let row = &inventory.rows[source];
-                let attached = attachments
-                    .map(|index| index.get(&row.name).map_or(&[][..], Vec::as_slice));
+                let attached = inventory.attachments_for(&row.name);
                 let selected = self.selected.as_deref() == Some(&row.name);
                 if page::table_row(
                     ui,

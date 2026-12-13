@@ -59,6 +59,12 @@ pub(super) struct Inventory {
     pub(super) attachments: Result<AttachmentIndex, String>,
 }
 
+impl Inventory {
+    pub(super) fn attachments_for(&self, name: &str) -> Option<&[Attachment]> {
+        self.attachments.as_ref().ok().map(|index| index.get(name).map_or(&[][..], Vec::as_slice))
+    }
+}
+
 pub(super) struct Inspection {
     pub(super) volume: Details,
     pub(super) attachments: Vec<Attachment>,
@@ -157,7 +163,7 @@ pub(super) fn add_attachments(index: &mut AttachmentIndex, container: Container)
     Ok(())
 }
 
-fn inspect_details(engine: &Engine, name: &str, cancel: Option<&AtomicBool>) -> Result<Details, String> {
+pub(super) fn inspect_details(engine: &Engine, name: &str, cancel: Option<&AtomicBool>) -> Result<Details, String> {
     if !valid_name(name) {
         return Err("Enter a valid Docker volume name.".into());
     }

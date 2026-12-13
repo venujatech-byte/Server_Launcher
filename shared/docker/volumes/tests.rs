@@ -37,6 +37,11 @@ fn stopped_container_mounts_count_and_bind_mounts_do_not() {
     assert_eq!(index["pgdata"][0].state, "exited");
     assert!(index["pgdata"][0].writable);
     assert_eq!(index["pgdata"][0].destination, "/data");
+    let mut inventory = Inventory { rows: vec![], attachments: Ok(index) };
+    assert_eq!(inventory.attachments_for("pgdata").unwrap().len(), 1);
+    assert!(inventory.attachments_for("other").unwrap().is_empty());
+    inventory.attachments = Err("incomplete".into());
+    assert!(inventory.attachments_for("pgdata").is_none());
 }
 
 #[test]

@@ -118,7 +118,8 @@ impl Volumes {
                     if let Some(name) = self.selected.clone() {
                         if inventory.rows.iter().any(|row| row.name == name) {
                             if !stale && self.inspecting.is_none() {
-                                self.select(ui, engine, name);
+                                let attachments = inventory.attachments_for(&name).map(<[_]>::to_vec);
+                                self.select(ui, engine, name, attachments);
                             }
                         } else {
                             self.selected = None;
@@ -141,7 +142,7 @@ impl Volumes {
         }
         if !stale && std::mem::take(&mut self.resume_inspection) {
             if let Some(name) = self.selected.clone() {
-                self.select(ui, engine, name);
+                self.select(ui, engine, name, None);
             }
         }
         if let Some(result) = Read::poll(&mut self.inspecting) {
@@ -160,7 +161,7 @@ impl Volumes {
         });
         if let Some(name) = selection {
             self.close_form();
-            self.select(ui, engine, name);
+            self.select(ui, engine, name, None);
         }
         self.confirm(ui, engine, engine_name, queue, stale || busy);
         focus
@@ -176,7 +177,7 @@ impl Volumes {
         self.inspected = Some(result);
     }
 
-    fn select(&mut self, ui: &Ui, engine: &Engine, name: String) {
+    fn select(&mut self, ui: &Ui, engine: &Engine, name: String, attachments: Option<Vec<Attachment>>) {
         if self.selected.as_deref() != Some(&name) {
             self.inspected = None;
             self.measure = None;
@@ -185,7 +186,11 @@ impl Volumes {
         self.selected = Some(name.clone());
         self.resume_inspection = false;
         self.inspecting = Some(Read::start(ui, engine, move |engine, cancel| {
-            inspect(engine, &name, Some(cancel))
+            // Only the inventory that triggered this refresh may supply attachments.
+            match attachments {
+                Some(attachments) => Ok(Inspection { volume: inspect_details(&engine, &name, Some(cancel))?, attachments }),
+                None => inspect(engine, &name, Some(cancel)),
+            }
         }));
     }
 }

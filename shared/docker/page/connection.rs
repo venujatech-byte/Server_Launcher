@@ -219,6 +219,10 @@ impl Drop for PendingProbe {
 }
 
 impl DockerPage {
+    pub(crate) fn take_ssh_refresh(&mut self) -> Option<String> {
+        self.ssh_refresh.take()
+    }
+
     pub(crate) fn reconnect_ssh(&mut self, host: &SshRemoteHost) {
         let key = crate::docker::ssh_engine::profile_binding(host);
         // Existing readers keep their own handle until canceled. Discovery gets a new socket.

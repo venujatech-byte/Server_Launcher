@@ -73,6 +73,7 @@ pub struct DockerPage {
     target: String,
     pending: Option<PendingProbe>,
     recheck: bool,
+    ssh_refresh: Option<String>,
     connection: Option<Connection>,
     probe_failure: Option<(&'static str, String)>,
     inventory_cache: HashMap<String, CachedInventory>,

@@ -85,8 +85,9 @@ impl LauncherApp {
                     )
                     .fill(p.bg_button)
                     .rounding(Rounding::same(8.0));
-                    if ui.add_enabled(!is_scanning, refresh).hover_tip("Refresh listening ports").clicked() {
-                        self.trigger_remote_scan(host);
+                    if ui.add_enabled(!is_scanning, refresh).hover_tip("Retry a failed SSH connection and refresh listening ports").clicked() {
+                        self.ensure_remote_connected(host, true);
+                        self.schedule_remote_scan(host, 0, ui.ctx().clone());
                     }
                 });
             });

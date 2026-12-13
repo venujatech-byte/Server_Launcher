@@ -244,6 +244,7 @@ impl DockerPage {
             .on_disabled_hover_text(reason.unwrap_or_default())
             .clicked()
         {
+            self.ssh_refresh = host.map(|host| host.id.clone());
             if reconnect {
                 if let Some(host) = host {
                     self.reconnect_ssh(host);

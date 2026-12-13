@@ -3867,6 +3867,11 @@ impl eframe::App for LauncherApp {
                         ctx.request_repaint();
                     }
                 });
+            if let Some(id) = self.docker_page.take_ssh_refresh() {
+                if let Some(host) = self.ssh_hosts.iter().find(|host| host.id == id) {
+                    self.ensure_remote_connected(host, true);
+                }
+            }
             if self.docker_page.take_sudo_hosts_changed() {
                 self.persist_config();
             }

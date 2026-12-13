@@ -30,7 +30,7 @@ impl LauncherApp {
         };
 
         // Ensure background connection check has started
-        self.ensure_remote_connected(&host);
+        self.ensure_remote_connected(&host, false);
 
         let status = {
             let map = self.remote_connection_status.lock().unwrap();

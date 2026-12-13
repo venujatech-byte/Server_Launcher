@@ -1,5 +1,18 @@
 use super::*;
 
+fn needs_ssh_check(status: Option<&Result<String, String>>, manual: bool) -> bool {
+    status.is_none_or(|result| manual && result.is_err())
+}
+
+#[test]
+fn only_manual_refresh_retries_a_cached_ssh_failure() {
+    let timeout = Err("SSH probe exceeded its deadline".to_owned());
+    assert!(!needs_ssh_check(Some(&timeout), false));
+    assert!(needs_ssh_check(Some(&timeout), true));
+    assert!(!needs_ssh_check(Some(&Ok(String::new())), true));
+    assert!(needs_ssh_check(None, false));
+}
+
 impl LauncherApp {
     pub(in crate::app) fn remote_host_lifetime(&self, host: &SshRemoteHost) -> Option<Arc<()>> {
         if !self.ssh_hosts.iter().any(|configured| configured == host) {
@@ -54,17 +67,17 @@ impl LauncherApp {
         }
     }
 
-    pub(in crate::app) fn ensure_remote_connected(&self, host: &SshRemoteHost) {
+    pub(in crate::app) fn ensure_remote_connected(&self, host: &SshRemoteHost, manual: bool) {
         let is_testing = {
             let connecting = self.remote_connecting.lock().unwrap();
             connecting.contains(&host.id)
         };
-        let has_status = {
+        let needs_check = {
             let status = self.remote_connection_status.lock().unwrap();
-            status.contains_key(&host.id)
+            needs_ssh_check(status.get(&host.id), manual)
         };
 
-        if !is_testing && !has_status {
+        if !is_testing && needs_check {
             self.test_remote_host(host);
         }
     }

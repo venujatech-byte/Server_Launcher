@@ -1,0 +1,16 @@
+# Dockerize from Servers
+
+Both editions define the same 42 Add Server templates in `src/modals.rs`. This audit covers the saved command, project scan, generated files and handoff to Buildx. Detection must never execute a project, copy a stored shell command into an image, or import server environment values. Builds can execute project code and require a separate user action.
+
+| Finding | Evidence | Severity | Change needed | Status |
+| --- | --- | --- | --- | --- |
+| D1. Server identity is lost | Both editions, server_detail.rs and app.rs, ProjectReview::new and SshProject::new | High | Carry a recognized launch profile and port from local and SSH entries. Discard hints on folder or source changes. | Confirmed |
+| D2. Detection assumes npm and Vite | dockerize/backend.rs detect and backend/remote.rs detect_remote | High | Read bounded project manifests as data on both machines, with matching pre-build checks. | Confirmed |
+| D3. Generation only supports Vite | dockerize/templates.rs generate and review/recipe.rs recipe | High | Generate reviewed per-runtime Dockerfiles, ignores and optional Compose mappings. Keep state and credentials outside images. | Confirmed |
+| D4. Review assumes Node, npm and a static web server | review/form/setup.rs detected_setup and review/form.rs mode_tabs | Medium | Present actual runtime, start command, prerequisites and container port. | Confirmed |
+| D5. Multi-service launchers cannot be represented by one application image | modals.rs Supabase and Docker Compose presets | High | Hand off to Compose on the source machine, with explicit configuration review. | Confirmed |
+| D6. No regression checks cover the entire menu | dockerize/tests.rs and templates/tests.rs | High | Enumerate the real presets and exercise generation or stack routing in both editions. | Confirmed |
+
+## Verification scope
+
+Offline compile checks cover the tests. Image builds, container startup, network access, platform compatibility, credentials, database persistence and UI interaction require separate runtime verification. A generated recipe alone does not establish runtime compatibility.

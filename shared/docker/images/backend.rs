@@ -44,26 +44,16 @@ const USE_FORMAT: &str = r#"{"id":{{json .Id}},"image":{{json .Image}},"name":{{
 
 pub(super) fn inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory, String> {
     let list = DockerCommand::new(engine.target(), "images").args(LIST_FLAGS.iter().copied());
-    if let Some(output) = crate::docker::inventory::remote_snapshot(&engine, list, None, USE_FORMAT, cancel)? {
-        let snapshot = crate::docker::inventory::split_snapshot(&output)?;
-        let images = image_rows(snapshot.rows)?;
-        let dependents = if images.is_empty() {
-            Some(HashMap::new())
-        } else {
-            snapshot.attachments.and_then(|(ids, inspected)| {
-                let requested = resource_ids(ids).ok()?;
-                let mut result = HashMap::new();
-                add_uses(&mut result, verified_uses(inspected, &requested).ok()?);
-                Some(result)
-            })
-        };
-        return Ok(Inventory { images, dependents });
-    }
-    let images = image_rows(&engine.read("images", LIST_FLAGS, cancel)?)?;
-    let dependents = if images.is_empty() {
-        Some(HashMap::new())
-    } else {
-        read_dependents(&engine, cancel).ok()
+    let output = crate::docker::inventory::remote_snapshot(&engine, list, None, USE_FORMAT, cancel)?;
+    let snapshot = output.as_deref().map(crate::docker::inventory::split_snapshot).transpose()?;
+    let images = match &snapshot {
+        Some(data) => image_rows(data.rows)?,
+        None => image_rows(&engine.read("images", LIST_FLAGS, cancel)?)?,
+    };
+    let dependents = match snapshot {
+        _ if images.is_empty() => Some(HashMap::new()),
+        Some(data) => data.attachments.and_then(|(ids, rows)| use_index(rows, &resource_ids(ids).ok()?).ok()),
+        None => read_dependents(&engine, cancel).ok(),
     };
     Ok(Inventory { images, dependents })
 }
@@ -82,13 +72,17 @@ fn add_uses(result: &mut HashMap<String, Vec<String>>, uses: Vec<Use>) {
     }
 }
 
+fn use_index(rows: &str, ids: &[String]) -> Result<HashMap<String, Vec<String>>, String> {
+    let mut result = HashMap::new();
+    add_uses(&mut result, verified_uses(rows, ids)?);
+    Ok(result)
+}
+
 pub(in crate::docker) fn dependents(engine: &Engine, cancel: &AtomicBool) -> Result<HashMap<String, Vec<String>>, String> {
-    if let Some(rows) = remote_containers(engine, cancel, &CONTAINER_IDS, USE_FORMAT, verified_uses)? {
-        let mut result = HashMap::new();
-        add_uses(&mut result, rows);
-        return Ok(result);
+    match remote_containers(engine, cancel, &CONTAINER_IDS, USE_FORMAT, use_index)? {
+        Some(index) => Ok(index),
+        None => read_dependents(engine, cancel),
     }
-    read_dependents(engine, cancel)
 }
 
 fn read_dependents(engine: &Engine, cancel: &AtomicBool) -> Result<HashMap<String, Vec<String>>, String> {

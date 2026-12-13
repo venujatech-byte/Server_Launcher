@@ -179,6 +179,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A159. Compose duplicates output reader startup and assumes its pipe exists. | compose/transport.rs capture_with_cancel. | Low | Reuse engine::start_reader with one bounded response. | Share startup error cleanup and remove the pipe assertion. | Refactored, compiled only. |
 | A160. Local Exec spawns the terminal before its waiter, risking panic and an unreaped child. | containers/exec_backend.rs open_local. | Medium | Launch inside a fallible waiter thread and report startup to the caller. | Preserve launch diagnostics without an unowned child. | Implemented, regression compiled only. |
 | A161. Standalone attachment checks repeat SSH setup for each inspect batch. | images/backend.rs dependents, volumes/backend.rs read_attachments and networks/backend.rs inspect_containers. | Medium | Use one eligible ID and inspect script, rejecting incomplete results. Skip repeat batching after a full inventory fallback. | One SSH invocation for a successful standalone attachment scan. | Implemented, before and after not measured. Regression compiled only. |
+| A162. Full and standalone inventories duplicate attachment index construction. | images/backend.rs inventory and volumes/backend.rs read_inventory. | Low | Share each verified index builder and handle empty lists in one place. | Reduce duplicate parsing branches. | Refactored, compiled only. |
 
 ## Static CLI and SSH invocation counts
 

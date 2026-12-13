@@ -82,26 +82,18 @@ const LIST_FLAGS: &[&str] = &["ls", "--format", LIST_FORMAT];
 
 pub(super) fn read_inventory(engine: Engine, cancel: &AtomicBool) -> Result<Inventory, String> {
     let list = crate::docker::DockerCommand::new(engine.target(), "volume").args(LIST_FLAGS.iter().copied());
-    if let Some(output) = crate::docker::inventory::remote_snapshot(&engine, list, None, MOUNT_FORMAT, cancel)? {
-        let snapshot = crate::docker::inventory::split_snapshot(&output)?;
-        let rows = volume_rows(snapshot.rows)?;
-        let attachments = match snapshot.attachments {
-            Some((ids, inspected)) if !rows.is_empty() => (|| {
-                let ids = resource_ids(ids)?;
-                let mut index = HashMap::new();
-                verified_attachments(inspected, &ids, &mut index)?;
-                Ok(index)
-            })(),
-            _ if rows.is_empty() => Ok(HashMap::new()),
-            _ => Err("Could not inspect volume attachments on the selected engine. Refresh to retry.".into()),
-        };
-        return Ok(Inventory { rows, attachments });
-    }
-    let rows = volume_rows(&engine.read("volume", LIST_FLAGS, cancel)?)?;
-    let attachments = if rows.is_empty() {
-        Ok(HashMap::new())
-    } else {
-        read_attachments(&engine, None, cancel)
+    let output = crate::docker::inventory::remote_snapshot(&engine, list, None, MOUNT_FORMAT, cancel)?;
+    let snapshot = output.as_deref().map(crate::docker::inventory::split_snapshot).transpose()?;
+    let rows = match &snapshot {
+        Some(data) => volume_rows(data.rows)?,
+        None => volume_rows(&engine.read("volume", LIST_FLAGS, cancel)?)?,
+    };
+    let attachments = match snapshot {
+        _ if rows.is_empty() => Ok(HashMap::new()),
+        Some(data) => data.attachments
+            .ok_or_else(|| "Could not inspect volume attachments on the selected engine. Refresh to retry.".to_owned())
+            .and_then(|(ids, rows)| attachment_index(rows, &resource_ids(ids)?)),
+        None => read_attachments(&engine, None, cancel),
     };
     Ok(Inventory { rows, attachments })
 }
@@ -111,17 +103,19 @@ fn volume_rows(output: &str) -> Result<Vec<Volume>, String> {
         .collect()
 }
 
+fn attachment_index(rows: &str, ids: &[String]) -> Result<AttachmentIndex, String> {
+    let mut index = HashMap::new();
+    verified_attachments(rows, ids, &mut index)?;
+    Ok(index)
+}
+
 fn read_attachments(engine: &Engine, volume: Option<&str>, cancel: &AtomicBool) -> Result<AttachmentIndex, String> {
     let filter = volume.map(|name| format!("volume={name}"));
     let mut args = crate::docker::inventory::CONTAINER_IDS.to_vec();
     if let Some(filter) = &filter {
         args.extend(["--filter", filter]);
         if let Some(index) = crate::docker::inventory::remote_containers(
-            engine, cancel, &args, MOUNT_FORMAT, |rows, ids| {
-                let mut index = HashMap::new();
-                verified_attachments(rows, ids, &mut index)?;
-                Ok(index)
-            },
+            engine, cancel, &args, MOUNT_FORMAT, attachment_index,
         )? {
             return Ok(index);
         }

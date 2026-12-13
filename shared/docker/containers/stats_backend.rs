@@ -88,20 +88,20 @@ pub(super) fn start_stream(
     std::thread::Builder::new()
         .name("docker-stats".into())
         .spawn(move || {
-            let error = match command.spawn() {
-                Ok(mut child) => {
-                    let stdout = child.stdout.take().expect("stdout is piped");
-                    let (send, samples) = mpsc::sync_channel(1);
-                    let reader = std::thread::Builder::new()
-                        .name("docker-stats-reader".into())
-                        .spawn(move || {
-                            let mut reader = BufReader::new(stdout);
-                            while let Ok(Some(sample)) = read_sample(&mut reader) {
-                                if send.send(sample).is_err() {
-                                    break;
-                                }
+            let error = match command.spawn().and_then(|mut child| {
+                let (samples, reader) = crate::docker::engine::start_reader(&mut child, 1, |stdout, send| {
+                    std::thread::Builder::new().name("docker-stats-reader".into()).spawn(move || {
+                        let mut reader = BufReader::new(stdout);
+                        while let Ok(Some(sample)) = read_sample(&mut reader) {
+                            if send.send(sample).is_err() {
+                                break;
                             }
-                        });
+                        }
+                    })
+                })?;
+                Ok((child, samples, reader))
+            }) {
+                Ok((mut child, samples, reader)) => {
                     let mut last_sample = Instant::now();
                     let error = loop {
                         if worker_cancel.load(Ordering::Acquire) {
@@ -124,9 +124,7 @@ pub(super) fn start_stream(
                     };
                     drop(samples);
                     crate::docker::stop_stream(&mut child);
-                    if let Ok(reader) = reader {
-                        let _ = reader.join();
-                    }
+                    let _ = reader.join();
                     error.to_owned()
                 }
                 Err(error) => format!("Could not start Docker stats: {error}"),
@@ -169,6 +167,17 @@ fn read_sample(reader: &mut impl BufRead) -> io::Result<Option<Sample>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_stats_pipe_stops_the_process() {
+        use std::os::unix::process::CommandExt;
+        let mut child = std::process::Command::new("sleep").arg("30")
+            .stdout(Stdio::null()).process_group(0).spawn().unwrap();
+        let result = crate::docker::engine::start_reader::<Sample>(&mut child, 1, |_, _| unreachable!());
+        assert!(result.is_err());
+        assert!(child.try_wait().unwrap().is_some());
+    }
 
     #[test]
     fn stream_reads_multiple_samples_after_terminal_controls_and_bad_rows() {

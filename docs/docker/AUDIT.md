@@ -158,6 +158,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A138. Registry validation constructed owned push destinations each frame. | images/registry.rs Destination::parse copied all fields and formatted a complete reference for availability checks. | Low | Borrow validated fields and format the full reference only for push. | Avoid registry, tag and namespaced repository allocations during validation. | Implemented, before and after not measured. |
 | A139. Preview rendering and SSH supervision shared a file. | containers/preview.rs start spawned SSH and its diagnostic reader beside render. | Low | Split the process backend and use a repaint callback. | Separate UI and transport responsibilities. | Split, compile checked. |
 | A140. Tunnel reader startup could panic after SSH launch. | containers/preview/backend.rs start used thread::spawn and expected piped stderr. | High | Use fallible reader startup, reap SSH on failure and report the cause. | Avoid unattended forwards. | Implemented, regression compiled only. |
+| A141. Stats startup lost reader errors. | containers/stats_backend.rs start_stream expected stdout and reported thread failure as an ended stream. | Medium | Reuse the event reader startup guard in transport/engine.rs to reap the child and propagate failures. | Preserve the startup cause and prevent orphaned workers. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

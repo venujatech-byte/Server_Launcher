@@ -6,10 +6,10 @@ use record::{next_event, Event, Resource};
 use crate::docker::{DockerCommand, Engine};
 use std::{
     io::{self, BufReader},
-    process::{Child, ChildStdout, Stdio},
+    process::{ChildStdout, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
+        mpsc::SyncSender,
         Arc, Mutex,
     },
     thread::{Builder, JoinHandle},
@@ -140,7 +140,7 @@ impl Events {
                     std::os::unix::process::CommandExt::process_group(&mut command, 0);
 
                     if let Ok((mut child, receive, reader)) = command.spawn().and_then(|mut child| {
-                        let (receive, reader) = start_reader(&mut child, spawn_reader)?;
+                        let (receive, reader) = super::engine::start_reader(&mut child, 32, spawn_reader)?;
                         Ok((child, receive, reader))
                     }) {
                         while !worker_cancel.load(Ordering::Acquire) {
@@ -200,25 +200,6 @@ impl Events {
 
     pub fn state(&self) -> EventState {
         *self.state.lock().unwrap()
-    }
-}
-
-fn start_reader(
-    child: &mut Child,
-    spawn: impl FnOnce(ChildStdout, SyncSender<Event>) -> io::Result<JoinHandle<()>>,
-) -> io::Result<(Receiver<Event>, JoinHandle<()>)> {
-    let (send, receive) = mpsc::sync_channel(32);
-    let reader = child
-        .stdout
-        .take()
-        .ok_or_else(|| io::Error::other("Docker events stdout pipe is missing"))
-        .and_then(|stdout| spawn(stdout, send));
-    match reader {
-        Ok(reader) => Ok((receive, reader)),
-        Err(error) => {
-            crate::docker::stop_stream(child);
-            Err(error)
-        }
     }
 }
 

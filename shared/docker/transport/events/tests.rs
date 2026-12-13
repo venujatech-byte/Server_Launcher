@@ -13,7 +13,7 @@ fn reader_start_failure_reaps_the_event_process() {
         .process_group(0)
         .spawn()
         .unwrap();
-    let result = start_reader(&mut child, |_, _| Err(io::Error::other("reader unavailable")));
+    let result = crate::docker::engine::start_reader::<Event>(&mut child, 32, |_, _| Err(io::Error::other("reader unavailable")));
     assert!(matches!(result, Err(error) if error.to_string() == "reader unavailable"));
     assert!(child.try_wait().unwrap().is_some());
 }

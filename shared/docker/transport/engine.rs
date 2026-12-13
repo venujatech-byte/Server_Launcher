@@ -1,7 +1,11 @@
 //! Select the local or SSH transport for a pinned Docker engine.
 
 use crate::docker::{discovery::{probe_budget, run_probe_with_budget}, *};
-use std::{process::Command, sync::atomic::{AtomicBool, Ordering}};
+use std::{
+    io, process::{Child, ChildStdout, Command},
+    sync::{atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, SyncSender}},
+    thread::JoinHandle,
+};
 #[cfg(unix)]
 use std::time::Duration;
 
@@ -137,6 +141,19 @@ pub(in crate::docker) fn bounded_batches<'a>(
 
 pub(in crate::docker) fn decode_read(bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "Docker returned output that is not valid UTF-8.".into())
+}
+
+/// A stream without a reader cannot drain its pipe or report completion.
+pub(in crate::docker) fn start_reader<T>(
+    child: &mut Child, capacity: usize,
+    spawn: impl FnOnce(ChildStdout, SyncSender<T>) -> io::Result<JoinHandle<()>>,
+) -> io::Result<(Receiver<T>, JoinHandle<()>)> {
+    let (send, receive) = mpsc::sync_channel(capacity);
+    let reader = child.stdout.take()
+        .ok_or_else(|| io::Error::other("Docker stream stdout pipe is missing"))
+        .and_then(|stdout| spawn(stdout, send))
+        .inspect_err(|_| stop_stream(child))?;
+    Ok((receive, reader))
 }
 
 pub(in crate::docker) fn stop_stream(child: &mut std::process::Child) {

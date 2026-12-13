@@ -84,13 +84,9 @@ pub(super) fn run(
 #[cfg(windows)]
 fn open_local(docker: DockerCommand) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
-    let child = docker
-        .to_command()
-        .creation_flags(0x10)
-        .spawn()
-        .map_err(|error| format!("Could not open the Docker console: {error}"))?;
-    reap(child);
-    Ok(())
+    let mut command = docker.to_command();
+    command.creation_flags(0x10);
+    launch_terminal(command, "console")
 }
 
 #[cfg(not(windows))]
@@ -110,24 +106,34 @@ fn open_local(docker: DockerCommand) -> Result<(), String> {
         }
         command.arg("--");
     }
-    let child = command
-        .arg("docker")
-        .args(docker.argv())
-        .spawn()
-        .map_err(|error| format!("Could not open the Docker terminal: {error}"))?;
-    reap(child);
-    Ok(())
+    command.arg("docker").args(docker.argv());
+    launch_terminal(command, "terminal")
 }
 
-fn reap(mut child: std::process::Child) {
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
+fn launch_terminal(mut command: std::process::Command, kind: &str) -> Result<(), String> {
+    // Start the waiter first so a thread allocation failure cannot orphan a terminal.
+    let (send, started) = std::sync::mpsc::channel();
+    std::thread::Builder::new().name("docker-terminal".into()).spawn(move || {
+        let mut child = command.spawn();
+        drop(command);
+        let _ = send.send(child.as_ref().map(|_| ()).map_err(ToString::to_string));
+        if let Ok(child) = &mut child {
+            let _ = child.wait();
+        }
+    }).map_err(|error| format!("Could not monitor the Docker {kind}: {error}"))?;
+    started.recv().map_err(|_| "Terminal worker stopped before reporting startup.")?
+        .map_err(|error| format!("Could not open the Docker {kind}: {error}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_reports_launch_failure_to_the_caller() {
+        let missing = std::process::Command::new("invalid\0terminal");
+        assert!(launch_terminal(missing, "terminal").unwrap_err().starts_with("Could not open the Docker terminal:"));
+    }
 
     #[test]
     fn exec_uses_the_explicit_target_and_full_container_id() {

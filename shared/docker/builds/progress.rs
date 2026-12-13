@@ -29,7 +29,7 @@ pub(super) fn run_progress(
     drop(command);
     let start = Instant::now();
     let mut seen = 0;
-    let mut pending = false;
+    let mut capture_state = Capture::default();
     let status = loop {
         let length = capture
             .as_file()
@@ -45,7 +45,7 @@ pub(super) fn run_progress(
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         if length != seen {
-            pending = capture_progress(&mut progress_reader, length, progress, false)
+            capture_state.read(&mut progress_reader, length - seen, progress, false)
                 .inspect_err(|_| super::super::stop_stream(&mut child))?;
             job.wake();
             seen = length;
@@ -67,8 +67,8 @@ pub(super) fn run_progress(
     if final_length > CAPTURE_LIMIT || result.metadata()?.len() > PREVIEW_LIMIT {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
-    if pending || final_length != seen {
-        capture_progress(&mut progress_reader, final_length, progress, true)?;
+    if !capture_state.pending.is_empty() || final_length != seen {
+        capture_state.read(&mut progress_reader, final_length - seen, progress, true)?;
         job.wake();
     }
     let mut result = result;
@@ -82,39 +82,74 @@ pub(super) fn run_progress(
     })
 }
 
-/// Return whether an unterminated record needs a final read at process exit.
-pub(super) fn capture_progress(
-    reader: &mut (impl Read + Seek),
-    length: u64,
-    progress: &Arc<Mutex<Progress>>,
-    finished: bool,
-) -> io::Result<bool> {
-    // Include the preceding byte so a cut cannot strip a credential's label.
-    let count = length.min(LOG_LIMIT + 1);
-    reader.seek(SeekFrom::Start(length - count))?;
-    let mut bytes = Zeroizing::new(vec![0; count as usize]);
-    reader.read_exact(&mut bytes)?;
-    let start = if length > LOG_LIMIT {
-        bytes.iter().position(|&b| b == b'\n').map_or(bytes.len(), |i| i + 1)
-    } else {
-        0
-    };
-    let tail = &bytes[start..];
-    let end = if finished {
-        tail.len()
-    } else {
-        tail.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1)
-    };
-    if end != 0 {
-        update_progress(progress, &String::from_utf8_lossy(&tail[..end]));
-    }
-    Ok(end < tail.len())
+#[derive(Default)]
+pub(super) struct Capture {
+    pending: Zeroizing<Vec<u8>>,
+    tail: super::super::jobs::Tail,
+    steps: std::collections::HashMap<String, bool>,
+    oversized: bool,
+    hidden: bool,
 }
 
-pub(super) fn update_progress(progress: &Arc<Mutex<Progress>>, text: &str) {
-    let show_output = progress.lock().unwrap().show_job_output;
-    let (text, counts) = parse_progress(text, show_output);
-    let log = show_output.then(|| super::super::jobs::redact(text.as_bytes(), &[]));
+impl Capture {
+    // Decode complete Buildx records before trimming the displayed log. A key
+    // header and its body can arrive in different polls or encoded records.
+    pub(super) fn read(
+        &mut self,
+        reader: &mut impl Read,
+        mut remaining: u64,
+        progress: &Arc<Mutex<Progress>>,
+        finished: bool,
+    ) -> io::Result<()> {
+        let show = progress.lock().unwrap().show_job_output;
+        let tail = &mut self.tail;
+        loop {
+            let count = remaining.min(LOG_LIMIT) as usize;
+            let start = self.pending.len();
+            self.pending.resize(start + count, 0);
+            reader.read_exact(&mut self.pending[start..])?;
+            remaining -= count as u64;
+            let end = if finished && remaining == 0 {
+                self.pending.len()
+            } else {
+                self.pending.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1)
+            };
+            let mut offset = 0;
+            if self.oversized || (end == 0 && self.pending.len() >= LOG_LIMIT as usize) {
+                // An oversized JSON record may contain an encoded key header.
+                if !self.oversized && self.pending.trim_ascii_start().starts_with(b"{") {
+                    self.hidden = true;
+                    tail.append(b"Build output hidden after oversized JSON record.\n");
+                }
+                offset = self.pending.iter().position(|&b| b == b'\n').map_or(self.pending.len(), |i| i + 1);
+                if show && !self.hidden {
+                    tail.append(&self.pending[..offset]);
+                }
+                self.oversized = end == 0;
+            }
+            if end > offset {
+                let raw = String::from_utf8_lossy(&self.pending[offset..end]);
+                let text = Zeroizing::new(parse_progress(&raw, show && !self.hidden, &mut self.steps));
+                tail.append(text.as_bytes());
+            }
+            self.pending.drain(..end.max(offset));
+            if remaining == 0 {
+                break;
+            }
+        }
+        let log = show.then(|| super::super::jobs::redact(tail.complete(finished), &[]));
+        update_progress(progress, log, self.counts());
+        Ok(())
+    }
+
+    pub(super) fn counts(&self) -> Option<(usize, usize)> {
+        (!self.steps.is_empty()).then(|| {
+            (self.steps.values().filter(|&&complete| complete).count(), self.steps.len())
+        })
+    }
+}
+
+fn update_progress(progress: &Arc<Mutex<Progress>>, log: Option<String>, counts: Option<(usize, usize)>) {
     let summary = if let Some((complete, total)) = counts {
         Some(format!("{complete} of {total} reported build steps completed"))
     } else {
@@ -131,10 +166,9 @@ pub(super) fn update_progress(progress: &Arc<Mutex<Progress>>, text: &str) {
     }
 }
 
-pub(super) fn parse_progress(raw: &str, show_output: bool) -> (String, Option<(usize, usize)>) {
+fn parse_progress(raw: &str, show_output: bool, steps: &mut std::collections::HashMap<String, bool>) -> String {
     use base64::Engine as _;
     let mut out = String::new();
-    let mut steps = std::collections::HashMap::<String, bool>::new();
     for line in raw.lines() {
         if let Ok(value) = serde_json::from_str::<Value>(line) {
             let mut handled = false;
@@ -143,7 +177,10 @@ pub(super) fn parse_progress(raw: &str, show_output: bool) -> (String, Option<(u
                 for vertex in vertices {
                     let cached = vertex["cached"].as_bool() == Some(true);
                     let finished = !vertex["completed"].is_null();
-                    if let Some(id) = vertex["digest"].as_str() {
+                    if let Some(id) = vertex["digest"].as_str().filter(|id| id.len() <= 128) {
+                        if steps.len() >= 4096 && !steps.contains_key(id) {
+                            steps.clear();
+                        }
                         steps.entry(id.to_owned())
                             .and_modify(|complete| *complete |= cached || finished)
                             .or_insert(cached || finished);
@@ -208,10 +245,7 @@ pub(super) fn parse_progress(raw: &str, show_output: bool) -> (String, Option<(u
             append_text(&mut out, line);
         }
     }
-    let counts = (!steps.is_empty()).then(|| {
-        (steps.values().filter(|&&complete| complete).count(), steps.len())
-    });
-    (out, counts)
+    out
 }
 
 fn append_text(out: &mut String, value: &str) {

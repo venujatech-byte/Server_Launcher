@@ -134,6 +134,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A114. Every byte counter allocated a lowercase unit. | transport/parsers.rs parse_bytes_value converted the suffix to a String even for live stats. | Low | Match borrowed unit bytes case-insensitively using one ordered prefix table. | Avoid a temporary string per size while retaining checked arithmetic. | Implemented, before and after not measured. |
 | A115. Job consumers cloned labels, targets and probes during repaints. | jobs/mod.rs Job::snapshot was used in Jobs, Builds, Compose and Dockerize display paths. | Medium | Share immutable snapshots between readers and copy on state transitions only if a reader retains the old state. Preserve the owned snapshot API. | Remove repeated string and probe copies from rendering. | Implemented, before and after not measured. |
 | A116. Build detail layout held the progress writer lock. | builds/details.rs build_details retained a guard across the scroll area and selectable text layout. | Medium | Share the Dockerfile preview and log by reference count and release the mutex before drawing. | Allow worker updates during expensive text layout. | Implemented, before and after not measured. |
+| A117. Build tail lost private key headers before masking. | builds/progress.rs capture_progress discarded earlier records before decoding. | High | Decode new records in order and carry job masking state across polls. | Prevent key bodies leaking after header eviction. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

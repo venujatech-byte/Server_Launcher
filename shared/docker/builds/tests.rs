@@ -1,7 +1,19 @@
 //! Regression tests for build commands, output, and SSH staging.
 
 use super::*;
-use super::progress::{parse_progress, update_progress};
+use super::progress::Capture;
+
+fn update_progress(progress: &Arc<Mutex<Progress>>, text: &str) {
+    Capture::default().read(&mut text.as_bytes(), text.len() as u64, progress, true).unwrap();
+}
+
+fn parse_progress(raw: &str, show: bool) -> (String, Option<(usize, usize)>) {
+    let mut capture = Capture::default();
+    let progress = Arc::new(Mutex::new(Progress { show_job_output: show, ..Progress::default() }));
+    capture.read(&mut raw.as_bytes(), raw.len() as u64, &progress, true).unwrap();
+    let log = progress.lock().unwrap().job_output.as_deref().unwrap_or_default().to_owned();
+    (log, capture.counts())
+}
 #[cfg(unix)]
 use super::runner::remote_recipe_setup;
 use super::spec::{normalize_dockerfile, valid_dockerfile};
@@ -113,7 +125,7 @@ fn build_tail_drops_partial_credentials_but_keeps_complete_lines() {
     data.resize(LOG_LIMIT as usize, b'x');
     data.extend_from_slice(b"exposed-value\nready\n");
     let len = data.len() as u64;
-    super::progress::capture_progress(&mut io::Cursor::new(data), len, &progress, true).unwrap();
+    Capture::default().read(&mut io::Cursor::new(data), len, &progress, true).unwrap();
     let progress = progress.lock().unwrap();
     assert_eq!(progress.job_output.as_deref(), Some("ready\n"));
     assert_eq!(progress.summary.as_deref(), Some("ready"));
@@ -127,9 +139,10 @@ fn build_progress_waits_for_a_complete_record_or_exit() {
     }));
     let mut data = io::Cursor::new(b"ready\nfinal step");
     let len = data.get_ref().len() as u64;
-    assert!(super::progress::capture_progress(&mut data, len, &progress, false).unwrap());
+    let mut capture = Capture::default();
+    capture.read(&mut data, len, &progress, false).unwrap();
     assert_eq!(progress.lock().unwrap().summary.as_deref(), Some("ready"));
-    assert!(!super::progress::capture_progress(&mut data, len, &progress, true).unwrap());
+    capture.read(&mut data, 0, &progress, true).unwrap();
     assert_eq!(progress.lock().unwrap().summary.as_deref(), Some("final step"));
 }
 
@@ -225,4 +238,32 @@ fn history_index_reuses_unchanged_filters_and_observes_job_revisions() {
     visible.invalidate();
     assert!(visible.update("", (running, 2), rows, |_, _, _| true));
     assert_eq!(visible.rows, [0, 1]);
+}
+
+#[test]
+fn build_key_redaction_survives_poll_and_window_boundaries() {
+    let progress = Arc::new(Mutex::new(Progress {
+        show_job_output: true,
+        ..Progress::default()
+    }));
+    let mut capture = Capture::default();
+    let header = b"-----BEGIN PRIVATE KEY-----\n";
+    capture.read(&mut &header[..], header.len() as u64, &progress, false).unwrap();
+    let mut body = "key-material\n".repeat(LOG_LIMIT as usize / 10);
+    body.push_str("-----END PRIVATE KEY-----\nready\n");
+    capture.read(&mut body.as_bytes(), body.len() as u64, &progress, true).unwrap();
+    let state = progress.lock().unwrap();
+    assert_eq!(state.job_output.as_deref(), Some("[redacted]\nready\n"));
+    assert_eq!(state.summary.as_deref(), Some("ready"));
+}
+
+#[test]
+fn encoded_build_key_stays_hidden_across_records() {
+    use base64::Engine as _;
+    let raw = ["-----BEGIN PRIVATE KEY-----", "key-material", "-----END PRIVATE KEY-----", "ready"]
+        .map(|line| {
+            let data = base64::engine::general_purpose::STANDARD.encode(line);
+            serde_json::json!({"logs": [{"data": data}]}).to_string()
+        }).join("\n");
+    assert_eq!(parse_progress(&raw, true).0, "[redacted]\nready\n");
 }

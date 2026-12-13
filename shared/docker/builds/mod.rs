@@ -23,7 +23,7 @@ use egui::{RichText, Ui};
 use serde_json::Value;
 use std::{
     fs::File,
-    io::{self, Read, Seek, SeekFrom},
+    io::{self, Read, Seek},
     path::{Component, Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::{

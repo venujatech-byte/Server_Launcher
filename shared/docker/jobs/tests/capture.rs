@@ -5,7 +5,7 @@ use crate::docker::jobs::output::Tail;
 
 #[test]
 fn live_tail_does_not_publish_an_incomplete_credential_line() {
-    let mut tail = Tail::new();
+    let mut tail = Tail::default();
     tail.append(b"pulling layers\nAuthorization: Bear");
     assert_eq!(tail.complete(false), b"pulling layers\n");
     tail.append(b"er super-secret-value\n");
@@ -39,7 +39,7 @@ fn redaction_handles_invalid_bytes_without_mutating_the_known_secret() {
 
 #[test]
 fn key_material_stays_hidden_after_the_header_leaves_the_tail() {
-    let mut tail = Tail::new();
+    let mut tail = Tail::default();
     tail.append(b"-----BEGIN OPEN");
     tail.append(b"SSH PRIVATE KEY-----\n");
     for _ in 0..4096 {
@@ -54,7 +54,7 @@ fn key_material_stays_hidden_after_the_header_leaves_the_tail() {
 #[test]
 fn discarded_and_control_split_headers_still_hide_key_material() {
     for padding in [0, OUTPUT_LIMIT + 1] {
-        let mut tail = Tail::new();
+        let mut tail = Tail::default();
         tail.append(&vec![b'x'; padding]);
         tail.append(b"--\r---BE");
         tail.append(b"GIN PRIVATE KEY--\r---\nmaterial\n");
@@ -74,7 +74,7 @@ fn rendered_tail_keeps_the_latest_complete_records() {
 
 #[test]
 fn job_tail_evicts_whole_lines_before_growing() {
-    let mut tail = Tail::new();
+    let mut tail = Tail::default();
     let mut line = vec![b'a'; OUTPUT_LIMIT];
     *line.last_mut().unwrap() = b'\n';
     tail.append(&line);

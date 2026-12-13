@@ -10,7 +10,7 @@ pub enum JobOutput {
 
 impl JobOutput {
     pub(super) fn read_tail(&self, mut reader: impl Read, job: &Job) -> String {
-        let mut tail = Tail::new();
+        let mut tail = Tail::default();
         let mut block = Zeroizing::new([0; 8192]);
         let mut published = None;
         loop {
@@ -115,7 +115,7 @@ pub(in crate::docker) fn redact(output: &[u8], secrets: &[Zeroizing<String>]) ->
     safe
 }
 
-pub(super) struct Tail {
+pub(in crate::docker) struct Tail {
     bytes: Zeroizing<Vec<u8>>,
     line_start: usize,
     oversized: bool,
@@ -123,8 +123,8 @@ pub(super) struct Tail {
     private_key: bool,
 }
 
-impl Tail {
-    pub(super) fn new() -> Self {
+impl Default for Tail {
+    fn default() -> Self {
         Self {
             bytes: Zeroizing::new(Vec::with_capacity(OUTPUT_LIMIT * 2)),
             line_start: 0,
@@ -133,8 +133,10 @@ impl Tail {
             private_key: false,
         }
     }
+}
 
-    pub(super) fn append(&mut self, block: &[u8]) {
+impl Tail {
+    pub(in crate::docker) fn append(&mut self, block: &[u8]) {
         for part in block.split_inclusive(|&byte| byte == b'\n') {
             let complete = part.ends_with(b"\n");
             if self.oversized || self.bytes.len() - self.line_start + part.len() > OUTPUT_LIMIT {
@@ -185,7 +187,7 @@ impl Tail {
         }
     }
 
-    pub(super) fn complete(&self, finished: bool) -> &[u8] {
+    pub(in crate::docker) fn complete(&self, finished: bool) -> &[u8] {
         if finished && !self.private_key {
             &self.bytes
         } else {

@@ -1,5 +1,6 @@
 //! Detects Dockerize project metadata and supported package managers.
 
+mod manifests;
 mod remote;
 pub(in crate::docker) use remote::detect_remote;
 
@@ -46,6 +47,7 @@ pub(in crate::docker) enum LockStatus {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::docker) struct Facts {
+    pub(in crate::docker) manifests: manifests::Manifests,
     pub(in crate::docker) name: Option<String>,
     pub(in crate::docker) manager: Option<PackageManager>,
     pub(in crate::docker) declared_manager: Option<String>,
@@ -141,10 +143,7 @@ pub(in crate::docker) fn detect(
                 .map_err(|_| "package.json is not valid JSON.".to_owned())
         })
         .transpose()?;
-    if package
-        .as_ref()
-        .is_some_and(|metadata| !metadata.is_object())
-    {
+    if package.as_ref().is_some_and(|metadata| !metadata.is_object()) {
         return Err("package.json must contain a JSON object.".into());
     }
     let metadata = package.as_ref().unwrap_or(&Value::Null);
@@ -257,6 +256,7 @@ pub(in crate::docker) fn detect(
     } else {
         None
     };
+    let manifests = manifests::Manifests::scan(metadata, &mut exists, read)?;
     Ok(Facts {
         name: string(&metadata["name"]),
         manager,
@@ -272,10 +272,8 @@ pub(in crate::docker) fn detect(
         existing_dockerfile: exists("Dockerfile")?,
         existing_ignore: exists(".dockerignore")?,
         existing_recipe_ignore: exists("Dockerfile.dockerignore")?,
-        existing_compose: exists("compose.yaml")?
-            || exists("compose.yml")?
-            || exists("docker-compose.yaml")?
-            || exists("docker-compose.yml")?,
+        existing_compose: manifests.compose_file().is_some(),
+        manifests,
     })
 }
 

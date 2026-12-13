@@ -6670,6 +6670,7 @@ dependencies = [
  "tauri-build",
  "tempfile",
  "tokio",
+ "toml 1.1.8+spec-1.1.0",
  "windows-sys 0.61.2",
  "x11-dl",
  "x509-cert 0.2.5",

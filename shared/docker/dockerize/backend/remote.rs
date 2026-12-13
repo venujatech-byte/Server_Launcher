@@ -36,6 +36,8 @@ pub(in crate::docker) fn detect_remote(
     let mut max_output = 16 * 1024;
     let mut requested = Vec::new();
     for (file, limit) in std::iter::once(("package.json", CONFIG_LIMIT))
+        .chain(manifests::TEXT.iter().map(|&file| (file, CONFIG_LIMIT)))
+        .chain(manifests::MARKERS.iter().map(|&file| (file, 0)))
         .chain(VITE_CONFIG.iter().copied().map(|file| (file, CONFIG_LIMIT)))
         .chain(LOCKS.iter().map(|&(file, manager)| {
             (
@@ -52,10 +54,6 @@ pub(in crate::docker) fn detect_remote(
                 "Dockerfile",
                 ".dockerignore",
                 "Dockerfile.dockerignore",
-                "compose.yaml",
-                "compose.yml",
-                "docker-compose.yaml",
-                "docker-compose.yml",
             ]
             .into_iter()
             .map(|file| (file, 0)),

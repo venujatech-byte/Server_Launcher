@@ -182,6 +182,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A162. Full and standalone inventories duplicate attachment index construction. | images/backend.rs inventory and volumes/backend.rs read_inventory. | Low | Share each verified index builder and handle empty lists in one place. | Reduce duplicate parsing branches. | Refactored, compiled only. |
 | A163. Compose icons repeat in the toolbar and confirmation. | compose/actions/view.rs and dialog_confirm.rs. | Low | Pair each action label and icon in one exhaustive match. | Keep both displays consistent. | Refactored, compiled only. |
 | A164. Compose and container confirmation windows repeat the same layout. | compose/actions/dialog_confirm.rs and containers/dialog_lifecycle.rs. | Low | Share the centered window and title in ui_kit/mod.rs action_dialog. | Keep per-action widths and review logic in the popup files. | Refactored, compiled only. |
+| A165. Image actions revalidate the selected digest twice per frame. | images/details.rs details and dialog_actions/controls.rs. | Low | Compute readiness once and reuse the selection and disabled hints across actions. | One UI validation per selection render. | Implemented, before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

@@ -32,6 +32,7 @@ impl Images {
             let blocked = stale || self.error.is_some();
             let title = format!("{repo}:{tag}");
             let view = image_actions::Selection {
+                ready: !blocked && backend::validate_id(id).is_ok(),
                 id,
                 reference: image_actions::valid_reference(&title).then_some(&title),
                 tags: self.tag_review,
@@ -44,9 +45,7 @@ impl Images {
                     let p = page::theme(ui);
                     crate::docker::containers::chip(ui, "Image", p.info);
                 },
-                |ui| {
-                    actions.create_button(ui, &view, blocked);
-                },
+                |ui| actions.create_button(ui, &view),
             );
             actions.controls(ui, view, blocked);
             ui.horizontal_wrapped(|ui| {

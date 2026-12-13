@@ -35,7 +35,7 @@ pub struct Volumes {
     target: Option<JobTarget>,
     current: Option<Inventory>,
     pending: Option<Read<Inventory>>,
-    list_error: Option<String>,
+    pub(super) list_error: Option<String>,
     refreshed: Option<(Instant, u64)>,
     search: String,
     filter: UsageFilter,

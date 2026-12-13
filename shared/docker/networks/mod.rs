@@ -70,7 +70,7 @@ pub struct Networks {
     inventory: Option<Inventory>,
     pending: Option<Read<Inventory>>,
     refreshed: Option<(Instant, u64)>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     search: String,
     filter: Filter,
     visible: page::FilteredIndex<Filter>,

@@ -80,7 +80,7 @@ pub struct Compose {
     rows: Vec<ProjectRow>,
     visible: page::FilteredIndex<Filter>,
     list_request: Option<PendingRead<Inventory>>,
-    list_error: Option<String>,
+    pub(super) list_error: Option<String>,
     list_loaded: bool,
     unavailable: bool,
     list_at: Option<(Instant, u64)>,

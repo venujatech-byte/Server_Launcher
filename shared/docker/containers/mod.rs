@@ -68,7 +68,7 @@ pub struct Containers {
     visible: super::page::FilteredIndex<Filter>,
     public_visible: bool,
     inventory: Option<Read<Vec<Container>>>,
-    inventory_error: Option<String>,
+    pub(super) inventory_error: Option<String>,
     selected: Option<String>,
     overview: Option<Result<serde_json::Value, String>>,
     detail: Option<Read<serde_json::Value>>,

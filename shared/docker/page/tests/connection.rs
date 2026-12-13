@@ -91,6 +91,28 @@ fn docker_ssh_queries_reuse_the_profile_socket_until_eviction() {
 }
 
 #[test]
+fn reconnect_replaces_only_the_selected_ssh_session() {
+    let host = crate::remote::parse_ssh_config_str("Host fixture\n HostName example.invalid\n User deploy\n",
+        std::path::Path::new("/home/testuser")).remove(0);
+    let mut other = host.clone();
+    other.id.push_str("-other");
+    other.host = "other.invalid".into();
+    let mut page = DockerPage { target: crate::docker::ssh_engine::profile_binding(&host), ..Default::default() };
+    let old = page.ssh_query(Some(&host));
+    let unrelated = page.ssh_query(Some(&other));
+    page.apply_connection(Connection::Unavailable("SSH unavailable", "Timeout".into()));
+    page.reconnect_ssh(&host);
+    assert!(page.recheck);
+    assert_eq!(page.ssh_query(Some(&other)).path(), unrelated.path());
+    let new = page.ssh_query(Some(&host));
+    #[cfg(unix)]
+    assert_ne!(old.path(), new.path());
+    #[cfg(not(unix))]
+    assert!(old.path().is_none() && new.path().is_none());
+    assert_eq!(page.ssh_query(Some(&host)).path(), new.path());
+}
+
+#[test]
 fn sudo_is_attempted_only_after_docker_socket_denial() {
     let mut attempts = Vec::new();
     let (result, required) = probe_access(true, AccessCheck::default(), |access| {

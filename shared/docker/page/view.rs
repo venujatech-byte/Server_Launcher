@@ -134,6 +134,8 @@ impl DockerPage {
             self.recheck = true;
             ui.ctx().request_repaint();
         }
+        // The header can start a new probe after we sampled the previous stream.
+        let event_state = if self.pending.is_some() { EventState::default() } else { event_state };
         self.render_workspace(ui, selected, host, event_state);
         restart
     }

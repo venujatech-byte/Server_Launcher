@@ -47,7 +47,7 @@ pub struct Images {
     current: Option<Inventory>,
     visible: page::FilteredIndex<UsageFilter>,
     pending: Option<Read<Inventory>>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     selected: Option<(String, String, String)>,
     inspect: Option<Result<Value, String>>,
     tag_review: Option<mutation::TagReview>,

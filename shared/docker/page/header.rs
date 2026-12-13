@@ -153,6 +153,21 @@ impl DockerPage {
         self.restart_dialog(ui, host, supports_service)
     }
 
+    fn needs_reconnect(&self, stale: bool) -> bool {
+        if stale || self.probe_failure.is_some() || !matches!(self.connection, Some(Connection::Online(..))) {
+            return true;
+        }
+        // A list read can time out before the event stream detects the lost connection.
+        matches!(self.connection, Some(Connection::Online(_, Engine::Remote(_)))) && match self.view {
+            View::Containers => self.containers.inventory_error.is_some(),
+            View::Images => self.images.error.is_some(),
+            View::Compose => self.compose.list_error.is_some(),
+            View::Volumes => self.volumes.list_error.is_some(),
+            View::Networks => self.networks.error.is_some(),
+            View::Builds | View::Jobs => false,
+        }
+    }
+
     fn refresh_blocker(&self, reconnect: bool) -> Option<&'static str> {
         if self.pending.is_some() {
             Some("An engine check is already running.")
@@ -222,7 +237,7 @@ impl DockerPage {
             .fill(p.bg_button)
             .stroke(egui::Stroke::NONE)
             .rounding(100.0);
-        let reconnect = stale || self.probe_failure.is_some() || !matches!(self.connection, Some(Connection::Online(..)));
+        let reconnect = self.needs_reconnect(stale);
         let reason = self.refresh_blocker(reconnect);
         if ui
             .add_enabled(reason.is_none(), focus_button(button))
@@ -230,6 +245,9 @@ impl DockerPage {
             .clicked()
         {
             if reconnect {
+                if let Some(host) = host {
+                    self.reconnect_ssh(host);
+                }
                 self.refresh(ui, selected, host);
             } else {
                 match self.view {

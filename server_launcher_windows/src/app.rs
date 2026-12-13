@@ -3516,6 +3516,7 @@ impl eframe::App for LauncherApp {
                                         .small()
                                         .frame(false);
                                     if ui.add(reconnect).hover_tip("Reconnect SSH").clicked() {
+                                        self.docker_page.reconnect_ssh(host);
                                         self.test_remote_host(host);
                                         self.trigger_remote_scan(host);
                                     }

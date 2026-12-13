@@ -184,6 +184,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A164. Compose and container confirmation windows repeat the same layout. | compose/actions/dialog_confirm.rs and containers/dialog_lifecycle.rs. | Low | Share the centered window and title in ui_kit/mod.rs action_dialog. | Keep per-action widths and review logic in the popup files. | Refactored, compiled only. |
 | A165. Image actions revalidate the selected digest twice per frame. | images/details.rs details and dialog_actions/controls.rs. | Low | Compute readiness once and reuse the selection and disabled hints across actions. | One UI validation per selection render. | Implemented, before and after not measured. |
 | A166. Servers Dockerize only recognizes a subset of the 42 presets. | Both modals.rs catalogs and dockerize/backend.rs detect. | High | Track server routing, templates and regressions in DOCKERIZE_AUDIT.md. | Explicit coverage by preset. | 42 catalog entries mapped in DOCKERIZE_AUDIT.md. Tests compiled only. Image builds and startup unverified. |
+| A167. Refresh can reuse a stalled SSH master after a timeout. | page/header.rs header_actions and page/connection.rs refresh | High | Drop the selected session on recovery, including list failures and toolbar reconnect. | Fresh engine probe without restarting the app. Timing not measured. | Implemented, tests compiled only. |
 
 ## Static CLI and SSH invocation counts
 

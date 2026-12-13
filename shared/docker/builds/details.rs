@@ -23,16 +23,20 @@ impl Builds {
                 page::detail_tab(ui, &mut self.tab, Tab::Context, "Context");
                 page::detail_tab(ui, &mut self.tab, Tab::Log, "Build log");
             });
-            let progress = record.progress.lock().unwrap();
-            if let Some(id) = &progress.image_id { ui.label(format!("Verified image: {id}")); }
+            // Release the writer before egui lays out the Dockerfile or log.
+            let (image, dockerfile, show_output, output) = {
+                let progress = record.progress.lock().unwrap();
+                (progress.image_id(), progress.dockerfile.clone(), progress.show_job_output, progress.job_output.clone())
+            };
+            if let Some(id) = image { ui.label(format!("Verified image: {id}")); }
             egui::ScrollArea::vertical().id_salt("docker-build-details")
                 .max_height(ui.available_height())
                 .stick_to_bottom(self.tab == Tab::Log).show(ui, |ui| {
                     if !job.output.trim().is_empty() { ui.label(job.output.trim()); }
                     match self.tab {
-                        Tab::Dockerfile => tab_dockerfile::render(ui, &progress.dockerfile),
+                        Tab::Dockerfile => tab_dockerfile::render(ui, &dockerfile),
                         Tab::Context => tab_context::render(ui, record),
-                        Tab::Log => tab_log::render(ui, &progress),
+                        Tab::Log => tab_log::render(ui, show_output, output.as_deref()),
                     }
                 });
         });

@@ -56,7 +56,7 @@ impl Request {
                 None,
             )
         };
-        self.progress.lock().unwrap().dockerfile = preview;
+        self.progress.lock().unwrap().dockerfile = preview.into();
         let stage = tempfile::tempdir()?;
         let iid = stage.path().join("iid");
         let metadata = stage.path().join("metadata.json");
@@ -93,13 +93,13 @@ impl Request {
         timeout: Duration,
     ) -> io::Result<Output> {
         let (setup, input) = if let Some(upload) = &self.upload {
-            self.progress.lock().unwrap().dockerfile = upload.preview.clone();
+            self.progress.lock().unwrap().dockerfile = Arc::from(upload.preview.as_str());
             (
                 super::super::context_upload::remote_prefix(&upload.digest),
                 Some(upload.open()?),
             )
         } else if let Some(recipe) = &self.recipe {
-            self.progress.lock().unwrap().dockerfile = recipe.dockerfile.clone();
+            self.progress.lock().unwrap().dockerfile = Arc::from(recipe.dockerfile.as_str());
             (
                 remote_recipe_setup(self.spec.directory.trim(), recipe),
                 None,
@@ -122,7 +122,7 @@ impl Request {
                 ));
             }
             self.progress.lock().unwrap().dockerfile =
-                String::from_utf8_lossy(&file_output.stdout).into_owned();
+                String::from_utf8_lossy(&file_output.stdout).into();
             let mut setup = format!("cd -- {directory} || exit 1\n");
             if !self.check {
                 setup.push_str(

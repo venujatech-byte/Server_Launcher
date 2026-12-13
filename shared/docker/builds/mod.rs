@@ -59,7 +59,7 @@ pub(super) struct Progress {
     pub(super) summary: Option<String>,
     pub(super) job_output: Option<Arc<str>>,
     show_job_output: bool,
-    dockerfile: String,
+    dockerfile: Arc<str>,
     image_id: Option<String>,
     console: Option<(ServerConsole, String)>,
 }

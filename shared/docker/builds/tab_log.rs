@@ -2,10 +2,9 @@
 
 use crate::docker::page;
 use egui::Ui;
-use super::Progress;
 
-pub(super) fn render(ui: &mut Ui, progress: &Progress) {
-    let text = match (progress.show_job_output, progress.job_output.as_deref()) {
+pub(super) fn render(ui: &mut Ui, show_output: bool, output: Option<&str>) {
+    let text = match (show_output, output) {
         (false, _) => "Build output is hidden for builds that use a secret file.",
         (_, None | Some("")) => "No build output yet.",
         (_, Some(log)) => log,

@@ -88,15 +88,13 @@ impl JobKey {
     }
 }
 
-#[derive(Default)]
-struct PendingUpdates {
-    changes: HashMap<JobKey, Option<Entry>>,
-    error: Option<String>,
-}
+type Changes = HashMap<JobKey, Option<Entry>>;
 
 pub(super) struct History {
     path: PathBuf,
-    pending: Mutex<PendingUpdates>,
+    pending: Mutex<Changes>,
+    // Repaints must not wait for the writer to sync the history file.
+    error: Mutex<Option<String>>,
 }
 
 impl History {
@@ -117,6 +115,7 @@ impl History {
             Self {
                 path: path.to_owned(),
                 pending: Mutex::default(),
+                error: Mutex::default(),
             },
             records,
         ))
@@ -129,7 +128,7 @@ impl History {
             return;
         }
         let entry = Entry::capture(job);
-        pending.changes.insert(entry.key.clone(), Some(entry));
+        pending.insert(entry.key.clone(), Some(entry));
         self.save(&mut pending);
     }
 
@@ -138,39 +137,38 @@ impl History {
         for job in jobs {
             job.live.lock().unwrap().history_removed = true;
             let key = JobKey::from_snapshot(job, &job.shared_snapshot());
-            pending.changes.insert(key, None);
+            pending.insert(key, None);
         }
         self.save(&mut pending);
     }
 
     pub(super) fn flush(&self) {
-        self.save(&mut self.pending.lock().unwrap());
+        if let Ok(mut pending) = self.pending.try_lock() {
+            self.save(&mut pending);
+        }
     }
 
     pub(super) fn error(&self) -> Option<String> {
-        self.pending.lock().unwrap().error.clone()
+        self.error.lock().unwrap().clone()
     }
 
-    fn save(&self, pending: &mut PendingUpdates) {
-        if pending.changes.is_empty() {
+    fn save(&self, pending: &mut Changes) {
+        if pending.is_empty() {
             return;
         }
-        match self.merge_and_save(&pending.changes) {
+        let error = match self.merge_and_save(pending) {
             Ok(()) => {
-                pending.changes.clear();
-                pending.error = None;
+                pending.clear();
+                None
             }
-            Err(error) => {
-                pending.error = Some(if error.kind() == io::ErrorKind::WouldBlock {
-                    "Waiting to save Docker job history. Another launcher is holding the history lock.".into()
-                } else {
-                    format!("Could not save Docker job history: {error}")
-                });
-            }
-        }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock =>
+                Some("Waiting to save Docker job history. Another launcher is holding the history lock.".into()),
+            Err(error) => Some(format!("Could not save Docker job history: {error}")),
+        };
+        *self.error.lock().unwrap() = error;
     }
 
-    fn merge_and_save(&self, changes: &HashMap<JobKey, Option<Entry>>) -> io::Result<()> {
+    fn merge_and_save(&self, changes: &Changes) -> io::Result<()> {
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -238,4 +236,14 @@ fn read(path: &Path) -> io::Result<Vec<Entry>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }
+}
+
+#[test]
+fn status_and_retry_do_not_wait_for_an_active_writer() {
+    let directory = tempfile::tempdir().unwrap();
+    let (store, _) = History::open(&directory.path().join("jobs.json"), &Arc::default()).unwrap();
+    *store.error.lock().unwrap() = Some("retry later".into());
+    let _writer = store.pending.lock().unwrap();
+    store.flush();
+    assert_eq!(store.error().as_deref(), Some("retry later"));
 }

@@ -145,6 +145,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A125. Job selection scanned history twice per repaint. | jobs/view/list.rs list and details.rs details both searched by ID. | Low | Rebind the selection by ID at index refresh and binary search ordered filter offsets. | Avoid full history scans on unchanged frames. | Implemented, before and after not measured. |
 | A126. A late worker save could restore cleared jobs. | jobs/worker.rs Pending::run published terminal state before jobs/history.rs record. | Medium | Mark cleared jobs under the same history lock that orders writes and ignore late records. | Keep cleared jobs out of restored history. | Implemented, regression compiled only. |
 | A127. Clearing jobs rebuilt and redacted every output. | jobs/history.rs remove used Entry::capture for the key alone. | Medium | Derive identity from shared snapshots without reading build output or copying probes. | Skip unnecessary log processing during clear. | Implemented, before and after not measured. |
+| A128. Repaints waited for job history disk writes. | jobs/history.rs error locked pending updates during sync_all. | Medium | Store the last error separately and skip a retry while a writer owns pending changes. | Read status independently of disk sync. | Implemented, before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 

@@ -165,6 +165,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A145. Each Compose identity check copies both path lists. | compose/actions/preflight.rs same_project. | Low | Compare ordered paths directly and normalize separators only on local Windows. | Avoid temporary vectors and Unix path copies. | Implemented, before and after not measured. |
 | A146. SSH batch policy and the validated ID loop are tied to inventory views. | inventory.rs remote_snapshot and snapshot_script. | Low | Extract remote_batch and inspection_script, keeping partial attachment handling specific to inventory. | Share timeout, credential and ID safeguards. | Refactored, compiled only. |
 | A147. Compose identity and footprint checks start SSH for each command. | compose/actions/preflight.rs read_project. | Medium | Batch filtered names, IDs and exact label inspections. Verify all sections before accepting the result. | One SSH invocation per successful eligible check. | Implemented, regressions compiled only. Before and after not measured. |
+| A148. SSH preview can treat a diagnostic fragment as listener confirmation. | containers/preview/backend.rs start_reader. | Medium | Drain oversized lines and require a complete address and channel record. | Avoid premature readiness. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

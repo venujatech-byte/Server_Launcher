@@ -98,25 +98,9 @@ fn start_reader(
         .ok_or_else(|| std::io::Error::other("SSH diagnostic pipe missing"))
         .and_then(|stderr| std::thread::Builder::new().name("docker-tunnel-reader".into()).spawn(move || {
             let mut stderr = BufReader::new(stderr);
-            let mut confirmed = false;
-            let mut addressed = false;
-            let check = format!("Local forwarding listening on 127.0.0.1 port {local}.");
-            loop {
-                let mut line = Vec::new();
-                match (&mut stderr).take(16 * 1024).read_until(b'\n', &mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) if !confirmed => {
-                        let line = String::from_utf8_lossy(&line);
-                        if line.starts_with("debug1: Local forwarding listening") {
-                            addressed = line.trim_end().ends_with(&check);
-                        } else if addressed && line.starts_with("debug1: channel ")
-                            && line.contains("new port-listener [port listener]") {
-                            confirmed = true;
-                            let _ = ready.try_send(());
-                        }
-                    }
-                    _ => {}
-                }
+            if listener_ready(&mut stderr, local).unwrap_or(false) {
+                let _ = ready.try_send(());
+                let _ = std::io::copy(&mut stderr, &mut std::io::sink());
             }
         }))
         .inspect_err(|_| crate::docker::stop_stream(child))
@@ -131,4 +115,40 @@ fn missing_preview_reader_reaps_ssh_child() {
     let (send, _) = mpsc::sync_channel(1);
     assert!(start_reader(&mut child, 8080, send).is_err());
     assert!(child.try_wait().unwrap().is_some());
+}
+
+fn listener_ready(reader: &mut impl BufRead, local: u16) -> std::io::Result<bool> {
+    let check = format!("debug1: Local forwarding listening on 127.0.0.1 port {local}.");
+    let mut addressed = false;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if (&mut *reader).take(16 * 1024).read_until(b'\n', &mut line)? == 0 {
+            return Ok(false);
+        }
+        if !line.ends_with(b"\n") {
+            // A tail fragment must never count as a fresh SSH diagnostic.
+            reader.skip_until(b'\n')?;
+            addressed = false;
+            continue;
+        }
+        let line = String::from_utf8_lossy(&line);
+        if line.starts_with("debug1: Local forwarding listening") {
+            addressed = line.trim_end() == check;
+        } else if addressed && line.starts_with("debug1: channel ")
+            && line.contains("new port-listener [port listener]") {
+            return Ok(true);
+        }
+    }
+}
+
+#[test]
+fn preview_requires_complete_listener_records() {
+    let records = "debug1: Local forwarding listening on 127.0.0.1 port 8080.\r\n\
+                   debug1: channel 0: new port-listener [port listener]\n";
+    let ready = |text: &str| listener_ready(&mut text.as_bytes(), 8080).unwrap();
+    assert!(ready(records));
+    assert!(!ready(records.trim_end()));
+    assert!(!ready(&format!("{}{records}", "x".repeat(16 * 1024))));
+    assert!(!ready(&records.replace("8080", "8081")));
 }

@@ -183,7 +183,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A163. Compose icons repeat in the toolbar and confirmation. | compose/actions/view.rs and dialog_confirm.rs. | Low | Pair each action label and icon in one exhaustive match. | Keep both displays consistent. | Refactored, compiled only. |
 | A164. Compose and container confirmation windows repeat the same layout. | compose/actions/dialog_confirm.rs and containers/dialog_lifecycle.rs. | Low | Share the centered window and title in ui_kit/mod.rs action_dialog. | Keep per-action widths and review logic in the popup files. | Refactored, compiled only. |
 | A165. Image actions revalidate the selected digest twice per frame. | images/details.rs details and dialog_actions/controls.rs. | Low | Compute readiness once and reuse the selection and disabled hints across actions. | One UI validation per selection render. | Implemented, before and after not measured. |
-| A166. Servers Dockerize only recognizes a subset of the 42 presets. | Both modals.rs catalogs and dockerize/backend.rs detect. | High | Track server routing, templates and regressions in DOCKERIZE_AUDIT.md. | Explicit coverage by preset. | Audited, implementation tracked separately. |
+| A166. Servers Dockerize only recognizes a subset of the 42 presets. | Both modals.rs catalogs and dockerize/backend.rs detect. | High | Track server routing, templates and regressions in DOCKERIZE_AUDIT.md. | Explicit coverage by preset. | 42 catalog entries mapped in DOCKERIZE_AUDIT.md. Tests compiled only. Image builds and startup unverified. |
 
 ## Static CLI and SSH invocation counts
 

@@ -17,6 +17,30 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D11. Fixed language versions could conflict with project manifests | review/form/setup.rs detected_setup and services.rs generate | Medium | Allow reviewed source image overrides without losing the install steps. Keep packaged service images fixed. | Implemented, regression compiled only |
 | D12. Poetry projects with project metadata could bypass the lockfile or miss Uvicorn | services/applications.rs python_setup | High | Prefer Poetry when no requirements file takes precedence. Use the project virtual environment and add Uvicorn if undeclared for FastAPI. | Implemented, regression compiled only |
 
+## Add Server coverage
+
+Both editions use the same menu. The 25 application presets and 15 packaged services have single-image routes. Two presets open Compose. The catalog test in `dockerize/services/tests.rs` enumerates the actual menu and checks recipe generation or stack routing with synthetic inputs. It does not start projects.
+
+| Add Server templates | Dockerize route | Check before use |
+| --- | --- | --- |
+| React (Vite), Vue (Vite) | Vite dev or static Nginx | Verify dev or build script and static output folder. |
+| Next.js, Nuxt, SvelteKit, Astro | npm development server | Shared dev commands use package dependencies to identify the framework. |
+| Angular, Storybook, NestJS, Strapi CMS | Project CLI or npm scripts | Check the script and listener. |
+| Node / Express | node server.js | Without package.json only built-in modules are available. |
+| React Native (Metro), React Native (Expo) | JS development server | Check device access and additional ports. No mobile binary is generated. |
+| FastAPI (Uvicorn), Flask, Django | Python | Check the module name, Python version and requirements.txt, Poetry or installable pyproject.toml. |
+| Spring Boot (Maven), ASP.NET Core (dotnet watch) | Maven or .NET SDK | Use a buildable root project and compatible SDK. |
+| Go (Air Live Reload), Rust (Cargo Watch) | Root Go package or default Cargo binary | No host watcher. Check listener address and port in the application. |
+| Laravel (Artisan), Ruby on Rails, Phoenix (Elixir) | Composer, Bundler or Mix | Review native extensions, assets, database, endpoint and runtime keys. |
+| Caddy Web Server | Caddy | Check the Caddyfile and content paths under /app. |
+| Firebase Emulator Suite | Node with [Java runtime](https://firebase.google.com/docs/emulator-suite/install_and_configure) | Set emulator hosts in firebase.json and publish other ports separately. |
+| PostgreSQL, MySQL, MariaDB, Redis, MongoDB | Packaged database | New storage only. Provide credentials and volumes at runtime. |
+| PocketBase, MeiliSearch, Elasticsearch | [PocketBase release](https://pocketbase.io/docs/going-to-production/) or search service image | Check architecture, storage and credentials. |
+| Ollama (Local AI/LLM), LiteLLM Proxy | Packaged inference server or gateway | Provide models or provider credentials. Review [LiteLLM version](https://docs.litellm.ai/release_notes/v1.106.1/v1-106-1) and [security notice](https://docs.litellm.ai/blog/security-incident-oct-21-2026) before deployment. |
+| MinIO (S3 Object Storage), Mailpit (SMTP Testing), RabbitMQ | Management console | Publish the [MinIO API](https://github.com/minio/minio/blob/master/docs/orchestration/docker-compose/docker-compose.yaml), SMTP or AMQP port separately. |
+| LocalStack (AWS Emulator), Azurite (Azure Emulator) | Packaged emulator | Review [LocalStack authentication](https://docs.localstack.cloud/aws/getting-started/installation/) or extra Azurite ports. No automatic host socket mount. |
+| Docker Compose, Supabase (Local CLI) | Compose editor | Choose an existing stack. Supabase needs the [self-hosted files](https://supabase.com/docs/guides/self-hosting/docker). CLI config.toml alone is insufficient. |
+
 ## Verification scope
 
 Offline compile checks cover the tests. Image builds, container startup, network access, platform compatibility, credentials, database persistence and UI interaction require separate runtime verification. A generated recipe alone does not establish runtime compatibility.

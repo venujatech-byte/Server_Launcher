@@ -95,13 +95,33 @@ on **This PC** or the selected SSH engine, and **Jobs** shows its progress.
 Tag lookup uses `curl` on the desktop. You can enter a reference directly for
 private registries or when the public search is unavailable.
 
+## Dockerize an Add Server preset
+
+Open **Servers → Dockerize**. Check the detected runtime, project path, image tag,
+published port and build machine. The [preset matrix](DOCKERIZE_AUDIT.md) lists
+the required files and runtime settings. Detection reads the root manifests.
+Only build projects and base images you trust.
+
+- For an application, review the base image and JSON startup arguments. Adjust
+  the image to match the project version. Keep secrets out of startup commands.
+- For an unrecognized application, choose **Use a custom runtime image** if the
+  image already contains its dependencies. For custom install steps, use a
+  project Dockerfile in **Builds**.
+- For packaged services such as Redis, the generated build excludes existing
+  data. Set authentication and mount persistent volumes separately.
+- For Docker Compose or Supabase, choose **Review in Compose** on the source
+  machine and review a complete Compose project.
+
+**Review Dockerfile** lets you inspect and optionally save files.
+**Preview build steps → Build Image** submits the reviewed build separately.
+
 ## Dockerize a Vite project
 
 1. Open **Dockerize** beside **Folder**. The server's machine and working
    directory are prefilled. On SSH, this entry is available for projects
    launched with a port through **Start Server** in the current launcher
    session. Choose the build engine independently of the source.
-2. Click **Detect Project**. Review the framework, lockfile, Node version and
+2. Detection starts automatically for a saved folder. Use **Detect again** after changes. Review the framework, lockfile, Node version and
    build command. Detection reads project metadata as data. The build itself
    runs project scripts inside Docker.
 3. Choose **Production static** or **Development** and review the image tag
@@ -125,7 +145,7 @@ private registries or when the public search is unavailable.
 
 A valid npm lockfile uses `npm ci`. A project without one requires explicit
 approval for `npm install`, which can resolve different versions on later
-builds. Conflicting lockfiles, workspaces, known server-rendered projects,
+builds. Conflicting lockfiles, workspaces, unsupported server-rendered projects,
 unsupported package managers, and Node constraints the template cannot verify
 need an existing or manual Dockerfile in **Builds**.
 

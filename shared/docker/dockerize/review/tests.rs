@@ -41,6 +41,9 @@ fn packaged_service_needs_no_project_or_host_files() {
     assert_eq!(review.image, "redis:dev");
     assert_eq!(review.recipe().unwrap().ignore, "**\n");
     assert!(review.detecting.is_none());
+    let dir = tempfile::tempdir().unwrap();
+    review.prepare_save(dir.path(), review.recipe().unwrap()).unwrap();
+    assert!(matches!(review.save[1].asset, Asset::RecipeIgnore));
 }
 
 #[test]

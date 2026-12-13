@@ -29,7 +29,7 @@ impl SaveFile {
 
 impl ProjectReview {
     pub(super) fn prepare_save(&mut self, root: &Path, recipe: Recipe) -> Result<(), String> {
-        let ignore = if root
+        let ignore = if recipe.ignore == templates::EXCLUDE_ALL || root
             .join(Asset::RecipeIgnore.name())
             .symlink_metadata()
             .is_ok()

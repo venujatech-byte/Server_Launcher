@@ -83,7 +83,7 @@ impl Profile {
         let mut recipe = templates::finish(dockerfile, port, compose, warning)?;
         if self.setup == Setup::Service {
             // Base images must never receive project files or existing database contents.
-            recipe.ignore = "**\n".into();
+            recipe.ignore = templates::EXCLUDE_ALL.into();
         } else {
             recipe.ignore.push_str("**/.venv\n**/venv\n**/__pycache__\n**/.aws\n**/.docker\n**/.kube\n**/secrets\n**/credentials\n**/pip.conf\n**/auth.json\n**/*.sqlite*\n**/target\n**/.next\n**/.nuxt\n**/vendor\n**/bin/Debug\n**/obj\n");
         }

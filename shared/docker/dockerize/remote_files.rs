@@ -81,10 +81,11 @@ fn enter(directory: &str) -> String {
     )
 }
 
-fn prepare_script(directory: &str, include_compose: bool) -> String {
+fn prepare_script(directory: &str, include_compose: bool, isolated: bool) -> String {
     format!(
-        "{}include_compose={}\n{READ_FILE}{}",
+        "{}isolated={}\ninclude_compose={}\n{READ_FILE}{}",
         enter(directory),
+        u8::from(isolated),
         u8::from(include_compose),
         r#"umask 077
 scratch=$(mktemp "${TMPDIR:-/tmp}/server-launcher-review.XXXXXXXX") || exit 1
@@ -92,7 +93,7 @@ trap 'rm -f -- "$scratch"' 0
 trap 'exit 125' HUP INT TERM
 stat -c '%d:%i' -- .
 set -- Dockerfile
-if [ -e Dockerfile.dockerignore ] || [ -L Dockerfile.dockerignore ]; then
+if [ "$isolated" = 1 ] || [ -e Dockerfile.dockerignore ] || [ -L Dockerfile.dockerignore ]; then
     set -- "$@" Dockerfile.dockerignore
 else
     set -- "$@" .dockerignore
@@ -130,7 +131,7 @@ pub(in crate::docker) fn prepare(
     recipe: Recipe,
     cancel: &AtomicBool,
 ) -> Result<Vec<(Asset, RemoteWriteReview)>, String> {
-    let script = prepare_script(&directory, recipe.compose.is_some());
+    let script = prepare_script(&directory, recipe.compose.is_some(), recipe.ignore == super::templates::EXCLUDE_ALL);
     let output = crate::docker::transport::capture::project_output(&host, &script, cancel, 4 * 1024 * 1024)
         .map_err(|error| format!("Could not review the SSH project files: {error}"))?;
     if output.status.code() == Some(4) {

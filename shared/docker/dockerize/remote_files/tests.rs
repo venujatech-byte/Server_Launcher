@@ -19,7 +19,7 @@ fn ssh_save_script_rechecks_stamps_and_never_overwrites_a_new_file() {
     let directory = root.path().canonicalize().unwrap();
     let directory = directory.to_str().unwrap();
     let output = Command::new("sh")
-        .args(["-c", &prepare_script(directory, false)])
+        .args(["-c", &prepare_script(directory, false, false)])
         .output()
         .unwrap();
     assert!(output.status.success());

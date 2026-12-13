@@ -5,6 +5,7 @@ use crate::docker::{
     registry::Destination,
 };
 
+pub(super) const EXCLUDE_ALL: &str = "**\n";
 pub(in crate::docker) const DEFAULT_NODE: &str = "24";
 pub(in crate::docker) const INSTALL_WARNING: &str =
     "npm install can resolve different dependencies on future builds. Commit a lockfile for reproducible installs.";

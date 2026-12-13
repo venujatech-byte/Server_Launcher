@@ -153,6 +153,9 @@ fn parses_formatted_bytes_without_losing_raw_value() {
         }
     );
     assert_eq!(parse_formatted_bytes("2.352MiB").value, Some(2_466_250));
+    for (unit, bytes) in [(" Bytes", 1), ("KB", 1000), ("kiB", 1024), ("PB", 1000_u64.pow(5)), ("PiB", 1024_u64.pow(5))] {
+        assert_eq!(parse_formatted_bytes(format!("1{unit}")).value, Some(bytes));
+    }
     assert_eq!(parse_formatted_bytes("539kB / 606kB").value, None);
     for invalid in ["unknown", "1.MB", "1..5MB", ".5MB", "MB", "18446744073709551616B"] {
         assert_eq!(parse_formatted_bytes(invalid).value, None, "{invalid}");

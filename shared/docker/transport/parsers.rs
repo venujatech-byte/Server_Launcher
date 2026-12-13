@@ -111,21 +111,17 @@ pub(in crate::docker) fn parse_bytes_value(raw: &str) -> Option<u64> {
         Some(parts) => parts,
         None => (number, ""),
     };
-    let (base, power) = match unit.trim().to_ascii_lowercase().as_str() {
-        "b" | "byte" | "bytes" => (1_u128, 0_u32),
-        "kb" => (1000, 1),
-        "mb" => (1000, 2),
-        "gb" => (1000, 3),
-        "tb" => (1000, 4),
-        "pb" => (1000, 5),
-        "kib" => (1024, 1),
-        "mib" => (1024, 2),
-        "gib" => (1024, 3),
-        "tib" => (1024, 4),
-        "pib" => (1024, 5),
-        _ => return None,
+    let unit = unit.trim();
+    let multiplier = if ["B", "byte", "bytes"].iter().any(|name| unit.eq_ignore_ascii_case(name)) {
+        1
+    } else {
+        let (prefix, suffix) = unit.as_bytes().split_first()?;
+        let power = b"KMGTP".iter().position(|&p| p == prefix.to_ascii_uppercase())? + 1;
+        let base = if suffix.eq_ignore_ascii_case(b"B") { 1000_u128 }
+            else if suffix.eq_ignore_ascii_case(b"iB") { 1024_u128 }
+            else { return None };
+        base.checked_pow(power as u32)?
     };
-    let multiplier = base.checked_pow(power)?;
     let whole = whole.parse::<u128>().ok()?.checked_mul(multiplier)?;
     let fraction = if fraction.is_empty() {
         0

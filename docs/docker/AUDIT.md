@@ -164,6 +164,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A144. Managed resource verification opens an independent SSH connection. | compose/actions/preflight.rs verify_managed_assets. | Medium | Use the query session for the read-only config command, leaving mutations isolated. | Reuse an available Unix master. | Implemented, before and after not measured. |
 | A145. Each Compose identity check copies both path lists. | compose/actions/preflight.rs same_project. | Low | Compare ordered paths directly and normalize separators only on local Windows. | Avoid temporary vectors and Unix path copies. | Implemented, before and after not measured. |
 | A146. SSH batch policy and the validated ID loop are tied to inventory views. | inventory.rs remote_snapshot and snapshot_script. | Low | Extract remote_batch and inspection_script, keeping partial attachment handling specific to inventory. | Share timeout, credential and ID safeguards. | Refactored, compiled only. |
+| A147. Compose identity and footprint checks start SSH for each command. | compose/actions/preflight.rs read_project. | Medium | Batch filtered names, IDs and exact label inspections. Verify all sections before accepting the result. | One SSH invocation per successful eligible check. | Implemented, regressions compiled only. Before and after not measured. |
 
 ## Static CLI and SSH invocation counts
 
@@ -178,6 +179,8 @@ follow streams, selection-triggered detail reads and explicit job checks.
 | Volumes | 1 if empty, otherwise 2 + ceil(N/64) | 1 if empty, otherwise 2 + ceil(N/64) |
 | Networks | 1 if empty, otherwise 2 + ceil(M/16) + ceil(N/48) | 1 if empty, otherwise 2 + ceil(M/16) + ceil(N/64) |
 | Compose | 1 successful list plus a version check on failure | No batch |
+| Compose identity (P project containers) | 1 + ceil(P/64) | 1 + ceil(P/64) |
+| Compose footprint (P project containers) | 3 + ceil(P/64) | 3 + ceil(P/64) |
 
 Local reads use zero SSH invocations. Before batching, each remote command
 used one SSH invocation. A successful direct or passwordless sudo batch uses

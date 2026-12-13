@@ -1,6 +1,7 @@
 //! Recheck project identity, resource ownership, and logs against the selected engine.
 
 use super::*;
+use crate::docker::{inventory::{inspection_script, remote_batch, split_snapshot, LIST_SEPARATOR}, DockerCommand};
 use crate::docker::compose::{compose_query, config_model::ConfigModel};
 use crate::docker::parsers::{json_rows, resource_ids, verified_rows};
 use std::sync::atomic::AtomicBool;
@@ -46,7 +47,9 @@ pub(super) fn same_project(engine: &Engine, project: &Project, directory: &str, 
         && actual.next().is_none()
 }
 
-fn containers(engine: &Engine, project: &Project, cancel: Option<&AtomicBool>) -> Result<Vec<Container>, String> {
+fn read_project(
+    engine: &Engine, project: &Project, cancel: Option<&AtomicBool>, include_resources: bool,
+) -> Result<Footprint, String> {
     project.validate(engine)?;
     if project.files.iter().any(|file| file.contains(',')) {
         return Err(
@@ -55,36 +58,64 @@ fn containers(engine: &Engine, project: &Project, cancel: Option<&AtomicBool>) -
         );
     }
     let filter = format!("label=com.docker.compose.project={}", project.name);
-    let output = engine
-        .read_with_cancel(
-            "ps",
-            &[
-                "--all",
-                "--no-trunc",
-                "--filter",
-                &filter,
-                "--format",
-                "{{json .ID}}",
-            ],
-            cancel,
-        )
-        .map_err(|_| "Could not verify the project’s existing containers.".to_owned())?;
-    let ids = resource_ids(&output)
-        .map_err(|error| format!("Could not verify the project’s container IDs. {error}"))?;
-    let mut containers = Vec::new();
     let format = r#"{"id":{{json .Id}},"name":{{json .Name}},"directory":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}}}"#;
-    for result in engine.inspect_batches("container", &ids, 64, format, cancel) {
-        let (batch, inspected) = result
-            .map_err(|_| "Could not verify the project’s existing container labels.".to_owned())?;
-        for item in checked_project_containers(&inspected, batch)? {
-            if !same_project(engine, project, &item.directory, &item.files) {
-                return Err("Project name collision: existing containers use a different Compose directory or file list. Open that project or choose a different project name.".into());
-            }
-            containers.push(item);
+    let ps = ["--all", "--no-trunc", "--filter", &filter, "--format", "{{json .ID}}"];
+    let list = ["ls", "--format", "{{json .Name}}", "--filter", &filter];
+    let snapshot = remote_batch(engine, cancel, || {
+        let names = |kind| DockerCommand::new(engine.target(), kind).args(list).to_posix_shell();
+        let prefix = if include_resources {
+            format!(r#"{} || exit 1
+printf '\035\n'
+{} || exit 1"#, names("volume"), names("network"))
+        } else {
+            String::new()
+        };
+        let command = DockerCommand::new(engine.target(), "ps").args(ps);
+        // Unlike a display inventory, incomplete inspection must stop the action.
+        inspection_script(engine, &prefix, command, format)
+    }).map_err(|_| "Could not verify the project’s container and resource inventory.")?;
+    let mut result = if let Some(output) = snapshot {
+        parse_snapshot(&output, include_resources)?
+    } else {
+        let output = engine.read_with_cancel("ps", &ps, cancel)
+            .map_err(|_| "Could not verify the project’s existing containers.")?;
+        let ids = resource_ids(&output)?;
+        let mut containers = Vec::new();
+        for batch in engine.inspect_batches("container", &ids, 64, format, cancel) {
+            let (requested, inspected) = batch.map_err(|_| "Could not verify the project’s existing container labels.")?;
+            containers.extend(checked_project_containers(&inspected, requested)?);
+        }
+        let names = |kind| if include_resources {
+            resource_names(engine, kind, &list, cancel)
+        } else {
+            Ok(Vec::new())
+        };
+        Footprint { containers, volumes: names("volume")?, networks: names("network")? }
+    };
+    for item in &result.containers {
+        if !same_project(engine, project, &item.directory, &item.files) {
+            return Err("Project name collision: existing containers use a different Compose directory or file list. Open that project or choose a different project name.".into());
         }
     }
-    containers.sort_unstable();
-    Ok(containers)
+    result.containers.sort_unstable();
+    Ok(result)
+}
+
+fn parse_snapshot(output: &str, include_resources: bool) -> Result<Footprint, String> {
+    let snapshot = split_snapshot(output)?;
+    let (ids, inspected) = snapshot.attachments.ok_or("Incomplete Compose inspection.")?;
+    let (volumes, networks) = if include_resources {
+        snapshot.rows.split_once(LIST_SEPARATOR).ok_or("Incomplete Compose resource list.")?
+    } else if snapshot.rows.is_empty() {
+        ("", "")
+    } else {
+        return Err("Unexpected Compose inventory output.".into());
+    };
+    Ok(Footprint {
+        containers: checked_project_containers(inspected, &resource_ids(ids)?)?,
+        volumes: sorted_names(volumes, "volume")?,
+        networks: sorted_names(networks, "network")?,
+    })
 }
 
 fn checked_project_containers(output: &str, requested: &[String]) -> Result<Vec<Container>, String> {
@@ -99,42 +130,30 @@ pub(in crate::docker) fn verified_container_ids(
     project: &Project,
     cancel: Option<&AtomicBool>,
 ) -> Result<std::collections::HashSet<String>, String> {
-    Ok(containers(engine, project, cancel)?
+    Ok(read_project(engine, project, cancel, false)?.containers
         .into_iter()
         .map(|row| row.id)
         .collect())
 }
 
-fn resources(engine: &Engine, name: &str, kind: &str, cancel: Option<&AtomicBool>) -> Result<Vec<String>, String> {
-    let filter = format!("label=com.docker.compose.project={name}");
-    resource_names(engine, kind, Some(&filter), cancel)
+fn resource_names(
+    engine: &Engine, kind: &str, args: &[&str], cancel: Option<&AtomicBool>,
+) -> Result<Vec<String>, String> {
+    let output = engine
+        .read_with_cancel(kind, args, cancel)
+        .map_err(|_| format!("Could not verify the project’s existing {kind} resources."))?;
+    sorted_names(&output, kind)
 }
 
-fn resource_names(
-    engine: &Engine,
-    kind: &str,
-    filter: Option<&str>,
-    cancel: Option<&AtomicBool>,
-) -> Result<Vec<String>, String> {
-    let mut args = vec!["ls", "--format", "{{json .Name}}"];
-    if let Some(filter) = filter {
-        args.extend(["--filter", filter]);
-    }
-    let output = engine
-        .read_with_cancel(kind, &args, cancel)
-        .map_err(|_| format!("Could not verify the project’s existing {kind} resources."))?;
-    let mut names = crate::docker::parsers::resource_names(&output, kind)
+fn sorted_names(output: &str, kind: &str) -> Result<Vec<String>, String> {
+    let mut names = crate::docker::parsers::resource_names(output, kind)
         .collect::<Result<Vec<_>, _>>()?;
     names.sort_unstable();
     Ok(names)
 }
 
 pub(super) fn footprint(engine: &Engine, project: &Project, cancel: Option<&AtomicBool>) -> Result<Footprint, String> {
-    Ok(Footprint {
-        containers: containers(engine, project, cancel)?,
-        volumes: resources(engine, &project.name, "volume", cancel)?,
-        networks: resources(engine, &project.name, "network", cancel)?,
-    })
+    read_project(engine, project, cancel, true)
 }
 
 pub(super) fn verify_managed_assets(
@@ -166,7 +185,7 @@ pub(super) fn verify_managed_assets(
         if managed.peek().is_none() {
             continue;
         }
-        let existing = resource_names(engine, kind, None, None)?;
+        let existing = resource_names(engine, kind, &["ls", "--format", "{{json .Name}}"], None)?;
         for (key, definition) in managed {
             let name = definition["name"]
                 .as_str()
@@ -231,7 +250,7 @@ pub(in crate::docker) fn logs_command(
     if cancel.load(std::sync::atomic::Ordering::Acquire) {
         return Err("Log request canceled.".into());
     }
-    if containers(engine, project, Some(cancel))?.is_empty() {
+    if read_project(engine, project, Some(cancel), false)?.containers.is_empty() {
         return Err("This Compose project has no containers with logs yet.".into());
     }
     let mut docker =
@@ -258,4 +277,19 @@ fn compose_preflight_rejects_duplicate_and_unrequested_container_ids() {
     assert!(checked_project_containers(&format!("{}\n{first_row}", row(&second)), &requested).is_ok());
     assert!(checked_project_containers(&format!("{first_row}\n{first_row}"), &requested).is_err());
     assert!(checked_project_containers(&format!("{first_row}\n{}", row(&other)), &requested).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn compose_snapshot_requires_every_requested_section_and_container() {
+    let rows = "\"z\"\n\"a\"\n\x1d\n\"edge\"\n\x1e\n";
+    let output = format!("{rows}\n\x1e\n");
+    let scope = parse_snapshot(&output, true).unwrap();
+    assert_eq!(scope.volumes, ["a", "z"]);
+    assert_eq!(scope.networks, ["edge"]);
+    assert!(parse_snapshot(&output, false).is_err());
+    assert!(parse_snapshot("\x1e\n\n\x1e\n", false).is_ok());
+    assert!(parse_snapshot("\x1e\n\n\x1e\n", true).is_err());
+    assert!(parse_snapshot(&format!("{rows}\x1efailed\n"), true).is_err());
+    assert!(parse_snapshot(&format!("{rows}\"{}\"\n\x1e\n", "a".repeat(64)), true).is_err());
 }

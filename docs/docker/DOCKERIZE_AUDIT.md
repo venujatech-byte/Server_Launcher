@@ -14,6 +14,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D8. Packaged services could overwrite shared build exclusions | review/files.rs prepare_save and remote_files.rs prepare_script | High | Scope the service exclusion to Dockerfile.dockerignore on both machines. | Implemented, regression compiled only |
 | D9. Custom launchers have no generated recipe | review/form.rs mode_tabs and services.rs generate | Medium | Offer an explicit base image and reviewed exec arguments for projects whose dependencies are already installed in the image. | Implemented, regression compiled only |
 | D10. Standalone Node scripts attempted npm installs without a manifest | services/applications.rs profile and Launch::new | Medium | Separate bare Node entry points from npm and recognize common fixed Flask and Uvicorn commands. | Implemented, regression compiled only |
+| D11. Fixed language versions could conflict with project manifests | review/form/setup.rs detected_setup and services.rs generate | Medium | Allow reviewed source image overrides without losing the install steps. Keep packaged service images fixed. | Implemented, regression compiled only |
 
 ## Verification scope
 

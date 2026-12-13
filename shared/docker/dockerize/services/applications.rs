@@ -116,12 +116,12 @@ pub(super) fn python_setup(facts: &Facts, profile: Profile) -> String {
     } else if files.pep621 {
         "."
     } else if files.has("pyproject.toml") && files.has("poetry.lock") {
-        return format!("FROM {}\nWORKDIR /app\nCOPY . .\nRUN pip install --no-cache-dir poetry && poetry config virtualenvs.create false && poetry install --no-root --only main\n", profile.base);
+        return "RUN pip install --no-cache-dir poetry && poetry config virtualenvs.create false && poetry install --no-root --only main\n".into();
     } else { "" };
     let runtime = match profile.name {
         "FastAPI" => "fastapi uvicorn",
         "Flask" => "flask",
         _ => "django",
     };
-    format!("FROM {}\nWORKDIR /app\nCOPY . .\nRUN python -m pip install --no-cache-dir {install} {runtime}\n", profile.base)
+    format!("RUN python -m pip install --no-cache-dir {install} {runtime}\n")
 }

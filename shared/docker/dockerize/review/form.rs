@@ -23,7 +23,9 @@ impl ProjectReview {
         if let Some(profile) = self.profile {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(profile.name);
-                field_label(ui, profile.base);
+                if matches!(profile.setup, Setup::Npm | Setup::Stack) {
+                    field_label(ui, profile.base);
+                }
             });
             return;
         }

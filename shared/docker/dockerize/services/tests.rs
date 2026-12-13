@@ -40,7 +40,7 @@ fn all_add_server_presets_have_a_recipe_or_a_stack_handoff() {
         }
         assert_eq!(profile.port, preset.port, "{}", preset.name);
         let recipe = profile.generate(&facts, preset.port, &profile.startup(preset.port),
-            templates::DEFAULT_NODE, false, Some(Compose {
+            if profile.setup == Setup::Npm { templates::DEFAULT_NODE } else { profile.base }, false, Some(Compose {
                 image: "fixture:dev", published_port: 8080, expose_on_network: false,
             })).unwrap();
         assert!(recipe.dockerfile.starts_with("FROM "));
@@ -61,7 +61,7 @@ fn standalone_scripts_do_not_require_a_package_manager() {
         ("python -m flask run", "python:"), ("uvicorn main:app", "python:"),
     ] {
         let profile = resolve(&facts, Launch::new(command, 8080)).unwrap();
-        let file = profile.generate(&facts, 8080, &profile.startup(8080), "", false, None).unwrap().dockerfile;
+        let file = profile.generate(&facts, 8080, &profile.startup(8080), profile.base, false, None).unwrap().dockerfile;
         assert!(file.starts_with(&format!("FROM {expected}")));
         assert!(!file.contains("RUN npm"));
     }
@@ -73,8 +73,11 @@ fn python_manifest_selects_an_api_without_a_saved_command() {
         (file == "requirements.txt").then(|| "fastapi==0.115.0\nuvicorn".into())
     )).unwrap();
     let profile = resolve(&facts, Launch::default()).unwrap();
-    let recipe = profile.generate(&facts, 8123, &profile.startup(8123), "", false, None).unwrap();
+    let recipe = profile.generate(&facts, 8123, &profile.startup(8123), profile.base, false, None).unwrap();
     assert!(recipe.dockerfile.contains("-r requirements.txt"));
+    let alternate = profile.generate(&facts, 8123, &profile.startup(8123), "python:3.13-slim", false, None).unwrap();
+    assert!(alternate.dockerfile.starts_with("FROM python:3.13-slim\n"));
+    assert!(alternate.dockerfile.contains("RUN python -m pip"));
     assert!(recipe.dockerfile.contains(r#"CMD ["uvicorn","main:app","--host","0.0.0.0","--port","8123"]"#));
-    assert!(profile.generate(&facts, 8123, r#"["oops\nFROM bad"]"#, "", false, None).is_err());
+    assert!(profile.generate(&facts, 8123, r#"["oops\nFROM bad"]"#, profile.base, false, None).is_err());
 }

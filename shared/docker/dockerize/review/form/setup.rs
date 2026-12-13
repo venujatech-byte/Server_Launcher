@@ -23,7 +23,7 @@ impl ProjectReview {
             if !profile.note.is_empty() {
                 ui.colored_label(p.warning, profile.note);
             }
-            if profile.setup == Setup::Custom {
+            if matches!(profile.setup, Setup::Custom | Setup::Python | Setup::Source(_)) {
                 field_label(ui, "Base image");
                 changed |= text_field(ui, &mut self.custom_base, "python:3.12-slim");
             }

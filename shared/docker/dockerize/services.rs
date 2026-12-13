@@ -58,11 +58,17 @@ impl Profile {
         }
         let mut warning = None;
         let mut dockerfile = match self.setup {
-            Setup::Custom => {
+            Setup::Custom | Setup::Python | Setup::Source(_) => {
                 if crate::docker::registry::Destination::parse(runtime).is_none() || runtime == "scratch" {
                     return Err("Enter a runtime image such as python:3.12-slim.".into());
                 }
-                format!("FROM {runtime}\nWORKDIR /app\nCOPY . .\n")
+                let mut file = format!("FROM {runtime}\nWORKDIR /app\nCOPY . .\n");
+                match self.setup {
+                    Setup::Python => file.push_str(&applications::python_setup(facts, self)),
+                    Setup::Source(steps) => file.push_str(steps),
+                    _ => {}
+                }
+                file
             }
             Setup::Npm => {
                 let node = runtime;
@@ -74,8 +80,6 @@ impl Profile {
                 warning = notice;
                 format!("FROM node:{node}-bookworm-slim\n{setup}")
             }
-            Setup::Python => applications::python_setup(facts, self),
-            Setup::Source(steps) => format!("FROM {}\nWORKDIR /app\nCOPY . .\n{steps}", self.base),
             Setup::Service => infrastructure::setup(self),
             Setup::Stack => return Err(self.note.into()),
         };

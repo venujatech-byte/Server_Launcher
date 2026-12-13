@@ -5,6 +5,7 @@ use super::*;
 impl ProjectReview {
     pub(super) fn apply_detection(&mut self, facts: Facts) {
         self.profile = services::resolve(&facts, self.launch);
+        self.custom_base = self.profile.map_or("", |p| p.base).into();
         self.production = self.profile.is_none() && facts.build_script.is_some()
             && !(self.launch.preset == Some("npm run dev") && facts.dev_script.is_some());
         self.output = facts.output.clone().unwrap_or_default();
@@ -58,7 +59,7 @@ impl ProjectReview {
             expose_on_network: self.exposed,
         });
         if let Some(profile) = self.profile {
-            let runtime = if profile.setup == Setup::Custom { &self.custom_base } else { &self.node };
+            let runtime = if profile.setup == Setup::Npm { &self.node } else { &self.custom_base };
             return profile.generate(facts, self.container_port, &self.startup, runtime, self.allow_unlocked, compose);
         }
         let startup: Vec<String>;

@@ -154,7 +154,9 @@ fn parses_formatted_bytes_without_losing_raw_value() {
     );
     assert_eq!(parse_formatted_bytes("2.352MiB").value, Some(2_466_250));
     assert_eq!(parse_formatted_bytes("539kB / 606kB").value, None);
-    assert_eq!(parse_formatted_bytes("unknown").value, None);
+    for invalid in ["unknown", "1.MB", "1..5MB", ".5MB", "MB", "18446744073709551616B"] {
+        assert_eq!(parse_formatted_bytes(invalid).value, None, "{invalid}");
+    }
 }
 
 #[test]

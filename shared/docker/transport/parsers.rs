@@ -105,16 +105,12 @@ pub(in crate::docker) fn parse_bytes_value(raw: &str) -> Option<u64> {
     let raw = raw.trim();
     let split = raw.find(|ch: char| !ch.is_ascii_digit() && ch != '.')?;
     let (number, unit) = raw.split_at(split);
-    if number.is_empty() || number.matches('.').count() > 1 {
-        return None;
-    }
-    let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
-    if whole.is_empty()
-        || !whole.bytes().all(|byte| byte.is_ascii_digit())
-        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return None;
-    }
+    // The split above admits only digits and dots. Integer parsing rejects extra dots.
+    let (whole, fraction) = match number.split_once('.') {
+        Some((_, "")) => return None,
+        Some(parts) => parts,
+        None => (number, ""),
+    };
     let (base, power) = match unit.trim().to_ascii_lowercase().as_str() {
         "b" | "byte" | "bytes" => (1_u128, 0_u32),
         "kb" => (1000, 1),

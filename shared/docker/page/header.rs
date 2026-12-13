@@ -153,6 +153,16 @@ impl DockerPage {
         self.restart_dialog(ui, host, supports_service)
     }
 
+    fn refresh_blocker(&self, reconnect: bool) -> Option<&'static str> {
+        if self.pending.is_some() {
+            Some("An engine check is already running.")
+        } else if !reconnect && matches!(self.view, View::Builds | View::Jobs) {
+            Some("Builds and jobs update automatically from the local queue.")
+        } else {
+            None
+        }
+    }
+
     fn header_actions(
         &mut self,
         ui: &mut Ui,
@@ -212,12 +222,14 @@ impl DockerPage {
             .fill(p.bg_button)
             .stroke(egui::Stroke::NONE)
             .rounding(100.0);
+        let reconnect = stale || self.probe_failure.is_some() || !matches!(self.connection, Some(Connection::Online(..)));
+        let reason = self.refresh_blocker(reconnect);
         if ui
-            .add_enabled(self.pending.is_none(), focus_button(button))
-            .on_disabled_hover_text("An engine check is already running.")
+            .add_enabled(reason.is_none(), focus_button(button))
+            .on_disabled_hover_text(reason.unwrap_or_default())
             .clicked()
         {
-            if stale || self.probe_failure.is_some() || !matches!(self.connection, Some(Connection::Online(..))) {
+            if reconnect {
                 self.refresh(ui, selected, host);
             } else {
                 match self.view {
@@ -232,5 +244,16 @@ impl DockerPage {
                 ui.ctx().request_repaint();
             }
         }
+    }
+}
+
+#[test]
+fn queue_views_only_offer_refresh_for_engine_recovery() {
+    let mut page = DockerPage::default();
+    assert!(page.refresh_blocker(false).is_none());
+    for view in [View::Builds, View::Jobs] {
+        page.view = view;
+        assert!(page.refresh_blocker(false).is_some());
+        assert!(page.refresh_blocker(true).is_none());
     }
 }

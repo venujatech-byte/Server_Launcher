@@ -125,7 +125,6 @@ impl Lifecycle {
         let label = review.action.label();
         let mut close = false;
         let title = format!("{label} container");
-        let p = page::theme(ui);
         let destructive = matches!(review.action, Action::Stop | Action::Remove);
         let icon = match review.action {
             Action::Start | Action::Unpause => crate::lucide::PLAY,
@@ -135,25 +134,8 @@ impl Lifecycle {
             Action::Rename => crate::lucide::PENCIL,
             Action::Remove => crate::lucide::TRASH,
         };
-        let width = crate::docker::ui_kit::form_width(ui.ctx(), 304.0);
-        page::dialog(ui.ctx(), "docker-container-lifecycle-confirm", &title)
-            .title_bar(false)
-            .default_width(width)
-            .default_height(0.0)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .frame(
-                egui::Frame::window(&ui.ctx().style())
-                    .fill(p.bg_card)
-                    .rounding(12.0)
-                    .inner_margin(12.0),
-            )
-            .show(ui.ctx(), |ui| {
-                page::match_widgets(ui);
-                ui.set_width(width);
-                ui.horizontal(|ui| {
-                    ui.colored_label(if destructive { p.danger } else { p.info }, icon);
-                    ui.label(RichText::new(&title).heading().strong());
-                });
+        crate::docker::ui_kit::action_dialog(
+            ui, "docker-container-lifecycle-confirm", &title, 304.0, icon, destructive, |ui, p| {
                 ui.add(egui::Label::new(RichText::new(engine_name).color(p.text_muted)).truncate())
                     .on_hover_text(engine_name);
                 egui::Frame::none()
@@ -204,7 +186,8 @@ impl Lifecycle {
                         Err(error) => self.error = Some(error),
                     }
                 }
-            });
+            },
+        );
         if close {
             self.clear_review();
         }

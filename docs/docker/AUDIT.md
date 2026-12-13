@@ -181,6 +181,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A161. Standalone attachment checks repeat SSH setup for each inspect batch. | images/backend.rs dependents, volumes/backend.rs read_attachments and networks/backend.rs inspect_containers. | Medium | Use one eligible ID and inspect script, rejecting incomplete results. Skip repeat batching after a full inventory fallback. | One SSH invocation for a successful standalone attachment scan. | Implemented, before and after not measured. Regression compiled only. |
 | A162. Full and standalone inventories duplicate attachment index construction. | images/backend.rs inventory and volumes/backend.rs read_inventory. | Low | Share each verified index builder and handle empty lists in one place. | Reduce duplicate parsing branches. | Refactored, compiled only. |
 | A163. Compose icons repeat in the toolbar and confirmation. | compose/actions/view.rs and dialog_confirm.rs. | Low | Pair each action label and icon in one exhaustive match. | Keep both displays consistent. | Refactored, compiled only. |
+| A164. Compose and container confirmation windows repeat the same layout. | compose/actions/dialog_confirm.rs and containers/dialog_lifecycle.rs. | Low | Share the centered window and title in ui_kit/mod.rs action_dialog. | Keep per-action widths and review logic in the popup files. | Refactored, compiled only. |
 
 ## Static CLI and SSH invocation counts
 

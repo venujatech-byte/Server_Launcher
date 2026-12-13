@@ -150,3 +150,27 @@ pub(in crate::docker) fn search_field(ui: &mut Ui, query: &mut String, hint: &st
             .desired_width(f32::INFINITY),
     );
 }
+
+pub(in crate::docker) fn action_dialog(
+    ui: &Ui, id: &'static str, title: &str, max_width: f32, icon: &str, destructive: bool,
+    body: impl FnOnce(&mut Ui, &crate::theme::ThemePalette),
+) {
+    let ctx = ui.ctx();
+    let p = theme(ui);
+    let width = form_width(ctx, max_width);
+    dialog(ctx, id, title)
+        .title_bar(false)
+        .default_width(width)
+        .default_height(0.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(egui::Frame::window(&ctx.style()).fill(p.bg_card).rounding(12.0).inner_margin(12.0))
+        .show(ctx, |ui| {
+            match_widgets(ui);
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                ui.colored_label(if destructive { p.danger } else { p.info }, icon);
+                ui.label(RichText::new(title).heading().strong());
+            });
+            body(ui, &p);
+        });
+}

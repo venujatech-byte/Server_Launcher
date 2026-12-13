@@ -24,32 +24,13 @@ impl Actions {
         let action = confirm.action;
         let (label, icon) = action.presentation();
         let title = format!("{label} Compose project");
-        let p = page::theme(ui);
         let destructive = matches!(action, Action::Stop | Action::Down);
         let ctx = ui.ctx();
-        let width = crate::docker::ui_kit::form_width(ctx, 350.0);
         let mut dismiss = false;
         let mut queued = None;
 
-        page::dialog(ctx, "compose-action-confirm", &title)
-            .title_bar(false)
-            .default_width(width)
-            .default_height(0.0)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .frame(
-                egui::Frame::window(&ctx.style())
-                    .fill(p.bg_card)
-                    .rounding(12.0)
-                    .inner_margin(12.0),
-            )
-            .show(ctx, |ui| {
-                page::match_widgets(ui);
-                ui.set_width(width);
-                ui.horizontal(|ui| {
-                    ui.colored_label(if destructive { p.danger } else { p.info }, icon);
-                    ui.label(RichText::new(&title).heading().strong());
-                });
-
+        crate::docker::ui_kit::action_dialog(
+            ui, "compose-action-confirm", &title, 350.0, icon, destructive, |ui, p| {
                 let allowed = egui::ScrollArea::vertical()
                     .max_height((ctx.screen_rect().height() - 100.0).max(32.0))
                     .show(ui, |ui| {
@@ -136,7 +117,8 @@ impl Actions {
                         Err(error) => confirm.error = Some(error),
                     }
                 }
-            });
+            },
+        );
         if let Some(job) = queued {
             self.records.entry(engine.job_target()).or_default()
                 .insert(confirm.project.clone(), Record { job, pending: true });

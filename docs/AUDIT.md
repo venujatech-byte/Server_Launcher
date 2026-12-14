@@ -95,3 +95,21 @@ Non-test baseline for this checkpoint: 209,913 lines (syntax-tree estimate; excl
 - Estimated non-test reduction: 19,319 lines (9.20%). No user-visible feature removed.
 - Workspace and lock consolidation is not part of this first checkpoint. It and further duplicate reductions are tracked for the next patch.
 - Live SSH/Docker before/after measurements and desktop UI verification are not available. No SSH speed improvement is claimed.
+
+## Checkpoint 2 scope: backend only
+
+The next series starts from the delivered checkpoint 1 tree. Keep UI code and frontend assets untouched: no settings forms, panels, dialogs, theme, icons, labels, layouts or visual behavior changes. Exclude prior UI candidates from this series rather than reverting them in the user's checkout. Continue sharing backend, dependency, protocol, transport, and build logic. The 30% number remains a target; don't move UI code to make up the difference.
+
+| ID | Scope | Status |
+| --- | --- | --- |
+| F-403 | RDP audio, gateway, display protocol and clipboard backend sharing | Verified in both editions; native not run |
+| F-404 | VNC handshake, framebuffer and pixel decoder sharing | Verified in both editions; native not run |
+| F-111 | Identical package installation and job queues | Verified in both editions |
+| F-311 | Redact SSH host credentials from Debug | Verified in both editions |
+| F-312 | Separate SSH benchmark timing output from diagnostics | Bash syntax and both Cargo checks passed; live host not run |
+| F-318 | Share SSH credential validation and policy flags | Verified in both editions |
+| F-215 | Import Docker helpers only in tests that use them | Verified in both editions |
+| F-216 | Remove a private Docker job submission wrapper | In verification |
+| F-102 | Directory root for the shared SSH transport | Planned |
+| F-120–121 | Preserve original frontend paths while consolidating Cargo workspace and log core | In verification |
+| F-313–317 | Narrow lockfile advisory updates | In verification |

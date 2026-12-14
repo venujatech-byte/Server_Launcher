@@ -113,3 +113,18 @@ fn a_build_plan_can_only_be_submitted_once() {
     assert!(review.take_build_plan().is_some());
     assert!(review.preview.is_none() && review.take_build_plan().is_none());
 }
+
+#[test]
+fn public_access_does_not_follow_a_changed_machine() {
+    let mut review = ProjectReview::for_server(".".into(), Default::default(), "npm run dev", 4321);
+    review.exposed = true;
+    review.invalidate_for_host_change(&[]);
+    assert!(review.exposed);
+    review.target_binding = Some("old-target".into());
+    review.invalidate_for_host_change(&[]);
+    assert!(!review.exposed);
+    review.exposed = true;
+    review.source_binding = Some("old-source".into());
+    review.invalidate_for_host_change(&[]);
+    assert!(!review.exposed);
+}

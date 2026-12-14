@@ -84,6 +84,7 @@ impl ProjectReview {
                 .changed();
             if source_changed || directory_changed {
                 self.launch = dockerize::Launch::default();
+                self.exposed = false;
                 self.source_binding = hosts
                     .iter()
                     .find(|host| host.id == self.source)
@@ -105,6 +106,7 @@ impl ProjectReview {
         ui.horizontal_wrapped(|ui| {
             field_label(ui, "Build on");
             if machine_picker(ui, "Build on", &mut self.target, hosts) {
+                self.exposed = false;
                 self.target_binding = hosts
                     .iter()
                     .find(|host| host.id == self.target)

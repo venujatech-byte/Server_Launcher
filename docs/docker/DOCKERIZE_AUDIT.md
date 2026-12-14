@@ -30,6 +30,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D24. Saving generated ignore files could remove project-specific exclusions | files.rs and remote_files.rs prepare | High | Preserve existing rules, append generated exclusions once and enforce the build size limit before approval. | Regression compiled only |
 | D25. Retry can upload stale project files | review/preview.rs show_preview and review/summary.rs footer | High | Consume the plan at submission and regenerate snapshots on explicit preview. | Regression compiled only |
 | D26. Jobs Rebuild can substitute an unrelated Dockerfile for a temporary recipe | builds/mod.rs rebuild_spec | High | Restrict disk recipe replay to disk builds and explain how to retry through Servers. | Regression compiled only |
+| D27. Public port selection follows a changed project or machine | review/form.rs project_folder and review/mod.rs invalidate_for_host_change | High | Restore loopback when the directory, source, target or saved host binding changes. | Regression compiled only |
 
 ## Add Server coverage
 

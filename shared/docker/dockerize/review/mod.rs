@@ -170,6 +170,7 @@ impl ProjectReview {
             .find(|host| host.id == self.source)
             .map(crate::docker::ssh_engine::profile_binding);
         if binding != self.source_binding {
+            self.exposed = false;
             self.source_binding = binding;
             self.clear_detection();
         }
@@ -178,6 +179,7 @@ impl ProjectReview {
             .find(|host| host.id == self.target)
             .map(crate::docker::ssh_engine::profile_binding);
         if binding != self.target_binding {
+            self.exposed = false;
             self.target_binding = binding;
             self.clear_preview();
         }

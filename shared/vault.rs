@@ -241,6 +241,8 @@ impl UnlockedVault {
         self.commit(header, body, rollback)
     }
 
+    /// Low-level envelope conversion (including recovered OS-key archives).
+    /// For a live password profile, use `change_password` to require reauthentication.
     pub fn rewrap(&mut self, password: &str) -> Result<()> {
         let mut header = self.vault.header.clone();
         (header.key_mode, header.primary) = primary(&self.key, password)?;

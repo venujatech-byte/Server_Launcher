@@ -178,3 +178,64 @@ fn staged_issuance_and_rotation_preserve_password_ciphertext_and_old_recovery_ar
     assert!(Vault::open(&prior).unwrap().recover(&second).is_err());
     assert_eq!(fs::read(&prior).unwrap(), bytes);
 }
+
+#[test]
+fn password_change_reauthenticates_and_preserves_the_other_slot_and_ciphertext() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.slvault");
+    let mut live = Vault::create(&path, OLD, DATA).unwrap();
+    let recovery = live.issue_recovery_key().unwrap();
+    let open = || Vault::open(&path).unwrap();
+    let mut stale = open().recover(&recovery).unwrap();
+    let old = fs::read(&path).unwrap();
+    for (current, next) in [
+        ("wrong", NEW),
+        (OLD, OLD),
+        (OLD, &recovery[..]),
+        (OLD, "short"),
+    ] {
+        assert_eq!(live.change_password(current, next), Err(Rejected));
+        assert_eq!(fs::read(&path).unwrap(), old);
+    }
+
+    live.change_password(OLD, NEW).unwrap();
+    let fresh = fs::read(&path).unwrap();
+    assert_eq!(stale.vault.body, live.vault.body);
+    assert_eq!(stale.vault.header.body_nonce, live.vault.header.body_nonce);
+    assert_ne!(
+        stale.vault.header.primary.wrapped,
+        live.vault.header.primary.wrapped
+    );
+    assert_eq!(stale.change_password(OLD, NEW), Err(ReopenRequired));
+    assert_eq!(fs::read(&path).unwrap(), fresh);
+    assert!(!dir.path().join("backups").exists());
+    assert!(open().unlock(OLD).is_err());
+    assert_eq!(&*open().unlock(NEW).unwrap().read().unwrap(), DATA);
+    assert_eq!(&*open().recover(&recovery).unwrap().read().unwrap(), DATA);
+}
+
+#[test]
+fn commit_rejects_an_authenticated_but_different_reopen_while_holding_the_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.slvault");
+    let mut vault = Vault::create(&path, OLD, DATA).unwrap();
+    let key = vault.issue_recovery_key().unwrap();
+    let stale = Vault::open(&path).unwrap().recover(&key).unwrap();
+    let outcome = vault.commit_slot(vault.vault.header.clone(), |disk| {
+        assert!(file::writer_guard(&path).is_err());
+        assert_eq!(disk.body, stale.vault.body);
+        assert_ne!(disk.tag, stale.vault.tag);
+        Ok(stale)
+    });
+    assert_eq!(outcome, Err(ReopenRequired));
+    assert!(file::writer_guard(&path).is_ok());
+    assert_eq!(
+        &*Vault::open(&path)
+            .unwrap()
+            .recover(&key)
+            .unwrap()
+            .read()
+            .unwrap(),
+        DATA
+    );
+}

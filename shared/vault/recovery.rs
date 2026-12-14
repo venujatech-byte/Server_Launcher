@@ -64,6 +64,20 @@ impl Vault {
         matches!(self.header.key_mode, Mode::Password { argon2id: KDF, .. })
     }
 
+    fn accepts_password(&self, password: &str) -> bool {
+        if !self.password_mode()
+            || password.trim().chars().count() < 12
+            || password.chars().any(char::is_control)
+        {
+            return false;
+        }
+        // Keep the two factors independent without storing a recovery-key hash.
+        match (&self.header.recovery, decode(password.trim())) {
+            (Some(slot), Ok(key)) => unseal(&key, slot.nonce, RECOVERY, &slot.wrapped).is_err(),
+            _ => true,
+        }
+    }
+
     /// Cold reset. Authenticate the independent recovery slot and require the
     /// application's complete schema check before touching the password slot.
     /// Return no live session: normal sign-in is a separate operation.
@@ -74,24 +88,38 @@ impl Vault {
         validate: impl FnOnce(&[u8]) -> Result<()>,
     ) -> std::result::Result<(), KeyChangeError> {
         use KeyChangeError::Rejected;
-        if !self.password_mode()
-            || recovery.len() != 43
-            || replacement.trim() == recovery
-            || replacement.trim().chars().count() < 12
-            || replacement.chars().any(char::is_control)
-        {
+        if recovery.len() != 43 || !self.accepts_password(replacement) {
             return Err(Rejected);
         }
         let mut unlocked = self.recover(recovery).map_err(|_| Rejected)?;
         validate(&unlocked.read().map_err(|_| Rejected)?).map_err(|_| Rejected)?;
-        let mut header = unlocked.vault.header.clone();
-        (header.key_mode, header.primary) =
-            primary(&unlocked.key, replacement).map_err(|_| Rejected)?;
-        unlocked.commit_slot(header, |disk| disk.unlock(replacement))
+        unlocked.install_password(replacement)
     }
 }
 
 impl UnlockedVault {
+    /// For an already validated password profile. The caller must discard this
+    /// session on ReopenRequired, even if the old in-memory data remains valid.
+    pub fn change_password(
+        &mut self,
+        current: &str,
+        replacement: &str,
+    ) -> std::result::Result<(), KeyChangeError> {
+        if current == replacement || !self.vault.accepts_password(replacement) {
+            return Err(KeyChangeError::Rejected);
+        }
+        self.reauthenticate(current)
+            .map_err(|_| KeyChangeError::Rejected)?;
+        self.install_password(replacement)
+    }
+
+    fn install_password(&mut self, replacement: &str) -> std::result::Result<(), KeyChangeError> {
+        let mut header = self.vault.header.clone();
+        (header.key_mode, header.primary) =
+            primary(&self.key, replacement).map_err(|_| KeyChangeError::Rejected)?;
+        self.commit_slot(header, |disk| disk.unlock(replacement))
+    }
+
     fn reauthenticate(&self, current: &str) -> Result<()> {
         let header = &self.vault.header;
         let kek = derive(&header.key_mode, current)?;

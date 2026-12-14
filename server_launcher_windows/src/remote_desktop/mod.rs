@@ -4,6 +4,7 @@ pub mod credentials;
 pub(crate) mod editor;
 pub(crate) mod framebuffer;
 pub(crate) mod input;
+#[path = "../../../shared/remote_desktop/keymap.rs"]
 pub(crate) mod keymap;
 mod os_logo;
 pub(crate) mod probe;
@@ -11,6 +12,7 @@ pub(crate) mod profile;
 pub(crate) mod rdp;
 pub(crate) mod rdp_drives;
 pub(crate) mod rdp_clipboard;
+#[path = "../../../shared/remote_desktop/setup/mod.rs"]
 pub(crate) mod setup;
 pub(crate) mod rdp_input;
 mod recording;

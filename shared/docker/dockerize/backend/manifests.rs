@@ -7,11 +7,14 @@ use zeroize::Zeroizing;
 pub(super) const TEXT: &[&str] = &[
     "pyproject.toml", "requirements.txt", "Cargo.toml", "composer.json", "go.mod", "firebase.json",
 ];
+pub(super) const LOCKFILES: &[&str] = &[
+    "uv.lock", "poetry.lock", "Gemfile.lock", "mix.lock", "Cargo.lock", "composer.lock", "go.sum",
+];
 pub(super) const MARKERS: &[&str] = &[
     "main.py", "app.py", "wsgi.py", "manage.py", "server.js", "index.js", "artisan", "Gemfile",
-    "Gemfile.lock", "mix.exs", "mix.lock", "pom.xml", "mvnw", "global.json", "angular.json",
-    "Caddyfile", "redis.conf", "Cargo.lock", "composer.lock", "uv.lock", "poetry.lock",
-    "go.sum", "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml",
+    "mix.exs", "pom.xml", "mvnw", "global.json", "angular.json",
+    "Caddyfile", "redis.conf",
+    "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml",
 ];
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -72,6 +75,11 @@ impl Manifests {
                 if command.as_str().is_some_and(|s| !s.trim().is_empty()) {
                     result.scripts.insert(name.clone());
                 }
+            }
+        }
+        for &file in LOCKFILES {
+            if read(file, super::LOCK_LIMIT)?.map(Zeroizing::new).is_some() {
+                result.files.push(file);
             }
         }
         for &file in TEXT {

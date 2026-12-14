@@ -95,3 +95,10 @@ fn queued_ssh_recipe_requires_the_reviewed_folder_and_metadata() {
     assert!(check("/project", facts.clone()).is_err());
     assert!(check("/project ", fixture(&[("package.json", "{}")])).is_err());
 }
+
+#[test]
+fn edits_to_language_locks_invalidate_review() {
+    for file in ["uv.lock", "poetry.lock", "Gemfile.lock", "mix.lock", "Cargo.lock", "composer.lock", "go.sum"] {
+        assert_ne!(fixture(&[(file, "before")]), fixture(&[(file, "after")]), "{file}");
+    }
+}

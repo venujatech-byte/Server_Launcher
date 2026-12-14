@@ -69,9 +69,11 @@ fn standalone_scripts_do_not_require_a_package_manager() {
 
 #[test]
 fn poetry_lock_takes_priority_over_unlocked_project_install() {
-    let facts = detect(|name| Ok(name == "poetry.lock"), |name, _| Ok(
-        (name == "pyproject.toml").then(|| "[project]\ndependencies=['fastapi']".into())
-    )).unwrap();
+    let facts = detect(|_| Ok(false), |name, _| Ok(match name {
+        "pyproject.toml" => Some("[project]\ndependencies=['fastapi']".into()),
+        "poetry.lock" => Some("fixture".into()),
+        _ => None,
+    })).unwrap();
     let profile = resolve(&facts, Launch::default()).unwrap();
     let steps = applications::python_setup(&facts, profile);
     assert!(steps.contains("poetry install --no-root --only main"));

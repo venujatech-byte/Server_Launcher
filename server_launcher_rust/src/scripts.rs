@@ -14,6 +14,9 @@ use std::time::Instant;
 mod askpass;
 pub use askpass::{check_local_sudo_needs_password, script_requires_sudo, validate_local_sudo_password, which_sudo};
 
+#[path = "../../shared/script_remote_auth.rs"]
+mod remote_auth;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScriptRunStatus {
     Idle,
@@ -258,43 +261,48 @@ pub fn execute_remote_script(
         script.shell.trim()
     };
 
-    let effective_password = sudo_password.or_else(|| {
-        if !host.password.trim().is_empty() {
-            Some(host.password.trim())
-        } else {
-            None
+    let sudo = match remote_auth::RemoteSudo::for_script(host, sudo_password, &script.script) {
+        Ok(value) => value,
+        Err(message) => {
+            if let Ok(mut status) = status_arc.lock() {
+                *status = ScriptRunStatus::Failed(message.into());
+            }
+            return;
         }
-    });
-
-    let remote_wrapper = if let Some(pwd) = effective_password {
-        if script_requires_sudo(&script.script) && !pwd.is_empty() {
-            format!(
-                "AP=$(mktemp 2>/dev/null || echo /tmp/.ap_$$); printf '#!/bin/sh\\ncat << \"__LAUNCHER_SUDO_PASS_EOF__\"\\n%s\\n__LAUNCHER_SUDO_PASS_EOF__\\n' {} > \"$AP\" && chmod 700 \"$AP\" && export SUDO_ASKPASS=\"$AP\" && shopt -s expand_aliases 2>/dev/null; alias sudo='sudo -A'; {} -c {}; RET=$?; rm -f \"$AP\"; exit $RET",
-                shlex_quote(pwd),
-                shell,
-                shlex_quote(&script.script)
-            )
-        } else {
-            format!("{} -c {}", shell, shlex_quote(&script.script))
-        }
-    } else {
-        format!("{} -c {}", shell, shlex_quote(&script.script))
     };
+    let plain_command = format!("{} -c {}", shell, shlex_quote(&script.script));
+    let mut cmd = if let Some(sudo) = &sudo {
+        let mut command =
+            crate::remote::build_ssh_pipe_command(host, &sudo.command(shell, &script.script));
+        command.stdin(Stdio::piped());
+        command
+    } else {
+        build_ssh_command(host, &plain_command)
+    };
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-    let mut cmd = build_ssh_command(host, &remote_wrapper);
-    cmd.stdout(Stdio::piped());
-    cmd.stderr(Stdio::piped());
-
-    // The SSH transport wrapper may contain a supplied sudo password.
-    let logged_command = build_ssh_command(host, &format!("{} -c {}", shell, shlex_quote(&script.script)));
+    let logged_command = build_ssh_command(host, &plain_command);
     let run = Run::remote(&logged_command, Source::Launcher, &host.id, Some(&host.name));
     run.redact_secret(&host.password);
-    if let Some(password) = effective_password {
-        run.redact_secret(password);
+    if let Some(sudo) = &sudo {
+        sudo.redact(&run);
     }
     let cancelled = execution.cancel_flag.clone();
     match crate::service::spawn_logged(&mut cmd, &run) {
-        Ok(child) => {
+        Ok(mut child) => {
+            if let Some(sudo) = &sudo {
+                if sudo.send(&mut child).is_err() {
+                    let _ = child.kill();
+                    let result = child.wait();
+                    run.finish(result.ok(), false);
+                    let message = "Could not send the sudo credential to the verified SSH host.";
+                    run.event(Level::Error, message);
+                    if let Ok(mut status) = status_arc.lock() {
+                        *status = ScriptRunStatus::Failed(message.into());
+                    }
+                    return;
+                }
+            }
             let pid = child.id();
             execution.pid = Some(pid);
             let child_arc = Arc::new(Mutex::new(Some(child)));

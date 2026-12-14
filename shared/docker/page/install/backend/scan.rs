@@ -26,7 +26,8 @@ if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
         *) state=unknown ;;
     esac
     case "$(systemctl show docker.socket -p LoadState --value 2>/dev/null)" in
-        loaded|not-found) ;;
+        loaded) if [ "$state" = absent ]; then state=unknown; fi ;;
+        not-found) ;;
         *) state=unknown ;;
     esac
     if systemctl is-active --quiet docker.service 2>/dev/null; then printf 'engine_running=yes\n'; fi
@@ -77,17 +78,28 @@ if (Get-Command winget.exe -ErrorAction SilentlyContinue) { 'manager=winget' }
 impl Facts {
     pub(super) fn parse(output: &[u8]) -> Option<Self> {
         let text = String::from_utf8_lossy(output);
-        let get = |key: &str| {
-            text.lines()
-                .filter_map(|line| line.split_once('='))
-                .find(|(name, _)| *name == key)
-                .map_or("", |(_, value)| value.trim())
+        let mut fields = std::collections::BTreeMap::new();
+        for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
+            if fields.insert(key, value.trim()).is_some() {
+                return None;
+            }
+        }
+        let get = |key: &str| fields.get(key).copied().unwrap_or_default();
+        let flag = |key: &str| match fields.get(key).copied() {
+            Some("yes") => Some(true),
+            Some("no") | None => Some(false),
+            _ => None,
         };
         let windows = match get("platform") {
             "linux" => false,
             "windows" => true,
             _ => return None,
         };
+        let engine_installed = flag("engine_installed")?;
+        let engine_running = flag("engine_running")?;
+        if windows != (get("id") == "windows") || (engine_running && !engine_installed) {
+            return None;
+        }
         let installed = match get("docker") {
             "yes" => true,
             "no" => false,
@@ -119,11 +131,11 @@ impl Facts {
             init: display("init"),
             product_type: get("product_type").parse().ok(),
             windows_build: get("build").parse().ok(),
-            engine_installed: get("engine_installed") == "yes",
-            engine_binary: get("engine_binary") == "yes",
-            engine_running: get("engine_running") == "yes",
-            engine_conflict: get("engine_conflict") == "yes",
-            archive_tools: get("archive_tools") == "yes",
+            engine_installed,
+            engine_binary: flag("engine_binary")?,
+            engine_running,
+            engine_conflict: flag("engine_conflict")?,
+            archive_tools: flag("archive_tools")?,
         })
     }
 }
@@ -206,4 +218,12 @@ fn existing_socket_or_unavailable_service_blocks_engine_changes_only() {
     let facts = Facts::parse(b"platform=linux\nid=debian\nversion=13\narch=x86_64\nmanager=apt-get\ninit=systemd\nprivilege=sudo\ndocker=no\nengine_conflict=yes\n").unwrap();
     assert!(Plan::build(&facts, Mode::Engine, true).is_err());
     assert!(Plan::build(&facts, Mode::Cli, true).is_ok());
+}
+
+#[test]
+fn ambiguous_scan_cannot_select_an_install_plan() {
+    let scan = "platform=linux\nid=debian\narch=x86_64\nprivilege=sudo\ndocker=no\n";
+    for extra in ["docker=yes", "privilege=root", "engine_running=yes", "engine_installed=unknown"] {
+        assert!(Facts::parse(format!("{scan}{extra}").as_bytes()).is_none());
+    }
 }

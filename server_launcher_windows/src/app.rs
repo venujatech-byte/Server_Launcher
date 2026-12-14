@@ -404,55 +404,7 @@ mod process_filter_tests {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SettingsTab {
-    #[default]
-    Appearance,
-    Autostart,
-    Backup,
-    Shortcuts,
-    RemoteDesktop,
-    Logs,
-    About,
-}
-
-impl SettingsTab {
-    pub fn all() -> &'static [SettingsTab] {
-        &[
-            SettingsTab::Appearance,
-            SettingsTab::Autostart,
-            SettingsTab::Backup,
-            SettingsTab::Shortcuts,
-            SettingsTab::RemoteDesktop,
-            SettingsTab::Logs,
-            SettingsTab::About,
-        ]
-    }
-
-    pub fn label(&self) -> &'static str {
-        match self {
-            SettingsTab::Appearance => "Appearance",
-            SettingsTab::Autostart => "Startup",
-            SettingsTab::Backup => "Data & Backup",
-            SettingsTab::Shortcuts => "Shortcuts",
-            SettingsTab::RemoteDesktop => "Remote Desktop",
-            SettingsTab::Logs => "Logs",
-            SettingsTab::About => "About",
-        }
-    }
-
-    pub fn icon(&self) -> &'static str {
-        match self {
-            SettingsTab::Appearance => crate::lucide::PALETTE,
-            SettingsTab::Autostart => crate::lucide::ROCKET,
-            SettingsTab::Backup => crate::lucide::PACKAGE,
-            SettingsTab::Shortcuts => crate::lucide::KEYBOARD,
-            SettingsTab::RemoteDesktop => crate::lucide::MONITOR,
-            SettingsTab::Logs => crate::lucide::FILE_TEXT,
-            SettingsTab::About => crate::lucide::INFO,
-        }
-    }
-}
+pub use settings::SettingsTab;
 
 const REMOTE_LISTENER_REFRESH: &str = "remote_listener_action_refresh";
 

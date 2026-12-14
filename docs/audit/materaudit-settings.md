@@ -7,3 +7,7 @@ At `2612fe67`, both `src/app/settings.rs` files repeated the Settings pages and 
 ## Manual visual acceptance
 
 Use the same OS, profile, font, scaling, window size, data and theme before and after. Cover all sidebar tabs, Settings pages, SSH and Remote Files, sensor windows, RDP and VNC viewers, ADB (including the Tauri cockpit), dialogs and narrow layouts. Match connection/hover/focus state. Take screenshots from the existing OS capture tool. Compare pixels with animated indicators and dynamic data masked, not the rest of the layout. Repeat after changing theme and accent on each OS. Record the commit and screen beside every diff. Outside Settings and the new Security/lock surfaces, unexplained visual differences are regressions. No native screenshots were taken in this audit.
+
+## F-400 (Settings only) — responsive navigation
+
+The old Settings page compressed seven labels into a fixed segmented strip. Change only the Settings surface: use a scrollable icon rail beside the existing cards on wide windows, with a scrollable top strip on narrow windows. Keep the existing drawer actions, autosave behavior and color palette. Centralize the Settings tab list and retain keyboard-accessible controls. Locked Linux workspace and Windows GNU edition checks passed; native sizing and keyboard focus order require manual confirmation.

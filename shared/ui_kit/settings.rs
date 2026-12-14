@@ -1,6 +1,44 @@
 use super::*;
 use crate::remote_desktop::ui_kit as kit;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    #[default]
+    Appearance,
+    Autostart,
+    Backup,
+    Shortcuts,
+    RemoteDesktop,
+    Logs,
+    About,
+}
+
+impl SettingsTab {
+    pub fn label(&self) -> &'static str {
+        match self {
+            SettingsTab::Appearance => "Appearance",
+            SettingsTab::Autostart => "Startup",
+            SettingsTab::Backup => "Data & Backup",
+            SettingsTab::Shortcuts => "Shortcuts",
+            SettingsTab::RemoteDesktop => "Remote Desktop",
+            SettingsTab::Logs => "Logs",
+            SettingsTab::About => "About",
+        }
+    }
+
+    pub fn icon(&self) -> &'static str {
+        match self {
+            SettingsTab::Appearance => crate::lucide::PALETTE,
+            SettingsTab::Autostart => crate::lucide::ROCKET,
+            SettingsTab::Backup => crate::lucide::PACKAGE,
+            SettingsTab::Shortcuts => crate::lucide::KEYBOARD,
+            SettingsTab::RemoteDesktop => crate::lucide::MONITOR,
+            SettingsTab::Logs => crate::lucide::FILE_TEXT,
+            SettingsTab::About => crate::lucide::INFO,
+        }
+    }
+}
+
 fn settings_card(ui: &mut Ui, palette: &crate::theme::ThemePalette, contents: impl FnOnce(&mut Ui)) {
     let width = ui.available_width();
     Frame::none()
@@ -12,6 +50,39 @@ fn settings_card(ui: &mut Ui, palette: &crate::theme::ThemePalette, contents: im
             contents(ui);
         });
 }
+
+fn settings_nav(
+    ui: &mut Ui,
+    palette: &crate::theme::ThemePalette,
+    active: &mut SettingsTab,
+    rail_width: Option<f32>,
+) {
+    for (heading, tabs) in [
+        ("General", &[SettingsTab::Appearance, SettingsTab::Autostart][..]),
+        ("Preferences", &[SettingsTab::Backup, SettingsTab::RemoteDesktop, SettingsTab::Shortcuts][..]),
+        ("Support", &[SettingsTab::Logs, SettingsTab::About][..]),
+    ] {
+        if rail_width.is_some() {
+            ui.add_space(4.0);
+            ui.label(RichText::new(heading).size(10.5).color(palette.text_muted));
+        }
+        for &tab in tabs {
+            let button = egui::Button::new(
+                RichText::new(format!("{}   {}", tab.icon(), tab.label()))
+                    .size(11.5)
+                    .color(if *active == tab { palette.accent_text } else { palette.text_primary }),
+            )
+            .fill(if *active == tab { palette.accent } else { palette.bg_button })
+            .stroke(Stroke::NONE)
+            .rounding(Rounding::same(7.0))
+            .min_size(egui::vec2(rail_width.unwrap_or(0.0), 27.0));
+            if ui.add(button).clicked() {
+                *active = tab;
+            }
+        }
+    }
+}
+
 
 
 impl LauncherApp {
@@ -217,8 +288,8 @@ impl LauncherApp {
 
         let mut is_open = self.settings_modal_open;
         let screen = ctx.screen_rect();
-        let modal_w = 640.0_f32.min((screen.width() - 76.0).max(0.0));
-        let modal_h = 550.0_f32.min((screen.height() - 56.0).max(0.0));
+        let modal_w = 760.0_f32.min((screen.width() - 48.0).max(0.0));
+        let modal_h = 590.0_f32.min((screen.height() - 56.0).max(0.0));
 
         let mut change_theme: Option<ThemeMode> = None;
         let mut change_accent: Option<Option<String>> = None;
@@ -293,42 +364,41 @@ impl LauncherApp {
 
                 ui.add_space(10.0);
 
-                kit::segmented_track(palette).show(ui, |ui| {
-                    ui.set_width((modal_w - 8.0).max(0.0));
-                    ui.horizontal(|ui| {
-                        let gap = 4.0;
-                        ui.spacing_mut().item_spacing.x = gap;
-                        let tabs = SettingsTab::all();
-                        let available = (ui.available_width() - (tabs.len() - 1) as f32 * gap).max(0.0);
-                        let tab_width = available / (tabs.len() as f32 + 0.35);
-                        for &tab in tabs {
-                            let (label, width) = match tab {
-                                SettingsTab::Backup => ("Backup", tab_width),
-                                SettingsTab::RemoteDesktop => (tab.label(), tab_width * 1.35),
-                                _ => (tab.label(), tab_width),
-                            };
-                            if kit::segmented_tab(ui, palette, width, label, 0, self.settings_active_tab == tab).clicked() {
-                                self.settings_active_tab = tab;
-                            }
-                        }
+                let wide = ui.available_width() >= 530.0;
+                if !wide {
+                    ScrollArea::horizontal().id_salt("settings_nav_compact").show(ui, |ui| {
+                        ui.horizontal(|ui| settings_nav(ui, palette, &mut self.settings_active_tab, None));
                     });
-                });
+                    ui.add_space(6.0);
+                }
 
-                ui.add_space(6.0);
-                let body_height = (ui.available_height() - 43.0).max(0.0);
-                let (_, body_rect) = ui.allocate_space(egui::vec2(modal_w, body_height));
-                let mut body = ui.new_child(
-                    egui::UiBuilder::new().id_salt("settings_body").max_rect(body_rect)
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                );
-                body.set_clip_rect(ui.clip_rect().intersect(body_rect));
-                body.spacing_mut().scroll.floating = true;
-                ScrollArea::vertical()
-                    .id_salt(("settings_tab_content_scroll", self.settings_active_tab.label()))
-                    .auto_shrink([false, false])
-                    .max_height(body_height)
-                    .show(&mut body, |ui| {
-                        ui.spacing_mut().item_spacing.y = 8.0;
+                let height = (ui.available_height() - 37.0).max(0.0);
+                ui.horizontal_top(|ui| {
+                    if wide {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(150.0, height),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(150.0);
+                                ScrollArea::vertical().id_salt("settings_nav_rail").max_height(height)
+                                    .show(ui, |ui| settings_nav(ui, palette, &mut self.settings_active_tab, Some(142.0)));
+                            },
+                        );
+                    }
+
+                    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), height));
+                    let mut body = ui.new_child(egui::UiBuilder::new()
+                        .id_salt("settings_body")
+                        .max_rect(rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)));
+                    body.set_clip_rect(ui.clip_rect().intersect(rect));
+                    body.spacing_mut().scroll.floating = true;
+                    ScrollArea::vertical()
+                        .id_salt(("settings_tab_content_scroll", self.settings_active_tab.label()))
+                        .auto_shrink([false, false])
+                        .max_height(height)
+                        .show(&mut body, |ui| {
+                            ui.spacing_mut().item_spacing.y = 8.0;
 
                         match self.settings_active_tab {
                             SettingsTab::Appearance => {
@@ -1121,6 +1191,7 @@ impl LauncherApp {
                             }
                         }
                     });
+                });
 
                 ui.add_space(3.0);
 

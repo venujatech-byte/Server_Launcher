@@ -5,7 +5,7 @@ use std::{io, path::Path};
 #[path = "profile_lease.rs"]
 mod lease;
 #[cfg(target_os = "linux")]
-pub use lease::ProfileLease;
+pub use lease::{ProfileLease, ProfileTransitionIntent, ProfileTransitionLease};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileStorage {

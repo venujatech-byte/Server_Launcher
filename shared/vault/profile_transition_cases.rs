@@ -1,5 +1,5 @@
-use super::{Intent, TransitionFixture};
-use crate::vault::profile::lease::{Layout, ProfileLease};
+use super::{ProfileTransitionIntent as Intent, ProfileTransitionLease};
+use crate::vault::profile::ProfileLease;
 use std::{
     env,
     fs::{self, File, OpenOptions},
@@ -43,10 +43,10 @@ impl Fixture {
         self.temp.path().join("server-launcher")
     }
 
-    fn admit(&self, intent: Intent) -> io::Result<TransitionFixture> {
+    fn admit(&self, intent: Intent) -> io::Result<ProfileTransitionLease> {
         let deadline = Instant::now() + Duration::from_secs(1);
         loop {
-            match TransitionFixture::admit(&self.config_home, intent) {
+            match ProfileTransitionLease::try_acquire(&self.config_home, intent) {
                 Err(error)
                     if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
                 {
@@ -60,7 +60,7 @@ impl Fixture {
     }
 
     fn deny_inactive_modes(&self) {
-        for intent in [Intent::LegacyWrite, Intent::FirstActivation] {
+        for intent in [Intent::SharedLegacy, Intent::ReserveActivation] {
             assert!(matches!(self.admit(intent), Err(error)
                 if error.kind() != io::ErrorKind::WouldBlock));
         }
@@ -68,7 +68,7 @@ impl Fixture {
 
     fn compete(&self, intent: Intent) {
         assert!(
-            matches!(TransitionFixture::admit(&self.config_home, intent), Err(error)
+            matches!(ProfileTransitionLease::try_acquire(&self.config_home, intent), Err(error)
             if error.kind() == io::ErrorKind::WouldBlock)
         );
     }
@@ -151,7 +151,7 @@ fn writer_fixture() {
     let role = env::var("SL_PROFILE_TRANSITION_FIXTURE_ROLE").unwrap();
     assert!(matches!(role.as_str(), "writer-1" | "writer-2"));
     let config_home = File::open(&root).unwrap();
-    let gate = TransitionFixture::admit(&config_home, Intent::LegacyWrite).unwrap();
+    let gate = ProfileTransitionLease::try_acquire(&config_home, Intent::SharedLegacy).unwrap();
     private_file(&root.join(format!("{role}-holding")), b"");
     wait_for(|| root.join(format!("{role}-finish")).is_file().then_some(()));
     gate.recheck(&config_home).unwrap();
@@ -183,7 +183,7 @@ fn exclusive_activation_waits_for_both_real_shared_writer_processes() {
     }
 
     assert!(first.0.try_wait().unwrap().is_none() && second.0.try_wait().unwrap().is_none());
-    fixture.compete(Intent::FirstActivation);
+    fixture.compete(Intent::ReserveActivation);
     private_file(&fixture.temp.path().join("writer-1-finish"), b"");
     assert!(first.wait().success());
     assert_eq!(
@@ -191,18 +191,18 @@ fn exclusive_activation_waits_for_both_real_shared_writer_processes() {
         b"writer-1"
     );
     assert!(second.0.try_wait().unwrap().is_none());
-    fixture.compete(Intent::FirstActivation);
+    fixture.compete(Intent::ReserveActivation);
 
     private_file(&fixture.temp.path().join("writer-2-finish"), b"");
     assert!(second.wait().success());
-    let activate = fixture.admit(Intent::FirstActivation).unwrap();
+    let activate = fixture.admit(Intent::ReserveActivation).unwrap();
     activate.recheck(&fixture.config_home).unwrap();
     assert_eq!(
         fs::read(fixture.profile().join("servers.json")).unwrap(),
         b"writer-2"
     );
-    fixture.compete(Intent::LegacyWrite);
-    fixture.compete(Intent::FirstActivation);
+    fixture.compete(Intent::SharedLegacy);
+    fixture.compete(Intent::ReserveActivation);
 }
 
 #[test]
@@ -227,8 +227,8 @@ fn incomplete_complete_or_linked_vault_never_admits_a_legacy_writer_or_first_act
 #[test]
 fn cooperating_active_reader_contends_through_same_descriptor_handoff() {
     let fixture = Fixture::new();
-    let gate = fixture.admit(Intent::FirstActivation).unwrap();
-    let current = TransitionFixture::open_profile(&fixture.config_home).unwrap();
+    let gate = fixture.admit(Intent::ReserveActivation).unwrap();
+    let current = ProfileTransitionLease::open_profile(&fixture.config_home).unwrap();
     let original_fd = gate.profile.as_raw_fd();
     // SAFETY: F_GETFD takes no third argument; the descriptor is owned by gate.
     let flags = unsafe { libc::fcntl(original_fd, libc::F_GETFD) };
@@ -240,16 +240,11 @@ fn cooperating_active_reader_contends_through_same_descriptor_handoff() {
     private_file(&vault.join("active.v1"), b"");
     gate.recheck(&fixture.config_home).unwrap();
 
-    fixture.compete(Intent::LegacyWrite);
+    fixture.compete(Intent::SharedLegacy);
     assert!(matches!(ProfileLease::try_acquire(&current), Err(error)
         if error.kind() == io::ErrorKind::WouldBlock));
 
-    // Only the test can assemble this active guard. Move the very same
-    // descriptor: never release/reacquire and never duplicate the lock.
-    let active = ProfileLease {
-        layout: Layout::open(&gate.profile).unwrap(),
-        directory: gate.profile,
-    };
+    let active = gate.promote(&fixture.config_home).unwrap();
     assert_eq!(active.directory.as_raw_fd(), original_fd);
     active.recheck(&current).unwrap();
     assert!(matches!(ProfileLease::try_acquire(&current), Err(error)
@@ -277,13 +272,13 @@ fn cooperating_active_reader_contends_through_same_descriptor_handoff() {
 fn profile_identity_recheck_detects_replacement_and_aliases_without_creating_missing_paths() {
     let fixture = Fixture::new();
     let original = fixture.profile();
-    let gate = fixture.admit(Intent::FirstActivation).unwrap();
+    let gate = fixture.admit(Intent::ReserveActivation).unwrap();
     gate.recheck(&fixture.config_home).unwrap();
     let moved = fixture.temp.path().join("moved");
     fs::rename(&original, &moved).unwrap();
     assert!(gate.recheck(&fixture.config_home).is_err());
     assert_eq!(
-        fixture.admit(Intent::LegacyWrite).err().unwrap().kind(),
+        fixture.admit(Intent::SharedLegacy).err().unwrap().kind(),
         io::ErrorKind::NotFound
     );
     assert!(!original.exists());
@@ -297,7 +292,7 @@ fn profile_identity_recheck_detects_replacement_and_aliases_without_creating_mis
     assert!(gate.recheck(&fixture.config_home).is_err());
     // Different profile inodes have independent locks; a fresh trusted
     // admission is possible, but it cannot validate the old guard.
-    fixture.admit(Intent::FirstActivation).unwrap();
+    fixture.admit(Intent::ReserveActivation).unwrap();
     assert!(gate.recheck(&fixture.config_home).is_err());
 }
 
@@ -313,10 +308,14 @@ fn unsafe_profile_or_canonical_legacy_source_fails_closed() {
     fixture.deny_inactive_modes();
     fs::remove_file(&source).unwrap();
 
-    fixture.admit(Intent::LegacyWrite).unwrap();
+    fixture.admit(Intent::SharedLegacy).unwrap();
     assert!(!source.exists());
     assert_eq!(
-        fixture.admit(Intent::FirstActivation).err().unwrap().kind(),
+        fixture
+            .admit(Intent::ReserveActivation)
+            .err()
+            .unwrap()
+            .kind(),
         io::ErrorKind::NotFound
     );
     let other = fixture.temp.path().join("independent");

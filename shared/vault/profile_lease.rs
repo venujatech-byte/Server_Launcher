@@ -13,6 +13,10 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[path = "profile_transition.rs"]
+mod transition;
+pub use transition::{ProfileTransitionIntent, ProfileTransitionLease};
+
 /// Advisory Linux lease on an existing private profile directory object.
 ///
 /// Only coordinates cooperating holders of that directory inode. Use on a
@@ -45,12 +49,16 @@ impl ProfileLease {
         let held = open_at(directory, c".", libc::O_RDONLY | libc::O_DIRECTORY)?;
         same_inode(&original, &private_directory(&held)?)?;
         held.try_lock().map_err(io::Error::from)?;
-        let lease = Self {
-            layout: Layout::open(&held)?,
-            directory: held,
-        };
+        let lease = Self::from_locked_directory(held)?;
         lease.recheck(directory)?;
         Ok(lease)
+    }
+
+    fn from_locked_directory(directory: File) -> io::Result<Self> {
+        Ok(Self {
+            layout: Layout::open(&directory)?,
+            directory,
+        })
     }
 
     /// Validate the held inode and the current layout against a freshly and
@@ -224,7 +232,3 @@ mod tests;
 #[cfg(test)]
 #[path = "profile_unlock_fixture.rs"]
 mod unlock_fixtures;
-
-#[cfg(test)]
-#[path = "profile_transition_fixture.rs"]
-mod transition_fixture;

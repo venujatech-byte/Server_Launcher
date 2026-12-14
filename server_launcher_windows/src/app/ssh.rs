@@ -5,6 +5,7 @@ mod connection;
 mod files;
 pub(crate) use files::{DesktopDirectoryPicker, DesktopTransfer};
 mod listeners;
+#[path = "../../../shared/app/ssh/terminal.rs"]
 mod terminal;
 
 fn request_remote_listener_refresh(ctx: &Context, host_id: String) {

@@ -2,10 +2,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const app = fs.readFileSync(require('node:path').join(__dirname, '../../shared/adb/web/app.js'), 'utf8');
-const power = app.slice(app.indexOf('      power: () => {'), app.indexOf('      bluetooth:', app.indexOf('      power: () => {'))).trim().replace(/,$/, '');
+const app = fs.readFileSync(require('node:path').join(__dirname, '../../shared/adb/web/tabs/diagnosis/power.js'), 'utf8');
+const source = app.slice(app.indexOf('function renderPowerView('));
 function render(overrides = {}, history = [], state = {}) {
-  return vm.runInNewContext(`({${power}}).power()`, {
+  return vm.runInNewContext(`${source}\nrenderPowerView({ s, hist, peak, battHist, avg, tempHist, uptimeHours, uptimeMins })`, {
     s: { battery_pct: 50, battery_status: 'Discharging', battery_voltage_mv: 4000,
       power_attribution_secs: 3600, power_attribution: [{ label: 'CPU', mah: 1000 }], ...overrides },
     state, hist: history, battHist: [50], tempHist: [30], uptimeHours: 1, uptimeMins: 0,

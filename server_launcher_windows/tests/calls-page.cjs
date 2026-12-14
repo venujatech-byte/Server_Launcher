@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const app = fs.readFileSync(require('node:path').join(__dirname, '../../shared/adb/web/app.js'), 'utf8');
-const source = app.slice(app.indexOf('  async function renderCalls()'), app.indexOf('  function renderPhotos()', app.indexOf('  async function renderCalls()')));
+const app = fs.readFileSync(require('node:path').join(__dirname, '../../shared/adb/web/tabs/calls.js'), 'utf8');
+const source = app.slice(app.indexOf('async function renderCalls('));
 async function run(state, load) {
   const content = { innerHTML: '' };
   const elements = new Map();

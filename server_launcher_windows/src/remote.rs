@@ -13,20 +13,10 @@ use std::process::Command;
 mod listeners;
 pub use listeners::*;
 
-pub fn is_sshpass_available() -> bool {
-    #[cfg(unix)]
-    {
-        Command::new("sshpass")
-            .arg("-V")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
-}
+#[path = "../../shared/remote/transport.rs"]
+mod transport;
+pub use transport::is_sshpass_available;
+pub(crate) use transport::{ssh_transport, ssh_transport_with_keepalives};
 
 pub(crate) use crate::ssh_credentials::ssh_policy_args;
 
@@ -190,95 +180,7 @@ pub(crate) fn build_ssh_command_with_connect_timeout(
     cmd
 }
 
-pub(crate) fn ssh_transport(host: &SshRemoteHost, connect_timeout_seconds: u64) -> Command {
-    ssh_transport_with_keepalives(host, connect_timeout_seconds, 2)
-}
-
-pub(crate) fn ssh_transport_with_keepalives(
-    host: &SshRemoteHost, connect_timeout_seconds: u64, missed_replies: u8,
-) -> Command {
-    let has_password = !host.password.trim().is_empty();
-    let mut cmd;
-
-    if has_password && is_sshpass_available() {
-        cmd = Command::new("sshpass");
-        cmd.arg("-e").arg("ssh");
-        cmd.env("SSHPASS", host.password.trim());
-    } else {
-        cmd = Command::new("ssh");
-        if !configure_saved_ssh_askpass(&mut cmd, host) && !has_password {
-            cmd.arg("-o").arg("BatchMode=yes");
-        }
-    }
-
-    cmd.args(ssh_policy_args(host))
-        .arg("-o")
-        .arg(format!("ConnectTimeout={connect_timeout_seconds}"))
-        .arg("-o")
-        .arg("ServerAliveInterval=15")
-        .arg("-o")
-        .arg(format!("ServerAliveCountMax={missed_replies}"))
-        .arg("-p")
-        .arg(host.port.to_string());
-
-    if !host.key_path.trim().is_empty() {
-        cmd.arg("-i").arg(host.key_path.trim());
-    }
-
-    cmd
-}
-
 pub(crate) use crate::docker::quote_posix as shell_quote;
-
-/// Fetch listening ports and processes on the remote PC
-pub fn fetch_remote_listeners(
-    host: &SshRemoteHost,
-    timeout_seconds: u32,
-) -> Result<Vec<RemoteListener>, String> {
-    // Run ss -tulpn or lsof or netstat on the remote host, plus ps for CPU & RAM metrics
-    let remote_script = r#"
-set -f
-metrics=$(
-ps -eo pid,%cpu,rss --no-headers 2>/dev/null | while read -r pid cpu rss; do
-    marker=
-    if { IFS= read -r stat < "/proc/$pid/stat"; } 2>/dev/null; then
-        set -- ${stat##*) }
-        marker=${20}
-    fi
-    printf '%s %s %s %s\n' "$pid" "$cpu" "$rss" "$marker"
-done
-)
-if command -v ss >/dev/null 2>&1; then
-    ss -tulpn -H || exit "$?"
-elif command -v netstat >/dev/null 2>&1; then
-    netstat -tulpn || exit "$?"
-else
-    echo "Port scan requires ss or netstat on the SSH host." >&2
-    exit 127
-fi
-echo "---PS_METRICS---"
-printf '%s\n' "$metrics"
-"#;
-
-    let cmd = build_ssh_command(host, remote_script);
-    let timeout = std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120)));
-    let run = Run::remote(&cmd, Source::System, &host.id, Some(&host.name));
-    let out = ssh_probe_output_inner(cmd, timeout, None, None, None, 4 * 1024 * 1024, false, false, Some(run), None, None)
-        .map_err(|error| format!("SSH error: {error}"))?;
-
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(if err.trim().is_empty() {
-            "Failed to query remote ports".to_string()
-        } else {
-            err.trim().to_string()
-        });
-    }
-
-    let listeners = parse_remote_listeners_str(&String::from_utf8_lossy(&out.stdout));
-    launcher_logs::record_remote(Level::Debug, Source::System, &host.id, Some(&host.name), format!("SSH port scan: {} listeners", listeners.len()));
-    Ok(listeners)
-}
 
 #[path = "../../shared/remote/terminal.rs"]
 mod terminal;

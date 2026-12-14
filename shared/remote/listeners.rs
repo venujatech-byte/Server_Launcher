@@ -1,4 +1,4 @@
-use super::shell_quote;
+use super::{build_ssh_command, launcher_logs, shell_quote, ssh_probe_output_inner, Level, Run, Source, SshRemoteHost};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -128,6 +128,49 @@ pub fn build_remote_start_cmd(name: &str, port: u16, custom_cmd: Option<&str>, c
     }
     let message = shell_quote(&format!("[launcher] No start command configured for port {port}."));
     format!("printf '%s\\n' {message} >&2; exit 1")
+}
+
+/// Fetch listening ports and processes on the remote PC
+pub fn fetch_remote_listeners(host: &SshRemoteHost, timeout_seconds: u32) -> Result<Vec<RemoteListener>, String> {
+    // Run ss -tulpn or lsof or netstat on the remote host, plus ps for CPU & RAM metrics
+    let remote_script = r#"
+set -f
+metrics=$(
+ps -eo pid,%cpu,rss --no-headers 2>/dev/null | while read -r pid cpu rss; do
+    marker=
+    if { IFS= read -r stat < "/proc/$pid/stat"; } 2>/dev/null; then
+        set -- ${stat##*) }
+        marker=${20}
+    fi
+    printf '%s %s %s %s\n' "$pid" "$cpu" "$rss" "$marker"
+done
+)
+if command -v ss >/dev/null 2>&1; then
+    ss -tulpn -H || exit "$?"
+elif command -v netstat >/dev/null 2>&1; then
+    netstat -tulpn || exit "$?"
+else
+    echo "Port scan requires ss or netstat on the SSH host." >&2
+    exit 127
+fi
+echo "---PS_METRICS---"
+printf '%s\n' "$metrics"
+"#;
+
+    let cmd = build_ssh_command(host, remote_script);
+    let timeout = std::time::Duration::from_secs(u64::from(timeout_seconds.clamp(5, 120)));
+    let run = Run::remote(&cmd, Source::System, &host.id, Some(&host.name));
+    let out = ssh_probe_output_inner(cmd, timeout, None, None, None, 4 * 1024 * 1024, false, false, Some(run), None, None)
+        .map_err(|error| format!("SSH error: {error}"))?;
+
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(if err.trim().is_empty() { "Failed to query remote ports".to_string() } else { err.trim().to_string() });
+    }
+
+    let listeners = parse_remote_listeners_str(&String::from_utf8_lossy(&out.stdout));
+    launcher_logs::record_remote(Level::Debug, Source::System, &host.id, Some(&host.name), format!("SSH port scan: {} listeners", listeners.len()));
+    Ok(listeners)
 }
 
 pub fn parse_remote_listeners_str(text: &str) -> Vec<RemoteListener> {

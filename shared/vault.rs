@@ -20,13 +20,14 @@ mod recovery;
 mod tests;
 pub use file::read_legacy;
 pub use history::SnapshotSave;
-pub use recovery::KeyChangeError;
+pub use recovery::{KeyChangeError, RecoveryConfirmation, RecoveryProposal};
 
 type Key = Zeroizing<[u8; 32]>;
 type Nonce = [u8; 24];
 type Result<T> = std::result::Result<T, String>;
 const MAGIC: &[u8; 4] = b"SLV1";
 const PRIMARY: &[u8] = b"SLV1:primary";
+const RECOVERY: &[u8] = b"SLV1:recovery";
 const LIMIT: usize = 64 * 1024 * 1024;
 const INVALID: &str = "Could not unlock this vault.";
 const KDF: [u32; 3] = [65_536, 3, 4]; // RFC 9106 §4, second recommended profile
@@ -161,18 +162,20 @@ impl Vault {
         unseal(key, self.header.body_nonce, MAGIC, &self.body)
     }
 
-    fn open_slot(self, kek: &Key, recovery: bool) -> Result<UnlockedVault> {
-        let (slot, label) = if recovery {
-            (
-                self.header.recovery.as_ref().ok_or(INVALID)?,
-                b"SLV1:recovery".as_slice(),
-            )
-        } else {
-            (&self.header.primary, PRIMARY)
-        };
+    fn verify_slot(&self, slot: &Slot, kek: &Key, label: &[u8]) -> Result<Key> {
         let raw = unseal(kek, slot.nonce, label, &slot.wrapped)?;
         let key = Zeroizing::new(raw[..].try_into().map_err(|_| INVALID)?);
         self.verify(&key)?;
+        Ok(key)
+    }
+
+    fn open_slot(self, kek: &Key, recovery: bool) -> Result<UnlockedVault> {
+        let (slot, label) = if recovery {
+            (self.header.recovery.as_ref().ok_or(INVALID)?, RECOVERY)
+        } else {
+            (&self.header.primary, PRIMARY)
+        };
+        let key = self.verify_slot(slot, kek, label)?;
         Ok(UnlockedVault { vault: self, key, last_snapshot: None })
     }
 
@@ -190,15 +193,7 @@ impl Vault {
     }
 
     pub fn recover(self, recovery: &str) -> Result<UnlockedVault> {
-        let mut key = Zeroizing::new([0; 32]);
-        if URL_SAFE_NO_PAD
-            .decode_slice(recovery.trim(), &mut key[..])
-            .map_err(|_| INVALID)?
-            != 32
-        {
-            return Err(INVALID.into());
-        }
-        self.open_slot(&key, true)
+        self.open_slot(&recovery::decode(recovery.trim())?, true)
     }
 }
 
@@ -266,10 +261,12 @@ impl UnlockedVault {
         self.commit(header, self.vault.body.clone(), None)
     }
 
-    pub fn issue_recovery_key(&mut self) -> Result<Zeroizing<String>> {
+    // Test setup only: real issuance must wait for an explicit confirmation.
+    #[cfg(test)]
+    fn issue_recovery_key(&mut self) -> Result<Zeroizing<String>> {
         let secret = Zeroizing::new(random()?);
         let mut header = self.vault.header.clone();
-        header.recovery = Some(wrap(&self.key, &secret, b"SLV1:recovery")?);
+        header.recovery = Some(wrap(&self.key, &secret, RECOVERY)?);
         self.commit(header, self.vault.body.clone(), None)?;
         Ok(Zeroizing::new(URL_SAFE_NO_PAD.encode(&secret[..])))
     }

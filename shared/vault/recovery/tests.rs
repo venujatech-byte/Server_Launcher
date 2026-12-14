@@ -90,3 +90,91 @@ fn reset_fails_closed_on_unsupported_mode_or_an_intervening_header_change() {
     );
     assert_eq!(fs::read(&path).unwrap(), os);
 }
+
+fn stage(vault: &UnlockedVault) -> (RecoveryConfirmation, Zeroizing<String>) {
+    let proposal = vault.propose_recovery_key().unwrap();
+    let saved = Zeroizing::new(proposal.visible_key().unwrap().to_owned());
+    (proposal.hide(), saved)
+}
+
+#[test]
+fn rotation_requires_the_exact_hidden_key_current_password_and_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.slvault");
+    let mut vault = Vault::create(&path, OLD, DATA).unwrap();
+    let original = vault.issue_recovery_key().unwrap();
+    let before = fs::read(&path).unwrap();
+    drop(vault.propose_recovery_key().unwrap());
+    drop(stage(&vault));
+    let mut expired = vault.propose_recovery_key().unwrap();
+    let recorded = Zeroizing::new(expired.visible_key().unwrap().to_owned());
+    expired.pending.created -= LIFETIME;
+    assert!(expired.visible_key().is_none());
+    assert_eq!(
+        vault.confirm_recovery_key(expired.hide(), &recorded, OLD),
+        Err(Rejected)
+    );
+    for invalid in [&original[..], &original[..42], ""] {
+        let pending = stage(&vault).0;
+        assert_eq!(
+            vault.confirm_recovery_key(pending, invalid, OLD),
+            Err(Rejected)
+        );
+    }
+    let (pending, key) = stage(&vault);
+    assert_eq!(
+        vault.confirm_recovery_key(pending, &key, NEW),
+        Err(Rejected)
+    );
+    let other = dir.path().join("archive.slbackup");
+    fs::copy(&path, &other).unwrap();
+    let mut copy = Vault::open(&other).unwrap().recover(&original).unwrap();
+    let (pending, key) = stage(&vault);
+    assert_eq!(copy.confirm_recovery_key(pending, &key, OLD), Err(Rejected));
+    assert_eq!(fs::read(&other).unwrap(), before);
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    let mut stale = Vault::open(&path).unwrap().recover(&original).unwrap();
+    let (pending, key) = stage(&vault);
+    let (other_pending, other_key) = stage(&stale);
+    vault.rewrap(NEW).unwrap();
+    let rewrapped = fs::read(&path).unwrap();
+    assert_eq!(
+        vault.confirm_recovery_key(pending, &key, NEW),
+        Err(Rejected)
+    );
+    assert_eq!(
+        stale.confirm_recovery_key(other_pending, &other_key, OLD),
+        Err(ReopenRequired)
+    );
+    assert_eq!(fs::read(&path).unwrap(), rewrapped);
+    assert!(Vault::open(&path).unwrap().recover(&original).is_ok());
+}
+
+#[test]
+fn staged_issuance_and_rotation_preserve_password_ciphertext_and_old_recovery_archives() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.slvault");
+    let mut vault = Vault::create(&path, OLD, DATA).unwrap();
+    let open = || Vault::open(&path).unwrap();
+    let (pending, first) = stage(&vault);
+    assert!(open().recover(&first).is_err());
+    vault.confirm_recovery_key(pending, &first, OLD).unwrap();
+    let prior = vault.replace_with_rollback(DATA).unwrap();
+    let bytes = fs::read(&prior).unwrap();
+    let before = open();
+    let (pending, second) = stage(&vault);
+    assert!(open().recover(&first).is_ok());
+    vault.confirm_recovery_key(pending, &second, OLD).unwrap();
+    assert_eq!(open().body, before.body);
+    assert_eq!(open().header.primary.wrapped, before.header.primary.wrapped);
+    assert!(open().unlock(OLD).is_ok());
+    assert!(open().recover(&first).is_err());
+    open()
+        .reset_password_with_recovery(&second, NEW, |_| Ok(()))
+        .unwrap();
+    assert_eq!(&*open().unlock(NEW).unwrap().read().unwrap(), DATA);
+    assert!(Vault::open(&prior).unwrap().recover(&first).is_ok());
+    assert!(Vault::open(&prior).unwrap().recover(&second).is_err());
+    assert_eq!(fs::read(&prior).unwrap(), bytes);
+}

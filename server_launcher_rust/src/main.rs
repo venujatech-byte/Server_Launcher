@@ -12,6 +12,7 @@ mod docker;
 #[cfg(target_os = "linux")]
 #[path = "../../shared/window_chrome.rs"]
 mod window_chrome;
+#[path = "../../shared/config.rs"]
 mod config;
 mod modals;
 mod remote;

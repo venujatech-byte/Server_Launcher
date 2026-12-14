@@ -195,10 +195,7 @@ pub struct SshIdleSettings {
 
 impl Default for SshIdleSettings {
     fn default() -> Self {
-        Self {
-            mode: SshIdleMode::default(),
-            minutes: 5,
-        }
+        Self { mode: SshIdleMode::default(), minutes: 5 }
     }
 }
 
@@ -274,10 +271,7 @@ pub struct SshProbeTimeouts {
 
 impl Default for SshProbeTimeouts {
     fn default() -> Self {
-        Self {
-            connection_test_seconds: 10,
-            port_scan_seconds: 20,
-        }
+        Self { connection_test_seconds: 10, port_scan_seconds: 20 }
     }
 }
 
@@ -425,24 +419,18 @@ impl ConfigFile {
         use std::io::Write;
         // Resolve an existing symlink before replacing the file it points to.
         let target = if fs::symlink_metadata(path).is_ok() {
-            path.canonicalize()
-                .map_err(|e| format!("Config path error: {e}"))?
+            path.canonicalize().map_err(|e| format!("Config path error: {e}"))?
         } else {
             path.to_path_buf()
         };
-        let directory = target
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
+        let directory = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(directory)
             .map_err(|e| format!("Could not create configuration directory: {e}"))?;
         let mut temp = tempfile::NamedTempFile::new_in(directory)
             .map_err(|e| format!("Could not stage configuration: {e}"))?;
-        temp.write_all(content.as_bytes())
-            .and_then(|()| temp.as_file().sync_all())
+        temp.write_all(content.as_bytes()).and_then(|()| temp.as_file().sync_all())
             .map_err(|e| format!("Write error: {e}"))?;
-        temp.persist(&target)
-            .map_err(|e| format!("Could not replace configuration: {e}"))?;
+        temp.persist(&target).map_err(|e| format!("Could not replace configuration: {e}"))?;
         Ok(())
     }
 }
@@ -646,6 +634,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn old_config_defaults_remote_desktop_safety_settings() {
+        let config: ConfigFile = serde_json::from_str(r#"{"servers":[]}"#).unwrap();
+        assert_eq!(
+            config.remote_desktop.default_quality,
+            crate::remote_desktop::profile::Quality::Auto
+        );
+        assert_eq!(
+            config.remote_desktop.default_clipboard,
+            crate::remote_desktop::profile::Clipboard::Both
+        );
+        assert_eq!(
+            config.remote_desktop.default_scaling,
+            crate::remote_desktop::profile::Scaling::Fit
+        );
+        assert!(config.remote_desktop.default_auto_reconnect);
+        assert!(!config.remote_desktop.show_live_fps);
+        assert_eq!(config.remote_desktop.clipboard_image_limit_mb, 16);
+        assert!(config.remote_desktop.warn_unencrypted_vnc);
+        assert!(config.remote_desktop.screenshot_folder.is_none());
+        assert!(config.remote_desktop.recording_folder.is_none());
+        assert!(config.remote_desktop.ffmpeg_path.is_none());
+        assert_eq!(config.remote_desktop.recording_fps, 30);
+        assert_eq!(config.remote_desktop.recording_format, RemoteRecordingFormat::Mp4);
+        assert!(!config.remote_desktop.copy_screenshots_to_clipboard);
+    }
+
+    #[test]
     fn test_parse_stitch_mcp_schema() {
         let json_snippet = r#"{
             "type": "http",
@@ -661,10 +676,7 @@ mod tests {
         assert_eq!(cfg.name, "Stitch");
         assert_eq!(cfg.group, "MCP");
         assert_eq!(cfg.server_type.as_deref(), Some("http"));
-        assert_eq!(
-            cfg.url.as_deref(),
-            Some("https://stitch.googleapis.com/mcp")
-        );
+        assert_eq!(cfg.url.as_deref(), Some("https://stitch.googleapis.com/mcp"));
         assert_eq!(
             cfg.headers.get("X-Goog-Api-Key").map(|s| s.as_str()),
             Some("YOUR_API_KEY")

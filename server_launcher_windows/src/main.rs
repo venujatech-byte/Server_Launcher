@@ -14,6 +14,7 @@ pub mod apps;
 pub mod autostart;
 pub mod bluetooth;
 pub mod commands;
+#[path = "../../shared/config.rs"]
 mod config;
 pub mod lucide;
 mod modals;

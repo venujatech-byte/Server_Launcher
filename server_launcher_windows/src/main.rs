@@ -37,6 +37,7 @@ mod ssh_credentials;
 #[path = "../../shared/systemd/mod.rs"]
 pub mod systemd;
 mod tauri_app;
+#[path = "../../shared/theme.rs"]
 pub mod theme;
 #[path = "../../shared/updater.rs"]
 mod updater;

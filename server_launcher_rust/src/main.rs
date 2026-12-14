@@ -38,6 +38,7 @@ pub mod scripts;
 pub mod sensors;
 #[path = "../../shared/systemd/mod.rs"]
 pub mod systemd;
+#[path = "../../shared/theme.rs"]
 pub mod theme;
 pub mod wifi;
 

@@ -132,6 +132,29 @@ mod backup_tests {
     use super::*;
 
     #[test]
+    fn readable_exports_never_overwrite_or_impersonate_encrypted_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("export.json");
+        let export = |to: &Path, n| LauncherApp::export_json(to, &[n], "backup.json");
+        export(&path, 1).unwrap();
+        assert!(export(&path, 2).unwrap_err().contains("Choose a new name"));
+        let actual = std::fs::read(&path).unwrap();
+        assert_eq!(actual, serde_json::to_vec_pretty(&[1]).unwrap());
+        for ext in ["slbackup", "SLVAULT"] {
+            assert!(export(&path.with_extension(ext), 3).is_err());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            let link = path.with_file_name("link.json");
+            symlink(&path, &link).unwrap();
+            assert!(export(&link, 4).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), actual);
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        }
+    }
+
+    #[test]
     fn portable_backup_separates_secrets_and_rejects_missing_mappings() {
         let cfg: ConfigFile = serde_json::from_str(r#"{
             "servers":[{"key":"a","name":"A","command":"example","env":{"API":"test"},"headers":{"Token":"test"}}],

@@ -31,7 +31,7 @@ impl LauncherApp {
             .set_file_name("server_launcher_backup.json")
             .add_filter("JSON Configuration (*.json)", &["json"])
             .save_file() else { return; };
-        self.persist_config();
+        if !self.try_persist_config() { return; }
         let mut cfg = self.build_config_snapshot(self.ssh_hosts.clone());
         for host in &mut cfg.ssh_hosts { host.password.clear(); }
         // Legacy readable export cannot classify opaque extension data safely.

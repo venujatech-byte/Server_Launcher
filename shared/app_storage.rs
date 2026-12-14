@@ -169,8 +169,20 @@ impl LauncherApp {
     }
 
     fn export_json(path: &Path, data: &impl serde::Serialize, fallback: &str) -> Result<String, String> {
-        let text = serde_json::to_string_pretty(data).map_err(|e| format!("Serialization error: {e}"))?;
-        std::fs::write(path, text).map_err(|e| format!("Export error: {e}"))?;
+        const EXISTS: &str = "That file already exists. Choose a new name for the JSON export.";
+        if std::fs::symlink_metadata(path).is_ok() { return Err(EXISTS.into()); }
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("slbackup") || ext.eq_ignore_ascii_case("slvault")) {
+            return Err("This export is readable JSON. Choose a new .json file.".into());
+        }
+        let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|_| "Could not stage the JSON export.")?;
+        serde_json::to_writer_pretty(&mut temp, data).map_err(|_| "Could not write the JSON export.")?;
+        temp.as_file().sync_all().map_err(|_| "Could not sync the JSON export.")?;
+        // The preflight is for a useful message. Only this no-clobber operation closes the race.
+        temp.persist_noclobber(path).map_err(|error| match error.error.kind() {
+            std::io::ErrorKind::AlreadyExists => EXISTS,
+            _ => "Could not publish the JSON export.",
+        })?;
         Ok(path.file_name().map_or_else(|| fallback.to_owned(), |n| n.to_string_lossy().into_owned()))
     }
 }

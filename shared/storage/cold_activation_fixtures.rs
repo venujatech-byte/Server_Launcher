@@ -2,7 +2,7 @@
 //! publishes by descriptor; this fixture is not a production cutover entry.
 
 use super::{
-    cold_startup::{ColdStartup, ColdStartupBlock},
+    cold_startup::{ColdStartup, ColdStartupBlock, ProtectedSaveFailure, ProtectedStartup},
     prepare_credential_free_settings,
 };
 use crate::config::ConfigFile;
@@ -144,7 +144,7 @@ impl Fixture {
         let ColdStartup::Active(active) = self.fixture_start(Some(password)) else {
             panic!("fixture should yield typed protected settings");
         };
-        let (config, _storage) = active.into_parts();
+        let (config, _storage) = active.into_parts().unwrap();
         assert_eq!(config.theme.as_deref(), Some("gtk4"));
         assert_eq!(config.journal_refresh_interval, Some(0));
         assert_eq!(config.ssh_hosts[0].id, "synthetic-endpoint");
@@ -366,7 +366,7 @@ fn protected_dto_keeps_both_leases_and_refuses_a_genuine_previous_factor() {
     let ColdStartup::Active(active) = fixture.fixture_start(Some(NEW)) else {
         panic!("new factor should unlock the rewrapped fixture");
     };
-    let (config, storage) = active.into_parts();
+    let (config, storage) = active.into_parts().unwrap();
     assert_eq!(config.theme.as_deref(), Some("gtk4"));
     assert!(matches!(fixture.reserve(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
     let profile = File::open(fixture.profile()).unwrap();
@@ -458,4 +458,186 @@ fn inactive_ordinary_legacy_validation_and_first_creation_remain_eligible() {
         ColdStartup::Inactive(_)
     ));
     assert!(!empty.path().join("server-launcher").exists());
+}
+
+fn active_for_save(fixture: &Fixture, factor: &str) -> Box<ProtectedStartup> {
+    let ColdStartup::Active(startup) = fixture.fixture_start(Some(factor)) else {
+        panic!("fixture should admit a protected settings session");
+    };
+    startup
+}
+
+#[test]
+fn typed_protected_writes_adopt_each_new_inode_and_fresh_reopen_keeps_changes() {
+    let fixture = Fixture::new(VALID);
+    fixture.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut active = active_for_save(&fixture, PHRASE);
+    let marker = fs::metadata(fixture.marker()).unwrap().ino();
+    let mut inode = fs::metadata(fixture.active()).unwrap().ino();
+    for theme in ["dark", "light"] {
+        let mut candidate = active.config().unwrap().clone();
+        candidate.theme = Some(theme.into());
+        active.save(candidate).unwrap();
+        let next = fs::metadata(fixture.active()).unwrap().ino();
+        assert_ne!(inode, next);
+        inode = next;
+        assert_eq!(active.config().unwrap().theme.as_deref(), Some(theme));
+        assert!(!fixture.stage().join(".settings-save-pending").exists());
+        assert!(
+            matches!(fixture.reserve(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+        );
+    }
+    assert_eq!(fs::metadata(fixture.marker()).unwrap().ino(), marker);
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+    drop(active);
+    let reopened = active_for_save(&fixture, PHRASE);
+    assert_eq!(reopened.config().unwrap().theme.as_deref(), Some("light"));
+    let typed = serde_json::to_value(reopened.config().unwrap()).unwrap();
+    assert_eq!(typed["future"]["keep"], serde_json::json!([1, null]));
+    assert_eq!(
+        reopened.config().unwrap().ssh_hosts[0].id,
+        "synthetic-endpoint"
+    );
+}
+
+#[test]
+fn typed_preflight_rejects_runtime_changes_and_unserialized_password_before_staging() {
+    let fixture = Fixture::new(VALID);
+    fixture.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut active = active_for_save(&fixture, PHRASE);
+    let original = fs::read(fixture.active()).unwrap();
+
+    let mut invalid = active.config().unwrap().clone();
+    invalid.theme = Some("invalid-runtime-theme".into());
+    assert!(matches!(
+        active.save(invalid),
+        Err(ProtectedSaveFailure::InvalidSettings)
+    ));
+    let mut invalid = active.config().unwrap().clone();
+    invalid.ssh_hosts[0].password = "synthetic fixture value, never stored".into();
+    assert!(matches!(
+        active.save(invalid),
+        Err(ProtectedSaveFailure::InvalidSettings)
+    ));
+    assert_eq!(fs::read(fixture.active()).unwrap(), original);
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+    assert!(!fixture.stage().join(".settings-save-pending").exists());
+
+    let mut supported = active.config().unwrap().clone();
+    supported.theme = Some("dark".into());
+    active.save(supported).unwrap();
+}
+
+#[test]
+fn replaced_primary_retires_old_typed_capability_without_another_write() {
+    const NEW: &str = "disposable replacement factor";
+    let fixture = Fixture::new(VALID);
+    fixture.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut active = active_for_save(&fixture, PHRASE);
+    let old_inode = fs::metadata(fixture.active()).unwrap().ino();
+    // A deliberately separate fixture route replaces this encrypted inode.
+    // A cooperating app would not perform it while the protected lease is held.
+    Vault::open(&fixture.active())
+        .unwrap()
+        .unlock(PHRASE)
+        .unwrap()
+        .rewrap(NEW)
+        .unwrap();
+    let replacement = fs::read(fixture.active()).unwrap();
+    assert_ne!(old_inode, fs::metadata(fixture.active()).unwrap().ino());
+    let mut candidate = active.config().unwrap().clone();
+    candidate.theme = Some("light".into());
+    assert!(matches!(
+        active.save(candidate.clone()),
+        Err(ProtectedSaveFailure::ReopenRequired)
+    ));
+    assert!(active.config().is_none());
+    assert!(matches!(
+        active.save(candidate),
+        Err(ProtectedSaveFailure::ReopenRequired)
+    ));
+    assert!(!fixture.stage().join(".settings-save-pending").exists());
+    assert_eq!(fs::read(fixture.active()).unwrap(), replacement);
+    assert_eq!(
+        active_for_save(&fixture, NEW)
+            .config()
+            .unwrap()
+            .theme
+            .as_deref(),
+        Some("gtk4")
+    );
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+}
+
+#[test]
+fn previously_pending_evidence_stops_saves_without_clobber_or_reenrollment() {
+    let fixture = Fixture::new(VALID);
+    fixture.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut active = active_for_save(&fixture, PHRASE);
+    let pending = fixture.stage().join(".settings-save-pending");
+    let mut evidence = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&pending)
+        .unwrap();
+    evidence
+        .write_all(b"disposable evidence for manual review")
+        .unwrap();
+    let expected = fs::read(fixture.active()).unwrap();
+    let inode = evidence.metadata().unwrap().ino();
+    let candidate = active.config().unwrap().clone();
+    assert!(matches!(
+        active.save(candidate),
+        Err(ProtectedSaveFailure::ReopenRequired)
+    ));
+    assert!(active.config().is_none());
+    assert_eq!(fs::metadata(&pending).unwrap().ino(), inode);
+    assert_eq!(
+        fs::read(&pending).unwrap(),
+        b"disposable evidence for manual review"
+    );
+    assert_eq!(fs::read(fixture.active()).unwrap(), expected);
+    assert_eq!(
+        active_for_save(&fixture, PHRASE)
+            .config()
+            .unwrap()
+            .theme
+            .as_deref(),
+        Some("gtk4")
+    );
+}
+
+#[test]
+fn stale_same_inode_save_refuses_even_though_fresh_authentication_still_works() {
+    let fixture = Fixture::new(VALID);
+    fixture.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut active = active_for_save(&fixture, PHRASE);
+    let expected = fs::read(fixture.active()).unwrap();
+    let original_inode = fs::metadata(fixture.active()).unwrap().ino();
+    File::open(fixture.active())
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1)))
+        .unwrap();
+
+    let candidate = active.config().unwrap().clone();
+    assert!(matches!(
+        active.save(candidate),
+        Err(ProtectedSaveFailure::ReopenRequired)
+    ));
+    assert!(active.config().is_none());
+    assert!(!fixture.stage().join(".settings-save-pending").exists());
+    assert_eq!(
+        fs::metadata(fixture.active()).unwrap().ino(),
+        original_inode
+    );
+    assert_eq!(fs::read(fixture.active()).unwrap(), expected);
+    assert_eq!(
+        active_for_save(&fixture, PHRASE)
+            .config()
+            .unwrap()
+            .theme
+            .as_deref(),
+        Some("gtk4")
+    );
 }

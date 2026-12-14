@@ -19,7 +19,7 @@ pub use transition::{PinnedLegacySource, ProfileTransitionIntent, ProfileTransit
 
 #[path = "profile_startup.rs"]
 mod startup;
-pub use startup::{ColdProfile, InactiveProfileLease, ProtectedProfileLease};
+pub use startup::{ColdProfile, InactiveProfileLease, ProtectedProfileLease, ProtectedProfileSession};
 
 /// Advisory Linux lease on an existing private profile directory object.
 ///
@@ -72,6 +72,11 @@ impl ProfileLease {
     /// This is a recheck, not protection against same-UID processes bypassing
     /// the lease. Future callers must keep their own I/O descriptor-relative.
     pub fn recheck(&self, directory: &File) -> io::Result<()> {
+        let current = self.checked_layout(directory)?;
+        same_inode(&self.layout.data.metadata()?, &current.data.metadata()?)
+    }
+
+    fn checked_layout(&self, directory: &File) -> io::Result<Layout> {
         same_inode(
             &private_directory(&self.directory)?,
             &private_directory(directory)?,
@@ -80,11 +85,10 @@ impl ProfileLease {
         for (pinned, observed) in [
             (&self.layout.vault, &current.vault),
             (&self.layout.marker, &current.marker),
-            (&self.layout.data, &current.data),
         ] {
             same_inode(&pinned.metadata()?, &observed.metadata()?)?;
         }
-        Ok(())
+        Ok(current)
     }
 
     /// Read and authenticate one SLV1 password envelope without exposing a
@@ -102,11 +106,11 @@ impl ProfileLease {
         self.read_checked(directory, |file| read_password_payload(file, password))
     }
 
-    fn read_checked(
+    fn read_checked<T>(
         &self,
         directory: &File,
-        read: impl FnOnce(&File) -> Result<Zeroizing<Vec<u8>>>,
-    ) -> Result<Zeroizing<Vec<u8>>> {
+        read: impl FnOnce(&File) -> Result<T>,
+    ) -> Result<T> {
         let verify = |result: io::Result<()>| result.map_err(|_| INVALID);
         verify(self.recheck(directory))?;
         let expected = private_file(&self.layout.data).map_err(|_| INVALID)?;
@@ -186,6 +190,26 @@ fn open_at(directory: &File, name: &CStr, flags: libc::c_int) -> io::Result<File
     }
     // SAFETY: openat returned a fresh, uniquely owned descriptor.
     Ok(unsafe { File::from_raw_fd(descriptor) })
+}
+
+fn create_private_at(directory: &File, name: &CStr) -> io::Result<File> {
+    // SAFETY: the owned directory is live, name is a fixed NUL-terminated
+    // component and the variadic mode is provided for O_CREAT.
+    let fd = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600 as libc::mode_t,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openat returned a fresh uniquely owned descriptor.
+    let file = unsafe { File::from_raw_fd(fd) };
+    private_file(&file)?;
+    Ok(file)
 }
 
 fn vault_entry_absent(profile: &File) -> io::Result<bool> {

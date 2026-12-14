@@ -1,6 +1,6 @@
 use super::{admission, PortableBackup};
 use crate::config::ConfigFile;
-use launcher_core::vault::profile::{ColdProfile, InactiveProfileLease, ProtectedProfileLease};
+use launcher_core::vault::profile::{ColdProfile, InactiveProfileLease, ProtectedProfileSession};
 use std::fs::File;
 use zeroize::Zeroizing;
 
@@ -20,16 +20,53 @@ pub(crate) enum ColdStartupBlock {
     InvalidSettings,
 }
 
-/// The typed payload and its storage lease travel together into the app.
-/// This is read-only admission; it does not establish an encrypted save route.
+/// The admitted typed payload and its authenticated storage session travel
+/// together. A failed storage operation retires this protected app state.
 pub(crate) struct ProtectedStartup {
     config: ConfigFile,
-    storage: ProtectedProfileLease,
+    storage: Option<ProtectedProfileSession>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ProtectedSaveFailure {
+    InvalidSettings,
+    ReopenRequired,
 }
 
 impl ProtectedStartup {
-    pub(crate) fn into_parts(self) -> (ConfigFile, ProtectedProfileLease) {
-        (self.config, self.storage)
+    pub(crate) fn config(&self) -> Option<&ConfigFile> {
+        self.storage.as_ref().map(|_| &self.config)
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> Result<(ConfigFile, ProtectedProfileSession), ProtectedSaveFailure> {
+        self.storage
+            .map(|storage| (self.config, storage))
+            .ok_or(ProtectedSaveFailure::ReopenRequired)
+    }
+
+    pub(crate) fn save(&mut self, candidate: ConfigFile) -> Result<(), ProtectedSaveFailure> {
+        use ProtectedSaveFailure::{InvalidSettings, ReopenRequired};
+        if self.storage.is_none() {
+            return Err(ReopenRequired);
+        }
+        // Inline SSH passwords deliberately do not serialize. Refuse them
+        // before serialization rather than accepting a silently lossy save.
+        if candidate
+            .ssh_hosts
+            .iter()
+            .any(|host| !host.password.is_empty())
+        {
+            return Err(InvalidSettings);
+        }
+        let encoded = Zeroizing::new(serde_json::to_vec(&candidate).map_err(|_| InvalidSettings)?);
+        let admitted = admission::admit_for_runtime(&encoded).map_err(|_| InvalidSettings)?;
+        let payload = admission::encode(&admitted).map_err(|_| InvalidSettings)?;
+        let storage = self.storage.take().ok_or(ReopenRequired)?;
+        self.storage = Some(storage.save(&payload).map_err(|_| ReopenRequired)?);
+        self.config = admitted.config;
+        Ok(())
     }
 }
 
@@ -43,12 +80,15 @@ impl ColdStartup {
         let Some(password) = password else {
             return Self::Blocked(ColdStartupBlock::UnlockRequired);
         };
-        let data = match storage.read_with_password(password) {
-            Ok(data) => data,
+        let (storage, data) = match storage.unlock(password) {
+            Ok(open) => open,
             Err(_) => return Self::Blocked(ColdStartupBlock::Authentication),
         };
         match admitted_config(&data) {
-            Ok(config) => Self::Active(Box::new(ProtectedStartup { config, storage })),
+            Ok(config) => Self::Active(Box::new(ProtectedStartup {
+                config,
+                storage: Some(storage),
+            })),
             Err(_) => Self::Blocked(ColdStartupBlock::InvalidSettings),
         }
     }

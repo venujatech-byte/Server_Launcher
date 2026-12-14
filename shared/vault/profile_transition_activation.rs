@@ -1,5 +1,6 @@
 use super::super::super::{
-    check_generation, open_at, private_directory, private_file, same_inode, unsafe_layout,
+    check_generation, create_private_at, open_at, private_directory, private_file, same_inode,
+    unsafe_layout,
 };
 use super::PinnedLegacySource;
 use crate::vault::{
@@ -10,7 +11,7 @@ use std::{
     ffi::CStr,
     fs::{File, Metadata},
     io,
-    os::fd::{AsRawFd, FromRawFd},
+    os::fd::AsRawFd,
 };
 use zeroize::Zeroizing;
 
@@ -71,7 +72,7 @@ impl<'lease> PinnedLegacySource<'lease> {
             .and_then(|()| profile.sync_all())
             .map_err(|_| "Could not sync the reserved vault directory.")?;
 
-        let mut file = create_private(&directory, PRIMARY).map_err(storage_error)?;
+        let mut file = create_private_at(&directory, PRIMARY).map_err(storage_error)?;
         write_envelope(&mut file, &header, &body, &key)?;
         file.sync_all()
             .and_then(|()| directory.sync_all())
@@ -123,7 +124,7 @@ impl StagedActivation<'_, '_> {
         self.source.recheck(config_home).map_err(storage_error)?;
         self.recheck().map_err(storage_error)?;
 
-        let marker = create_private(&self.directory, MARKER)
+        let marker = create_private_at(&self.directory, MARKER)
             .map_err(|_| "Could not publish a new vault marker. Reopen before continuing.")?;
         let confirm = || -> io::Result<()> {
             marker.sync_all()?;
@@ -142,24 +143,4 @@ impl StagedActivation<'_, '_> {
         self.source.lease.confirm_publication();
         Ok(())
     }
-}
-
-fn create_private(directory: &File, name: &CStr) -> io::Result<File> {
-    // SAFETY: the owned directory is live, name is a fixed NUL-terminated
-    // component and the variadic mode is provided for O_CREAT.
-    let fd = unsafe {
-        libc::openat(
-            directory.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            0o600 as libc::mode_t,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: openat returned a fresh uniquely owned descriptor.
-    let file = unsafe { File::from_raw_fd(fd) };
-    private_file(&file)?;
-    Ok(file)
 }

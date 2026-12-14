@@ -7,7 +7,7 @@ mod lease;
 #[cfg(target_os = "linux")]
 pub use lease::{
     ColdProfile, InactiveProfileLease, PinnedLegacySource, ProfileLease, ProfileTransitionIntent,
-    ProfileTransitionLease, ProtectedProfileLease, StagedActivation,
+    ProfileTransitionLease, ProtectedProfileLease, ProtectedProfileSession, StagedActivation,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

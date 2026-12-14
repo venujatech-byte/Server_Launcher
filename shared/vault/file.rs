@@ -94,11 +94,20 @@ pub(super) fn write_envelope(
 }
 
 #[cfg(target_os = "linux")]
+pub(super) fn authenticate_password(
+    file: &fs::File,
+    password: &str,
+) -> Result<(Envelope, Key, Zeroizing<Vec<u8>>)> {
+    let envelope = read_envelope(file)?;
+    let kek = derive(&envelope.header.key_mode, password)?;
+    let key = unwrap_slot(&envelope.header.primary, &kek, PRIMARY)?;
+    let data = authenticate_payload(&envelope.header, &envelope.tag, &envelope.body, &key)?;
+    Ok((envelope, key, data))
+}
+
+#[cfg(target_os = "linux")]
 pub(super) fn read_password_payload(file: &fs::File, password: &str) -> Result<Zeroizing<Vec<u8>>> {
-    let Envelope { header, tag, body } = read_envelope(file)?;
-    let kek = derive(&header.key_mode, password)?;
-    let key = unwrap_slot(&header.primary, &kek, PRIMARY)?;
-    authenticate_payload(&header, &tag, &body, &key)
+    authenticate_password(file, password).map(|(_, _, data)| data)
 }
 
 impl Vault {

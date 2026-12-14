@@ -144,7 +144,7 @@ fn oversized_input_rejected_before_descriptor_read() {
     let (directory, lease) = fixture.acquire();
 
     assert!(lease
-        .read_checked(&directory, |_| panic!(
+        .read_checked::<()>(&directory, |_| panic!(
             "oversized descriptor must not be read"
         ))
         .is_err());
@@ -170,7 +170,7 @@ fn descriptor_is_read_only_private_and_replaced_entry_is_rejected() {
     });
     assert!(read.is_err());
     assert!(lease
-        .read_checked(&directory, |_| panic!("changed inode must not be read"))
+        .read_checked::<()>(&directory, |_| panic!("changed inode must not be read"))
         .is_err());
 }
 

@@ -1,9 +1,11 @@
 use super::{
     open_at, owned_directory, same_inode, unsafe_layout, vault_entry_absent, ProfileLease,
 };
-use crate::vault::{Result, INVALID};
 use std::{fs::File, io};
-use zeroize::Zeroizing;
+
+#[path = "profile_save.rs"]
+mod save;
+pub use save::ProtectedProfileSession;
 
 /// Descriptor-bound admission for a cooperating Linux launcher. An error
 /// means unknown/blocked, never permission to read a legacy fallback.
@@ -80,15 +82,5 @@ impl ColdProfile {
         active.recheck(&profile_at(&root)?)?;
         same_inode(&trusted, &owned_directory(&root)?)?;
         Ok(Self::Protected(ProtectedProfileLease { root, active }))
-    }
-}
-
-impl ProtectedProfileLease {
-    /// Authenticate using the held profile lease. This returns bytes only;
-    /// a caller must still validate its application schema before use.
-    pub fn read_with_password(&self, password: &str) -> Result<Zeroizing<Vec<u8>>> {
-        owned_directory(&self.root).map_err(|_| INVALID)?;
-        let current = profile_at(&self.root).map_err(|_| INVALID)?;
-        self.active.read_with_password(&current, password)
     }
 }

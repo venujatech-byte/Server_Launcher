@@ -61,3 +61,35 @@ the lifetime of settings use, supply the right configuration/sidecar paths, and
 route saves to a proved encrypted writer before enabling active startup. These
 fixtures do not change default launch, prove crash durability, or cause
 noncooperating legacy executables to honor the protocol.
+
+## Protected settings write prerequisite
+
+The typed cold-startup payload now retains an authenticated write session
+within the original Linux root/profile leases. The session stores the
+zeroizing data key and the authenticated envelope identity, never the
+password, and does not use the original decrypted payload to build a save.
+Settings must validate and canonically encode a new credential-free DTO
+before attempting a write. A rejected DTO never reaches storage; unconfirmed
+storage consumes the existing session and requires authenticated reopen.
+
+The writer operates only on the held vault directory descriptor. It creates
+one private, no-clobber encrypted pending file, syncs it and the directory,
+checks the current generation, then exchanges the files atomically only on
+filesystems supporting Linux `RENAME_EXCHANGE`. There is no weaker rename
+or pathname fallback. The writer acknowledges the new authenticated inode
+only after verifying the exact current and displaced ciphertext, including
+their inode identities, and syncing the exchange. Only then may it remove
+the specific verified displaced ciphertext and sync that directory change.
+Any uncertainty before that point retains the pending evidence; existing
+pending state prevents further writes and is never automatically replaced or
+cleared. A failure during or after otherwise successful cleanup still requires
+fresh protected reopen. This is not a crash-durability or mixed-version
+process-exclusion guarantee.
+
+This prerequisite does not wire app startup or the ordinary saver, invoke
+F908 automatic history, or change runtime lock behavior. A future route must
+retain the typed session and treat an unconfirmed write as a protected state
+that cannot continue serving stale settings. The disposable fixtures exercise
+successive saves and a fresh reopen, actual schema refusal, stale replacement,
+pending evidence, and an exact-inode acknowledgment failure after a real
+exchange. They do not simulate a power cut or overwrite any legacy source.

@@ -26,6 +26,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D20. uv.lock was ignored when installing Python dependencies | services/applications.rs python_setup | High | Use [locked uv sync](https://docs.astral.sh/uv/guides/integration/docker/) with the selected Python image and verify the Uvicorn entry point for FastAPI. | Regression compiled only |
 | D21. An interrupted handoff can open a stale dialog | page/mod.rs queue_image_handoff, queue_existing_build and stop_events | Medium | Keep only the newest request, cancel it on departure and recheck the engine without losing the previous inventory identity. | Regression compiled only |
 | D22. Dockerize can show a failed build with no diagnostic | review/build.rs show_result | High | Display the existing redacted Buildx log and expand it for failed or unconfirmed jobs. | Regression compiled only |
+| D23. Common credential files entered directory-based Vite images | templates.rs finish and services.rs generate | High | Share templates/application.dockerignore across applications. Packaged services retain their empty context. | Local Buildx directory fixture copied seven dummy sensitive files before and zero after. No live SSH run. |
 
 ## Add Server coverage
 

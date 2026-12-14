@@ -10,7 +10,7 @@ pub(in crate::docker) const DEFAULT_NODE: &str = "24";
 pub(in crate::docker) const INSTALL_WARNING: &str =
     "npm install can resolve different dependencies on future builds. Commit a lockfile for reproducible installs.";
 
-const IGNORE: &str = ".git\n**/.git\n**/node_modules\n**/.env*\n**/.npmrc\n**/.netrc\n**/.ssh\n**/*.pem\n**/*.key\n**/*.p12\n**/*.pfx\ndist\ncoverage\n";
+const IGNORE: &str = include_str!("templates/application.dockerignore");
 const SPA: &str = r#"RUN printf '%s\n' 'server { listen 80; root /usr/share/nginx/html; location / { try_files $uri $uri/ /index.html; } }' > /etc/nginx/conf.d/default.conf
 "#;
 

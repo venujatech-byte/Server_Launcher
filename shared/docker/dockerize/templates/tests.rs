@@ -39,7 +39,10 @@ fn production_copies_reviewed_output_and_serves_spa() {
         .dockerfile
         .contains("try_files $uri $uri/ /index.html"));
     assert!(!recipe.dockerfile.contains("vite preview"));
-    assert!(recipe.ignore.contains("**/.env*"));
+    for pattern in ["**/.env*", "**/*.env", "**/.aws", "**/.git-credentials", "**/id_ed25519",
+        "**/service-account*", "**/secrets.*", "**/auth.json"] {
+        assert!(recipe.ignore.lines().any(|rule| rule == pattern), "{pattern}");
+    }
     assert!(recipe.compose.unwrap().contains("127.0.0.1:8080:80"));
 }
 

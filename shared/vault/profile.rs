@@ -1,11 +1,13 @@
-//! Passive profile metadata inspection; never reads settings contents or modifies storage.
+//! Profile metadata, advisory leases and descriptor-bound reads.
 use std::{io, path::Path};
 
 #[cfg(target_os = "linux")]
 #[path = "profile_lease.rs"]
 mod lease;
 #[cfg(target_os = "linux")]
-pub use lease::{ProfileLease, ProfileTransitionIntent, ProfileTransitionLease};
+pub use lease::{
+    PinnedLegacySource, ProfileLease, ProfileTransitionIntent, ProfileTransitionLease,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileStorage {
@@ -22,7 +24,10 @@ pub fn inspect(path: &Path) -> io::Result<ProfileStorage> {
     use std::{fs, os::unix::fs::MetadataExt, path::Component};
 
     fn invalid() -> io::Error {
-        io::Error::new(io::ErrorKind::InvalidData, "Private vault layout is unavailable or unsafe.")
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Private vault layout is unavailable or unsafe.",
+        )
     }
 
     fn metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
@@ -44,7 +49,9 @@ pub fn inspect(path: &Path) -> io::Result<ProfileStorage> {
     let uid = unsafe { libc::geteuid() };
     let parents: Vec<_> = profile.ancestors().collect();
     for dir in parents.into_iter().rev() {
-        let Some(meta) = metadata(dir)? else { return Ok(ProfileStorage::Inactive) };
+        let Some(meta) = metadata(dir)? else {
+            return Ok(ProfileStorage::Inactive);
+        };
         // Permit a root-owned sticky ancestor, such as /tmp, but require
         // the profile itself to be owned by the caller and not peer-writable.
         let sticky_root = meta.uid() == 0 && meta.mode() & 0o1000 != 0;
@@ -58,13 +65,19 @@ pub fn inspect(path: &Path) -> io::Result<ProfileStorage> {
     }
 
     let vault = profile.join(".launcher-vault");
-    let Some(meta) = metadata(&vault)? else { return Ok(ProfileStorage::Inactive) };
+    let Some(meta) = metadata(&vault)? else {
+        return Ok(ProfileStorage::Inactive);
+    };
     if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o7777 != 0o700 {
         return Err(invalid());
     }
     let private_file = |name: &str| -> io::Result<fs::Metadata> {
         let meta = metadata(&vault.join(name))?.ok_or_else(invalid)?;
-        if !meta.is_file() || meta.uid() != uid || meta.mode() & 0o7777 != 0o600 || meta.nlink() != 1 {
+        if !meta.is_file()
+            || meta.uid() != uid
+            || meta.mode() & 0o7777 != 0o600
+            || meta.nlink() != 1
+        {
             return Err(invalid());
         }
         Ok(meta)
@@ -78,15 +91,19 @@ pub fn inspect(path: &Path) -> io::Result<ProfileStorage> {
 /// Windows ACL and reparse handling require a separate native proof.
 #[cfg(not(unix))]
 pub fn inspect(_path: &Path) -> io::Result<ProfileStorage> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "Private vault profile inspection is not verified on this platform."))
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Private vault profile inspection is not verified on this platform.",
+    ))
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::{
-        fs, io::Write,
-        os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt, symlink},
+        fs,
+        io::Write,
+        os::unix::fs::{symlink, DirBuilderExt, OpenOptionsExt, PermissionsExt},
         path::PathBuf,
     };
 
@@ -97,21 +114,33 @@ mod tests {
     }
 
     fn write(path: &Path, bytes: &[u8]) {
-        fs::OpenOptions::new().create_new(true).write(true).mode(0o600)
-            .open(path).unwrap().write_all(bytes).unwrap();
+        fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(path)
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
     }
 
     #[test]
     fn absent_layout_does_not_create_paths_or_open_legacy_settings() {
         let (_temp, dir) = profile();
         let missing = dir.join("missing");
-        assert_eq!(inspect(&missing.join("servers.json")).unwrap(), ProfileStorage::Inactive);
+        assert_eq!(
+            inspect(&missing.join("servers.json")).unwrap(),
+            ProfileStorage::Inactive
+        );
         assert!(!missing.exists());
         let legacy = dir.join("servers.json");
         symlink("nonexistent legacy fixture", &legacy).unwrap();
         assert_eq!(inspect(&legacy).unwrap(), ProfileStorage::Inactive);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
-        assert!(fs::symlink_metadata(&legacy).unwrap().file_type().is_symlink());
+        assert!(fs::symlink_metadata(&legacy)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert!(inspect(Path::new("servers.json")).is_err());
     }
 
@@ -136,7 +165,10 @@ mod tests {
         assert_eq!(fs::read_dir(&vault).unwrap().count(), 2);
         fs::set_permissions(&data, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(inspect(&legacy).is_err());
-        assert_eq!(fs::metadata(&data).unwrap().permissions().mode() & 0o777, 0o644);
+        assert_eq!(
+            fs::metadata(&data).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
     }
 
     #[test]

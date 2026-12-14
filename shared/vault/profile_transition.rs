@@ -3,6 +3,10 @@
 use super::{open_at, private_directory, private_file, same_inode, unsafe_layout, ProfileLease};
 use std::{fs::File, io};
 
+#[path = "profile_transition_source.rs"]
+mod source;
+pub use source::PinnedLegacySource;
+
 #[derive(Clone, Copy)]
 pub enum ProfileTransitionIntent {
     /// Existing legacy writes may coexist with other cooperating legacy writers.
@@ -41,11 +45,7 @@ impl ProfileTransitionLease {
         // Check only while holding the lock. No stale pre-lock "inactive"
         // decision escapes. Even an empty/partial vault or dangling link
         // denies both first activation and further legacy writes.
-        match open_at(&gate.profile, c".launcher-vault", libc::O_PATH) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-            Ok(_) => return Err(unsafe_layout()),
-        }
+        gate.require_inactive_layout()?;
 
         // No fallback files, and no following canonical servers.json links.
         // Migration must separately pin and compare its exact source generation.
@@ -59,6 +59,14 @@ impl ProfileTransitionLease {
             Err(error) => return Err(error),
         }
         Ok(gate)
+    }
+
+    fn require_inactive_layout(&self) -> io::Result<()> {
+        match open_at(&self.profile, c".launcher-vault", libc::O_PATH) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+            Ok(_) => Err(unsafe_layout()),
+        }
     }
 
     fn open_profile(config_home: &File) -> io::Result<File> {

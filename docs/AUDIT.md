@@ -164,22 +164,22 @@ See [architecture](ARCHITECTURE.md), [security notes](SECURITY.md), the [Docker 
 
 | ID | Planned scope | Status |
 | --- | --- | --- |
-| F-540–549 | Linux distro and architecture support, package source and CLI/Engine recipes. | In audit |
-| F-550–559 | Windows CLI, Desktop, WSL prerequisites, and supported client/architecture rules. | In audit |
-| F-560–569 | Target and fact binding, privilege/stdin separation, native versus remote execution and readiness safety. | In audit |
-| F-570 | Non-installing syntax checks and an explicit operating-system acceptance matrix. | In audit |
+| F-540–544 | Linux distro and architecture support, package source and CLI/Engine recipes. | Checked; native install not run |
+| F-550–552 | Windows CLI, Desktop, WSL prerequisites, and supported client/architecture rules. | Checked; native install not run |
+| F-560–564 | Target and fact binding, privilege/stdin separation, native versus remote execution and readiness safety. | Checked; native install not run |
+| F-570 | Non-installing syntax checks and an explicit operating-system acceptance matrix. | Checked; native install not run |
 
 No UI changes, destructive installs, personal computer connections, live SSH, or Cargo build/test/run are in this audit. Actual package and daemon startup tests require disposable native fixtures.
-| F-540 | Gate APT release and architecture, retain signed-source behavior, and prevent package conflicts. | In verification |
-| F-541 | Gate RPM release and architecture and validate repository/CLI-to-Engine transitions. | In verification |
-| F-542 | Route Alpine and Arch through their native package/service policies without full-system upgrades. | In verification |
-| F-543 | Check the pinned standalone CLI archive and checksum and preserve no-clobber writes. | In verification |
-| F-550 | Apply separate supported Windows client build floors for Docker Desktop. | In verification |
-| F-551 | Audit PowerShell WSL readiness and installer prerequisites. | In verification |
-| F-552 | Apply appropriate native WinGet CLI and Windows Server gating. | In verification |
-| F-560 | Bind the reviewed facts to the selected target and strict verified SSH session. | In verification |
-| F-561 | Separate privileged installer stdin from sudo credentials, including when no prompt is needed. | In verification |
-| F-562 | Reject ambiguous scan output and existing unsupported daemon/service setups. | In verification |
+| F-540 | Gate APT release and architecture, retain signed-source behavior, and prevent package conflicts. | Backend checked; native install not run |
+| F-541 | Gate RPM release and architecture and validate repository/CLI-to-Engine transitions. | Backend checked; native install not run |
+| F-542 | Route Alpine and Arch through their native package/service policies without full-system upgrades. | Backend checked; native install not run |
+| F-543 | Check the pinned standalone CLI archive and checksum and preserve no-clobber writes. | Backend checked; native install not run |
+| F-550 | Apply separate supported Windows client build floors for Docker Desktop. | Backend checked; native install not run |
+| F-551 | Audit PowerShell WSL readiness and installer prerequisites. | Backend checked; native install not run |
+| F-552 | Apply appropriate native WinGet CLI and Windows Server gating. | Backend checked; native install not run |
+| F-560 | Bind the reviewed facts to the selected target and strict verified SSH session. | Backend checked; native install not run |
+| F-561 | Separate privileged installer stdin from sudo credentials, including when no prompt is needed. | Backend checked; native install not run |
+| F-562 | Reject ambiguous scan output and existing unsupported daemon/service setups. | Backend checked; native install not run |
 
 - **F-563:** Reject duplicate or contradictory fields in the platform detection response before planning commands.
 - Installer coverage, upstream documentation, and intentionally unrun native cases: [Docker installer audit](docker/INSTALLATION_AUDIT.md).

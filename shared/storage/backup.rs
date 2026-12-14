@@ -210,3 +210,7 @@ mod backup_tests {
         assert!(backup.validate().is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "migration_fixtures.rs"]
+mod migration_fixtures;

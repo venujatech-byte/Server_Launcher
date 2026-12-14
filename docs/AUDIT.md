@@ -121,3 +121,6 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 | F-531 | Share identical local script privilege checks while retaining native stubs and output text. | In verification |
 | F-322 | Share backend terminal/SSH configuration import helpers while preserving parsing, trust policy and output. | In verification |
 | F-323 | Update locked Tokio to the nearest release covering the RustSec I/O-safety advisory. | In verification |
+| F-324 | Share equivalent SSH transport and listener backend helpers. | In verification |
+| F-325 | Share equivalent remote power action helpers without altering authorization or messages. | In verification |
+| F-413 | Review VNC clipboard and other protocol backends for safe sharing without edits to viewer or input files. | In review |

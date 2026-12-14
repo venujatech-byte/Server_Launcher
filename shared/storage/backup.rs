@@ -16,6 +16,7 @@ pub(crate) struct BackupPreview {
 struct PortableBackup {
     backup_version: u8,
     config: ConfigFile,
+    #[serde(deserialize_with = "unique_credentials")]
     credentials: BTreeMap<String, BackupSecrets>,
 }
 
@@ -25,6 +26,32 @@ struct BackupSecrets {
     ssh: String,
     rdp: String,
     vnc: String,
+}
+
+fn unique_credentials<'de, D>(deserializer: D) -> Result<BTreeMap<String, BackupSecrets>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::{Error, MapAccess, Visitor};
+    struct UniqueCredentials;
+    impl<'de> Visitor<'de> for UniqueCredentials {
+        type Value = BTreeMap<String, BackupSecrets>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a unique credential map")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut entries = BTreeMap::new();
+            while let Some((id, secrets)) = map.next_entry()? {
+                if entries.insert(id, secrets).is_some() {
+                    return Err(A::Error::custom("Duplicate backup credential ID."));
+                }
+            }
+            Ok(entries)
+        }
+    }
+    deserializer.deserialize_map(UniqueCredentials)
 }
 
 impl Drop for BackupSecrets {
@@ -58,6 +85,12 @@ impl PortableBackup {
             credentials.insert(host.id.clone(), secrets);
         }
         let backup = Self { backup_version: 1, config, credentials };
+        backup.validate()?;
+        Ok(backup)
+    }
+
+    fn from_bytes(data: &[u8]) -> Result<Self, String> {
+        let backup: Self = serde_json::from_slice(data).map_err(|_| "Invalid backup data.")?;
         backup.validate()?;
         Ok(backup)
     }
@@ -102,9 +135,7 @@ impl LauncherApp {
         let encrypted = !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("json"));
         let cfg = if encrypted {
             let data = Vault::open(path)?.unlock(password)?.read()?;
-            let backup: PortableBackup = serde_json::from_slice(&data).map_err(|_| "Invalid backup data.")?;
-            backup.validate()?;
-            backup.config
+            PortableBackup::from_bytes(&data)?.config
         } else {
             Self::read_json(path, crate::config::parse_import)?.0
         };
@@ -152,6 +183,17 @@ mod backup_tests {
             assert_eq!(std::fs::read(&path).unwrap(), actual);
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
         }
+    }
+
+    #[test]
+    fn portable_backup_rejects_duplicate_credential_ids() {
+        let secret = r#"{"ssh":"fixture","rdp":"","vnc":""}"#;
+        let payload = |credential_entries: &str| format!(
+            r#"{{"backup_version":1,"config":{{"servers":[],"ssh_hosts":[{{"id":"host","name":"Fixture","host":"example.invalid"}}]}},"credentials":{{{credential_entries}}}}}"#
+        );
+        let entry = format!(r#""host":{secret}"#);
+        assert!(PortableBackup::from_bytes(payload(&entry).as_bytes()).is_ok());
+        assert!(PortableBackup::from_bytes(payload(&format!("{entry},{entry}")).as_bytes()).is_err());
     }
 
     #[test]

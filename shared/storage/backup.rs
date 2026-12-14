@@ -218,3 +218,7 @@ mod migration_fixtures;
 #[cfg(test)]
 #[path = "restore_fixtures.rs"]
 mod restore_fixtures;
+
+#[cfg(test)]
+#[path = "rotation_fixtures.rs"]
+mod rotation_fixtures;

@@ -5,6 +5,10 @@ edition = "2021"
 authors = ["Venuka Silva"]
 description = "Cross-platform developer server launcher for Linux & Windows written in Rust"
 
+[features]
+# Debug executable only; requires an explicit CLI flag and owns its synthetic profile.
+protected-startup-lab = []
+
 [dependencies]
 launcher-core = { path = "../shared" }
 getrandom = "0.4"

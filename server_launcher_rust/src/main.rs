@@ -44,6 +44,7 @@ pub mod systemd;
 pub mod theme;
 pub mod wifi;
 
+#[cfg(not(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions)))]
 use app::{LauncherApp, StartupSettings};
 use eframe::egui;
 
@@ -195,6 +196,14 @@ X-GNOME-UsesNotifications=true\n",
 #[cfg(not(target_os = "linux"))]
 pub fn ensure_linux_desktop_integration() {}
 
+#[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // There is no fallback to ordinary main in this explicitly different
+    // debug binary, including askpass, remote viewer and ADB child requests.
+    app::protected_startup_lab::run()
+}
+
+#[cfg(not(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions)))]
 #[cfg_attr(windows, windows_subsystem = "windows")]
 fn main() -> eframe::Result<()> {
     #[cfg(target_os = "linux")]

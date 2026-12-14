@@ -230,3 +230,37 @@ schema, credentials, unrelated Merge settings, wrong confirmation, source
 alias/staleness, destination staleness, collisions and retaining a verified
 rollback after a later failure. Nothing routes a native Settings screen,
 startup process, file picker, or legacy provider to this controller.
+
+
+### F-917: Native application smoke in a synthetic-only debug executable
+
+Run only on a disposable Linux test system with an isolated display, no
+real HOME/XDG/service/SSH context, and a bounded process timeout:
+
+```sh
+cargo run --locked -p server_launcher --features protected-startup-lab -- --protected-startup-lab
+```
+
+This opt-in feature replaces the entrypoint only when targeting Linux with
+debug assertions enabled. It additionally requires that exact sole flag
+and rejects askpass, both remote viewer modes, and ADB cockpit before any
+fixture creation or application side effect. Do not select the lab feature
+for debug binaries intended for ordinary use. Default builds and the
+standard release configurations use the original launcher entrypoint.
+
+The lab accepts no profile path, password or data from the caller. It creates
+a fresh private fixture in /tmp, exercises real marker publication, checks
+missing/inactive, aliased, damaged and wrong-factor admissions, and then uses
+the same typed startup, LauncherApp constructor and app save dispatcher.
+A separate one-frame eframe wrapper holds the app and its leases until
+window exit without invoking its usual background update. The lab skips
+desktop integration, logs, reconnect/autostart, scripts, sensors, port
+scanning, LAN discovery and updating. Its window-state path is in the
+fixture. It checks a fresh authenticated reopen for the changed theme,
+unchanged legacy bytes and marker identity, and acknowledged replacement of
+the encrypted settings inode.
+
+This is not enabled login/activation, a real-user lock screen, a normal
+interactive UI test or a test of running background work. The standard
+launcher, child paths, Settings UI, backup/restore and native Windows startup
+remain outside the lab.

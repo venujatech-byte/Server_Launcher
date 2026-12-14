@@ -298,12 +298,18 @@ impl Default for SystemSensorsCollector {
 
 impl SystemSensorsCollector {
     pub fn new() -> Self {
+        Self::with_initial_probe(true)
+    }
+
+    pub(crate) fn with_initial_probe(probe: bool) -> Self {
         let mut sys = System::new();
-        sys.refresh_cpu_all();
-        sys.refresh_memory();
-        let disks = Disks::new_with_refreshed_list();
-        let networks = Networks::new_with_refreshed_list();
-        let components = Components::new_with_refreshed_list();
+        let (disks, networks, components) = if probe {
+            sys.refresh_cpu_all();
+            sys.refresh_memory();
+            (Disks::new_with_refreshed_list(), Networks::new_with_refreshed_list(), Components::new_with_refreshed_list())
+        } else {
+            (Disks::new(), Networks::new(), Components::new())
+        };
         let now = Instant::now();
         let prev_net_rx = networks.iter().map(|(name, net)| (name.clone(), net.total_received())).collect();
         let prev_net_tx = networks.iter().map(|(name, net)| (name.clone(), net.total_transmitted())).collect();
@@ -325,8 +331,8 @@ impl SystemSensorsCollector {
             prev_proc_disk_time: None,
             prev_proc_net: HashMap::new(),
             prev_proc_net_time: now,
-            prev_cpu_energy: read_rapl_package_energy(),
-            prev_cpu_energy_at: Some(now),
+            prev_cpu_energy: if probe { read_rapl_package_energy() } else { HashMap::new() },
+            prev_cpu_energy_at: probe.then_some(now),
             protected_data: None,
             protected_sampled_at: None,
         }

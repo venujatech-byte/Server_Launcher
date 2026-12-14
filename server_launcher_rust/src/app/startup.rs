@@ -1,6 +1,12 @@
 impl LauncherApp {
     pub(crate) fn new(cc: &eframe::CreationContext<'_>, settings: StartupSettings) -> Self {
-        settings.start_logging();
+        #[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+        let startup_effects = settings.storage.is_legacy();
+        #[cfg(not(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions)))]
+        let startup_effects = true;
+        if startup_effects {
+            settings.start_logging();
+        }
         let StartupSettings {
             path: config_path,
             config: config_file,
@@ -9,10 +15,16 @@ impl LauncherApp {
             storage: settings_storage,
         } = settings;
         let runtime = runtime_settings::RuntimeSettings::load(&config_file);
-        let (services, app_autostart) = Self::start_configured_services(config_file.servers, config_file.app_autostart);
+        let (services, app_autostart) = if startup_effects {
+            Self::start_configured_services(config_file.servers, config_file.app_autostart)
+        } else {
+            (Vec::new(), false)
+        };
 
         let scanner = SystemPortScanner::new();
-        scanner.trigger_scan();
+        if startup_effects {
+            scanner.trigger_scan();
+        }
 
         let icon_texture = {
             let png_bytes = include_bytes!("../../assets/icon_96.png");
@@ -65,9 +77,17 @@ impl LauncherApp {
         let theme = runtime.theme;
         let custom_accent_color = config_file.accent_color.clone();
 
-        let script_executions = Self::start_configured_scripts(&scripts);
+        let script_executions = if startup_effects {
+            Self::start_configured_scripts(&scripts)
+        } else {
+            HashMap::new()
+        };
 
-        let cpu_tdp_profile = crate::power::detect_cpu_tdp_capability();
+        let cpu_tdp_profile = if startup_effects {
+            crate::power::detect_cpu_tdp_capability()
+        } else {
+            crate::power::CpuTdpProfile::default()
+        };
 
         let mut app = Self {
             active_sidebar_tab: SidebarTab::Servers,
@@ -83,7 +103,7 @@ impl LauncherApp {
             active_tab: "overview".to_string(),
             server_tab_order: config_file.server_tab_order,
             active_group_filter: "All".to_string(),
-            lan_ip: get_lan_ip(),
+            lan_ip: if startup_effects { get_lan_ip() } else { "127.0.0.1".to_owned() },
             sys: System::new(),
             scanner,
             last_poll: Instant::now() - std::time::Duration::from_secs(2),
@@ -200,7 +220,7 @@ impl LauncherApp {
             systemd_deps_filter: String::new(),
             systemd_deps_view_mode: 0,
 
-            sensors_collector: Arc::new(Mutex::new(crate::sensors::SystemSensorsCollector::new())),
+            sensors_collector: Arc::new(Mutex::new(crate::sensors::SystemSensorsCollector::with_initial_probe(startup_effects))),
             sensors_in_flight: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             sensors_shared_snapshot: Arc::new(Mutex::new(Arc::new(crate::sensors::SystemSensorsSnapshot::default()))),
             sensors_snapshot: Arc::new(crate::sensors::SystemSensorsSnapshot::default()),

@@ -1,3 +1,5 @@
+#[cfg(all(target_os = "linux", feature = "protected-startup-lab", debug_assertions))]
+pub(crate) mod protected_startup_lab;
 use crate::theme::CompactTooltip;
 mod workspace;
 #[path = "../../shared/app/servers.rs"]

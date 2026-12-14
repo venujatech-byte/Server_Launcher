@@ -21,3 +21,6 @@ On Windows set `$env:SL_RD_CLIPTRACE='1'` before starting the debug app. On Linu
 
 ## F-103 | low | preserve Linux repaint behavior
 In shared rdp.rs after F-100, the image-progress state could schedule an extra repaint although only Windows viewer.rs draws it. Restrict the progress update and repaint to Windows. No rendering or polling changes and no performance claim.
+
+## F-104 | medium | image preferences ignored unless previously enabled (native behavior UNVERIFIED)
+Linux viewer.rs:237 and Windows viewer.rs:235 hard-coded a false fallback when the session had no persisted image setting. Use remote_desktop.clipboard_images (default true) only for native RDP with clipboard sharing already allowed. Keep explicit per-session choices, VNC and the optional X11/SSH bridge opt-in. A profile with clipboard Off remains off. Toggle the existing clipboard toolbar button to override the default for a session; Settings controls new sessions without overrides. This changes the default for existing native RDP profiles whose clipboard directions already allow data but which have no explicit image preference. Pre-existing matching local images may be offered on focus. Disable in Settings before connecting if undesired.

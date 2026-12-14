@@ -1,3 +1,22 @@
+fn clipboard_policy(
+    host: Option<&crate::config::SshRemoteHost>,
+    protocol: DesktopProtocol,
+    default_images: bool,
+) -> (bool, bool, bool) {
+    let (direction, native_rdp) = match protocol {
+        DesktopProtocol::Vnc => (host.and_then(|h| h.vnc.as_ref().map(|p| p.clipboard)), false),
+        DesktopProtocol::Rdp => {
+            let profile = host.and_then(|h| h.rdp.as_ref());
+            (profile.map(|p| p.clipboard), profile.is_some_and(|p| p.clipboard_x11_display.is_none()))
+        }
+    };
+    (
+        matches!(direction, Some(Clipboard::Both | Clipboard::LocalToRemote)),
+        matches!(direction, Some(Clipboard::Both | Clipboard::RemoteToLocal)),
+        native_rdp && default_images,
+    )
+}
+
 impl Viewer {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     fn handle_native_shortcuts(&mut self, ctx: &egui::Context) {

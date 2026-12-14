@@ -166,27 +166,10 @@ pub(crate) fn run(
             .is_some_and(|profile| {
                 profile.resolution == Resolution::FitWindow && !profile.multi_monitor
             });
-    let send_clipboard = viewer_host
-        .as_ref()
-        .and_then(|host| match protocol {
-            DesktopProtocol::Vnc => host.vnc.as_ref().map(|profile| profile.clipboard),
-            DesktopProtocol::Rdp => host.rdp.as_ref().map(|profile| profile.clipboard),
-        })
-        .is_some_and(|direction| matches!(direction, Clipboard::Both | Clipboard::LocalToRemote));
-    let receive_clipboard = viewer_host
-        .as_ref()
-        .and_then(|host| match protocol {
-            DesktopProtocol::Vnc => host.vnc.as_ref().map(|profile| profile.clipboard),
-            DesktopProtocol::Rdp => host.rdp.as_ref().map(|profile| profile.clipboard),
-        })
-        .is_some_and(|direction| matches!(direction, Clipboard::Both | Clipboard::RemoteToLocal));
-    let clipboard_enabled = viewer_host
-        .as_ref()
-        .and_then(|host| match protocol {
-            DesktopProtocol::Vnc => host.vnc.as_ref().map(|profile| profile.clipboard),
-            DesktopProtocol::Rdp => host.rdp.as_ref().map(|profile| profile.clipboard),
-        })
-        .is_some_and(|direction| direction != Clipboard::Off);
+    let (send_clipboard, receive_clipboard, default_images) = clipboard_policy(
+        viewer_host.as_ref(), protocol, config.remote_desktop.clipboard_images,
+    );
+    let clipboard_enabled = send_clipboard || receive_clipboard;
     let config_path = path.to_owned();
     let palette = ThemeMode::from_id_str(theme).palette();
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -232,7 +215,7 @@ pub(crate) fn run(
             }
 
             let share_images = clipboard_enabled && ctx.data_mut(|data| {
-                data.get_persisted::<bool>(egui::Id::new("clipboard_images")).unwrap_or(false)
+                data.get_persisted::<bool>(egui::Id::new("clipboard_images")).unwrap_or(default_images)
             });
             Ok(Box::new(Viewer {
                 focus,

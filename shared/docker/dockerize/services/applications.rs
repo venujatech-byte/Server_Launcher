@@ -19,7 +19,7 @@ pub(super) fn profile(command: &str, facts: &Facts) -> Option<Profile> {
             Some(npm("SvelteKit", 5173, "npm run dev -- --host 0.0.0.0 --port @port"))
         } else if facts.vite {
             None
-        } else if facts.dev_script.is_some() {
+        } else if m.scripts.contains("dev") {
             Some(npm("npm development server", 3000, "npm run dev"))
         } else {
             None
@@ -42,7 +42,7 @@ pub(super) fn profile(command: &str, facts: &Facts) -> Option<Profile> {
         else if has("@strapi/strapi") { "npm run develop" }
         else if has("expo") { "npx expo start" }
         else if has("react-native") { "npx react-native start" }
-        else if facts.dev_script.is_some() { "npm run dev" }
+        else if m.scripts.contains("dev") { "npm run dev" }
         else if m.scripts.contains("start") { "npm start" }
         else if m.has("server.js") { "node server.js" }
         else if m.has("index.js") { "node index.js" }

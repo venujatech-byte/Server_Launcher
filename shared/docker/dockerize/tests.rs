@@ -113,3 +113,12 @@ fn an_unknown_manager_cannot_fall_back_to_an_npm_lock() {
         assert!(facts.manual_reason.is_some());
     }
 }
+
+#[test]
+fn review_keeps_script_names_without_their_commands() {
+    let package = r#"{"dependencies":{"vite":"7"},"scripts":{"build":"TOKEN=fixture-value vite build --ssr","dev":"TOKEN=fixture-value vite"}}"#;
+    let facts = fixture(&[("package.json", package)]);
+    assert!(facts.manifests.scripts.contains("dev") && facts.manifests.scripts.contains("build"));
+    assert!(facts.manual_reason.unwrap().contains("Server-rendered"));
+    assert!(!format!("{facts:?}").contains("fixture-value"));
+}

@@ -6,8 +6,8 @@ impl ProjectReview {
     pub(super) fn apply_detection(&mut self, facts: Facts) {
         self.profile = services::resolve(&facts, self.launch);
         self.custom_base = self.profile.map_or("", |p| p.base).into();
-        self.production = self.profile.is_none() && facts.build_script.is_some()
-            && !(self.launch.preset == Some("npm run dev") && facts.dev_script.is_some());
+        self.production = self.profile.is_none() && facts.manifests.scripts.contains("build")
+            && !(self.launch.preset == Some("npm run dev") && facts.manifests.scripts.contains("dev"));
         self.output = facts.output.clone().unwrap_or_default();
         self.container_port = match self.profile {
             Some(profile) if profile.setup == Setup::Service || self.launch.port == 0 => profile.port,

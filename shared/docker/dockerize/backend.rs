@@ -52,8 +52,6 @@ pub(in crate::docker) struct Facts {
     pub(in crate::docker) manager: Option<PackageManager>,
     pub(in crate::docker) lock: LockStatus,
     pub(in crate::docker) node: Option<String>,
-    pub(in crate::docker) build_script: Option<String>,
-    pub(in crate::docker) dev_script: Option<String>,
     pub(in crate::docker) vite: bool,
     pub(in crate::docker) framework: Option<&'static str>,
     pub(in crate::docker) output: Option<String>,
@@ -154,8 +152,6 @@ pub(in crate::docker) fn detect(
     let metadata = package.as_ref().unwrap_or(&Value::Null);
     let string = |value: &Value| value.as_str()
         .filter(|value| !value.trim().is_empty()).map(str::to_owned);
-    let build_script = string(&metadata["scripts"]["build"]);
-    let dev_script = string(&metadata["scripts"]["dev"]);
     let declared_manager = metadata.get("packageManager");
     let declared = declared_manager.and_then(Value::as_str).and_then(PackageManager::parse);
     let mut found = Vec::new();
@@ -218,7 +214,7 @@ pub(in crate::docker) fn detect(
     ]
     .iter()
     .any(|name| dependency(name))
-        || build_script.as_deref().is_some_and(|script| {
+        || metadata["scripts"]["build"].as_str().is_some_and(|script| {
             script
                 .split_whitespace()
                 .any(|word| word == "--ssr" || word.starts_with("--ssr="))
@@ -227,6 +223,7 @@ pub(in crate::docker) fn detect(
             let compact: String = config.chars().filter(|ch| !ch.is_whitespace()).collect();
             compact.contains("ssr:true") || compact.contains("ssrBuild:true")
         });
+    let mut manifests = manifests::Manifests::scan(metadata, &mut exists, read)?;
     let manual_reason = if package.is_none() {
         Some("No package.json. Use an existing or manual Dockerfile.")
     } else if lock == LockStatus::Conflicting {
@@ -239,7 +236,7 @@ pub(in crate::docker) fn detect(
         Some("Workspaces need an existing or manual Dockerfile.")
     } else if ssr {
         Some("Server-rendered projects need an existing or manual Dockerfile.")
-    } else if !vite || (build_script.is_none() && dev_script.is_none()) {
+    } else if !vite || (!manifests.scripts.contains("build") && !manifests.scripts.contains("dev")) {
         Some("Automatic templates require a Vite project with a build or development script.")
     } else {
         None
@@ -253,7 +250,6 @@ pub(in crate::docker) fn detect(
     } else {
         None
     };
-    let mut manifests = manifests::Manifests::scan(metadata, &mut exists, read)?;
     manifests.digest = digest.finalize().into();
     manifests.workspace = metadata.get("workspaces").is_some();
     manifests.bad_lock = bad_npm_lock;
@@ -262,8 +258,6 @@ pub(in crate::docker) fn detect(
         manager,
         lock,
         node: string(&metadata["engines"]["node"]),
-        build_script,
-        dev_script,
         vite,
         framework,
         output,

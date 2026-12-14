@@ -84,8 +84,8 @@ impl ProjectReview {
             field_row(ui, 3, 410.0, |index, ui| match index {
                 0 => {
                     field_label(ui, "Build command");
-                    if let Some(command) = facts.and_then(|f| f.build_script.as_deref()) {
-                        ui.monospace("npm run build").on_hover_text(command);
+                    if facts.is_some_and(|f| f.manifests.scripts.contains("build")) {
+                        ui.monospace("npm run build").on_hover_text("Runs scripts.build from package.json.");
                     } else {
                         ui.label("—");
                     }

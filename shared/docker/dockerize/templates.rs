@@ -54,7 +54,7 @@ pub(in crate::docker) fn generate(
     let (setup, warning) = node_setup(facts, node, allow_unlocked)?;
     let (dockerfile, container_port) = match mode {
         Mode::Production { output, spa } => {
-            if facts.build_script.is_none() {
+            if !facts.manifests.scripts.contains("build") {
                 return Err("Production requires an npm build script.".into());
             }
             if output.split('/').any(|part| {
@@ -86,7 +86,7 @@ pub(in crate::docker) fn generate(
             )
         }
         Mode::Development { startup, port } => {
-            if facts.dev_script.is_none() {
+            if !facts.manifests.scripts.contains("dev") {
                 return Err("Development requires an npm dev script.".into());
             }
             let expected = development_startup(port);

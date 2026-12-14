@@ -148,3 +148,20 @@ Net: 145 fewer lines. A source comparison of each edition plus shared files
 preserved all comments and all distinct string literals apart from include
 paths. Only the duplicated set of 14 shortcut labels changed frequency.
 This is not a screenshot comparison or proof of live RDP/VNC behavior.
+
+## Under-icon clipboard image activity
+
+Both desktop editions use the existing Windows under-icon popup layout. RDP
+receiving follows actual image requests. Sending is shown only for a successful
+image-format data reply being written to the RDP stream, not for an offer,
+text or a failed response. "Image sent to remote" reports a successful write,
+not a successful paste. "Image copied to this PC" follows a confirmed OS
+clipboard write in the current session. The existing optional SSH/X11 bridge
+reports its image transfer state through the same renderer; its commands,
+capture policy and timeouts are unchanged. Plain VNC text does not acquire
+image support. Existing window/viewer and host trust behavior is unchanged.
+
+Locked offline isolated fixtures passed 35 cases, including the shipped egui
+popup and image protocol/property fixtures, sending and receiving, direction
+permission, expiry and stale-session suppression. This is not a live RDP,
+VNC image, OS clipboard, pointer pass-through or native Windows result.

@@ -3,20 +3,56 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clipboard_photos_are_excluded_from_file_offers() {
+    fn mixed_file_offers_keep_images_and_a_single_photo_is_also_requested() {
         let mut backend = ClipboardBackend::new(true, true, 1024);
         backend.on_remote_file_list(&[
             FileDescriptor::new("photo.PNG"),
             FileDescriptor::new("picture.webp"),
             FileDescriptor::new("notes.txt"),
         ], None);
-        assert_eq!(backend.remote_file_offer().1, 1);
+        assert_eq!(backend.remote_file_offer().1, 3);
         assert!(backend.take_remote_file_request().is_none());
 
         backend.on_remote_file_list(&[FileDescriptor::new("photo.JPG")], None);
-        assert_eq!(backend.remote_file_offer().1, 0);
+        assert_eq!(backend.remote_file_offer().1, 1);
+        assert!(backend.receiving_image());
         assert!(backend.remote_download_progress().is_none());
         assert_eq!(backend.take_remote_file_request().unwrap().flags, FileContentsFlags::SIZE);
+    }
+
+    #[test]
+    fn only_successful_requested_image_replies_report_image_progress() {
+        let mut backend = ClipboardBackend::new(true, true, 1024);
+        backend.set_local_text("fixture text".into());
+        backend.on_format_data_request(FormatDataRequest { format: ClipboardFormatId::CF_UNICODETEXT });
+        let (text, is_image) = backend.take_reply().unwrap();
+        assert!(!text.is_error() && !is_image);
+        backend.on_format_data_request(FormatDataRequest { format: png_format().id() });
+        let (missing, is_image) = backend.take_reply().unwrap();
+        assert!(missing.is_error() && !is_image);
+        backend.set_local_image(super::super::clipboard_image::ClipboardImage {
+            width: 1, height: 1, rgba: vec![1, 2, 3, 255],
+        });
+        for format in [png_format().id(), ClipboardFormatId::CF_DIB, ClipboardFormatId::CF_DIBV5] {
+            backend.on_format_data_request(FormatDataRequest { format });
+            let (reply, is_image) = backend.take_reply().unwrap();
+            assert!(!reply.is_error() && is_image);
+            assert!(backend.take_reply().is_none());
+        }
+    }
+
+    #[test]
+    fn receive_popup_state_tracks_image_requests_and_not_text_or_superseded_data() {
+        let mut backend = ClipboardBackend::new(true, true, 1024);
+        backend.on_remote_copy(&[png_format()]);
+        assert!(!backend.receiving_image());
+        assert_eq!(backend.request_format(), Some(png_format().id()));
+        assert!(backend.receiving_image());
+        backend.on_remote_copy(&[ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)]);
+        assert!(!backend.receiving_image());
+        backend.on_format_data_response(FormatDataResponse::new_error());
+        assert_eq!(backend.request_format(), Some(ClipboardFormatId::CF_UNICODETEXT));
+        assert!(!backend.receiving_image());
     }
 
     #[test]

@@ -12,13 +12,18 @@ impl Viewer {
     ) {
         use self::clipboard_popup_state::{Popup, Signals};
 
-        let Some(since) = connected_since.filter(|_| connected && self.send_clipboard_images) else {
+        let Some(since) = connected_since.filter(|_| connected && self.send_clipboard_images)
+        else {
             return;
         };
-        let (ssh_sending, ssh_received_bytes, ssh_sent) = self.vnc_clipboard.as_ref()
+        let (ssh_sending, ssh_received_bytes, ssh_sent) = self
+            .vnc_clipboard
+            .as_ref()
             .filter(|(started, _)| *started == since)
             .map_or((false, 0, None), |(_, bridge)| bridge.image_progress());
-        let rdp = self.connection.as_ref()
+        let rdp = self
+            .connection
+            .as_ref()
             .map(|connection| connection.lock().unwrap().clipboard_image_activity)
             .unwrap_or_default();
         let signals = Signals {
@@ -28,11 +33,16 @@ impl Viewer {
             ssh_sending,
             ssh_received_bytes,
             ssh_sent,
-            copied_to_local_clipboard: self.clipboard_image_written
-                .filter(|(offered, _)| *offered >= since).map(|(_, written)| written),
+            copied_to_local_clipboard: self
+                .clipboard_image_written
+                .filter(|(offered, _)| *offered >= since)
+                .map(|(_, written)| written),
         };
         let Some((popup, remaining)) = signals.visible(
-            Instant::now(), since, self.send_clipboard && !self.view_only, self.receive_clipboard,
+            Instant::now(),
+            since,
+            self.send_clipboard && !self.view_only,
+            self.receive_clipboard,
         ) else {
             return;
         };

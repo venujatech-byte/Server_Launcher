@@ -3,6 +3,17 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+// Unknown fields belong to the record that read them, not to a later disk merge.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ExtraFields(std::collections::BTreeMap<String, serde_json::Value>);
+
+impl std::fmt::Debug for ExtraFields {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<opaque settings>")
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CustomAction {
     pub label: String,
@@ -46,6 +57,8 @@ pub struct ServerConfig {
     pub url: Option<String>,
     #[serde(default)]
     pub headers: HashMap<String, String>,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 impl Default for ServerConfig {
@@ -66,6 +79,7 @@ impl Default for ServerConfig {
             links: Vec::new(),
             server_type: None,
             url: None,
+            extra: ExtraFields::default(),
             headers: HashMap::new(),
         }
     }
@@ -235,6 +249,8 @@ pub struct RemoteDesktopSettings {
     pub recording_fps: u32,
     pub recording_format: RemoteRecordingFormat,
     pub copy_screenshots_to_clipboard: bool,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 impl Default for RemoteDesktopSettings {
@@ -259,6 +275,7 @@ impl Default for RemoteDesktopSettings {
             ffmpeg_path: None,
             recording_fps: 30,
             recording_format: RemoteRecordingFormat::Mp4,
+            extra: ExtraFields::default(),
             copy_screenshots_to_clipboard: false,
         }
     }
@@ -316,6 +333,8 @@ pub struct ConfigFile {
     pub remote_desktop: RemoteDesktopSettings,
     #[serde(default)]
     pub logs: crate::launcher_logs::LogSettings,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
 }
 
 impl ConfigFile {
@@ -530,6 +549,23 @@ mod import_fixtures {
     }
 
     #[test]
+    fn unknown_settings_follow_their_owner_not_its_array_position() {
+        let mut cfg: ConfigFile = serde_json::from_str(r#"{
+            "future":{"tag":"opaque-fixture"},
+            "remote_desktop":{"future_toggle":true},
+            "servers":[{"key":"a","name":"A","command":"echo","custom":1},
+                       {"key":"b","name":"B","command":"echo","custom":2}]
+        }"#).unwrap();
+        assert!(!format!("{cfg:?}").contains("opaque-fixture"));
+        cfg.servers.remove(0);
+        let saved = serde_json::to_value(cfg).unwrap();
+        assert_eq!(saved["future"]["tag"], "opaque-fixture");
+        assert_eq!(saved["remote_desktop"]["future_toggle"], true);
+        assert_eq!(saved["servers"][0]["custom"], 2);
+        assert!(saved["servers"].get(1).is_none());
+    }
+
+    #[test]
     fn rejects_partial_or_ambiguous_imports() {
         for input in [
             r#"{"servers":[],"ssh_hosts":[{}]}"#,
@@ -730,6 +766,7 @@ pub fn parse_server_json_value(key: &str, val: &serde_json::Value) -> Option<Ser
             server_type
         },
         url,
+        extra: ExtraFields::default(),
         headers,
     })
 }

@@ -22,6 +22,7 @@ impl LauncherApp {
             ssh_probe_timeouts: self.ssh_probe_timeouts,
             remote_desktop: self.remote_desktop_settings.clone(),
             logs: self.log_settings.clone(),
+            extra: self.config_extra.clone(),
         }
     }
 
@@ -130,7 +131,11 @@ impl LauncherApp {
             for h in &mut ssh_hosts {
                 h.password.clear();
             }
-            let cfg = self.build_config_snapshot(ssh_hosts);
+            let mut cfg = self.build_config_snapshot(ssh_hosts);
+            // Legacy readable export cannot classify opaque extension data safely.
+            cfg.extra = Default::default();
+            cfg.remote_desktop.extra = Default::default();
+            for server in &mut cfg.servers { server.extra = Default::default(); }
             match serde_json::to_string_pretty(&cfg) {
                 Ok(json_str) => {
                     match std::fs::write(&path, json_str) {

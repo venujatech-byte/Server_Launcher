@@ -432,6 +432,7 @@ pub struct LauncherApp {
     command_catalog_view: Option<commands::CommandCatalogView>,
     config_path: PathBuf,
     config_load_error: Option<String>,
+    config_extra: crate::config::ExtraFields,
     services: Vec<Service>,
     active_tab: String, // "overview" or service.key
     server_tab_order: Vec<String>,
@@ -985,6 +986,7 @@ impl LauncherApp {
             command_catalog_view: None,
             config_path,
             config_load_error: config_load_error.clone(),
+            config_extra: config_file.extra,
             services,
             active_tab: "overview".to_string(),
             server_tab_order: config_file.server_tab_order,

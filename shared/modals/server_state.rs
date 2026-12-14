@@ -11,6 +11,7 @@ enum ServerFormTab {
 #[derive(Default)]
 pub struct AddEditModalState {
     tab: ServerFormTab,
+    extra: crate::config::ExtraFields,
     editing_entry: Option<usize>,
     pub open: bool,
     pub is_edit: bool,
@@ -48,6 +49,7 @@ impl AddEditModalState {
         self.open = true;
         self.is_edit = false;
         self.original_key.clear();
+        self.extra = Default::default();
         self.selected_template_idx = 0;
         self.key.clear();
         self.name.clear();
@@ -107,6 +109,7 @@ impl AddEditModalState {
         self.open = true;
         self.is_edit = true;
         self.original_key = cfg.key.clone();
+        self.extra.clone_from(&cfg.extra);
         self.selected_template_idx = 0;
         self.key = cfg.key.clone();
         self.name = cfg.name.clone();
@@ -428,6 +431,7 @@ impl AddEditModalState {
             .collect();
 
         Ok(ServerConfig {
+            extra: self.extra.clone(),
             key,
             name,
             cwd,

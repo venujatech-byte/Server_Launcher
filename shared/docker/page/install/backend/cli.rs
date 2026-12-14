@@ -1,5 +1,18 @@
 //! Linux and Windows scripts for installing and verifying the Docker CLI.
 
+pub(super) fn check_apt(facts: &super::Facts) -> Result<(), &'static str> {
+    let arch = facts.arch.as_str();
+    let supported = match (facts.id.as_str(), facts.version.as_str()) {
+        ("ubuntu", "22.04" | "24.04" | "26.04" | "26.10") => {
+            matches!(arch, "x86_64" | "aarch64" | "armv7l" | "ppc64le" | "s390x")
+        }
+        ("debian", "12" | "13") => matches!(arch, "x86_64" | "aarch64" | "armv7l" | "ppc64le"),
+        ("raspbian", "12" | "13") => matches!(arch, "armv7l" | "aarch64"),
+        _ => false,
+    };
+    supported.then_some(()).ok_or("Review Docker’s supported APT releases and CPU architectures before installing.")
+}
+
 pub(super) const APT_REPO: &str = r#"
 . /etc/os-release
 distro=$ID
@@ -13,12 +26,25 @@ case "$ID" in
         ;;
     *) exit 1 ;;
 esac
-case "$suite" in ''|*[!a-z0-9-]*) printf '%s\n' 'Unsupported APT release codename.' >&2; exit 1 ;; esac
-if apt-cache show docker-ce-cli docker-ce 2>/dev/null | grep -q '^Package: docker-ce$'; then exit 0; fi
+case "$distro:$VERSION_ID:$suite" in
+    ubuntu:22.04:jammy|ubuntu:24.04:noble|ubuntu:26.04:resolute|ubuntu:26.10:stonking|debian:12:bookworm|debian:13:trixie) ;;
+    *) printf '%s\n' 'Unsupported APT release codename.' >&2; exit 1 ;;
+esac
+arch=$(dpkg --print-architecture)
+case "$(uname -m):$arch" in
+    x86_64:amd64|aarch64:arm64|aarch64:armhf|armv7l:armhf|ppc64le:ppc64el|s390x:s390x) ;;
+    *) printf '%s\n' 'Unsupported Docker package architecture.' >&2; exit 1 ;;
+esac
 repo="https://download.docker.com/linux/$distro"
 key=/etc/apt/keyrings/docker.asc
 source=/etc/apt/sources.list.d/docker.sources
 legacy=/etc/apt/sources.list.d/docker.list
+digest=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
+if [ -e "$key" ] || [ -L "$key" ]; then
+    [ -f "$key" ] && [ ! -L "$key" ] || exit 1
+    printf '%s  %s\n' "$digest" "$key" | sha256sum -c -
+fi
+if apt-cache policy docker-ce-cli | grep -Fq "$repo $suite/stable $arch Packages"; then exit 0; fi
 if [ -e "$source" ] || [ -L "$source" ] || [ -e "$legacy" ] || [ -L "$legacy" ]; then
     printf '%s\n' 'An existing Docker APT source did not provide docker-ce-cli. Review that source first.' >&2
     exit 1
@@ -29,12 +55,12 @@ if [ ! -e "$key" ] && [ ! -L "$key" ]; then
     tmp=$(mktemp /etc/apt/keyrings/docker.asc.XXXXXX)
     trap 'rm -f -- "$tmp"' EXIT
     curl --proto '=https' --proto-redir '=https' -fsSL "$repo/gpg" -o "$tmp"
+    printf '%s  %s\n' "$digest" "$tmp" | sha256sum -c -
     chmod 0644 "$tmp"
     ln -- "$tmp" "$key"
     rm -f -- "$tmp"
     trap - EXIT
 fi
-arch=$(dpkg --print-architecture)
 tmp=$(mktemp /etc/apt/sources.list.d/docker.sources.XXXXXX)
 trap 'rm -f -- "$tmp"' EXIT
 printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: stable\nArchitectures: %s\nSigned-By: %s\n' "$repo" "$suite" "$arch" "$key" > "$tmp"

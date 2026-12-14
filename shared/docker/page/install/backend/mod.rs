@@ -128,7 +128,8 @@ impl Plan {
             elevated: true,
         };
         match (facts.id.as_str(), facts.manager.as_str()) {
-            ("ubuntu" | "debian", "apt-get") => {
+            ("ubuntu" | "debian" | "raspbian", "apt-get") => {
+                cli::check_apt(facts)?;
                 plan.method = "APT · docker-ce-cli";
                 plan.steps.extend([
                     package("Refresh APT indexes", "apt-get update"),

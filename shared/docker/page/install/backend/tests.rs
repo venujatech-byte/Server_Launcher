@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn detected_platform_gates_install_commands() {
-    let facts = Facts::parse(b"platform=linux\nid=ubuntu\narch=aarch64\nmanager=apt-get\nprivilege=sudo\ndocker=no\n").unwrap();
+    let facts = Facts::parse(b"platform=linux\nid=ubuntu\nversion=24.04\narch=aarch64\nmanager=apt-get\nprivilege=sudo\ndocker=no\n").unwrap();
     let plan = Plan::build(&facts, Mode::Cli, true).unwrap();
     assert!(plan.accepts_password());
     assert!(plan.commands(true).next().unwrap().1.contains("'-S'"));
@@ -25,7 +25,7 @@ fn detected_platform_gates_install_commands() {
 
 #[test]
 fn full_install_with_existing_cli_installs_and_verifies_the_engine() {
-    let facts = Facts::parse(b"platform=linux\nid=debian\narch=aarch64\nmanager=apt-get\ninit=systemd\nprivilege=sudo\ndocker=yes\n").unwrap();
+    let facts = Facts::parse(b"platform=linux\nid=debian\nversion=13\narch=aarch64\nmanager=apt-get\ninit=systemd\nprivilege=sudo\ndocker=yes\n").unwrap();
     let plan = Plan::build(&facts, Mode::Engine, true).unwrap();
     let commands = plan
         .commands(false)
@@ -73,4 +73,23 @@ fn desktop_is_only_offered_for_supported_local_windows_clients() {
         false
     )
     .is_err());
+}
+
+
+#[test]
+fn apt_release_and_cpu_checks_apply_to_both_modes() {
+    for (id, version, arch, valid) in [
+        ("ubuntu", "22.04", "s390x", true),
+        ("ubuntu", "26.10", "x86_64", true),
+        ("debian", "13", "s390x", false),
+        ("debian", "11", "x86_64", false),
+        ("raspbian", "12", "armv7l", true),
+        ("raspbian", "13", "armv6l", false),
+    ] {
+        let input = format!("platform=linux\nid={id}\nversion={version}\narch={arch}\nmanager=apt-get\ninit=systemd\nprivilege=root\ndocker=no");
+        let facts = Facts::parse(input.as_bytes()).unwrap();
+        for mode in [Mode::Engine, Mode::Cli] {
+            assert_eq!(Plan::build(&facts, mode, true).is_ok(), valid);
+        }
+    }
 }

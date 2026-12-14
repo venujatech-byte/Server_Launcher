@@ -254,9 +254,7 @@ pub(super) fn plan(facts: &Facts, remote: bool) -> Result<Plan, &'static str> {
 
     match (facts.id.as_str(), facts.manager.as_str(), facts.init.as_str()) {
         ("ubuntu" | "debian" | "raspbian", "apt-get", "systemd") => {
-            if facts.id == "raspbian" && !matches!(facts.arch.as_str(), "armv7l" | "aarch64") {
-                return Err("This Raspberry Pi CPU is unsupported by Docker’s current packages.");
-            }
+            super::cli::check_apt(facts)?;
             plan.method = "Docker Engine · official APT repository";
             plan.steps.extend([
                 step("Refresh APT indexes", "apt-get update", true),

@@ -109,8 +109,18 @@ pub(super) fn profile(command: &str, facts: &Facts) -> Option<Profile> {
     })
 }
 
-pub(super) fn python_setup(facts: &Facts, profile: Profile) -> String {
+pub(super) fn python_setup(facts: &Facts, profile: Profile) -> Result<String, String> {
     let files = &facts.manifests;
+    if files.has("uv.lock") {
+        if !files.has("pyproject.toml") || files.has("poetry.lock") {
+            return Err("Review the Python project. uv.lock needs pyproject.toml and a single lock manager.".into());
+        }
+        let mut steps = String::from("RUN python -m pip install --no-cache-dir uv\nRUN uv sync --locked --no-dev --no-python-downloads\nENV PATH=/app/.venv/bin:$PATH\n");
+        if profile.name == "FastAPI" {
+            steps.push_str("RUN test -x /app/.venv/bin/uvicorn || { echo 'Add uvicorn to the locked runtime dependencies.' >&2; exit 1; }\n");
+        }
+        return Ok(steps);
+    }
     let install = if files.has("requirements.txt") {
         "-r requirements.txt"
     } else if files.has("pyproject.toml") && files.has("poetry.lock") {
@@ -118,7 +128,7 @@ pub(super) fn python_setup(facts: &Facts, profile: Profile) -> String {
         if profile.name == "FastAPI" && !files.dependencies.contains(&"uvicorn") {
             steps.push_str("RUN python -m pip install --no-cache-dir uvicorn\n");
         }
-        return steps;
+        return Ok(steps);
     } else if files.pep621 {
         "."
     } else { "" };
@@ -127,5 +137,5 @@ pub(super) fn python_setup(facts: &Facts, profile: Profile) -> String {
         "Flask" => "flask",
         _ => "django",
     };
-    format!("RUN python -m pip install --no-cache-dir {install} {runtime}\n")
+    Ok(format!("RUN python -m pip install --no-cache-dir {install} {runtime}\n"))
 }

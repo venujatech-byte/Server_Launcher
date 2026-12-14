@@ -64,7 +64,7 @@ impl Profile {
                 }
                 let mut file = format!("FROM {runtime}\nWORKDIR /app\nCOPY . .\n");
                 match self.setup {
-                    Setup::Python => file.push_str(&applications::python_setup(facts, self)),
+                    Setup::Python => file.push_str(&applications::python_setup(facts, self)?),
                     Setup::Source(steps) => file.push_str(steps),
                     _ => {}
                 }

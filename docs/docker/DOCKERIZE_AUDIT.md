@@ -23,6 +23,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D17. A preset can select an absent npm script | services.rs Profile::generate | High | Validate startup scripts against nonempty package.json entries and allow the npm start server.js fallback. | Implemented, regression compiled only |
 | D18. Queued SSH builds can use changed project inputs | builds/runner.rs remote | High | Recheck the exact source directory and detected metadata before launching Buildx. Files can still change during the build. | Implemented, regression compiled only |
 | D19. Non-npm dependency locks were checked only for presence | backend/manifests.rs scan and backend/remote.rs detect_remote | High | Hash bounded lock contents for both source types before accepting a build. | Regression compiled only |
+| D20. uv.lock was ignored when installing Python dependencies | services/applications.rs python_setup | High | Use [locked uv sync](https://docs.astral.sh/uv/guides/integration/docker/) with the selected Python image and verify the Uvicorn entry point for FastAPI. | Regression compiled only |
 
 ## Add Server coverage
 
@@ -35,7 +36,7 @@ Both editions use the same menu. The 25 application presets and 15 packaged serv
 | Angular, Storybook, NestJS, Strapi CMS | Project CLI or npm scripts | Check the script and listener. |
 | Node / Express | node server.js | Without package.json only built-in modules are available. |
 | React Native (Metro), React Native (Expo) | JS development server | Check device access and additional ports. No mobile binary is generated. |
-| FastAPI (Uvicorn), Flask, Django | Python | Check the module name, Python version and requirements.txt, Poetry or installable pyproject.toml. |
+| FastAPI (Uvicorn), Flask, Django | Python | Check the module name, Python version and dependencies. uv.lock selects uv before requirements.txt. Otherwise use requirements.txt, Poetry or an installable pyproject.toml. |
 | Spring Boot (Maven), ASP.NET Core (dotnet watch) | Maven or .NET SDK | Use a buildable root project and compatible SDK. |
 | Go (Air Live Reload), Rust (Cargo Watch) | Root Go package or default Cargo binary | No host watcher. Check listener address and port in the application. |
 | Laravel (Artisan), Ruby on Rails, Phoenix (Elixir) | Composer, Bundler or Mix | Review native extensions, assets, database, endpoint and runtime keys. |

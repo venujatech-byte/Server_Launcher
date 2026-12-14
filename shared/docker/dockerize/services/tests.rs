@@ -75,7 +75,7 @@ fn poetry_lock_takes_priority_over_unlocked_project_install() {
         _ => None,
     })).unwrap();
     let profile = resolve(&facts, Launch::default()).unwrap();
-    let steps = applications::python_setup(&facts, profile);
+    let steps = applications::python_setup(&facts, profile).unwrap();
     assert!(steps.contains("poetry install --no-root --only main"));
     assert!(steps.contains("PATH=/app/.venv/bin:$PATH"));
     assert!(steps.contains("pip install --no-cache-dir uvicorn"));
@@ -105,4 +105,22 @@ fn missing_npm_script_blocks_build_but_reviewed_alternatives_work() {
     assert!(generate(r#"["npm","run","preview"]"#).is_ok());
     assert!(generate(r#"["npm","start"]"#).is_err());
     assert!(generate(r#"["node","custom.js"]"#).is_ok());
+}
+
+#[test]
+fn uv_projects_require_a_current_lock_and_use_the_project_environment() {
+    let facts = detect(|_| Ok(false), |name, _| Ok(match name {
+        "pyproject.toml" => Some("[project]\ndependencies=['fastapi','uvicorn']".into()),
+        "uv.lock" => Some("version = 1".into()),
+        "requirements.txt" => Some("fastapi".into()),
+        _ => None,
+    })).unwrap();
+    let profile = resolve(&facts, Launch::default()).unwrap();
+    let steps = applications::python_setup(&facts, profile).unwrap();
+    assert!(steps.contains("uv sync --locked"));
+    assert!(steps.contains("ENV PATH=/app/.venv/bin:$PATH"));
+    assert!(!steps.contains("-r requirements.txt"));
+    let mut conflict = facts;
+    conflict.manifests.files.push("poetry.lock");
+    assert!(applications::python_setup(&conflict, profile).is_err());
 }

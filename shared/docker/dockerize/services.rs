@@ -94,6 +94,14 @@ impl Profile {
                 || (self.setup == Setup::Service && startup != self.startup(port)) {
                 return Err("Check the startup arguments before building.".into());
             }
+            if matches!(self.setup, Setup::Source("") | Setup::Npm) && args[0] == "node"
+                && !facts.manifests.install_needs_source {
+                if let Some(file @ ("server.js" | "index.js")) = args.get(1).map(String::as_str) {
+                    if !facts.manifests.has(file) {
+                        return Err(format!("Missing {file}. Review the project folder or startup command."));
+                    }
+                }
+            }
             if self.setup == Setup::Npm && args[0] == "npm" {
                 let script = match args.get(1).map(String::as_str) {
                     Some("start") if !facts.manifests.has("server.js") => Some("start"),

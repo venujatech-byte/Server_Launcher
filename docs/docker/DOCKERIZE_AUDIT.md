@@ -31,6 +31,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D25. Retry can upload stale project files | review/preview.rs show_preview and review/summary.rs footer | High | Consume the plan at submission and regenerate snapshots on explicit preview. | Regression compiled only |
 | D26. Jobs Rebuild can substitute an unrelated Dockerfile for a temporary recipe | builds/mod.rs rebuild_spec | High | Restrict disk recipe replay to disk builds and explain how to retry through Servers. | Regression compiled only |
 | D27. Public port selection follows a changed project or machine | review/form.rs project_folder and review/mod.rs invalidate_for_host_change | High | Restore loopback when the directory, source, target or saved host binding changes. | Regression compiled only |
+| D28. Node preset can point at a missing root script | services.rs Profile::generate | High | Validate reviewed server.js and index.js against detected files. Allow source-dependent installs that may generate files. | Regression compiled only |
 
 ## Add Server coverage
 

@@ -25,7 +25,8 @@ fn all_add_server_presets_have_a_recipe_or_a_stack_handoff() {
             "name":"fixture", "dependencies":{(dependency):"1"},
             "scripts":{"dev":"vite","develop":"strapi develop","start:dev":"nest start","storybook":"storybook dev"}
         });
-        let facts = project(&package.to_string());
+        let mut facts = project(&package.to_string());
+        facts.manifests.files.push("server.js");
         let launch = Launch::new(preset.command, preset.port);
         let Some(profile) = resolve(&facts, launch) else {
             assert!(matches!(preset.name, "React (Vite)" | "Vue (Vite)"), "{}", preset.name);
@@ -55,7 +56,7 @@ fn all_add_server_presets_have_a_recipe_or_a_stack_handoff() {
 
 #[test]
 fn standalone_scripts_do_not_require_a_package_manager() {
-    let facts = detect(|file| Ok(file == "index.js"), |_, _| Ok(None)).unwrap();
+    let facts = detect(|file| Ok(matches!(file, "index.js" | "server.js")), |_, _| Ok(None)).unwrap();
     for (command, expected) in [
         ("node index.js", "node:24"), ("node server.js", "node:24"),
         ("python -m flask run", "python:"), ("uvicorn main:app", "python:"),
@@ -123,4 +124,13 @@ fn uv_projects_require_a_current_lock_and_use_the_project_environment() {
     let mut conflict = facts;
     conflict.manifests.files.push("poetry.lock");
     assert!(applications::python_setup(&conflict, profile).is_err());
+}
+
+#[test]
+fn node_checks_the_reviewed_entry_file() {
+    let facts = detect(|file| Ok(file == "index.js"), |_, _| Ok(None)).unwrap();
+    let profile = resolve(&facts, Launch::new("node server.js", 3000)).unwrap();
+    let generate = |cmd: &str| profile.generate(&facts, 3000, cmd, profile.base, false, None);
+    assert!(generate(&profile.startup(3000)).is_err_and(|e| e.contains("Missing server.js")));
+    assert!(generate(r#"["node","index.js"]"#).is_ok());
 }

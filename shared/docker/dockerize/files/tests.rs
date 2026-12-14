@@ -87,3 +87,18 @@ fn linked_existing_file_cannot_be_reviewed() {
     std::os::unix::fs::symlink("original", root.path().join("Dockerfile")).unwrap();
     assert!(WriteReview::prepare(root.path(), Asset::Dockerfile, "changed".into()).is_err());
 }
+
+#[test]
+fn ignore_saves_preserve_private_paths_and_do_not_duplicate_rules() {
+    for asset in [Asset::Ignore, Asset::RecipeIgnore] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(asset.name());
+        fs::write(&path, "internal/\n!.env").unwrap();
+        let prepare = || WriteReview::prepare(root.path(), asset, "**/.env*\n".into()).unwrap();
+        assert!(prepare().apply(false).is_err());
+        prepare().apply(true).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), "internal/\n!.env\n**/.env*\n");
+        assert!(prepare().diff().is_none());
+        assert!(asset.proposal(Some(&"x".repeat(65536)), "**\n".into()).is_err());
+    }
+}

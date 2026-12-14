@@ -178,9 +178,7 @@ pub(in crate::docker) fn prepare(
     assets
         .into_iter()
         .map(|(asset, proposed, original)| {
-            if proposed.len() as u64 > FILE_LIMIT {
-                return Err("The proposed Dockerize file exceeds 256 KiB.".into());
-            }
+            let proposed = asset.proposal(original.as_ref().map(|file| file.text.as_str()), proposed)?;
             Ok((
                 asset,
                 RemoteWriteReview {

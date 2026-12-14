@@ -21,6 +21,29 @@ pub(in crate::docker) enum Asset {
 }
 
 impl Asset {
+    pub(super) fn proposal(self, original: Option<&str>, generated: String) -> Result<String, String> {
+        if matches!(self, Self::Ignore | Self::RecipeIgnore) {
+            // Put mandatory exclusions after any project-specific negations.
+            let old = original.unwrap_or_default();
+            let merged = if old.is_empty() {
+                generated
+            } else if old.strip_suffix(&generated).is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('\n')) {
+                old.to_owned()
+            } else {
+                let separator = if old.ends_with('\n') { "" } else { "\n" };
+                format!("{old}{separator}{generated}")
+            };
+            if merged.len() > 64 * 1024 {
+                return Err("Merged Docker ignore rules exceed the 64 KiB build limit.".into());
+            }
+            return Ok(merged);
+        }
+        if generated.len() as u64 > FILE_LIMIT {
+            return Err("The proposed Dockerize file exceeds 256 KiB.".into());
+        }
+        Ok(generated)
+    }
+
     pub(in crate::docker) fn name(self) -> &'static str {
         match self {
             Self::Dockerfile => "Dockerfile",
@@ -46,9 +69,6 @@ pub(in crate::docker) struct WriteReview {
 
 impl WriteReview {
     pub(in crate::docker) fn prepare(root: &Path, asset: Asset, proposed: String) -> Result<Self, String> {
-        if proposed.len() as u64 > FILE_LIMIT {
-            return Err("The proposed Dockerize file exceeds 256 KiB.".into());
-        }
         let metadata = fs::symlink_metadata(root).map_err(problem)?;
         if !metadata.is_dir() || is_link(&metadata) {
             return Err("Choose a regular project directory.".into());
@@ -62,6 +82,7 @@ impl WriteReview {
             return Err("The project directory changed during review.".into());
         }
         let original = read_existing(&root.join(asset.name()))?;
+        let proposed = asset.proposal(original.as_ref().map(|file| file.text.as_str()), proposed)?;
         let review = Self {
             root,
             root_metadata,

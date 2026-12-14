@@ -365,6 +365,10 @@ Continuing the same isolated estimate, Bluetooth changes 122,338 → 121,878 and
 
 `server_launcher_{rust,windows}/src/tauri_app.rs:1` matched in all 5,253 normalized tokens; only two commands differed in formatting and equivalent closure/trailing separators. Include one file per edition at the existing module scope, with the same Tauri command names, invoke registrations, device behavior and presentation bridge. The Tauri macro still loads each package's own context via its manifest directory. Native WebView and device interactions remain unverified.
 
+### F-895 · Sensors Top Apps table duplication (low)
+
+`server_launcher_{rust,windows}/src/app/sensors/processes.rs:6` shared 9,839 normalized table tokens after setting aside the native Task Manager link, process grouping and label variants. Keep those exact differences in each edition. Share the rendering and its typed interaction result. Both editions retain byte-for-byte keyboard handling, selection updates and actions after the table. No new process launches, style or timing changes; native pixels and interactions remain unverified.
+
 ## Consolidated `materaudit` checkpoint
 
 ### Main changes

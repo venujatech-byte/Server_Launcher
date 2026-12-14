@@ -2,6 +2,8 @@
 
 use crate::docker::{command::CLEARED_DOCKER_ENV, *};
 use crate::config::SshRemoteHost;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{process::Command, sync::atomic::AtomicBool, time::Duration};
 
 mod probe;
@@ -95,7 +97,8 @@ impl QuerySession {
     pub(in crate::docker) fn new() -> Self {
         #[cfg(unix)]
         return Self {
-            socket: tempfile::Builder::new().prefix("sl-docker-").tempdir_in("/tmp")
+            socket: tempfile::Builder::new().prefix("sl-docker-")
+                .permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in("/tmp")
                 .ok().map(|dir| std::sync::Arc::new(QuerySocket(Some(dir)))),
         };
         #[cfg(not(unix))]
@@ -274,6 +277,8 @@ fn streams_reuse_the_private_socket_while_writes_stay_independent() {
     ).remove(0);
     let query = QuerySession::new();
     let socket = query.path().unwrap();
+    let mode = socket.parent().unwrap().metadata().unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
     let engine = Engine::Remote(SshEngine {
         host, query, platform: None, endpoint: EngineTarget::endpoint("unix:///var/run/docker.sock").unwrap(),
     });

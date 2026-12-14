@@ -919,3 +919,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../shared/commands_local_retirement_fixture.rs"]
+mod local_retirement_fixture;

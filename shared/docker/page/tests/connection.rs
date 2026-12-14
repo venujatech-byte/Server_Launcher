@@ -133,3 +133,26 @@ fn sudo_is_attempted_only_after_docker_socket_denial() {
     assert_eq!(attempts, [Access::Direct]);
     assert!(!required);
 }
+
+#[test]
+fn dockerize_only_opens_the_latest_requested_review() {
+    let mut page = DockerPage { target: "local".into(), ..Default::default() };
+    let existing = || ExistingBuildHandoff {
+        machine: "local".into(), binding: None, directory: "/project".into(),
+        image: "app:dev".into(), upload: false, compose_file: None,
+    };
+    let image = || BuiltImageHandoff {
+        machine: "local".into(), binding: None,
+        target: Engine::Local(crate::docker::EngineTarget::endpoint("unix:///fixture").unwrap()).job_target(),
+        id: format!("sha256:{}", "a".repeat(64)), tag: "app:dev".into(), action: ImageHandoff::Push,
+    };
+    page.queue_image_handoff(image());
+    page.queue_existing_build(existing());
+    assert!(page.dockerize_handoff.is_none() && page.dockerize_existing.is_some());
+    page.queue_image_handoff(image());
+    assert!(page.dockerize_existing.is_none() && page.dockerize_handoff.is_some());
+    assert!(page.recheck);
+    assert_eq!(page.target, "local");
+    page.stop_events();
+    assert!(page.dockerize_handoff.is_none() && page.dockerize_existing.is_none());
+}

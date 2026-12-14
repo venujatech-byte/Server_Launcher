@@ -237,13 +237,15 @@ impl DockerPage {
     }
 
     pub(super) fn queue_image_handoff(&mut self, handoff: BuiltImageHandoff) {
+        self.dockerize_existing = None;
         self.dockerize_handoff = Some(handoff);
-        self.target.clear();
+        self.recheck = true;
     }
 
     pub(super) fn queue_existing_build(&mut self, handoff: ExistingBuildHandoff) {
+        self.dockerize_handoff = None;
         self.dockerize_existing = Some(handoff);
-        self.target.clear();
+        self.recheck = true;
     }
 
     pub(crate) fn retry_job_history(&mut self, ctx: &egui::Context) {
@@ -271,6 +273,8 @@ impl DockerPage {
         // Both editions call this on every frame outside the Docker page.
         if !self.hidden {
             self.hidden = true;
+            self.dockerize_handoff = None;
+            self.dockerize_existing = None;
             self.pause_workspace();
         }
     }

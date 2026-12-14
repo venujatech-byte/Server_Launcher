@@ -24,6 +24,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D18. Queued SSH builds can use changed project inputs | builds/runner.rs remote | High | Recheck the exact source directory and detected metadata before launching Buildx. Files can still change during the build. | Implemented, regression compiled only |
 | D19. Non-npm dependency locks were checked only for presence | backend/manifests.rs scan and backend/remote.rs detect_remote | High | Hash bounded lock contents for both source types before accepting a build. | Regression compiled only |
 | D20. uv.lock was ignored when installing Python dependencies | services/applications.rs python_setup | High | Use [locked uv sync](https://docs.astral.sh/uv/guides/integration/docker/) with the selected Python image and verify the Uvicorn entry point for FastAPI. | Regression compiled only |
+| D21. An interrupted handoff can open a stale dialog | page/mod.rs queue_image_handoff, queue_existing_build and stop_events | Medium | Keep only the newest request, cancel it on departure and recheck the engine without losing the previous inventory identity. | Regression compiled only |
 
 ## Add Server coverage
 

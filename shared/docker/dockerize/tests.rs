@@ -86,3 +86,12 @@ fn changes_to_npm_inputs_invalidate_the_review_even_when_the_framework_matches()
     assert_ne!(initial, detect(VITE, r#"{"lockfileVersion":3,"packages":{}}"#));
     assert_eq!(initial, detect(VITE, lock));
 }
+
+#[test]
+fn queued_ssh_recipe_requires_the_reviewed_folder_and_metadata() {
+    let facts = fixture(&[("package.json", VITE)]);
+    let check = |path: &str, now| facts.verify_remote("/project ", (path.into(), now));
+    assert!(check("/project ", facts.clone()).is_ok());
+    assert!(check("/project", facts.clone()).is_err());
+    assert!(check("/project ", fixture(&[("package.json", "{}")])).is_err());
+}

@@ -98,10 +98,16 @@ impl Request {
                 super::super::context_upload::remote_prefix(&upload.digest),
                 Some(upload.open()?),
             )
-        } else if let Some(recipe) = &self.recipe {
+        } else if let Some(review) = &self.recipe {
+            // SSH builds read a live directory, which may have changed while queued.
+            let directory = &self.spec.directory;
+            let current = crate::docker::dockerize::detect_remote(&ssh.host, directory, job.cancel_flag())
+                .map_err(invalid)?;
+            review.facts.verify_remote(directory, current).map_err(invalid)?;
+            let recipe = &review.recipe;
             self.progress.lock().unwrap().dockerfile = Arc::from(recipe.dockerfile.as_str());
             (
-                remote_recipe_setup(self.spec.directory.trim(), recipe),
+                remote_recipe_setup(directory, recipe),
                 None,
             )
         } else {

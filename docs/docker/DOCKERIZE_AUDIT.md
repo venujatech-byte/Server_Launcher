@@ -21,6 +21,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D15. npm lifecycle scripts cannot read project files | templates.rs node_setup | High | Copy source before installation for projects with install hooks or local dependencies. Keep the dependency cache layer for other projects. | Local postinstall fixture failed before and passed after. Rust regression compiled only |
 | D16. Ignore rules can exclude npm inputs after detection | review/build.rs prepare_build | Medium | Check the local snapshot for the root package manifest and selected lockfile before a local build or SSH upload. Preserve exclusions. | Implemented, regression compiled only |
 | D17. A preset can select an absent npm script | services.rs Profile::generate | High | Validate startup scripts against nonempty package.json entries and allow the npm start server.js fallback. | Implemented, regression compiled only |
+| D18. Queued SSH builds can use changed project inputs | builds/runner.rs remote | High | Recheck the exact source directory and detected metadata before launching Buildx. Files can still change during the build. | Implemented, regression compiled only |
 
 ## Add Server coverage
 

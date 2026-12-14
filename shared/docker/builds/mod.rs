@@ -70,7 +70,7 @@ pub type ServerConsole =
 #[derive(Clone)]
 pub(super) enum ReviewedContext {
     Snapshot(Arc<super::context_upload::Manifest>),
-    SshFolder(super::dockerize_templates::Recipe),
+    SshFolder(Arc<RemoteRecipe>),
 }
 
 impl Progress {
@@ -93,13 +93,18 @@ impl Progress {
     }
 }
 
+pub(super) struct RemoteRecipe {
+    pub recipe: super::dockerize_templates::Recipe,
+    pub facts: super::dockerize::Facts,
+}
+
 pub struct Request {
     pub(in crate::docker) engine: Engine,
     spec: BuildSpec,
     progress: Arc<Mutex<Progress>>,
     check: bool,
     upload: Option<Arc<super::context_upload::Manifest>>,
-    recipe: Option<super::dockerize_templates::Recipe>,
+    recipe: Option<Arc<RemoteRecipe>>,
 }
 
 #[derive(Default, Eq, PartialEq)]

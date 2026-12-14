@@ -35,3 +35,12 @@ impl Launch {
         Self { preset, port }
     }
 }
+
+impl Facts {
+    pub(super) fn verify_remote(&self, directory: &str, current: (String, Self)) -> Result<(), String> {
+        if current.0 != directory || current.1 != *self {
+            return Err("SSH project metadata changed. Detect the project and review it again.".into());
+        }
+        Ok(())
+    }
+}

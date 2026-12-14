@@ -43,13 +43,8 @@ impl ProjectReview {
                 ReviewedContext::Snapshot(Arc::new(context))
             } else {
                 let host = host.as_ref().ok_or("Choose the build machine.")?;
-                if dockerize::detect_remote(host, &directory, cancel)? != (directory.clone(), facts)
-                {
-                    return Err(
-                        "Project metadata changed. Detect the project and review it again.".into(),
-                    );
-                }
-                ReviewedContext::SshFolder(recipe)
+                facts.verify_remote(&directory, dockerize::detect_remote(host, &directory, cancel)?)?;
+                ReviewedContext::SshFolder(Arc::new(builds::RemoteRecipe { recipe, facts }))
             };
             if cancel.load(Ordering::Acquire) {
                 return Err("Build review canceled.".into());

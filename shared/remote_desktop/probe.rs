@@ -99,161 +99,7 @@ impl ServerDetection {
         {
             self.history_cache = Some((key.clone(), super::setup::history::recent_for_host(host)));
         }
-        let events = self
-            .action_pending
-            .as_ref()
-            .map(|receiver| receiver.try_iter().collect::<Vec<_>>())
-            .unwrap_or_default();
-        for event in events {
-            match event {
-                super::setup::exec::ActionEvent::StepStarted {
-                    index,
-                    total,
-                    title,
-                } => {
-                    self.action_status = title.to_owned();
-                    self.action_progress = Some((index.saturating_sub(1), total));
-                    let time = chrono::Local::now().format("%H:%M:%S");
-                    append_setup_output(&mut self.action_logs, &format!("[{time}] Step {index}/{total}: {title}"));
-                }
-                super::setup::exec::ActionEvent::StepFinished {
-                    index,
-                    total,
-                    title,
-                    output,
-                } => {
-                    self.action_progress = Some((index, total));
-                    self.action_status = if index == total {
-                        String::new()
-                    } else {
-                        format!("Completed: {title}")
-                    };
-                    if !output.trim().is_empty() {
-                        append_setup_output(&mut self.action_logs, &output);
-                    }
-                }
-                super::setup::exec::ActionEvent::Output(output) => {
-                    append_setup_output(&mut self.action_logs, &output);
-                }
-                super::setup::exec::ActionEvent::UnusedAptPackages(packages) => {
-                    self.unused_apt_packages = packages.into_iter().map(|package| (package, false)).collect();
-                }
-                super::setup::exec::ActionEvent::HistoryWarning(warning) => {
-                    self.action_history_warning = Some(warning);
-                }
-                super::setup::exec::ActionEvent::Finished {
-                    result,
-                    completed_step_titles,
-                    total_steps,
-                    verified_loopback_port,
-                } => {
-                    self.action_pending = None;
-                    self.action_cancel = None;
-                    self.history_cache = None;
-                    let rejected = matches!(&result, Err(error) if error.starts_with("Sudo password was rejected."));
-                    let retry = if rejected {
-                        self.action_review.as_mut().is_some_and(|action| {
-                            action.password_attempts += 1;
-                            action.password_attempts < 3
-                        })
-                    } else {
-                        false
-                    };
-                    if retry {
-                        if let Some(action) = &self.action_review {
-                            self.action_status = format!(
-                                "Sudo password was rejected ({}/3). Enter it again.",
-                                action.password_attempts
-                            );
-                        }
-                    } else if let Some(action) = self.action_review.as_ref() {
-                        let result = if rejected {
-                            Err("Three sudo password attempts failed. Use the manual instructions or verify the account's sudo access.".into())
-                        } else {
-                            with_partial_progress(result, &completed_step_titles, total_steps)
-                        };
-                        if result.is_ok()
-                            && matches!(
-                                action.intent,
-                                super::setup::plan::Intent::Start
-                                    | super::setup::plan::Intent::Restart
-                                    | super::setup::plan::Intent::RestrictXrdp
-                                    | super::setup::plan::Intent::InstallAndStart
-                            )
-                        {
-                            if action.intent != super::setup::plan::Intent::InstallAndStart
-                                || verified_loopback_port.is_some()
-                            {
-                                self.action_port_update = Some((
-                                    action.host.id.clone(),
-                                    action.key.clone(),
-                                    action.protocol,
-                                    Instant::now(),
-                                    verified_loopback_port,
-                                ));
-                            }
-                        }
-                        if result.is_ok() && action.protocol == DesktopProtocol::Rdp
-                            && action.intent == Intent::Start
-                            && action.os_id.as_deref() != Some("windows")
-                        {
-                            // A successful non-loopback start is restricted to Ubuntu's default port.
-                            self.started_xrdp = Some((
-                                action.key.clone(),
-                                verified_loopback_port.unwrap_or(3389),
-                                verified_loopback_port.is_some(),
-                            ));
-                        }
-                        // For destructive actions (Uninstall) or successful installs, clear the
-                        // stale cached result immediately so the UI shows the scan placeholder
-                        // instead of the old state while the post-action rescan runs.
-                        if matches!(
-                            action.intent,
-                            super::setup::plan::Intent::Uninstall
-                                | super::setup::plan::Intent::InstallAndStart
-                        ) {
-                            self.last = None;
-                        }
-                        if result.is_ok()
-                            && action.protocol == DesktopProtocol::Vnc
-                            && action.intent == Intent::InstallAndStart
-                        {
-                            self.active_tab = ServiceTab::Setup;
-                        }
-                        match &result {
-                            Ok(_) => append_setup_output(&mut self.action_logs, "Done"),
-                            Err(error) => append_setup_output(&mut self.action_logs, error),
-                        }
-                        self.action_result = Some(result);
-                        self.start(action.host.clone(), action.key.clone(), timeout, ui.ctx().clone());
-                    }
-                    self.action_password.clear();
-                    self.action_vnc_password.clear();
-                    self.action_vnc_password_confirm.clear();
-                }
-            }
-        }
-        if let Some((_, receiver)) = &self.pending {
-            use std::sync::mpsc::TryRecvError;
-            match receiver.try_recv() {
-                Ok(result) => {
-                    self.last = self
-                        .pending
-                        .take()
-                        .map(|(key, _)| (key, result, Instant::now()));
-                }
-                Err(TryRecvError::Disconnected) => {
-                    self.last = self.pending.take().map(|(key, _)| {
-                        (
-                            key,
-                            Err("The server scan stopped unexpectedly.".into()),
-                            Instant::now(),
-                        )
-                    });
-                }
-                Err(TryRecvError::Empty) => {}
-            }
-        }
+        self.poll_service_events(ui.ctx(), timeout);
 
         let can_scan = !host.host.trim().is_empty() && !host.user.trim().is_empty();
         let has_current_result = self
@@ -443,184 +289,96 @@ impl ServerDetection {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.set_min_width(0.0);
-                    if self.pending.is_some() && !has_current_result {
-                        show_service_scan_placeholder(ui, protocol);
-                    }
-                    if let Some((_, result, _)) = self.last.as_ref().filter(|(tested, _, _)| tested == &key) {
-                        match result {
-                            Ok(report) => {
-                                let report = (*report).clone();
-                                if let Some(issue) = &report.scan_issue {
-                                    ui.colored_label(palette.warning, "Scan incomplete · showing recognized data");
-                                    ui.weak("Scan again before changing the service.");
-                                    show_scan_details(ui, issue, &report.raw_output, palette);
-                                }
-                                let history = self
-                                    .history_cache
-                                    .as_ref()
-                                    .filter(|(history_key, _)| history_key == &key)
-                                    .map(|(_, result)| result);
-                                match self.active_tab {
-                                    ServiceTab::Status => {
-                                        let exposure_action = show_service_inventory(
-                                            ui,
-                                            &report,
-                                            protocol,
-                                            host.vnc.as_ref().map_or(0, |profile| profile.port),
-                                            busy || checking || partial_scan,
-                                            auth_result.as_ref(),
-                                            palette,
-                                        );
-                                        match exposure_action {
-                                            ExposureAction::Setup => self.active_tab = ServiceTab::Setup,
-                                            ExposureAction::Fix => requested_setup_action = Some((protocol, Intent::RestrictXrdp)),
-                                            ExposureAction::ManualSteps => {
-                                                self.manual_protocol = Some(protocol);
-                                                self.active_tab = ServiceTab::ManualSteps;
+                            if self.pending.is_some() && !has_current_result {
+                                show_service_scan_placeholder(ui, protocol);
+                            }
+                            if let Some((_, result, _)) = self.last.as_ref().filter(|(tested, _, _)| tested == &key) {
+                                match result {
+                                    Ok(report) => {
+                                        let report = (*report).clone();
+                                        if let Some(issue) = &report.scan_issue {
+                                            ui.colored_label(palette.warning, "Scan incomplete · showing recognized data");
+                                            ui.weak("Scan again before changing the service.");
+                                            show_scan_details(ui, issue, &report.raw_output, palette);
+                                        }
+                                        let history = self
+                                            .history_cache
+                                            .as_ref()
+                                            .filter(|(history_key, _)| history_key == &key)
+                                            .map(|(_, result)| result);
+                                        match self.active_tab {
+                                            ServiceTab::Status => {
+                                                let exposure_action = show_service_inventory(
+                                                    ui,
+                                                    &report,
+                                                    protocol,
+                                                    host.vnc.as_ref().map_or(0, |profile| profile.port),
+                                                    busy || checking || partial_scan,
+                                                    auth_result.as_ref(),
+                                                    palette,
+                                                );
+                                                match exposure_action {
+                                                    ExposureAction::Setup => self.active_tab = ServiceTab::Setup,
+                                                    ExposureAction::Fix => requested_setup_action = Some((protocol, Intent::RestrictXrdp)),
+                                                    ExposureAction::ManualSteps => {
+                                                        self.manual_protocol = Some(protocol);
+                                                        self.active_tab = ServiceTab::ManualSteps;
+                                                    }
+                                                    ExposureAction::None => {}
+                                                }
                                             }
-                                            ExposureAction::None => {}
+                                            ServiceTab::Setup => {
+                                                if show_setup_inventory(
+                                                    ui,
+                                                    host,
+                                                    &report,
+                                                    palette,
+                                                    protocol,
+                                                    busy || checking,
+                                                    &mut request_manual_scan,
+                                                    &mut requested_setup_action,
+                                                    &mut self.manual_protocol,
+                                                ) {
+                                                    self.active_tab = ServiceTab::ManualSteps;
+                                                }
+                                            }
+                                            ServiceTab::HostDetails => {
+                                                show_host_details(ui, &report, protocol, &mut self.manual_copied, palette);
+                                            }
+                                            ServiceTab::ManualSteps => {
+                                                self.show_manual_steps(
+                                                    ui,
+                                                    &report,
+                                                    protocol,
+                                                    host.vnc.as_ref().map_or(5901, |profile| profile.port),
+                                                    &mut request_manual_scan,
+                                                    palette,
+                                                );
+                                            }
+                                            ServiceTab::RecentChanges => {
+                                                requested_undo = show_service_history(
+                                                    ui,
+                                                    host,
+                                                    protocol,
+                                                    &report,
+                                                    history,
+                                                    !partial_scan && self.action_review.is_none() && self.action_pending.is_none(),
+                                                    palette,
+                                                );
+                                            }
                                         }
                                     }
-                                    ServiceTab::Setup => {
-                                        if show_setup_inventory(
-                                            ui,
-                                            host,
-                                            &report,
-                                            palette,
-                                            protocol,
-                                            busy || checking,
-                                            &mut request_manual_scan,
-                                            &mut requested_setup_action,
-                                            &mut self.manual_protocol,
-                                        ) {
-                                            self.active_tab = ServiceTab::ManualSteps;
-                                        }
-                                    }
-                                    ServiceTab::HostDetails => {
-                                        Self::show_accordion_panel(
-                                            ui,
-                                            &report,
-                                            protocol,
-                                            host.vnc.as_ref().map_or(0, |profile| profile.port),
-                                                                                        &mut request_manual_scan,
-                                            &mut self.manual_copied,
-                                            palette,
-                                            ServiceTab::
-HostDetails,
+                                    Err(error) => {
+                                        ui.colored_label(
+                                            ui.visuals().error_fg_color,
+                                            scan_error_hint(error).unwrap_or("Remote service scan failed."),
                                         );
-                                    }
-                                    ServiceTab::ManualSteps => {
-                                        let mut manual_protocol = self.manual_protocol.unwrap_or(protocol);
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.selectable_value(&mut manual_protocol, DesktopProtocol::Rdp, "RDP");
-                                            ui.selectable_value(&mut manual_protocol, DesktopProtocol::Vnc, "VNC");
-                                        });
-                                        self.manual_protocol = Some(manual_protocol);
-                                        Self::show_accordion_panel(
-                                            ui,
-                                            &report,
-                                            manual_protocol,
-                                            host.vnc.as_ref().map_or(5901, |profile| profile.port),
-                                            &mut request_manual_scan,
-                                            &mut self.manual_copied,
-                                            palette,
-                                            ServiceTab::ManualSteps,
-                                        );
-                                        ui.add_space(8.0);
-                                        ui.collapsing("OS reference", |ui| {
-                                            let entries = super::setup::registry::references();
-                                            if entries.is_empty() {
-                                                ui.label("Installer reference unavailable.");
-                                                return;
-                                            }
-                                            let current = self.manual_reference.unwrap_or(0).min(entries.len() - 1);
-                                            let mut selected = current;
-                                            egui::ComboBox::from_id_salt("setup_os_reference")
-                                                .selected_text(&entries[current].label)
-                                                .show_ui(ui, |ui| {
-                                                    for (index, entry) in entries.iter().enumerate() {
-                                                        ui.selectable_value(&mut selected, index, &entry.label);
-                                                    }
-                                                });
-                                            self.manual_reference = Some(selected);
-                                            let reference = &entries[selected];
-                                            ui.weak(format!(
-                                                "Priority {} · {} · RDP {} · VNC {}",
-                                                reference.priority,
-                                                reference.release,
-                                                reference.rdp_difficulty,
-                                                reference.vnc_difficulty,
-                                            ));
-                                            ui.weak(format!(
-                                                "Init: {} · RDP service: {} · VNC service: {}",
-                                                reference.init,
-                                                reference.rdp_service,
-                                                reference.vnc_service,
-                                            ));
-                                            ui.weak(format!(
-                                                "Support: RDP {} · VNC {} · RDP audio: {} · VNC audio: Linux output over SSH",
-                                                reference.rdp_support,
-                                                reference.vnc_support,
-                                                reference.rdp_audio,
-                                            ));
-                                            ui.label(&reference.note);
-                                            for (title, protocol, port) in [
-                                                ("RDP guide", DesktopProtocol::Rdp, 3389),
-                                                ("VNC guide", DesktopProtocol::Vnc, 5901),
-                                            ] {
-                                                ui.collapsing(title, |ui| {
-                                                    if let Some(instructions) = super::setup::manual::instructions(
-                                                        &reference.report,
-                                                        protocol,
-                                                        port,
-                                                    ) {
-                                                        ui.label(instructions.note);
-                                                        if !instructions.install.is_empty() {
-                                                            show_manual_commands(ui, "Install", &instructions.install, &mut self.manual_copied, palette);
-                                                        }
-                                                        if !instructions.start.is_empty() {
-                                                            show_manual_commands(ui, "Start", &instructions.start, &mut self.manual_copied, palette);
-                                                        }
-                                                        if !instructions.verify.is_empty() {
-                                                            show_manual_commands(ui, "Verify", &instructions.verify, &mut self.manual_copied, palette);
-                                                        }
-                                                    } else {
-                                                        ui.label("No automatic recipe is recorded; follow the distribution's official manual steps.");
-                                                    }
-                                                    let (note, commands) = super::setup::manual::uninstall_instructions(&reference.report, protocol);
-                                                    ui.weak(note);
-                                                    show_manual_commands(ui, "Uninstall", &commands, &mut self.manual_copied, palette);
-                                                    if protocol == DesktopProtocol::Vnc {
-                                                        ui.weak("VNC does not carry audio.");
-                                                    }
-                                                });
-                                            }
-                                        });
-                                    }
-                                    ServiceTab::RecentChanges => {
-                                        requested_undo = show_service_history(
-                                            ui,
-                                            host,
-                                            protocol,
-                                            &report,
-                                            history,
-                                            !partial_scan && self.action_review.is_none() && self.action_pending.is_none(),
-                                            palette,
-                                        );
+                                        let (detail, output) = error.split_once(super::setup::detect::SCAN_OUTPUT_SEPARATOR)
+                                            .unwrap_or((error.as_str(), "SSH returned no output."));
+                                        show_scan_details(ui, detail, output, palette);
                                     }
                                 }
                             }
-                            Err(error) => {
-                                ui.colored_label(
-                                    ui.visuals().error_fg_color,
-                                    scan_error_hint(error).unwrap_or("Remote service scan failed."),
-                                );
-                                let (detail, output) = error.split_once(super::setup::detect::SCAN_OUTPUT_SEPARATOR)
-                                    .unwrap_or((error.as_str(), "SSH returned no output."));
-                                show_scan_details(ui, detail, output, palette);
-                            }
-                        }
-                    }
                         }); // end ScrollArea
                     ui.add_space(6.0);
                     card_frame(palette, 2, 12.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
@@ -834,11 +592,19 @@ HostDetails,
 
 }
 
-include!("probe/vnc_dialogs.rs");
+include!("probe/vnc_session.rs");
+include!("probe/vnc_login.rs");
+include!("probe/vnc_stop.rs");
+include!("probe/vnc_report.rs");
 
-include!("probe/accordion.rs");
+// Expanded accordion panels appear in the scrollable body below the status card
+// (one open at a time, scrolled into view).
+include!("probe/manual_steps.rs");
 
+include!("probe/action_events.rs");
 include!("probe/action_review.rs");
+include!("probe/action_cancel.rs");
+include!("probe/action_worker.rs");
 
 include!("probe/scan_state.rs");
 

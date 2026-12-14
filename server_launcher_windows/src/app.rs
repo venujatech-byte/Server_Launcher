@@ -16,7 +16,7 @@ mod workspace;
 pub(crate) use ssh::{DesktopDirectoryPicker, DesktopTransfer};
 
 use crate::commands::{CommandModalState, TerminalCommandStatus, TerminalSession};
-use crate::config::{ConfigFile, CustomScript, SavedCommand, ServerConfig, SshRemoteHost};
+use crate::config::{ConfigFile, CustomScript, SavedCommand, SshRemoteHost};
 use crate::modals::{
     render_add_edit_modal, render_close_confirmation_modal, render_command_modal,
     render_command_palette, render_new_service_modal, render_remote_reboot_modal,

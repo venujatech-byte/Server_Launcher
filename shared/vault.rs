@@ -114,6 +114,38 @@ fn primary(key: &Key, password: &str) -> Result<(Mode, Slot)> {
     Ok((mode, slot))
 }
 
+fn input_file(path: &Path) -> Result<fs::File> {
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return Err("Select a regular backup file, not a link.".into());
+    }
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options
+        .read(true)
+        .open(path)
+        .map_err(|_| "Could not open the backup.")?;
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(INVALID.into());
+    }
+    Ok(file)
+}
+
+pub fn read_legacy(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
+    let mut data = Zeroizing::new(Vec::new());
+    input_file(path)?
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut data)
+        .map_err(|_| "Could not read the backup.")?;
+    if data.len() > LIMIT {
+        return Err("Backup exceeds 64 MiB.".into());
+    }
+    Ok(data)
+}
+
 impl Vault {
     pub fn create(path: &Path, password: &str, data: &[u8]) -> Result<UnlockedVault> {
         if data.len() > LIMIT {
@@ -140,13 +172,7 @@ impl Vault {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
-        if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
-            return Err(INVALID.into());
-        }
-        let mut file = fs::File::open(path).map_err(|_| "Could not open the vault file.")?;
-        if !file.metadata().is_ok_and(|m| m.is_file()) {
-            return Err(INVALID.into());
-        }
+        let mut file = input_file(path)?;
         let mut prefix = [0; 8];
         file.read_exact(&mut prefix).map_err(|_| INVALID)?;
         let n = u32::from_be_bytes(prefix[4..].try_into().map_err(|_| INVALID)?) as usize;
@@ -287,7 +313,9 @@ impl UnlockedVault {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            options
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         }
         let guard = options
             .create(true)

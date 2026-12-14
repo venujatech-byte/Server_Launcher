@@ -14,7 +14,7 @@ mod ssh;
 pub(crate) use ssh::{DesktopDirectoryPicker, DesktopTransfer};
 mod sensors;
 
-use crate::config::{ConfigFile, CustomScript, SavedCommand, ServerConfig, SshRemoteHost};
+use crate::config::{ConfigFile, CustomScript, SavedCommand, SshRemoteHost};
 use crate::modals::{
     render_add_edit_modal, render_command_modal, render_command_palette,
     render_close_confirmation_modal, render_new_service_modal, render_script_modal,

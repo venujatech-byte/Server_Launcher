@@ -21,3 +21,7 @@ Locations refer to `2612fe67`. All inputs used for validation are synthetic. Nei
 ## Read and validate legacy imports
 
 - F-203 · High · Linux `app.rs:1853`, Windows `app.rs:1952`. Malformed full settings could be retried as server-only data and maps silently skipped invalid records. Parse into a complete candidate first, rejecting invalid rows, unsupported ports, empty IDs and duplicates before editing services. Reuse an existing SSH reference only on the same target with no entered password. Synthetic fixtures cover known array, wrapper, map, MCP and single-server shapes; no personal files supplied. Status: Linux and Windows GNU checks passed; fixtures compiled, not executed. This does not yet make persistence failures transactional.
+
+## Encrypted export and count-only preview
+
+- F-204 · High · Linux `app.rs:1667`, Windows `app.rs:1731`. The earlier JSON backup dropped SSH passwords but kept nonportable OS references. Provide explicit encrypted export with a separate typed secret map inside the ciphertext only. Require an unlocked source and a nonblank passphrase. Refuse to overwrite an existing backup or silently omit an unavailable saved credential. Preview authenticates the file and checks mappings; legacy JSON is read only when explicitly selected. Unix input opens use libc no-follow and nonblocking flags. Status: Linux and Windows GNU all-targets checks passed; no restore, live migration or UI activation in this change.

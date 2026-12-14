@@ -487,6 +487,12 @@ pub(crate) fn parse_import(content: &str) -> Result<(ConfigFile, bool), String> 
     for server in &mut cfg.servers {
         if server.key.trim().is_empty() { server.key = server.name.to_lowercase().replace(' ', "_"); }
     }
+    validate_ids(&cfg)?;
+    Ok((cfg, full))
+}
+
+pub(crate) fn validate_ids(cfg: &ConfigFile) -> Result<(), String> {
+    const INVALID: &str = "Invalid configuration. Check every record and its unique key.";
     fn unique<'a>(mut values: impl Iterator<Item = &'a str>) -> bool {
         let mut seen = std::collections::HashSet::new();
         values.all(|id| !id.trim().is_empty() && seen.insert(id))
@@ -498,7 +504,7 @@ pub(crate) fn parse_import(content: &str) -> Result<(ConfigFile, bool), String> 
         || !unique(cfg.saved_commands.iter().map(|s| s.id.as_str())) {
         return Err(INVALID.into());
     }
-    Ok((cfg, full))
+    Ok(())
 }
 
 #[cfg(test)]

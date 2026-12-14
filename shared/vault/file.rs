@@ -114,6 +114,30 @@ impl Vault {
     }
 }
 
+pub(super) fn writer_guard(path: &Path) -> Result<fs::File> {
+    // A second app instance or a restored backup may have replaced the file.
+    // Keep the advisory lock off the inode being replaced. Locking the vault
+    // itself would also prevent a second verification handle on Windows.
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let guard = options
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path.with_added_extension("lock"))
+        .map_err(|_| "Cannot acquire a vault lock.")?;
+    guard
+        .try_lock()
+        .map_err(|_| "Vault is busy. Retry after the other writer finishes.")?;
+    Ok(guard)
+}
+
 impl UnlockedVault {
     pub(super) fn commit(&mut self, mut header: Header, body: Vec<u8>, rollback: Option<&Path>) -> Result<()> {
         header.header_nonce = random()?;
@@ -123,26 +147,7 @@ impl UnlockedVault {
             tag: [0; 16],
             body,
         };
-        // A second app instance or a restored backup may have replaced the file.
-        // Keep the advisory lock off the inode being replaced. Locking the vault
-        // itself would also prevent a second verification handle on Windows.
-        let mut options = fs::OpenOptions::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        let guard = options
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(next.path.with_added_extension("lock"))
-            .map_err(|_| "Cannot acquire a vault lock.")?;
-        guard
-            .try_lock()
-            .map_err(|_| "Vault is busy. Retry after the other writer finishes.")?;
+        let _guard = writer_guard(&next.path)?;
         let mut disk = Vault::open(&next.path)?;
         disk.verify(&self.key)?;
         if disk.tag != self.vault.tag || disk.body != self.vault.body {

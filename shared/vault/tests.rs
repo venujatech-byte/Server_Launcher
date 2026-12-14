@@ -112,3 +112,26 @@ fn restore_validates_before_mutating_and_only_replaces_the_encrypted_destination
     assert_eq!(&*Vault::open(&rollback).unwrap().unlock("active phrase").unwrap().read().unwrap(), b"old");
     assert_eq!(&*Vault::open(&target_path).unwrap().unlock("active phrase").unwrap().read().unwrap(), b"restored payload");
 }
+
+#[test]
+fn managed_snapshots_are_throttled_and_do_not_remove_unmanaged_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.slvault");
+    let mut target = Vault::create(&path, "sample", b"start").unwrap();
+    let manual = target.replace_with_rollback(b"manual").unwrap();
+    let first = target.save_with_snapshots(b"first").unwrap().snapshot.unwrap();
+    assert!(target.save_with_snapshots(b"next").unwrap().snapshot.is_none());
+    let backup_dir = first.parent().unwrap();
+    let unrelated = backup_dir.join("do-not-touch.slbackup");
+    fs::write(&unrelated, b"fixture").unwrap();
+    for i in 0..11 {
+        target.last_snapshot = None; // Advance the synthetic interval without sleeping.
+        let outcome = target.save_with_snapshots(&[i]).unwrap();
+        assert!(outcome.retention_met);
+        assert!(outcome.snapshot.unwrap().exists());
+    }
+    assert!(manual.exists());
+    assert_eq!(fs::read(&unrelated).unwrap(), b"fixture");
+    assert_eq!(fs::read_dir(backup_dir).unwrap().count(), 12); // ten managed + two unrelated
+    assert_eq!(&*target.read().unwrap(), &[10]);
+}

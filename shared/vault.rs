@@ -13,9 +13,11 @@ use std::{fs, path::{Path, PathBuf}};
 use zeroize::Zeroizing;
 
 mod file;
+mod history;
 #[cfg(test)]
 mod tests;
 pub use file::read_legacy;
+pub use history::SnapshotSave;
 
 type Key = Zeroizing<[u8; 32]>;
 type Nonce = [u8; 24];
@@ -60,6 +62,7 @@ pub struct Vault {
 pub struct UnlockedVault {
     vault: Vault,
     key: Key,
+    last_snapshot: Option<std::time::Instant>,
 }
 
 fn random<const N: usize>() -> Result<[u8; N]> {
@@ -146,7 +149,7 @@ impl Vault {
             body,
         };
         vault.persist(&key, false)?;
-        Ok(UnlockedVault { vault, key })
+        Ok(UnlockedVault { vault, key, last_snapshot: None })
     }
 
     fn verify(&self, key: &Key) -> Result<Zeroizing<Vec<u8>>> {
@@ -167,7 +170,7 @@ impl Vault {
         let raw = unseal(kek, slot.nonce, label, &slot.wrapped)?;
         let key = Zeroizing::new(raw[..].try_into().map_err(|_| INVALID)?);
         self.verify(&key)?;
-        Ok(UnlockedVault { vault: self, key })
+        Ok(UnlockedVault { vault: self, key, last_snapshot: None })
     }
 
     pub fn unlock(self, password: &str) -> Result<UnlockedVault> {
@@ -212,11 +215,7 @@ impl UnlockedVault {
     /// Replace an already validated payload, returning the encrypted prior generation.
     /// No automatic deletion: the owner must decide which snapshots to retain.
     pub fn replace_with_rollback(&mut self, data: &[u8]) -> Result<PathBuf> {
-        let dir = self.vault.path.with_file_name("backups");
-        if fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
-            return Err("Expected a private backup directory, not a file or link.".into());
-        }
-        let path = dir.join(format!("{}.slvault", URL_SAFE_NO_PAD.encode(random::<16>()?)));
+        let path = self.backup_path("")?;
         self.save_inner(data, Some(&path))?;
         Ok(path)
     }

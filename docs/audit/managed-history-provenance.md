@@ -1,33 +1,41 @@
-# Managed history: authenticated restore remains blocked
+# Bounded automatic vault history
 
-Existing SLV1 records authenticate their header and payload, not the file name
-or the reason they were written. The automatic snapshot and manual rollback
-paths use the same writer, header and data key. A managed-looking filename in
-the correct directory plus successful authentication with the current data key
-proves common key ownership, not that the Launcher made the file as a managed
-snapshot. A copied vault or manual rollback from this key lineage would pass
-those checks. Password and recovery-key rewraps do not change that lineage.
+This is an isolated backend candidate, not enabled app backup rotation.
+New automatic snapshots authenticate their role in an optional `managed_v1` SLV1
+header field. The exact name contains the path namespace and a random 128-bit
+snapshot ID. The namespace is a hash of the canonical active vault path, in
+the platform's native encoding; the current data key must independently
+authenticate the header and ciphertext. Names alone confer no authority.
 
-Do not add a "restore from automatic backup" reader or expose a data key on
-this basis. Existing unmarked files have no provenance to recover retroactively.
-Leave their bytes and original factors unchanged. A user may select an older
-copy explicitly and supply its original supported unlock factor for a
-whole-document, read-only preview. Never try to open unmarked entries with the
-active data key or silently enroll, rename, delete or overwrite them.
+Untagged SLV1 headers retain the original canonical byte encoding. Existing
+backups and all new explicit/manual history and restore rollbacks are not
+automatically deleted. This deliberately stops the automatic enrollment that
+F755 used for new restore rollbacks; their explicit recovery is unchanged.
+Explicitly editing a snapshot removes its managed role, even for a key-slot
+change. Unedited historical copies retain the password/recovery slots from
+when they were saved. Older builds without
+`managed_v1` support cannot open the new tagged snapshots.
 
-Acceptance criteria for new, purpose-bound history:
+Under the same writer guard used to publish the live vault, cleanup scans at
+most 256 directory entries and 768 MiB of matching envelopes per pass. It
+requires a stable matching result on a second scan before deleting anything,
+checks the current live generation, and keeps the newly published
+snapshot even if its mtime is earlier than the others. Malformed, unsafe,
+unreadable, or authentication-failing exact-shaped candidates stop cleanup.
+Readable candidates without the correct authenticated identity are excluded
+from deletion. A failed cleanup reports an incomplete cleanup, not a failed save.
 
-- Commit authenticated managed membership when writing the snapshot. Bind it
-  to the owning vault identity, history purpose and exact snapshot generation.
-  Reject missing, stale, copied or mismatched membership, and never trim
-  unknown entries. Require bounded enumeration and bounded envelope reads.
-- Resolve only managed members under an already leased private profile
-  descriptor. Refuse directory swaps, symlinks, hardlinks, wrong data keys and
-  stale active generations. Recheck active and snapshot identity and generation
-  before releasing verified bytes. The current Linux descriptor reader only
-  covers the active envelope. Native Windows ACL/reparse verification is open.
-- A restore must use the exact previously authenticated and schema-validated
-  source. Recheck the selected source and destination at commit under the
-  writer lease and keep an encrypted rollback. If publishing is uncertain,
-  withhold restored state and require a fresh authenticated reopen without
-  changing older copies or falling back to plaintext.
+A new data key at the same canonical path cannot prove ownership of existing
+matching backups, so those files block cleanup until there is an explicit
+operator decision. Moving a vault creates a different path namespace; older
+snapshots are not enrolled into the new namespace. This assumes one trusted
+local folder and cooperating writers, not containment against other same-UID
+programs bypassing the advisory lock.
+
+
+Automatic-history restore remains disabled. A future reader must resolve only
+managed members under a leased private profile descriptor, verify the selected
+schema and exact source and destination generations, and keep an encrypted
+rollback before publishing. Uncertainty must require an authenticated reopen
+without falling back to plaintext. Native Windows ACL/reparse behavior and
+filesystem durability have not been tested by this backend candidate.

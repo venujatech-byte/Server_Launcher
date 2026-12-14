@@ -111,6 +111,7 @@ fn restore_validates_before_mutating_and_only_replaces_the_encrypted_destination
     }).unwrap();
     let rollback = outcome.snapshot.unwrap();
     assert!(!outcome.cleanup_incomplete);
+    assert!(Vault::open(&rollback).unwrap().header.managed_v1.is_none());
     assert_eq!(fs::read(&source_path).unwrap(), source_bytes);
     assert_eq!(&*Vault::open(&rollback).unwrap().unlock("active phrase").unwrap().read().unwrap(), b"old");
     assert_eq!(&*Vault::open(&target_path).unwrap().unlock("active phrase").unwrap().read().unwrap(), b"restored payload");
@@ -183,7 +184,7 @@ fn legacy_archival_preserves_exact_bytes_and_refuses_invalid_or_occupied_outputs
 }
 
 #[test]
-fn managed_and_manual_history_do_not_have_distinct_authenticated_provenance() {
+fn managed_and_manual_history_have_distinct_authenticated_provenance() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("fixture.slvault");
     let mut vault = Vault::create(&path, "first synthetic password", b"fixture").unwrap();
@@ -209,18 +210,14 @@ fn managed_and_manual_history_do_not_have_distinct_authenticated_provenance() {
         assert_eq!(&*archive.verify(&vault.key).unwrap(), b"fixture");
         assert!(archive.verify(&wrong_key).is_err());
     }
-    // Random nonces differ, but there is no authenticated kind or identity
-    // that distinguishes these two history write paths.
-    let comparable = |mut header: Header| {
-        header.body_nonce = [0; 24];
-        header.header_nonce = [0; 24];
-        serde_json::to_vec(&header).unwrap()
-    };
-    assert_ne!(manual.file_name(), managed.file_name());
-    assert_eq!(
-        comparable(manual_envelope.header.clone()),
-        comparable(managed_envelope.header)
-    );
+    assert!(manual_envelope.header.managed_v1.is_none());
+    let role = managed_envelope.header.managed_v1.unwrap();
+    assert!(managed.file_name().unwrap().to_str().unwrap().starts_with("auto-v1-"));
+    let mut relabeled = managed_envelope;
+    relabeled.header.managed_v1 = None;
+    assert!(relabeled.verify(&vault.key).is_err());
+    relabeled.header.managed_v1 = Some(ManagedSnapshot { id: [0; 16], ..role });
+    assert!(relabeled.verify(&vault.key).is_err());
     assert!(old.save(b"stale write").is_err());
     assert_eq!(fs::read(&manual).unwrap(), manual_bytes);
     assert!(Vault::open(&manual)

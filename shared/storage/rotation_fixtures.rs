@@ -37,9 +37,9 @@ fn admitted_settings_rotate_only_authentic_generations_for_the_held_vault() {
     assert_eq!(fs::read_dir(backups).unwrap().count(), 1);
     assert_eq!(fs::read(&oldest).unwrap(), retained_before);
 
-    // Seed only the minimum number of tiny authenticated copies to cross the
-    // retention limit on the next save. Pin times instead of sleeping or
-    // assuming ordering from filesystem timestamp resolution.
+    // Publish genuine managed snapshots to cross the retention limit. Renaming
+    // a copied envelope would not authenticate the new ID. Pin times instead of
+    // sleeping or relying on filesystem timestamp resolution.
     let file = oldest.file_stem().unwrap().to_str().unwrap();
     let (prefix, _) = file.split_at(file.len() - 22);
     let managed_name =
@@ -55,19 +55,20 @@ fn admitted_settings_rotate_only_authentic_generations_for_the_held_vault() {
             .unwrap();
     };
     mark_time(&oldest, 1);
-    let peers = ('B'..='J')
-        .enumerate()
-        .map(|(index, seed)| {
-            let clone = managed_name(seed);
-            fs::copy(&oldest, &clone).unwrap();
-            mark_time(&clone, 10 + index as u64);
-            clone
+    let peers = (0..9)
+        .map(|index| {
+            let mut reopened = Vault::open(&path).unwrap().unlock(PASS).unwrap();
+            let save = request_periodic_save(&mut reopened, PREVIOUS).unwrap();
+            assert!(!save.cleanup_incomplete);
+            let peer = save.snapshot.unwrap();
+            mark_time(&peer, 10 + index as u64);
+            peer
         })
         .collect::<Vec<_>>();
 
-    // Both names have the right prefix and canonical ID shape. One is an
-    // authentic vault with the same passphrase but a different data key; the
-    // other retains the right header/generation form with corrupt ciphertext.
+    // Both names have the right prefix and canonical ID shape. The first is
+    // an untagged vault; the damaged copy advertises a different ID. Neither
+    // is a managed candidate. A damaged matching ID must stop all pruning.
     let foreign = managed_name('K');
     Vault::create(&foreign, PASS, &validated_payload(CURRENT).unwrap()).unwrap();
     let foreign_bytes = fs::read(&foreign).unwrap();
@@ -75,6 +76,7 @@ fn admitted_settings_rotate_only_authentic_generations_for_the_held_vault() {
     let corrupt = managed_name('L');
     let mut corrupt_bytes = retained_before.clone();
     *corrupt_bytes.last_mut().unwrap() ^= 1;
+    fs::copy(&oldest, &corrupt).unwrap();
     fs::write(&corrupt, &corrupt_bytes).unwrap();
     mark_time(&corrupt, 0);
     let unmanaged = backups.join("manually-retained.slvault");

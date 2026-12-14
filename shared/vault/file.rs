@@ -5,7 +5,7 @@ fn parent(path: &Path) -> &Path {
     path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
 }
 
-fn input_file(path: &Path) -> Result<fs::File> {
+pub(super) fn input_file(path: &Path) -> Result<fs::File> {
     if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
         return Err("Select a regular backup file, not a link.".into());
     }
@@ -38,16 +38,15 @@ pub fn read_legacy(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
 }
 
 const MAX_HEADER_LEN: usize = 8192;
-#[cfg(target_os = "linux")]
 pub(super) const MAX_ENVELOPE_LEN: u64 = (8 + MAX_HEADER_LEN + 16 + LIMIT + 16) as u64;
 
-struct Envelope {
-    header: Header,
-    tag: [u8; 16],
-    body: Vec<u8>,
+pub(super) struct Envelope {
+    pub(super) header: Header,
+    pub(super) tag: [u8; 16],
+    pub(super) body: Vec<u8>,
 }
 
-fn read_envelope(mut file: impl Read) -> Result<Envelope> {
+pub(super) fn read_envelope(mut file: impl Read) -> Result<Envelope> {
     let mut prefix = [0; 8];
     file.read_exact(&mut prefix).map_err(|_| INVALID)?;
     let n = u32::from_be_bytes(prefix[4..].try_into().map_err(|_| INVALID)?) as usize;
@@ -184,14 +183,31 @@ pub(super) fn writer_guard(path: &Path) -> Result<fs::File> {
     Ok(guard)
 }
 
+pub(super) struct Backup<'a> {
+    pub(super) path: &'a Path,
+    pub(super) managed: Option<ManagedSnapshot>,
+}
+
 impl UnlockedVault {
-    pub(super) fn commit(&mut self, header: Header, body: Vec<u8>, rollback: Option<&Path>) -> Result<()> {
+    pub(super) fn commit(&mut self, header: Header, body: Vec<u8>, rollback: Option<Backup<'_>>) -> Result<()> {
         self.commit_guarded(header, body, rollback).map(drop)
     }
 
+    pub(super) fn verified_disk_generation(&self) -> Result<Vault> {
+        let disk = Vault::open(&self.vault.path)?;
+        disk.verify(&self.key)?;
+        if disk.tag != self.vault.tag || disk.body != self.vault.body {
+            return Err("Vault changed. Reopen before saving.".into());
+        }
+        Ok(disk)
+    }
+
     // Slot changes must hold the same writer lease through a fresh, independent unlock.
-    pub(super) fn commit_guarded(&mut self, mut header: Header, body: Vec<u8>, rollback: Option<&Path>) -> Result<fs::File> {
+    pub(super) fn commit_guarded(&mut self, mut header: Header, body: Vec<u8>, backup: Option<Backup<'_>>) -> Result<fs::File> {
         header.header_nonce = random()?;
+        // Any explicit edit (even a key-slot edit) creates an ordinary live
+        // record. Only the automatic-copy branch below sets a managed role.
+        header.managed_v1 = None;
         let mut next = Vault {
             path: self.vault.path.clone(),
             header,
@@ -199,20 +215,17 @@ impl UnlockedVault {
             body,
         };
         let guard = writer_guard(&next.path)?;
-        let mut disk = Vault::open(&next.path)?;
-        disk.verify(&self.key)?;
-        if disk.tag != self.vault.tag || disk.body != self.vault.body {
-            return Err("Vault changed. Reopen before saving.".into());
-        }
-        if let Some(path) = rollback {
-            disk.path = path.into();
+        let mut disk = self.verified_disk_generation()?;
+        if let Some(backup) = backup {
+            disk.path = backup.path.into();
             disk.header.header_nonce = random()?;
+            disk.header.managed_v1 = backup.managed;
             disk.persist(&self.key, false)
-                .map_err(|_| "Could not secure the rollback copy. Original unchanged.")?;
-            // Make a newly created backups directory durable before replacement.
+                .map_err(|_| "Could not secure the backup copy. Original unchanged.")?;
+            // Make a newly created backups directory durable before replacing the vault.
             #[cfg(unix)]
             fs::File::open(parent(&next.path)).and_then(|dir| dir.sync_all())
-                .map_err(|_| "Could not sync the rollback directory. Original unchanged.")?;
+                .map_err(|_| "Could not sync the backup directory. Original unchanged.")?;
         }
         next.persist(&self.key, true)?;
         self.vault = next;

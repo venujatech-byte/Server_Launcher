@@ -46,6 +46,13 @@ enum Mode {
     Os { reference: String },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManagedSnapshot {
+    owner: [u8; 16],
+    id: [u8; 16],
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Header {
@@ -54,6 +61,8 @@ struct Header {
     recovery: Option<Slot>,
     body_nonce: Nonce,
     header_nonce: Nonce,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    managed_v1: Option<ManagedSnapshot>,
 }
 
 pub struct Vault {
@@ -160,6 +169,7 @@ impl Vault {
             recovery: None,
             body_nonce: random()?,
             header_nonce: random()?,
+            managed_v1: None,
         };
         let body = seal(&key, header.body_nonce, MAGIC, data)?;
         let mut vault = Self {
@@ -220,14 +230,14 @@ impl UnlockedVault {
     }
 
     pub fn save(&mut self, data: &[u8]) -> Result<()> {
-        self.save_inner(data, None)
+        self.save_inner(data, None).map(drop)
     }
 
     /// Replace an already validated payload, returning the encrypted prior generation.
     /// No automatic deletion: the owner must decide which snapshots to retain.
     pub fn replace_with_rollback(&mut self, data: &[u8]) -> Result<PathBuf> {
-        let path = self.backup_path("")?;
-        self.save_inner(data, Some(&path))?;
+        let path = self.manual_backup_path()?;
+        self.save_inner(data, Some(file::Backup { path: &path, managed: None }))?;
         Ok(path)
     }
 
@@ -241,17 +251,18 @@ impl UnlockedVault {
     ) -> Result<SnapshotSave> {
         let data = source.read()?;
         validate(&data)?;
-        self.save_snapshotted(&data)
+        let path = self.replace_with_rollback(&data)?;
+        Ok(SnapshotSave { snapshot: Some(path), cleanup_incomplete: false })
     }
 
-    fn save_inner(&mut self, data: &[u8], rollback: Option<&Path>) -> Result<()> {
+    fn save_inner(&mut self, data: &[u8], backup: Option<file::Backup<'_>>) -> Result<fs::File> {
         if data.len() > LIMIT {
             return Err("Vault data exceeds 64 MiB.".into());
         }
         let mut header = self.vault.header.clone();
         header.body_nonce = random()?;
         let body = seal(&self.key, header.body_nonce, MAGIC, data)?;
-        self.commit(header, body, rollback)
+        self.commit_guarded(header, body, backup)
     }
 
     /// Low-level envelope conversion (including recovered OS-key archives).

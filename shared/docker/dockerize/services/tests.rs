@@ -199,6 +199,28 @@ fn unlocked_poetry_projects_install_main_dependencies() {
 }
 
 #[test]
+fn custom_npm_script_uses_dependencies_without_copying_saved_command() {
+    let mut facts = project(r#"{"scripts":{"serve":"node app.js"}}"#);
+    let launch = Launch::new("npm run serve", 8123);
+    let profile = resolve(&facts, launch).unwrap();
+    assert_eq!(profile.startup(8123), "[]");
+    let generate = |startup| profile.generate(&facts, 8123, startup, "24", false, None);
+    assert!(generate("[]").is_err());
+    assert!(generate(r#"["npm","run"]"#).is_err());
+    assert!(generate(r#"["npm","run","--silent"]"#).is_err());
+    assert!(generate(r#"["npm","run","serve","--","--port","8123"]"#).is_ok());
+    assert!(generate(r#"["npm","run","missing"]"#).is_err());
+    let recipe = generate(r#"["npm","run","serve"]"#).unwrap();
+    assert!(recipe.dockerfile.contains("RUN npm ci"));
+    assert!(recipe.dockerfile.contains(r#"CMD ["npm","run","serve"]"#));
+    facts.existing_compose = true;
+    assert!(resolve(&facts, launch).is_none());
+    facts.existing_compose = false;
+    facts.manifests.workspace = true;
+    assert!(resolve(&facts, launch).is_none());
+}
+
+#[test]
 fn dotnet_build_is_reused_at_startup() {
     let facts = project("{}");
     let profile = resolve(&facts, Launch::new("dotnet watch run", 5000)).unwrap();
@@ -206,4 +228,28 @@ fn dotnet_build_is_reused_at_startup() {
     assert!(recipe.dockerfile.contains("RUN dotnet build"));
     assert!(recipe.dockerfile.contains(r#"CMD ["dotnet","run","--no-build","#));
     assert!(!recipe.dockerfile.contains("dotnet publish"));
+}
+
+#[test]
+fn caddyfile_detects_the_application_recipe_without_a_saved_command() {
+    let facts = detect(|file| Ok(file == "Caddyfile"), |_, _| Ok(None)).unwrap();
+    let profile = resolve(&facts, Launch::default()).unwrap();
+    let file = profile.generate(&facts, profile.port, &profile.startup(profile.port),
+        profile.base, false, None).unwrap().dockerfile;
+    assert!(file.starts_with("FROM caddy:2\n"));
+    assert!(file.contains("EXPOSE 80"));
+    assert!(file.contains(r#"CMD ["caddy","run","--config","/app/Caddyfile"]"#));
+}
+
+#[test]
+fn npm_start_guards_the_fallback_entry_only_without_a_script() {
+    let mut facts = project("{}");
+    facts.manifests.files.push("server.js");
+    let profile = resolve(&facts, Launch::new("npm start", 3000)).unwrap();
+    let generate = |facts: &Facts| profile.generate(facts, 3000, &profile.startup(3000), "24", false, None);
+    assert!(generate(&facts).unwrap().dockerfile.contains("RUN test -f server.js"));
+    facts.manifests.files.retain(|file| *file != "server.js");
+    assert!(generate(&facts).unwrap_err().contains("Missing server.js"));
+    facts.manifests.scripts.insert("start".into());
+    assert!(!generate(&facts).unwrap().dockerfile.contains("RUN test -f server.js"));
 }

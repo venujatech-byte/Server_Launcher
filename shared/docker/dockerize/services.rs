@@ -50,9 +50,6 @@ impl Profile {
     pub fn generate(
         self, facts: &Facts, port: u16, startup: &str, runtime: &str, unlocked: bool, compose: Option<Compose<'_>>,
     ) -> Result<Recipe, String> {
-        if self.setup == Setup::Stack {
-            return Err(self.note.into());
-        }
         if port == 0 || (self.setup == Setup::Service && port != self.port) {
             return Err("Use the service’s internal port and change the published port instead.".into());
         }
@@ -87,27 +84,30 @@ impl Profile {
             dockerfile.push_str(&format!("ENV PORT={port} HOST=0.0.0.0\n"));
         }
         dockerfile.push_str(&format!("EXPOSE {port}\n"));
-        if self.setup == Setup::Custom || !self.command.is_empty() {
+        if self.setup != Setup::Service || !self.command.is_empty() {
             let args: Vec<String> = serde_json::from_str(startup)
                 .map_err(|_| "Enter the startup command as a JSON string array.")?;
             if args.is_empty() || args.iter().any(|a| a.is_empty() || a.chars().any(char::is_control))
                 || (self.setup == Setup::Service && startup != self.startup(port)) {
                 return Err("Check the startup arguments before building.".into());
             }
-            if matches!(self.setup, Setup::Source("") | Setup::Npm) && args[0] == "node" {
-                if let Some(file @ ("server.js" | "index.js")) = args.get(1).map(String::as_str) {
-                    if !facts.manifests.has(file) && !facts.manifests.install_needs_source {
-                        return Err(format!("Missing {file}. Review the project folder or startup command."));
-                    }
-                    dockerfile.push_str(&format!(
-                        "RUN test -f {file} || {{ echo 'Missing {file} in /app. Check ignore rules and startup command.' >&2; exit 1; }}\n"
-                    ));
+            let entry = match (self.setup, args[0].as_str(), args.get(1).map(String::as_str)) {
+                (Setup::Source("") | Setup::Npm, "node", Some(file @ ("server.js" | "index.js"))) => Some(file),
+                (Setup::Npm, "npm", Some("start")) if !facts.manifests.scripts.contains("start") => Some("server.js"),
+                _ => None,
+            };
+            if let Some(file) = entry {
+                if !facts.manifests.has(file) && !facts.manifests.install_needs_source {
+                    return Err(format!("Missing {file}. Review the project folder or startup command."));
                 }
+                dockerfile.push_str(&format!(
+                    "RUN test -f {file} || {{ echo 'Missing {file} in /app. Check ignore rules and startup command.' >&2; exit 1; }}\n"
+                ));
             }
             if self.setup == Setup::Npm && args[0] == "npm" {
                 let script = match args.get(1).map(String::as_str) {
-                    Some("start") if !facts.manifests.has("server.js") => Some("start"),
-                    Some("run" | "run-script") => args.get(2).map(String::as_str).filter(|s| !s.starts_with('-')),
+                    Some("run" | "run-script") => Some(args.get(2).map(String::as_str)
+                        .filter(|s| !s.starts_with('-')).ok_or("Choose a script from package.json first; put options after it.")?),
                     _ => None,
                 };
                 if let Some(name) = script.filter(|name| !facts.manifests.scripts.contains(*name)) {
@@ -139,13 +139,20 @@ pub(super) fn resolve(facts: &Facts, launch: Launch) -> Option<Profile> {
     if let Some(project) = applications::profile(command, facts) {
         return Some(project);
     }
+    if !facts.vite && !facts.existing_compose && !facts.existing_dockerfile
+        && facts.manager == Some(PackageManager::Npm) && hints.has("package.json")
+        && !hints.workspace && !hints.bad_lock && facts.lock != LockStatus::Conflicting
+    {
+        return Some(Profile::new("npm project", "node", 3000, Setup::Npm, "")
+            .note("Enter a reviewed startup command using a script from package.json. Saved server commands are not copied."));
+    }
     if facts.vite || facts.manager.is_some() || !command.is_empty() {
         return None;
     }
     if hints.has("redis.conf") {
         infrastructure::profile("redis-server")
     } else if hints.has("Caddyfile") {
-        infrastructure::profile("caddy run --config ./Caddyfile")
+        applications::profile("caddy run --config ./Caddyfile", facts)
     } else if facts.existing_compose {
         infrastructure::profile("docker compose up")
     } else {

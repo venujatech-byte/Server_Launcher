@@ -46,11 +46,16 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D40. Python projects default to 3.12 even when excluded by requires-python | services/applications.rs profile | High | Select a matching 3.10–3.14 slim image for simple whole-minor bounds. Ask for an explicit image for patch pins or unsupported syntax. | Range and override regression passed on Linux. Python container startup unverified. |
 | D41. Legacy Poetry projects lose their name and Python constraint | backend/manifests.rs scan | High | Read tool.poetry metadata as a fallback for missing project fields and translate Python 3 caret ranges. | Linux regression passed. Container startup unverified. |
 | D42. Unlocked Poetry projects can omit runtime dependencies | services/applications.rs python_setup | High | Install the main Poetry dependency group when declared. Preserve the lock check for locked projects and requirements.txt precedence. | Linux regression passed. Container startup unverified. |
-| D43. Failed npm downloads can be mistaken for SSH disconnects | builds/runner.rs Request::run and builds/progress.rs npm_network_hint | Medium | Explain npm DNS and timeout codes on failed generated builds with no existing diagnostic. Preserve SSH errors and avoid guessing from a silent npm ci. | Pending |
+| D43. Failed npm downloads can be mistaken for SSH disconnects | builds/runner.rs Request::run and builds/progress.rs npm_network_hint | Medium | Explain npm DNS and timeout codes on failed generated builds with no existing diagnostic. Preserve SSH errors and avoid guessing from a silent npm ci. | Code present; runtime not verified |
+| D44. Unrecognized npm scripts had no guided build path | services.rs resolve and Profile::generate | Medium | Reuse the npm install recipe for supported single-package projects. Require an explicit startup command; never copy a saved host command. | Regression added |
+| D45. Poetry could declare Uvicorn without installing its entry point | services/applications.rs python_setup | High | Use the project virtual environment explicitly and verify Uvicorn is installed there for FastAPI. | Regression updated; runtime unverified |
+| D46. The .NET recipe published unused output then built again at startup | services/applications.rs profile | Medium | Build once and start with `dotnet run --no-build`. | Regression added; runtime unverified |
+| D47. Caddyfile detection used the packaged-service lookup | services.rs resolve | Medium | Reuse the existing Caddy application profile for detected projects. | Regression added |
+| D48. npm start fallback files could be missing from the build context | services.rs Profile::generate | Medium | Check server.js after installation and COPY when package.json has no explicit start script. | Regression added |
 
 ## Add Server coverage
 
-Both editions use the same menu. The 25 application presets and 15 packaged services have single-image routes. Two presets open Compose. The catalog test in `dockerize/services/tests.rs` enumerates the actual menu and checks recipe generation or stack routing with synthetic inputs. It does not start projects.
+Both editions use the same menu. The 25 application presets and 15 packaged services have single-image routes. Two presets open Compose. The catalog test in `dockerize/services/tests.rs` enumerates the actual menu and checks recipe generation or stack routing with synthetic inputs. It does not start projects. Custom server commands are not translated automatically: use the reviewed npm or custom runtime fields, an existing Dockerfile, or the Compose editor for a multi-service stack.
 
 | Add Server templates | Dockerize route | Check before use |
 | --- | --- | --- |

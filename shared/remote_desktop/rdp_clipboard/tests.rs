@@ -149,6 +149,32 @@ mod tests {
     }
 
     #[test]
+    fn remote_peer_requests_each_advertised_image_format() {
+        let source = super::super::clipboard_image::ClipboardImage {
+            width: 3, height: 2,
+            rgba: vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255,
+                       9, 8, 7, 255, 6, 5, 4, 255, 3, 2, 1, 255],
+        };
+        let mut client = ClipboardBackend::new(false, true, 4096);
+        client.on_ready();
+        client.set_local_image(source.clone());
+        for offer in [png_format(), ClipboardFormat::new(ClipboardFormatId::CF_DIB),
+                      ClipboardFormat::new(ClipboardFormatId::CF_DIBV5)] {
+            let mut peer = ClipboardBackend::new(true, false, 4096);
+            peer.on_ready();
+            let format = offer.id();
+            peer.on_remote_copy(&[offer]);
+            assert_eq!(peer.request_format(), Some(format));
+            client.on_format_data_request(FormatDataRequest { format });
+            let reply = client.reply.take().unwrap();
+            assert!(!reply.is_error());
+            peer.on_format_data_response(reply);
+            assert_eq!(peer.received_image.as_ref(), Some(&source));
+            assert_eq!(peer.request_format(), None);
+        }
+    }
+
+    #[test]
     fn local_image_can_be_requested_in_both_dib_formats() {
         let image = super::super::clipboard_image::ClipboardImage {
             width: 1, height: 2, rgba: vec![255, 0, 0, 255, 0, 0, 255, 255],

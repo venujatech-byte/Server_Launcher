@@ -19,6 +19,12 @@ impl CliprdrBackend for ClipboardBackend {
     }
     fn on_ready(&mut self) {
         self.ready = true;
+        #[cfg(debug_assertions)]
+        trace(format_args!("channel ready"));
+    }
+    #[cfg(debug_assertions)]
+    fn on_format_list_response(&mut self, ok: bool) {
+        trace(format_args!("format-list accepted={ok}"));
     }
     fn on_request_format_list(&mut self) {
         self.initial_format_list_requested = true;
@@ -84,6 +90,13 @@ impl CliprdrBackend for ClipboardBackend {
             }
             _ => FormatDataResponse::new_error(),
         });
+        #[cfg(debug_assertions)]
+        if let Some(reply) = &self.reply {
+            if matches!(request.format, PNG_FORMAT | ClipboardFormatId::CF_DIB | ClipboardFormatId::CF_DIBV5) {
+                trace(format_args!("image request format={} reply_bytes={} error={}",
+                    request.format.0, reply.data().len(), reply.is_error()));
+            }
+        }
     }
     fn on_format_data_response(&mut self, response: FormatDataResponse<'_>) {
         let Some(format) = self.pending.take() else {

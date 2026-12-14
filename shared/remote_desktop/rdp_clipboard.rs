@@ -34,3 +34,11 @@ impl ClipboardBackend {
 include!("rdp_clipboard/formats.rs");
 
 include!("rdp_clipboard/tests.rs");
+
+#[cfg(debug_assertions)]
+pub(super) fn trace(event: std::fmt::Arguments<'_>) {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ENABLED.get_or_init(|| std::env::var("SL_RD_CLIPTRACE").as_deref() == Ok("1")) {
+        eprintln!("[SL_RD] clipboard {event}");
+    }
+}

@@ -9,6 +9,8 @@ use super::{
     vnc::{Connection, Input},
 };
 use crate::config::SshRemoteHost;
+#[cfg(debug_assertions)]
+use super::rdp_clipboard::trace;
 use ironrdp::{
     cliprdr::{
         pdu::{ClipboardFormat, ClipboardFormatId},
@@ -438,6 +440,10 @@ fn run(
             if clipboard_ready == Some(false)
                 && matches!(&event, Input::ClipboardText(_) | Input::ClipboardImage(_) | Input::ClipboardFiles(_))
             {
+                #[cfg(debug_assertions)]
+                if matches!(&event, Input::ClipboardImage(_)) {
+                    trace(format_args!("image queued before ready"));
+                }
                 pending_clipboard_offer = Some(event);
                 continue;
             }
@@ -519,6 +525,8 @@ fn run(
                     }
                 }
             } else if let Input::ClipboardImage(image) = &event {
+                #[cfg(debug_assertions)]
+                trace(format_args!("local image received channel_ready={clipboard_ready:?} direction={:?}", profile.clipboard));
                 if matches!(
                     profile.clipboard,
                     Clipboard::Both | Clipboard::LocalToRemote
@@ -533,6 +541,8 @@ fn run(
                             ]) {
                                 if let Ok(packet) = stage.process_svc_processor_messages(offer) {
                                     framed.write_all(&packet)?;
+                                    #[cfg(debug_assertions)]
+                                    trace(format_args!("image offer sent: PNG DIB DIBV5"));
                                 }
                             }
                         }
@@ -605,6 +615,8 @@ fn run(
                 ctx.request_repaint();
             }
             let sent_clipboard = reply.as_ref().is_some_and(|reply| !reply.is_error());
+            #[cfg(debug_assertions)]
+            let had_reply = reply.is_some();
             let response = reply.and_then(|reply| {
                 stage
                     .get_svc_processor_mut::<CliprdrClient>()?
@@ -615,6 +627,8 @@ fn run(
                 .and_then(|message| stage.process_svc_processor_messages(message).ok())
             {
                 framed.write_all(&packet)?;
+                #[cfg(debug_assertions)]
+                trace(format_args!("format reply submitted ok={sent_clipboard}"));
                 if sent_clipboard {
                     state
                         .lock()
@@ -622,6 +636,11 @@ fn run(
                         .clipboard_sent
                         .store(true, Ordering::Relaxed);
                     ctx.request_repaint();
+                }
+            } else if cfg!(debug_assertions) {
+                #[cfg(debug_assertions)]
+                if had_reply {
+                    trace(format_args!("reply not submitted"));
                 }
             }
             let file_response = file_response.and_then(|response| {

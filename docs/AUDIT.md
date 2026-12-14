@@ -336,6 +336,24 @@ Use the native acceptance checklist above for each shared screen.
 - **F-890 (low, refactored):** Both editions’ `src/apps/mod.rs:20` repeat the manager. Outside the update-result loop, 2,693 Rust tokens match after ignoring formatting and optional trailing commas in imports and calls. Share the manager in `shared/apps/manager.rs`. Keep each loop local: only the Windows edition on Windows excludes non-Winget update results. No changes to package actions, visuals or privileges.
 - **F-840 (low, refactored):** The first 137 lines of both `src/app/sensors/charts/power.rs:1` files are byte-identical. Share that renderer in `shared/app/sensors/charts/power.rs`. Keep the Windows-only estimation model, both call sites, color values and 100 ms animation timing unchanged. No native pixel or CPU claim.
 
+### F-891 · Package name sorting (low, synthetic evidence)
+
+`shared/apps/manager.rs:351` at `e678b0ea` allocated two lowercase strings per name comparison when package discovery or a filter change rebuilt the list. Fold ASCII bytes in the comparator only when **both** names fit in 16 bytes. Longer common prefixes slowed the unbounded version; longer and non-ASCII names keep full Unicode lowercase. No key cache, new dependency, scan scheduling change or change to the unstable sort and its tie rules.
+
+Paired synthetic `rebuild_filter` CPU, **microseconds per rebuild** for 4,096 entries, before → after. Both edition models ran on **one Linux test system**, not native Windows. The standalone fixture compiled the actual method and model types with an unused icon placeholder (`rustc 1.100.1 -O`). Four warm-up pairs preceded 24 alternating-order pairs; these are process CPU medians.
+
+| Generated names | Linux model | Windows model |
+| --- | ---: | ---: |
+| Short ASCII packages | 1,854.50 → 1,012.25 | 1,722.25 → 964.25 |
+| Every fifth name includes Unicode | 3,136.50 → 2,639.75 | 2,972.25 → 2,476.25 |
+| All include Unicode | 9,868 → 10,085.50 | 9,359 → 9,286 |
+| 24 bytes, common prefix | 1,544.50 → 1,604 | 1,617 → 1,589.50 |
+| 32 bytes, common prefix | 1,250 → 1,252.50 | 1,170 → 1,206.50 |
+
+All 10,800 filter, sort, direction and search cases returned the same full index sequence, including ties. The short ASCII and mixed cases used less CPU in all 24 pairs. Fallback cases varied, up to 3.9% slower here. This is **not** a measurement of idle CPU, frame rate, package scan duration or the desktop application.
+
+For these three follow-ups alone, estimated non-test Rust outside `shared/docker` changed 122,806 → 122,462 (manager) → 122,326 (waveform) → 122,338 (sort). No feature or visual changes were intended.
+
 ## Consolidated `materaudit` checkpoint
 
 ### Main changes

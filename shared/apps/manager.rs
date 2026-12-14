@@ -348,7 +348,7 @@ impl AppsManagerState {
             let a = &apps[ia];
             let b = &apps[ib];
             let ord = match col {
-                AppSortCol::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                AppSortCol::Name => compare_app_names(&a.name, &b.name),
                 AppSortCol::Source => a.source.label().cmp(b.source.label()),
                 AppSortCol::Version => a.version.cmp(&b.version),
                 AppSortCol::Size => a.size_bytes.unwrap_or(0).cmp(&b.size_bytes.unwrap_or(0)),
@@ -365,5 +365,29 @@ impl AppsManagerState {
         });
 
         self.filtered_indices = indices;
+    }
+}
+
+// Avoid two allocations for short ASCII package names. On long common
+// prefixes the standard library's bulk lowercase was faster in the fixture.
+fn compare_app_names(a: &str, b: &str) -> std::cmp::Ordering {
+    if a.len().max(b.len()) <= 16 && a.is_ascii() && b.is_ascii() {
+        let lower = |byte: u8| byte.to_ascii_lowercase();
+        a.bytes().map(lower).cmp(b.bytes().map(lower))
+    } else {
+        a.to_lowercase().cmp(&b.to_lowercase())
+    }
+}
+
+#[test]
+fn package_name_order_matches_full_lowercase() {
+    let names = [
+        "", "A", "a", "Z", "[", "a1", "a_2", "ΣΟΣ", "σος", "İ", "i\u{307}",
+        "0123456789ABCDEf", "0123456789abcdef", "0123456789abcdefG",
+    ];
+    for a in names {
+        for b in names {
+            assert_eq!(compare_app_names(a, b), a.to_lowercase().cmp(&b.to_lowercase()));
+        }
     }
 }

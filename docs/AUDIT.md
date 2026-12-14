@@ -305,3 +305,14 @@ unexplained pixel change fails. Do not use real secrets in screenshots.
 - **F-604**: L/W `src/app/ssh/terminal.rs:1` duplicate the remote terminal; compile one implementation from `shared/`.
 - **F-605**: L/W `src/apps/install.rs:1` and `apps/linux.rs`, `apps/remote.rs` duplicate the installer and package discovery; compile one implementation from `shared/`.
 - **F-606**: L/W `src/lucide.rs:1` duplicate the Lucide definitions and font setup; compile one implementation from `shared/`. The asset roots moved relative to the module; both crates' Lucide and Inter files are byte-identical. Continue embedding each crate's own fonts.
+
+### F-618 · CI checkout scope (low)
+
+At baseline, build-and-publish.yml:26,111,297, linux-tarball.yml:16 and
+windows-store-package.yml:17 rely on [checkout's default Git credential
+persistence](https://github.com/actions/checkout/blob/11d5960a326750d5838078e36cf38b85af677262/action.yml#L47-L49).
+Disable it at all five sites: changelog generation needs only the existing local
+history, and [release publishing gets its own token](https://github.com/softprops/action-gh-release/blob/3bb12739c298aeb8a4eeaf626c5b8d85266b0e65/action.yml#L42-L45).
+All 20 external action uses are pinned to full SHAs; the reusable workflow
+is local. Default contents:read and publish-only contents:write are unchanged.
+YAML structure and actionlint checked; hosted builds and releases not run.

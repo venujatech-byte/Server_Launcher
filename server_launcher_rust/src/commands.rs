@@ -12,6 +12,9 @@ use std::sync::{
 };
 use std::thread;
 
+#[cfg(windows)]
+pub use launcher_core::hide_console;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalCommandStatus {
     Idle,

@@ -12,16 +12,7 @@ use std::sync::{
 };
 use std::thread;
 
-/// Background console programs must not flash a console over the GUI.
-pub fn hide_console(command: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
-    #[cfg(not(windows))]
-    let _ = command;
-}
+pub use launcher_core::hide_console;
 
 #[cfg(windows)]
 pub fn stop_process_tree(pid: u32) {

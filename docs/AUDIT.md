@@ -66,26 +66,26 @@ Non-test baseline for this checkpoint: 209,913 lines (syntax-tree estimate; excl
 | F-101 | Low | `shared/docker/*` module roots | Replace sibling module roots with directory `mod.rs` without changing behavior. | Fixed |
 | F-401 | Medium | `src/modals.rs` and server host form | Share exact duplicate UI bodies and preserve both layouts. | Fixed |
 | F-402 | Medium | `remote_desktop/probe.rs` | Share identical probe helpers without changing commands or sequence. | Fixed |
-| F-403 | Medium | `remote_desktop/rdp.rs` and `rdp_clipboard.rs` | Share exact common RDP helpers and keep platform-specific paths. | In verification |
-| F-404 | Medium | `remote_desktop/vnc.rs` | Share exact common VNC helpers and keep platform-specific paths. | In verification |
-| F-405 | Medium | `app/commands.rs`, `app/listeners.rs` | Share exact duplicate desktop command and listener helpers. | In verification |
-| F-406 | Medium | ADB backend and viewer | Share exact duplicate ADB helpers without changing native platform handlers. | In verification |
-| F-407 | Medium | `app/sensors/` | Share equivalent sensor UI while retaining Windows-only controls. | Planned for next checkpoint |
-| F-212 | Medium | `shared/docker/page/connection.rs` | Clarify unverified key, changed key, sign-in, access, CLI and daemon errors without echoing remote diagnostics. | In verification |
-| F-213 | Low | `shared/docker/containers/row_menu.rs` | Explain disabled row actions rather than leaving controls without feedback. | In verification |
-| F-215 | Low | `shared/docker/mod.rs` | Import test-only helpers only within test scope. | In verification |
-| F-216 | Low | `shared/docker/jobs/backend.rs` | Remove a private job submission passthrough. | In verification |
-| F-217 | Low | `shared/docker/containers/details.rs` | Use a single selection check for all detail tabs. | In verification |
-| F-218 | High | Windows `app.rs` systemd queue | Require previously verified SSH host keys and ignore project CWD for Docker daemon restart. | In verification |
-| F-219 | Medium | Windows `app.rs` systemd results | Report remote Docker restart results in Jobs and refresh the active engine. | In verification |
+| F-403 | Medium | `remote_desktop/rdp.rs` and `rdp_clipboard.rs` | Share exact common RDP helpers and keep platform-specific paths. | Included in backend checkpoint |
+| F-404 | Medium | `remote_desktop/vnc.rs` | Share exact common VNC helpers and keep platform-specific paths. | Included in backend checkpoint |
+| F-405 | Medium | `app/commands.rs`, `app/listeners.rs` | Share exact duplicate desktop command and listener helpers. | Deferred to keep UI sources untouched |
+| F-406 | Medium | ADB backend (viewer excluded) | Share exact duplicate ADB helpers without changing native platform handlers. | Included in backend checkpoint |
+| F-407 | Medium | `app/sensors/` | Share equivalent sensor UI while retaining Windows-only controls. | Deferred to keep UI sources untouched |
+| F-212 | Medium | `shared/docker/page/connection.rs` | Clarify unverified key, changed key, sign-in, access, CLI and daemon errors without echoing remote diagnostics. | Deferred to keep UI sources untouched |
+| F-213 | Low | `shared/docker/containers/row_menu.rs` | Explain disabled row actions rather than leaving controls without feedback. | Deferred to keep UI sources untouched |
+| F-215 | Low | `shared/docker/mod.rs` | Import test-only helpers only within test scope. | Included in backend checkpoint |
+| F-216 | Low | `shared/docker/jobs/backend.rs` | Remove a private job submission passthrough. | Included in backend checkpoint |
+| F-217 | Low | `shared/docker/containers/details.rs` | Use a single selection check for all detail tabs. | Deferred to keep UI sources untouched |
+| F-218 | High | Windows `app.rs` systemd queue | Require previously verified SSH host keys and ignore project CWD for Docker daemon restart. | Deferred to keep UI sources untouched |
+| F-219 | Medium | Windows `app.rs` systemd results | Report remote Docker restart results in Jobs and refresh the active engine. | Deferred to keep UI sources untouched |
 | F-002 | Medium | `remote_desktop/setup/`, platform key maps | Share the installer implementation, script assets, and input mapping. | Fixed |
 | F-003 | High | `.github/workflows/build-and-publish.yml` | Limit write permission to the release publishing job. | Fixed |
 | F-005 | High | `shared/docker/transport/ssh_engine.rs` | Constrain noninteractive SSH sessions and preserve explicit forwarding behavior. | Fixed |
 | F-008 | Medium | `.github/workflows/` | Pin third-party actions to verified upstream commits. | Fixed |
 | F-110 | Medium | Remote-desktop profiles, editor and session helpers | Use shared implementations for identical platform code. | Fixed |
 | F-310 | High | SSH control socket directory | Use owner-only access from creation. | Fixed |
-| F-311–312 | High | SSH diagnostics and common quoting | Hold remaining checked changes for the next checkpoint. | In verification |
-| F-313–317 | High | Cargo dependency locks | Narrow security updates after workspace lock consolidation. | Pending integration |
+| F-311–312 | High | SSH diagnostics and benchmark output | Redact SSH credential diagnostics and keep timing CSV separate from diagnostics. | Included in backend checkpoint |
+| F-313–317 | High | Cargo dependency locks | Narrow security updates after workspace lock consolidation. | Included in backend checkpoint |
 
 ## Checkpoint 1
 
@@ -104,26 +104,35 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 | --- | --- | --- |
 | F-403 | RDP audio, gateway, display protocol and clipboard backend sharing | Verified in both editions; native not run |
 | F-404 | VNC handshake, framebuffer and pixel decoder sharing | Verified in both editions; native not run |
-| F-111B | Share only the identical package job queue and WinGet worker; leave installer rendering unchanged. | In verification |
+| F-111B | Share only the identical package job queue and WinGet worker; leave installer rendering unchanged. | Checked on Linux and Windows GNU |
 | F-311 | Redact SSH host credentials from Debug | Verified in both editions |
 | F-312 | Separate SSH benchmark timing output from diagnostics | Bash syntax and both Cargo checks passed; live host not run |
 | F-318 | Share SSH credential validation and policy flags | Verified in both editions |
 | F-215 | Import Docker helpers only in tests that use them | Verified in both editions |
-| F-216 | Remove a private Docker job submission wrapper | In verification |
-| F-102 | Directory root for the shared SSH transport | Planned |
-| F-120–121 | Preserve original frontend paths while consolidating Cargo workspace and log core | In verification |
-| F-313–317 | Narrow lockfile advisory updates | In verification |
-| F-410 | Share common telemetry script while preserving each edition's original payload exactly. | In verification |
-| F-320–321 | Share SSH listener parsing and bounded capture without changing authentication, native callbacks, or UI. | In verification |
-| F-411 | Share equivalent sensor data and counter collectors; preserve data and platform-specific behavior. | In verification |
-| F-412 | Share common Bluetooth backend parsers/commands with no UI changes. | In verification |
-| F-530 | Keep local script sudo askpass credentials as private data rather than executable text, sharing setup across editions. | In verification |
-| F-531 | Share identical local script privilege checks while retaining native stubs and output text. | In verification |
-| F-322 | Share backend terminal/SSH configuration import helpers while preserving parsing, trust policy and output. | In verification |
-| F-323 | Update locked Tokio to the nearest release covering the RustSec I/O-safety advisory. | In verification |
-| F-324 | Share equivalent SSH transport and listener backend helpers. | In verification |
-| F-325 | Share equivalent remote power action helpers without altering authorization or messages. | In verification |
-| F-413 | Review VNC clipboard and other protocol backends for safe sharing without edits to viewer or input files. | In review |
+| F-216 | Remove a private Docker job submission wrapper | Checked on Linux and Windows GNU |
+| F-102 | Directory root for the shared SSH transport | Checked on Linux and Windows GNU |
+| F-120–121 | Preserve original frontend paths while consolidating Cargo workspace and log core | Checked on Linux and Windows GNU |
+| F-313–317 | Narrow lockfile advisory updates | Checked on Linux and Windows GNU |
+| F-410 | Share common telemetry script while preserving each edition's original payload exactly. | Checked on Linux and Windows GNU |
+| F-320–321 | Share SSH listener parsing and bounded capture without changing authentication, native callbacks, or UI. | Checked on Linux and Windows GNU |
+| F-411 | Share equivalent sensor data and counter collectors; preserve data and platform-specific behavior. | Checked on Linux and Windows GNU |
+| F-412 | Share common Bluetooth backend parsers/commands with no UI changes. | Checked on Linux and Windows GNU |
+| F-530 | Keep local script sudo askpass credentials as private data rather than executable text, sharing setup across editions. | Checked on Linux and Windows GNU |
+| F-531 | Share identical local script privilege checks while retaining native stubs and output text. | Checked on Linux and Windows GNU |
+| F-322 | Share backend terminal/SSH configuration import helpers while preserving parsing, trust policy and output. | Checked on Linux and Windows GNU |
+| F-323 | Update locked Tokio to the nearest release covering the RustSec I/O-safety advisory. | Checked on Linux and Windows GNU |
+| F-324 | Share equivalent SSH transport and listener backend helpers. | Checked on Linux and Windows GNU |
+| F-325 | Share equivalent remote power action helpers without altering authorization or messages. | Checked on Linux and Windows GNU |
+| F-413 | Share clipboard codecs and VNC MIME queries without edits to viewer or input files. | Checked on Linux and Windows GNU |
+| F-124 | Share saved configuration while preserving the platform defaults and credential redaction. | Checked on Linux and Windows GNU |
+| F-125 | Share the service lifecycle, health, logs and terminal backend with native adapters. | Checked on Linux and Windows GNU |
+| F-126 | Share power profiles and keep the Linux charge-limit safeguards. | Checked on Linux and Windows GNU |
+| F-127 | Share process inspection while preserving platform identity checks. | Checked on Linux and Windows GNU |
+| F-128 | Share systemd unit/service handling and retain the native Windows service backend. | Checked on Linux and Windows GNU |
+| F-129 | Share port detection and retain both process-identity policies. | Checked on Linux and Windows GNU |
+| F-414 | Share the equivalent remote desktop tunnel backend and keep original SSH options. | Checked on Linux and Windows GNU |
+| F-326 | Bind Windows tunnel askpass to the saved host while retaining the trust policy and prompt behavior. | Awaiting final integration |
+| F-415 | Prefer the locked Poetry environment over an exported requirements file when applicable. | Awaiting final integration |
 
 ## Previous audit evidence
 
@@ -135,7 +144,3 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 | [Dockerize preset audit](docker/DOCKERIZE_AUDIT.md) | Base includes the custom npm-start and Caddy routing fixes. Retain the preset coverage and manual Dockerfile routes; builds and startup across the matrix are not verified here. |
 
 See [architecture](ARCHITECTURE.md), [security notes](SECURITY.md), the [Docker guide](DOCKER.md), and [open verification](TODO.md).
-
-- **F-414:** Share the equivalent remote desktop tunnel backend only if platform behavior and SSH options are identical. The viewer and preview controls are excluded.
-- **F-326:** Apply the existing saved-host credential binding to Windows tunnel askpass without changing host trust policy or prompts.
-- **F-415:** Prefer the declared locked Poetry environment over an exported requirements file when appropriate, without changing UI, uv, or the manual Dockerfile route.

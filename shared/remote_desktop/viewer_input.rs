@@ -165,7 +165,6 @@ impl Viewer {
                     let input = connection.lock().unwrap().input_handle();
                     if let Some(input) = input {
                         self.keyboard_capture_feedback = None;
-                        self.capture.set_native_modifiers(true, |event| input.send(event));
                         self.native_keyboard_attempted = true;
                         self.native_keyboard = Some(super::windows_keyboard::NativeKeyboardCapture::start(
                             input,
@@ -193,7 +192,9 @@ impl Viewer {
         #[cfg(windows)]
         {
             if let Some(connection) = &self.connection {
-                let hook_owns_modifiers = self.native_keyboard.is_some();
+                // A worker exists before it has installed its hook. Keep egui responsible
+                // until poll_ready has confirmed installation.
+                let hook_owns_modifiers = self.native_keyboard.as_ref().is_some_and(|hook| hook.is_active());
                 self.capture.set_native_modifiers(hook_owns_modifiers, |event| connection.lock().unwrap().send_input(event));
             }
             #[cfg(debug_assertions)]

@@ -636,6 +636,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plain_typing_has_one_route_and_preserves_press_and_release() {
+        use ironrdp::pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
+        for system_keys in [true, false] {
+            assert_eq!(captures_key(DesktopProtocol::Rdp, 0x41, false, system_keys), system_keys);
+            assert!(!captures_key(DesktopProtocol::Vnc, 0x41, false, system_keys));
+        }
+        let mut encoder = crate::remote_desktop::rdp_input::Encoder::default();
+        let mut packets = Vec::new();
+        for pressed in [true, false] {
+            let event = remote_key(DesktopProtocol::Rdp, 0x41, 0x1e, false, pressed).unwrap();
+            encoder.encode(event, &mut packets);
+            assert!(matches!(remote_key(DesktopProtocol::Vnc, 0x41, 0x1e, false, pressed),
+                Some(Input::Key { keysym: 0x61, pressed: state, .. }) if state == pressed));
+        }
+        assert_eq!(packets, [
+            FastPathInputEvent::KeyboardEvent(KeyboardFlags::empty(), 0x1e),
+            FastPathInputEvent::KeyboardEvent(KeyboardFlags::RELEASE, 0x1e),
+        ]);
+    }
+
+    #[test]
     fn logo_keys_match_the_viewer_send_keys_path() {
         for protocol in [DesktopProtocol::Rdp, DesktopProtocol::Vnc] {
             assert!(matches!(remote_key(protocol, 0x5b, 0x5b, true, true),

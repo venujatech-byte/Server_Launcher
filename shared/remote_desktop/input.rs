@@ -558,6 +558,25 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn modifier_ownership_releases_then_restores_egui() {
+        let mut capture = Capture::new(false, false);
+        let mut events = Vec::new();
+        let mut send = |event| {
+            if let Input::Key { keysym, pressed, .. } = event {
+                events.push((keysym, pressed));
+            }
+        };
+        let held = Modifiers { ctrl: true, ..Modifiers::NONE };
+        capture.sync_modifiers(held, &mut send);
+        capture.set_native_modifiers(true, &mut send);
+        capture.sync_modifiers(held, &mut send);
+        capture.set_native_modifiers(false, &mut send);
+        capture.sync_modifiers(held, &mut send);
+        assert_eq!(events, [(0xffe3, true), (0xffe3, false), (0xffe3, true)]);
+    }
+
     #[test]
     fn keyboard_capture_forwards_keys_without_a_canvas_or_framebuffer() {
         let mut capture = Capture::new(false, false);

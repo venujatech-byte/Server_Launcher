@@ -187,6 +187,7 @@ Wall-clock timings and desktop interactions are **not measured**.
 | A167. Refresh can reuse a stalled SSH master after a timeout. | page/header.rs header_actions and page/connection.rs refresh | High | Drop the selected session on recovery, including list failures and toolbar reconnect. | Fresh engine probe without restarting the app. Timing not measured. | Implemented, tests compiled only. |
 | A168. Refreshing a remote view leaves the app header offline after an SSH timeout. | Both editions, app/ssh/connection.rs ensure_remote_connected and app/ssh/listeners.rs | High | Retry cached SSH errors on explicit Servers or Docker refresh. Keep automatic checks single-flight. | Update the selected host status without restarting. | Implemented, tests compiled only. |
 | A169. Remote builds use the short SSH keepalive limit. | builds/runner.rs remote and both remote.rs ssh_transport functions | High | Use a dedicated SSH session with eight missed replies at 15-second intervals for builds only. | More tolerance for temporary stalls. Timing not measured. | Implemented, regression compiled only. |
+| A170. A disconnected SSH build can leave an empty result in Dockerize. | builds/runner.rs remote and dockerize/review/build.rs show_result | Medium | Preserve unknown outcome and provide image verification steps on SSH exit 255. | Avoid blindly resubmitting a build or trusting an old tag. | Implemented, regression compiled only. |
 
 ## Static CLI and SSH invocation counts
 

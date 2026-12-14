@@ -180,7 +180,8 @@ cat -- "$stage/metadata.json"
         }
         Ok(Output {
             stdout: Vec::new(),
-            ..output
+            stderr: remote_diagnostic(output.status.code(), self.check).as_bytes().to_vec(),
+            status: output.status,
         })
     }
 
@@ -249,4 +250,22 @@ pub(super) fn read_preview(file: File, limit: u64) -> io::Result<String> {
     let mut bytes = Vec::new();
     file.take(limit).read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn remote_diagnostic(code: Option<i32>, check: bool) -> &'static str {
+    match (code, check) {
+        (Some(255), false) => "SSH ended before the build was confirmed. Reconnect to this engine, then open Jobs and select Recheck engine state. The tag may still point to an older image. Check its ID before retrying.",
+        (Some(255), true) => "SSH ended before the Dockerfile check was confirmed. Reconnect to this engine and retry the check.",
+        _ => "",
+    }
+}
+
+#[test]
+fn interrupted_builds_offer_reconciliation_without_claiming_success() {
+    let message = remote_diagnostic(Some(255), false);
+    assert!(message.contains("Recheck engine state") && message.contains("older image"));
+    assert!(!remote_diagnostic(Some(255), true).contains("image"));
+    for code in [Some(0), Some(1), None] {
+        assert!(remote_diagnostic(code, false).is_empty());
+    }
 }

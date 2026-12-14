@@ -160,3 +160,22 @@ fn python_profiles_respect_whole_minor_ranges_and_leave_patch_pins_for_review() 
         assert!(generate("python:3.11.4-slim").is_ok());
     }
 }
+
+#[test]
+fn legacy_poetry_metadata_supplies_missing_project_defaults() {
+    let poetry = "[tool.poetry]\nname='web-api'\n[tool.poetry.dependencies]\npython='^3.13'\nfastapi='*'";
+    for (prefix, name, image) in [
+        ("", "web-api", "python:3.13-slim"),
+        ("[project]\nname='web'\nrequires-python='>=3.14'\n", "web", "python:3.14-slim"),
+    ] {
+        let facts = detect(|_| Ok(false), |file, _| Ok(match file {
+            "pyproject.toml" => Some(format!("{prefix}{poetry}")),
+            "poetry.lock" => Some("fixture".into()),
+            _ => None,
+        })).unwrap();
+        assert_eq!(facts.manifests.project.as_deref(), Some(name));
+        let profile = resolve(&facts, Launch::default()).unwrap();
+        assert_eq!(profile.name, "FastAPI");
+        assert_eq!(profile.base, image);
+    }
+}

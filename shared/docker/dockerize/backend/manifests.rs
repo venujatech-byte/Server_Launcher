@@ -92,12 +92,20 @@ impl Manifests {
                     let project = doc.get("project");
                     result.pep621 = project.is_some();
                     let field = |key: &str| project?.get(key)?.as_str().map(str::to_owned);
-                    result.project = field("name");
+                    let poetry = doc.get("tool").and_then(|t| t.get("poetry"));
+                    result.project = field("name").or_else(|| Some(poetry?.get("name")?.as_str()?.to_owned()));
                     result.python = field("requires-python");
                     if let Some(deps) = project.and_then(|p| p.get("dependencies")?.as_array()) {
                         result.python_dependencies(deps.iter().filter_map(toml::Value::as_str));
                     }
-                    if let Some(deps) = doc.get("tool").and_then(|t| t.get("poetry")?.get("dependencies")?.as_table()) {
+                    if let Some(deps) = poetry.and_then(|p| p.get("dependencies")?.as_table()) {
+                        if let Some(range) = deps.get("python").and_then(toml::Value::as_str) {
+                            // Poetry's ^3.x permits later minors below 4.
+                            result.python.get_or_insert_with(|| match range.strip_prefix("^3.") {
+                                Some(minor) => format!(">=3.{minor},<4"),
+                                None => range.to_owned(),
+                            });
+                        }
                         result.python_dependencies(deps.keys().map(String::as_str));
                     }
                 }

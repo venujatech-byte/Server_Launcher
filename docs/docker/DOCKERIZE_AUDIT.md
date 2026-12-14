@@ -44,6 +44,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D38. Older image inventory can consume the built image selection | images/mod.rs Images::focus | Medium | Cancel pending inventory and clear old details before resolving the built image on a fresh read. | Regression passed on Linux |
 | D39. View Image can focus the wrong tag for an implicit latest or Docker Hub shorthand | images/mod.rs Images::render | Medium | Compare normalized registry, repository and tag among rows with the verified image ID. | Regression passed on Linux |
 | D40. Python projects default to 3.12 even when excluded by requires-python | services/applications.rs profile | High | Select a matching 3.10–3.14 slim image for simple whole-minor bounds. Ask for an explicit image for patch pins or unsupported syntax. | Range and override regression passed on Linux. Python container startup unverified. |
+| D41. Legacy Poetry projects lose their name and Python constraint | backend/manifests.rs scan | High | Read tool.poetry metadata as a fallback for missing project fields and translate Python 3 caret ranges. | Linux regression passed. Container startup unverified. |
 
 ## Add Server coverage
 
@@ -73,7 +74,7 @@ Both editions use the same menu. The 25 application presets and 15 packaged serv
 
 Local Linux checks on 2026-12-14 used disposable projects, Buildx, the Node 24 development Dockerfile strings extracted from templates.rs and manually prepared tar contexts. The launcher UI was not run.
 
-The approved Linux run of `cargo test --locked --offline docker::dockerize::` passed 41 tests with 773 filtered out. It covered recipe generation or stack routing for all 42 menu entries, local snapshot filtering and simulated SSH file operations. The run covers changes through D32. A later filtered Linux run through D40 passed 50 tests, including image selection, build progress and job diagnostics. No live SSH session was used.
+The approved Linux run of `cargo test --locked --offline docker::dockerize::` passed 41 tests with 773 filtered out. It covered recipe generation or stack routing for all 42 menu entries, local snapshot filtering and simulated SSH file operations. The run covers changes through D32. A later filtered Linux run through D41 passed 51 tests, including image selection, build progress and job diagnostics. No live SSH session was used.
 
 | Sample | Observed result |
 | --- | --- |

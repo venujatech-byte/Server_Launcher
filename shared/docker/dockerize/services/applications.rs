@@ -124,7 +124,7 @@ pub(super) fn python_setup(facts: &Facts, profile: Profile) -> Result<String, St
     let install = if files.has("requirements.txt") {
         "-r requirements.txt"
     } else if files.has("pyproject.toml") && files.has("poetry.lock") {
-        let mut steps = String::from("ENV POETRY_VIRTUALENVS_IN_PROJECT=true\nRUN python -m pip install --no-cache-dir poetry && poetry install --no-root --only main\nENV PATH=/app/.venv/bin:$PATH\n");
+        let mut steps = String::from("RUN test -s poetry.lock && test -s pyproject.toml || { echo 'Include poetry.lock and pyproject.toml in the build context.' >&2; exit 1; }\nENV POETRY_VIRTUALENVS_IN_PROJECT=true\nRUN python -m pip install --no-cache-dir poetry && poetry install --no-root --only main\nENV PATH=/app/.venv/bin:$PATH\n");
         if profile.name == "FastAPI" && !files.dependencies.contains(&"uvicorn") {
             steps.push_str("RUN python -m pip install --no-cache-dir uvicorn\n");
         }

@@ -77,7 +77,8 @@ fn poetry_lock_takes_priority_over_unlocked_project_install() {
     })).unwrap();
     let profile = resolve(&facts, Launch::default()).unwrap();
     let steps = applications::python_setup(&facts, profile).unwrap();
-    assert!(steps.contains("poetry install --no-root --only main"));
+    let (guard, _) = steps.split_once("poetry install --no-root --only main").unwrap();
+    assert!(guard.contains("test -s poetry.lock && test -s pyproject.toml"));
     assert!(steps.contains("PATH=/app/.venv/bin:$PATH"));
     assert!(steps.contains("pip install --no-cache-dir uvicorn"));
 }

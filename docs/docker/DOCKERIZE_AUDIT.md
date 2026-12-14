@@ -32,6 +32,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D26. Jobs Rebuild can substitute an unrelated Dockerfile for a temporary recipe | builds/mod.rs rebuild_spec | High | Restrict disk recipe replay to disk builds and explain how to retry through Servers. | Regression compiled only |
 | D27. Public port selection follows a changed project or machine | review/form.rs project_folder and review/mod.rs invalidate_for_host_change | High | Restore loopback when the directory, source, target or saved host binding changes. | Regression compiled only |
 | D28. Node preset can point at a missing root script | services.rs Profile::generate | High | Validate reviewed server.js and index.js against detected files. Allow source-dependent installs that may generate files. | Regression compiled only |
+| D29. Ignoring poetry.lock allows dependency resolution without the reviewed lock | services/applications.rs python_setup | High | Require both Poetry inputs inside the image before installing on either engine. | Regression compiled only |
 
 ## Add Server coverage
 

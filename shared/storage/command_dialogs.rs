@@ -2,6 +2,10 @@ use super::*;
 
 impl LauncherApp {
     pub fn export_commands_to_file_dialog(&mut self, host_id: Option<&str>) {
+        if let Err(error) = self.require_legacy_settings_access() {
+            self.saved_command_status_msg = Some(Self::document_status(Err(error)));
+            return;
+        }
         let Some(path) = rfd::FileDialog::new()
             .set_title("Export Saved Commands")
             .set_file_name("saved_commands.json")
@@ -16,6 +20,10 @@ impl LauncherApp {
     }
 
     pub fn import_commands_from_file_dialog(&mut self, host_id: Option<&str>) {
+        if let Err(error) = self.require_legacy_settings_access() {
+            self.saved_command_status_msg = Some(Self::document_status(Err(error)));
+            return;
+        }
         let Some(path) = rfd::FileDialog::new()
             .set_title("Import Saved Commands")
             .add_filter("JSON Files (*.json)", &["json"])

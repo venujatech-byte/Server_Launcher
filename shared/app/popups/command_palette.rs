@@ -53,6 +53,9 @@ impl LauncherApp {
                 self.persist_config();
             }
             ModalAction::ExecutePaletteAction(PaletteAction::ToggleAppAutostart) => {
+                if !self.legacy_settings_action_allowed() {
+                    return;
+                }
                 let current = crate::autostart::is_app_autostart_enabled();
                 let _ = crate::autostart::set_app_autostart(!current);
                 self.app_autostart = !current;

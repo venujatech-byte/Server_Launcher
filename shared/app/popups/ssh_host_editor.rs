@@ -1,6 +1,19 @@
 impl LauncherApp {
     fn show_ssh_host_editor_popup(&mut self, ctx: &Context, p: &crate::theme::ThemePalette) -> bool {
-        if let Some((host_id, protocol)) = self.desktop_sessions.take_edit_request() {
+        let request = self.desktop_sessions.take_edit_request();
+        if let Err(error) = self.require_legacy_settings_access() {
+            // The editor may start desktop credential staging inside render,
+            // before there is a save candidate for the encrypted writer.
+            if self.ssh_host_modal.open || request.is_some() {
+                self.ssh_host_modal = Default::default();
+                self.import_status_msg = Some((error, true, Instant::now()));
+                ctx.request_repaint();
+                return true;
+            }
+            return false;
+        }
+
+        if let Some((host_id, protocol)) = request {
             if let Some(host) = self.ssh_hosts.iter().find(|host| host.id == host_id) {
                 self.ssh_host_modal.open_desktop(host, protocol);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));

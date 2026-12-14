@@ -1,10 +1,10 @@
 impl LauncherApp {
     fn settings_remote_desktop(&mut self, ui: &mut Ui, palette: &crate::theme::ThemePalette) {
         let previous = self.remote_desktop_settings.clone();
-        let saved_pins = crate::remote_desktop::trust::saved_pins(
-            &self.config_path,
-            &self.ssh_hosts,
-        );
+        let saved_pins = self.require_legacy_settings_access().and_then(|()| {
+            crate::remote_desktop::trust::saved_pins(&self.config_path, &self.ssh_hosts)
+                .map_err(|_| "Could not read saved certificate fingerprints.".to_owned())
+        });
         let mut remove_pin = None;
         settings_card(ui, palette,
             |ui| {
@@ -287,14 +287,16 @@ impl LauncherApp {
                                 });
                         }
                     }
-                    Err(_) => {
-                        ui.label(RichText::new("Could not read saved certificate fingerprints.").size(10.5).color(palette.danger));
+                    Err(error) => {
+                        ui.label(RichText::new(error).size(10.5).color(palette.danger));
                     }
                 }
             });
         if let (Some(index), Ok(pins)) = (remove_pin, saved_pins) {
             if let Some(pin) = pins.get(index) {
-                if crate::remote_desktop::trust::remove_saved_pin(&pin.path).is_err() {
+                if self.legacy_settings_action_allowed()
+                    && crate::remote_desktop::trust::remove_saved_pin(&pin.path).is_err()
+                {
                     self.import_status_msg = Some(("Could not remove the saved RDP certificate fingerprint.".into(), true, std::time::Instant::now()));
                 }
             }

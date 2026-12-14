@@ -85,7 +85,7 @@ impl LauncherApp {
         }
 
         // 5. Autostart Actions
-        let app_auto = crate::autostart::is_app_autostart_enabled();
+        let app_auto = self.settings_autostart_enabled();
         items.push((
             format!("{}  App Autostart on System Login: {}", crate::lucide::ROCKET, if app_auto { "Disable" } else { "Enable" }),
             PaletteAction::ToggleAppAutostart,

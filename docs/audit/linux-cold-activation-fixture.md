@@ -139,3 +139,26 @@ Before exposing the protected constructor, fence the following together:
 No legacy file was modified by a protected save. Older executables still
 do not honor the cooperative leases, and none of the earlier crash or native
 runtime verification boundaries change.
+
+## Independent legacy actions fenced at the app boundary (F-914)
+
+The dormant protected app now refuses full and saved-command JSON file
+import/export, the pre-save legacy merge, and encrypted backup export or
+inspection before their pickers/readers/writers or credential capture. It
+also refuses the SSH host editor before rendering can start OS credential
+staging, direct host deletion and viewer launch before their dependent
+operations, and the native app-at-login toggle. Certificate pin enumeration
+and removal cannot use the legacy RDP trust sidecar in protected mode.
+The Startup tab and command palette use the protected in-memory autostart preference instead
+of requesting native status in this mode. Ordinary legacy behavior and
+the existing Settings tabs, controls, and error displays are unchanged.
+
+An active and a retired protected session cannot use these bypasses.
+These are safety refusals, not protected implementations: trusted cold
+restore (including exact Merge/Replace), safe backup/export, native
+autostart, credential/SSH editing and child-reader handoff still need
+protected routes. The fixture exercises the exact app guard before a
+synthetic side effect and still allows it in legacy mode. No changes to
+standalone helpers, root admission, startup routing, or runtime shutdown
+ownership follow from this step. A general undo/publish policy for every
+Settings control is also still separate.

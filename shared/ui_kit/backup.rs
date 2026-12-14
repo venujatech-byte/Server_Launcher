@@ -25,13 +25,22 @@ impl BackupPrompt {
 }
 
 impl LauncherApp {
+    fn legacy_backup_picker_allowed(&mut self) -> bool {
+        if let Err(error) = self.require_legacy_settings_access() {
+            self.backup_ui.prompt = None;
+            self.backup_ui.notice = Some((error, true));
+            return false;
+        }
+        true
+    }
+
     fn render_encrypted_backup(&mut self, ui: &mut Ui, palette: &crate::theme::ThemePalette) {
         settings_card(ui, palette, |ui| {
             ui.label(RichText::new("Encrypted backup").size(13.0).strong().color(palette.text_primary));
             ui.label(RichText::new("Protect a copy with a separate passphrase. This does not encrypt your active configuration.")
                 .size(11.0).color(palette.text_muted));
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Export encrypted backup").clicked() {
+                if ui.button("Export encrypted backup").clicked() && self.legacy_backup_picker_allowed() {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("Server Launcher backup", &["slbackup"])
                         .set_file_name("server-launcher.slbackup").save_file()
@@ -40,7 +49,7 @@ impl LauncherApp {
                         self.backup_ui = BackupUiState { prompt: Some(BackupPrompt::new(path, true)), notice: None };
                     }
                 }
-                if ui.button("Preview a backup").clicked() {
+                if ui.button("Preview a backup").clicked() && self.legacy_backup_picker_allowed() {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter("Server Launcher backup", &["slbackup", "json"]).pick_file()
                     {

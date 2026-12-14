@@ -5,6 +5,8 @@ impl LauncherApp {
         use crate::remote_desktop::credentials::{load, DesktopProtocol};
         use crate::ssh_credentials::binding;
 
+        self.require_legacy_settings_access()?;
+
         let busy = "Stop affected services and scripts, close device sessions and restart before merging a previously used host.";
         if self.services.iter().any(|s| (s.is_active() || s.state == ServiceState::Stopping || s.restart_at.is_some())
             && incoming.servers.iter().any(|v| s.config.key == v.key))

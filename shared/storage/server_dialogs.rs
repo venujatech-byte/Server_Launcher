@@ -2,6 +2,9 @@ use super::*;
 
 impl LauncherApp {
     pub fn import_servers_from_file_dialog(&mut self) {
+        if !self.legacy_settings_action_allowed() {
+            return;
+        }
         let Some(path) = rfd::FileDialog::new()
             .set_title("Import servers.json Configuration")
             .add_filter("JSON Configuration (*.json)", &["json"])
@@ -26,6 +29,9 @@ impl LauncherApp {
     }
 
     pub fn export_servers_to_file_dialog(&mut self) {
+        if !self.legacy_settings_action_allowed() {
+            return;
+        }
         let Some(path) = rfd::FileDialog::new()
             .set_title("Export Full Backup (servers.json)")
             .set_file_name("server_launcher_backup.json")

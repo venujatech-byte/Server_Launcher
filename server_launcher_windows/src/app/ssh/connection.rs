@@ -260,6 +260,9 @@ impl LauncherApp {
     }
 
     pub(in crate::app) fn delete_ssh_host(&mut self, id: &str) {
+        if !self.legacy_settings_action_allowed() {
+            return;
+        }
         let Some(position) = self.ssh_hosts.iter().position(|host| host.id == id) else {
             return;
         };

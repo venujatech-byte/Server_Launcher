@@ -29,6 +29,11 @@ fn protected_app(fixture: &Fixture) -> LauncherApp {
     }
 }
 
+fn try_legacy_effect(app: &LauncherApp, witness: &std::path::Path) -> Result<(), String> {
+    app.require_legacy_settings_access()?;
+    fs::write(witness, b"legacy operation").map_err(|error| error.to_string())
+}
+
 fn typed_snapshot(app: &LauncherApp) -> &ConfigFile {
     assert!(!app.settings_storage.is_legacy());
     let AppSettingsStorage::Protected(settings) = &app.settings_storage else {
@@ -99,6 +104,12 @@ fn actual_dispatch_does_not_retry_or_fall_back_after_unconfirmed_write() {
     fixture.promote_fixture(PHRASE, PHRASE).unwrap();
     let mut app = protected_app(&fixture);
     let before = fs::read(fixture.active()).unwrap();
+    let witness = fixture.stage().join("independent-legacy-effect");
+    assert_eq!(
+        try_legacy_effect(&app, &witness).unwrap_err(),
+        "This operation is not available while settings are protected."
+    );
+    assert!(!witness.exists());
     let pending = fixture.stage().join(".settings-save-pending");
     fs::write(&pending, b"disposable pre-confirmation evidence").unwrap();
 
@@ -123,6 +134,11 @@ fn actual_dispatch_does_not_retry_or_fall_back_after_unconfirmed_write() {
         PROTECTED_REOPEN
     );
     assert!(!pending.exists());
+    assert_eq!(
+        try_legacy_effect(&app, &witness).unwrap_err(),
+        PROTECTED_REOPEN
+    );
+    assert!(!witness.exists());
     assert_eq!(app.legacy_calls, 0);
     assert_eq!(
         fs::read(&preserved).unwrap(),
@@ -141,6 +157,9 @@ fn actual_dispatch_keeps_legacy_route_for_unactivated_state() {
         legacy_calls: 0,
     };
     assert!(app.settings_storage.is_legacy());
+    let witness = fixture.legacy().with_file_name("independent-legacy-effect");
+    try_legacy_effect(&app, &witness).unwrap();
+    assert_eq!(fs::read(witness).unwrap(), b"legacy operation");
     let mut candidate = fixture.ordinary_legacy_settings().unwrap();
     candidate.theme = Some("light".into());
     app.save_candidate(&mut candidate).unwrap();

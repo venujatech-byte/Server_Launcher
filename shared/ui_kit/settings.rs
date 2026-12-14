@@ -303,14 +303,14 @@ impl LauncherApp {
                 self.persist_config();
             }
         }
-        if actions.toggle_boot {
+        if actions.toggle_boot && self.legacy_settings_action_allowed() {
             let is_boot = crate::autostart::is_app_autostart_enabled();
             let new_state = !is_boot;
             let _ = crate::autostart::set_app_autostart(new_state);
             self.app_autostart = new_state;
             self.persist_config();
         }
-        if actions.do_import {
+        if actions.do_import && self.legacy_settings_action_allowed() {
             self.import_servers_from_file_dialog();
             let pal = self.palette();
             ctx.set_visuals(pal.egui_visuals());

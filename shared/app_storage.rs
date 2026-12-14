@@ -5,6 +5,23 @@ use storage_backup::cold_startup::{ProtectedSaveFailure, ProtectedStartup};
 include!("storage/settings_write_dispatch.rs");
 
 impl LauncherApp {
+    fn legacy_settings_action_allowed(&mut self) -> bool {
+        if let Err(error) = self.require_legacy_settings_access() {
+            self.import_status_msg = Some((error, true, Instant::now()));
+            return false;
+        }
+
+        true
+    }
+
+    fn settings_autostart_enabled(&self) -> bool {
+        if self.require_legacy_settings_access().is_ok() {
+            crate::autostart::is_app_autostart_enabled()
+        } else {
+            self.app_autostart
+        }
+    }
+
     fn build_config_snapshot(&self, ssh_hosts: Vec<SshRemoteHost>) -> ConfigFile {
         let (theme, journal_refresh_interval) = runtime_settings::RuntimeSettings {
             theme: self.theme,

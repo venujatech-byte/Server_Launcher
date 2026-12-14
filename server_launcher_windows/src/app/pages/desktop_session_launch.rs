@@ -5,6 +5,9 @@ impl LauncherApp {
         host: &SshRemoteHost,
         protocol: crate::remote_desktop::credentials::DesktopProtocol,
     ) {
+        if !self.legacy_settings_action_allowed() {
+            return;
+        }
         use crate::remote_desktop::credentials::DesktopProtocol;
         let configured = match protocol {
             DesktopProtocol::Rdp => host.rdp.as_ref().is_some_and(|profile| profile.enabled),

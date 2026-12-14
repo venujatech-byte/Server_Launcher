@@ -114,6 +114,7 @@ impl PortableBackup {
 
 impl LauncherApp {
     pub fn export_encrypted_backup(&self, path: &Path, password: &str) -> Result<(), String> {
+        self.require_legacy_settings_access()?;
         if self.config_load_error.is_some() {
             return Err("Resolve settings errors before exporting a full backup.".into());
         }
@@ -131,6 +132,7 @@ impl LauncherApp {
     }
 
     pub fn preview_backup(&self, path: &Path, password: &str) -> Result<BackupPreview, String> {
+        self.require_legacy_settings_access()?;
         use launcher_core::vault::Vault;
         let encrypted = !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("json"));
         let cfg = if encrypted {

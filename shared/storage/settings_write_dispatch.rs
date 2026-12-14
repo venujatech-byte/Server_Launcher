@@ -17,6 +17,21 @@ impl AppSettingsStorage {
 }
 
 impl LauncherApp {
+    /// Bypass routes must not invoke readable settings I/O, credential
+    /// providers, or legacy helpers in either protected session state.
+    fn require_legacy_settings_access(&self) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        if let AppSettingsStorage::Protected(protected) = &self.settings_storage {
+            return Err(if protected.config().is_some() {
+                "This operation is not available while settings are protected."
+            } else {
+                PROTECTED_REOPEN
+            }.into());
+        }
+
+        Ok(())
+    }
+
     // Protected mode never enters the legacy credential or file writer, even
     // after its protected session is retired. Publish only the acknowledged DTO.
     fn save_candidate(&mut self, cfg: &mut ConfigFile) -> Result<(), String> {

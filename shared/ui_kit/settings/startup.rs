@@ -6,7 +6,7 @@ impl LauncherApp {
         actions: &mut SettingsActions,
     ) {
         settings_card(ui, palette, |ui| {
-            let is_boot = crate::autostart::is_app_autostart_enabled();
+            let is_boot = self.settings_autostart_enabled();
             ui.horizontal(|ui| {
                 panel_title(
                     ui,

@@ -331,6 +331,10 @@ Use the native acceptance checklist above for each shared screen.
 - **F-611**: L/W `src/app/ssh/listeners.rs:1` duplicate the remote listener panel; compile one implementation from `shared/`. Equivalent after checking single-expression closure or match-arm braces and optional punctuation.
 - **F-616**: L/W `src/app/systemd.rs:658/1017` duplicate the service file view; share one implementation after comparing syntax, comments and literals (ignoring equivalent single-expression braces and optional punctuation). Local service support and dependency handlers are unchanged.
 
+### Follow-up source sharing (base `7c6739b3`)
+
+- **F-890 (low, refactored):** Both editions’ `src/apps/mod.rs:20` repeat the manager. Outside the update-result loop, 2,693 Rust tokens match after ignoring formatting and optional trailing commas in imports and calls. Share the manager in `shared/apps/manager.rs`. Keep each loop local: only the Windows edition on Windows excludes non-Winget update results. No changes to package actions, visuals or privileges.
+
 ## Consolidated `materaudit` checkpoint
 
 ### Main changes

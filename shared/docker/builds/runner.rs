@@ -33,10 +33,16 @@ impl Request {
                 "This Buildx version does not support Dockerfile checks.",
             ));
         }
-        match &self.engine {
+        let mut output = match &self.engine {
             Engine::Local(_) => self.local(features.progress, job, timeout),
             Engine::Remote(engine) => self.remote(engine, features.progress, job, timeout),
+        }?;
+        if self.spec.generated && !output.status.success() && output.stderr.is_empty() {
+            if let Some(log) = self.progress.lock().unwrap().job_output.as_deref() {
+                output.stderr = super::progress::npm_network_hint(log).as_bytes().to_vec();
+            }
         }
+        Ok(output)
     }
 
     fn local(&self, format: &str, job: &Job, timeout: Duration) -> io::Result<Output> {

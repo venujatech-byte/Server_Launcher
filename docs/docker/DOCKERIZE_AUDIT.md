@@ -46,6 +46,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D40. Python projects default to 3.12 even when excluded by requires-python | services/applications.rs profile | High | Select a matching 3.10–3.14 slim image for simple whole-minor bounds. Ask for an explicit image for patch pins or unsupported syntax. | Range and override regression passed on Linux. Python container startup unverified. |
 | D41. Legacy Poetry projects lose their name and Python constraint | backend/manifests.rs scan | High | Read tool.poetry metadata as a fallback for missing project fields and translate Python 3 caret ranges. | Linux regression passed. Container startup unverified. |
 | D42. Unlocked Poetry projects can omit runtime dependencies | services/applications.rs python_setup | High | Install the main Poetry dependency group when declared. Preserve the lock check for locked projects and requirements.txt precedence. | Linux regression passed. Container startup unverified. |
+| D43. Failed npm downloads can be mistaken for SSH disconnects | builds/runner.rs Request::run and builds/progress.rs npm_network_hint | Medium | Explain npm DNS and timeout codes on failed generated builds with no existing diagnostic. Preserve SSH errors and avoid guessing from a silent npm ci. | Pending |
 
 ## Add Server coverage
 

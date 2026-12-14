@@ -258,3 +258,30 @@ fn append_text(out: &mut String, value: &str) {
         out.push('\n');
     }
 }
+
+// Only classify explicit npm errors in the redacted log. A quiet install can still be running.
+pub(super) fn npm_network_hint(log: &str) -> &'static str {
+    for line in log.lines().rev() {
+        let mut words = line.split_whitespace().skip_while(|word| *word != "npm").skip(1);
+        if !matches!(words.next(), Some("error" | "ERR!")) || words.next() != Some("code") {
+            continue;
+        }
+        return match words.next() {
+            Some("EAI_AGAIN" | "ENOTFOUND") => "npm could not resolve a hostname. Check DNS and the registry address inside the Docker builder on the selected machine.",
+            Some("ETIMEDOUT" | "ESOCKETTIMEDOUT") => "An npm network request timed out. Check registry access and proxy settings inside the Docker builder on the selected machine.",
+            _ => "",
+        };
+    }
+    ""
+}
+
+#[test]
+fn npm_network_errors_require_an_explicit_code() {
+    assert!(npm_network_hint("#8 12.4 npm ERR! code EAI_AGAIN").contains("DNS"));
+    assert!(npm_network_hint("npm error code ENOTFOUND").contains("DNS"));
+    assert!(npm_network_hint("npm error code ETIMEDOUT").contains("proxy"));
+    for log in ["Running · RUN npm ci", "Timeout, server not responding.", "[redacted]",
+        "npm error code EAI_AGAIN\nnpm error code ERESOLVE"] {
+        assert!(npm_network_hint(log).is_empty());
+    }
+}

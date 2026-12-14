@@ -1,3 +1,7 @@
+use super::super::{
+    INVALID, Result,
+    file::{MAX_ENVELOPE_LEN, read_password_payload},
+};
 use std::{
     ffi::CStr,
     fs::{File, Metadata},
@@ -69,6 +73,68 @@ impl ProfileLease {
         }
         Ok(())
     }
+
+    /// Read and authenticate one SLV1 password envelope without exposing a
+    /// mutable session, consulting another credential provider, or reading
+    /// legacy settings. This authenticates bytes, not the application schema.
+    ///
+    /// Supply the same kind of trusted current directory descriptor required
+    /// by `recheck`. This neither resolves the profile path nor protects
+    /// against writers that bypass the advisory lease.
+    pub fn read_with_password(
+        &self,
+        directory: &File,
+        password: &str,
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+        self.read_checked(directory, |file| read_password_payload(file, password))
+    }
+
+    fn read_checked(
+        &self,
+        directory: &File,
+        read: impl FnOnce(&File) -> Result<zeroize::Zeroizing<Vec<u8>>>,
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+        let verify = |result: io::Result<()>| result.map_err(|_| INVALID);
+        verify(self.recheck(directory))?;
+        let expected = private_file(&self.layout.data).map_err(|_| INVALID)?;
+        if expected.len() == 0 || expected.len() > MAX_ENVELOPE_LEN {
+            return Err(INVALID.into());
+        }
+        // Open only this fixed component relative to the pinned vault directory.
+        // O_NONBLOCK prevents a changed entry such as a FIFO from blocking open;
+        // no bytes are read until the file is verified as the pinned regular inode.
+        let file = open_at(
+            &self.layout.vault,
+            c"settings.slvault",
+            libc::O_RDONLY | libc::O_NONBLOCK,
+        )
+        .map_err(|_| INVALID)?;
+        verify(check_generation(&expected, &file))?;
+        let data = read(&file)?;
+        verify(self.recheck(directory))?;
+        verify(check_generation(&expected, &file))?;
+        Ok(data)
+    }
+}
+
+fn check_generation(expected: &Metadata, file: &File) -> io::Result<()> {
+    let actual = private_file(file)?;
+    same_inode(expected, &actual)?;
+    // Detect ordinary in-place writes as well as path replacement. Ignore
+    // atime: reading is allowed to change it. This is not a same-UID guard.
+    let generation = |m: &Metadata| {
+        (
+            m.len(),
+            m.mtime(),
+            m.mtime_nsec(),
+            m.ctime(),
+            m.ctime_nsec(),
+        )
+    };
+    if generation(expected) != generation(&actual) {
+        return Err(unsafe_layout());
+    }
+    Ok(())
 }
 
 impl Layout {

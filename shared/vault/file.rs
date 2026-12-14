@@ -37,6 +37,49 @@ pub fn read_legacy(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
     Ok(data)
 }
 
+const MAX_HEADER_LEN: usize = 8192;
+#[cfg(target_os = "linux")]
+pub(super) const MAX_ENVELOPE_LEN: u64 = (8 + MAX_HEADER_LEN + 16 + LIMIT + 16) as u64;
+
+struct Envelope {
+    header: Header,
+    tag: [u8; 16],
+    body: Vec<u8>,
+}
+
+fn read_envelope(mut file: impl Read) -> Result<Envelope> {
+    let mut prefix = [0; 8];
+    file.read_exact(&mut prefix).map_err(|_| INVALID)?;
+    let n = u32::from_be_bytes(prefix[4..].try_into().map_err(|_| INVALID)?) as usize;
+    if &prefix[..4] != MAGIC || n > MAX_HEADER_LEN {
+        return Err(INVALID.into());
+    }
+    let mut encoded = vec![0; n];
+    file.read_exact(&mut encoded).map_err(|_| INVALID)?;
+    let header: Header = serde_json::from_slice(&encoded).map_err(|_| INVALID)?;
+    if serde_json::to_vec(&header).map_err(|_| INVALID)? != encoded {
+        return Err(INVALID.into());
+    }
+    let mut tag = [0; 16];
+    file.read_exact(&mut tag).map_err(|_| INVALID)?;
+    let mut body = Vec::new();
+    file.take((LIMIT + 17) as u64)
+        .read_to_end(&mut body)
+        .map_err(|_| INVALID)?;
+    if !(16..=LIMIT + 16).contains(&body.len()) {
+        return Err(INVALID.into());
+    }
+    Ok(Envelope { header, tag, body })
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn read_password_payload(file: &fs::File, password: &str) -> Result<Zeroizing<Vec<u8>>> {
+    let Envelope { header, tag, body } = read_envelope(file)?;
+    let kek = derive(&header.key_mode, password)?;
+    let key = unwrap_slot(&header.primary, &kek, PRIMARY)?;
+    authenticate_payload(&header, &tag, &body, &key)
+}
+
 impl Vault {
     /// Preserve an explicit legacy source byte-for-byte in an encrypted archive.
     /// The original is never altered. This does not resolve OS credential
@@ -63,28 +106,7 @@ impl Vault {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
-        let mut file = input_file(path)?;
-        let mut prefix = [0; 8];
-        file.read_exact(&mut prefix).map_err(|_| INVALID)?;
-        let n = u32::from_be_bytes(prefix[4..].try_into().map_err(|_| INVALID)?) as usize;
-        if &prefix[..4] != MAGIC || n > 8192 {
-            return Err(INVALID.into());
-        }
-        let mut encoded = vec![0; n];
-        file.read_exact(&mut encoded).map_err(|_| INVALID)?;
-        let header: Header = serde_json::from_slice(&encoded).map_err(|_| INVALID)?;
-        if serde_json::to_vec(&header).map_err(|_| INVALID)? != encoded {
-            return Err(INVALID.into());
-        }
-        let mut tag = [0; 16];
-        file.read_exact(&mut tag).map_err(|_| INVALID)?;
-        let mut body = Vec::new();
-        file.take((LIMIT + 17) as u64)
-            .read_to_end(&mut body)
-            .map_err(|_| INVALID)?;
-        if !(16..=LIMIT + 16).contains(&body.len()) {
-            return Err(INVALID.into());
-        }
+        let Envelope { header, tag, body } = read_envelope(input_file(path)?)?;
         Ok(Self {
             path: path.into(),
             header,

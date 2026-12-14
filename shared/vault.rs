@@ -122,6 +122,22 @@ fn wrap(key: &Key, kek: &Key, label: &[u8]) -> Result<Slot> {
     })
 }
 
+fn unwrap_slot(slot: &Slot, kek: &Key, label: &[u8]) -> Result<Key> {
+    let raw = unseal(kek, slot.nonce, label, &slot.wrapped)?;
+    Ok(Zeroizing::new(raw[..].try_into().map_err(|_| INVALID)?))
+}
+
+fn authenticate_payload(
+    header: &Header,
+    tag: &[u8; 16],
+    body: &[u8],
+    key: &Key,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let bytes = serde_json::to_vec(header).map_err(|_| INVALID)?;
+    unseal(key, header.header_nonce, &bytes, tag)?;
+    unseal(key, header.body_nonce, MAGIC, body)
+}
+
 fn primary(key: &Key, password: &str) -> Result<(Mode, Slot)> {
     let mode = Mode::Password {
         argon2id: KDF,
@@ -157,14 +173,11 @@ impl Vault {
     }
 
     fn verify(&self, key: &Key) -> Result<Zeroizing<Vec<u8>>> {
-        let bytes = serde_json::to_vec(&self.header).map_err(|_| INVALID)?;
-        unseal(key, self.header.header_nonce, &bytes, &self.tag)?;
-        unseal(key, self.header.body_nonce, MAGIC, &self.body)
+        authenticate_payload(&self.header, &self.tag, &self.body, key)
     }
 
     fn verify_slot(&self, slot: &Slot, kek: &Key, label: &[u8]) -> Result<Key> {
-        let raw = unseal(kek, slot.nonce, label, &slot.wrapped)?;
-        let key = Zeroizing::new(raw[..].try_into().map_err(|_| INVALID)?);
+        let key = unwrap_slot(slot, kek, label)?;
         self.verify(&key)?;
         Ok(key)
     }

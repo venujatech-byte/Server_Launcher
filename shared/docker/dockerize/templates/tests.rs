@@ -113,6 +113,7 @@ fn image_commands_reject_common_inline_credentials_without_echoing_them() {
         let error = startup_json(&["app".into(), arg.into()]).unwrap_err();
         assert!(!error.contains("fixture"));
     }
-    assert!(startup_json(&["app".into(), "--password-file".into(), "/run/secrets/db".into()]).is_ok());
+    assert!(startup_json(&["app".into(), "--password-file".into(), "/run/secrets/db-password".into()]).is_ok());
+    assert!(startup_json(&["npm".into(), "run".into(), "refresh-token".into()]).is_ok());
     assert!(startup_json(&["dotnet".into(), "--urls".into(), "http://0.0.0.0:5000".into()]).is_ok());
 }

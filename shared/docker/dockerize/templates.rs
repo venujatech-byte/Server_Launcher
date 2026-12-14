@@ -121,7 +121,10 @@ pub(super) fn startup_json(args: &[String]) -> Result<String, String> {
             r"(?i)(?:^|[\s_-])(?:password|passwd|requirepass|passphrase|token|secret|api[-_]?key)(?:=|\s|$)|://[^/\s@]+:[^/\s@]+@",
         ).unwrap()
     });
-    if args.iter().any(|arg| credential.is_match(arg)) {
+    if args.iter().any(|arg| {
+        let option = arg.starts_with('-') || arg.contains('=') || arg.contains(char::is_whitespace);
+        (option || arg.contains("://")) && credential.is_match(arg)
+    }) {
         return Err("Remove credentials from the startup command. Supply them securely at runtime.".into());
     }
     serde_json::to_string(args).map_err(|error| error.to_string())

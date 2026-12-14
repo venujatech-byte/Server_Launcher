@@ -39,6 +39,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D33. An npm lock can override an unsupported packageManager | backend.rs detect | High | Infer the manager from a lock only when the declaration is absent. | Regression compiled only |
 | D34. Review retains raw npm commands and displays build script contents on hover | backend.rs detect and review/form/setup.rs detected_setup | High | Keep script names and the metadata digest. Inspect SSR flags during parsing only. Project files still need to be free of credentials. | Regression compiled only |
 | D35. Edited startup arguments can embed credentials in CMD | services.rs generate and templates.rs generate | High | Reject common inline secret flags, assignments and URLs with passwords before producing a Dockerfile. Arbitrary secrets cannot be detected reliably. | Regression compiled only |
+| D36. Script names and secret file paths can trigger credential rejection | templates.rs startup_json | Medium | Check flags, assignments, command strings and URLs while allowing plain script names and paths. | Regression compiled only |
 
 ## Add Server coverage
 

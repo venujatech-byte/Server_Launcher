@@ -27,3 +27,6 @@ Linux viewer.rs:237 and Windows viewer.rs:235 hard-coded a false fallback when t
 
 ## F-105 | high | input handoff before Windows readiness
 In shared/viewer_input.rs (F-101 lines 149, 177), the viewer stopped egui modifier handling both before worker startup and while poll_ready was pending, even if capture failed. Defer that change until the worker explicitly reports success. Keep egui on startup/failure and the existing focus-change/manual retry behavior. Add synthetic checks for modifier ownership, ordinary key mapping, and packet press/release. This repairs a demonstrated state transition, not a confirmed diagnosis of the Windows no-input report. No new hook or capture scope. Native Windows matrix remains UNVERIFIED.
+
+## F-106 | regression coverage | readiness and clipboard policies
+At F-105 the owner decision is is_active(), not Option presence. Use a synthetic, hook-free pending/ready/failed channel, with a synthetic Ctrl modifier. A pending or failed worker must leave the egui route available. At F-104 profiles with clipboard Off, explicit X11 bridge, or VNC must never acquire image sharing from the RDP default. Pure fixtures only, compile-checked and not executed.

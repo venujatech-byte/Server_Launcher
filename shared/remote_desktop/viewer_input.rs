@@ -278,3 +278,19 @@ fn toolbar_focus_does_not_count_as_text_input() {
     ctx.memory_mut(|memory| memory.request_focus(edit));
     assert!(viewer_text_edit_focused(&ctx));
 }
+
+#[test]
+fn clipboard_defaults_are_scoped_to_native_rdp() {
+    use DesktopProtocol::{Rdp, Vnc};
+    let mut host: crate::config::SshRemoteHost = serde_json::from_str(
+        r#"{"id":"test","name":"Test","host":"test.example","rdp":{},"vnc":{}}"#
+    ).unwrap();
+    assert_eq!(clipboard_policy(Some(&host), Rdp, true), (true, true, true));
+    assert_eq!(clipboard_policy(Some(&host), Rdp, false), (true, true, false));
+    assert_eq!(clipboard_policy(Some(&host), Vnc, true), (true, true, false));
+    host.rdp.as_mut().unwrap().clipboard_x11_display = Some(10);
+    assert_eq!(clipboard_policy(Some(&host), Rdp, true), (true, true, false));
+    host.rdp.as_mut().unwrap().clipboard = Clipboard::Off;
+    assert_eq!(clipboard_policy(Some(&host), Rdp, true), (false, false, false));
+    assert_eq!(clipboard_policy(None, Rdp, true), (false, false, false));
+}

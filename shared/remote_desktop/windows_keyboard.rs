@@ -636,6 +636,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pending_or_failed_worker_does_not_own_egui_modifiers() {
+        use crate::remote_desktop::input::Capture;
+        use egui::{Modifiers, Rect};
+        for success in [false, true] {
+            let (ready, rx) = mpsc::sync_channel(1);
+            let mut hook = NativeKeyboardCapture {
+                stop: Arc::default(), thread_id: Arc::default(),
+                ready: Some(rx), worker: None, active: false,
+            };
+            assert!(hook.poll_ready().is_none());
+            let mut egui = Capture::new(false, false);
+            egui.set_native_modifiers(hook.is_active(), |_| {});
+            let mut sent = Vec::new();
+            egui.events(&[], Modifiers { ctrl: true, ..Modifiers::NONE }, true,
+                Rect::NOTHING, Rect::NOTHING, [0, 0], None, |event| sent.push(event));
+            assert!(matches!(sent.as_slice(), [Input::Key { keysym: 0xffe3, pressed: true, .. }]));
+            ready.send(if success { Ok(()) } else { Err("failed".into()) }).unwrap();
+            assert_eq!(hook.poll_ready().unwrap().is_ok(), success);
+            assert_eq!(hook.is_active(), success);
+        }
+    }
+
+    #[test]
     fn plain_typing_has_one_route_and_preserves_press_and_release() {
         use ironrdp::pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags};
         for system_keys in [true, false] {

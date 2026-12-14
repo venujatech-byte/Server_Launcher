@@ -82,3 +82,15 @@ fn development_requires_compatible_node_and_unlocked_opt_in() {
     )
     .is_err());
 }
+
+#[test]
+fn npm_install_has_source_when_hooks_or_local_dependencies_need_it() {
+    for package in [r#"{"scripts":{"postinstall":"node setup.js"}}"#, r#"{"dependencies":{"lib":"file:./lib"}}"#] {
+        let facts = detect(|_| Ok(false), |name, _| Ok((name == "package.json").then(|| package.into()))).unwrap();
+        let (steps, _) = node_setup(&facts, DEFAULT_NODE, true).unwrap();
+        assert!(steps.contains("COPY . .\nRUN npm install"));
+        assert!(!steps.contains("node setup.js"));
+    }
+    let (steps, _) = node_setup(&project(true), DEFAULT_NODE, false).unwrap();
+    assert!(steps.contains("RUN npm ci\nCOPY . ."));
+}

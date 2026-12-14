@@ -130,6 +130,10 @@ pub(super) fn node_setup(facts: &Facts, node: &str, allow_unlocked: bool) -> Res
         LockStatus::Unlocked => return Err(INSTALL_WARNING.into()),
         _ => return Err("An unambiguous npm lockfile is required.".into()),
     };
+    // npm runs project lifecycle scripts during installation, before a later COPY could supply them.
+    if facts.manifests.install_needs_source {
+        return Ok((format!("WORKDIR /app\nCOPY . .\nRUN npm {install}\n"), warning));
+    }
     let package_files: Vec<&str> = std::iter::once("package.json")
         .chain(lock)
         .chain(["./"])

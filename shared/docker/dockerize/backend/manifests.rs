@@ -23,6 +23,7 @@ pub(in crate::docker) struct Manifests {
     pub python: Option<String>,
     pub pep621: bool,
     pub workspace: bool,
+    pub install_needs_source: bool,
     pub bad_lock: bool,
     pub(super) digest: [u8; 32],
 }
@@ -45,6 +46,14 @@ impl Manifests {
         let mut result = Self::default();
         if package.is_object() {
             result.files.push("package.json");
+            result.install_needs_source = [
+                "preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare",
+            ].iter().any(|name| package["scripts"][*name].is_string())
+                || ["dependencies", "devDependencies", "optionalDependencies"].iter().any(|group| {
+                    package[*group].as_object().is_some_and(|deps| deps.values().any(|value| {
+                        value.as_str().is_some_and(|s| s.starts_with("file:") || s.starts_with("./"))
+                    }))
+                });
         }
         for &marker in MARKERS {
             if exists(marker)? {

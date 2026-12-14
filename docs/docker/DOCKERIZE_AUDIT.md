@@ -18,6 +18,7 @@ Both editions define the same 42 Add Server templates in `src/modals.rs`. This a
 | D12. Poetry projects with project metadata could bypass the lockfile or miss Uvicorn | services/applications.rs python_setup | High | Prefer Poetry when no requirements file takes precedence. Use the project virtual environment and add Uvicorn if undeclared for FastAPI. | Implemented, regression compiled only |
 | D13. Saving generated files invalidates the next build | review/build.rs prepare_build and review/files.rs | High | Track confirmed source saves, exclude local exports of SSH projects and discard old plans before editing files. | Implemented, Rust regression compiled only |
 | D14. Changes to npm dependencies could pass review unnoticed | backend.rs detect | High | Fingerprint every manifest read, including package.json, npm locks and Vite configuration on local and SSH sources. | Implemented, Rust regression compiled only |
+| D15. npm lifecycle scripts cannot read project files | templates.rs node_setup | High | Copy source before installation for projects with install hooks or local dependencies. Keep the dependency cache layer for other projects. | Local postinstall fixture failed before and passed after. Rust regression compiled only |
 
 ## Add Server coverage
 
@@ -45,4 +46,13 @@ Both editions use the same menu. The 25 application presets and 15 packaged serv
 
 ## Verification scope
 
-Offline compile checks cover the tests. Image builds, container startup, network access, platform compatibility, credentials, database persistence and UI interaction require separate runtime verification. A generated recipe alone does not establish runtime compatibility.
+Local Linux checks on 2026-12-14 used disposable projects, Buildx, the Node 24 development Dockerfile strings extracted from templates.rs and manually prepared tar contexts. The launcher UI and Rust test suite were not run.
+
+| Sample | Observed result |
+| --- | --- |
+| Dependency-free npm server | Built, matched the image ID and served HTTP on container port 5173. |
+| npm postinstall reading setup.js | The old recipe failed with a missing module. The revised recipe built, ran the hook and served HTTP. |
+| Vite 7 with registry downloads | Stopped at the 150-second test limit during npm ci. A separate container timed out on a DNS lookup for the npm registry. |
+| Vite 7 with preloaded dependencies | A test-only cache mount and offline npm ci completed. Image ID and HTTP checks passed. |
+
+The fixture tar had to exclude .env before upload. A hand-packed tar containing .env failed the exclusion check with the Dockerfile-specific ignore file alone. The launcher's snapshot code separately excludes .env. The Rust snapshot path, SSH, Windows runtime, other presets and application-specific secrets and storage still need runtime verification.

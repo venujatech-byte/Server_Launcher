@@ -94,6 +94,16 @@ impl Profile {
                 || (self.setup == Setup::Service && startup != self.startup(port)) {
                 return Err("Check the startup arguments before building.".into());
             }
+            if self.setup == Setup::Npm && args[0] == "npm" {
+                let script = match args.get(1).map(String::as_str) {
+                    Some("start") if !facts.manifests.has("server.js") => Some("start"),
+                    Some("run" | "run-script") => args.get(2).map(String::as_str).filter(|s| !s.starts_with('-')),
+                    _ => None,
+                };
+                if let Some(name) = script.filter(|name| !facts.manifests.scripts.contains(*name)) {
+                    return Err(format!("package.json has no {name} script. Review the startup command."));
+                }
+            }
             let cmd = serde_json::to_string(&args).map_err(|e| e.to_string())?;
             dockerfile.push_str(&format!("CMD {cmd}\n"));
         }

@@ -43,7 +43,7 @@ pub(super) fn profile(command: &str, facts: &Facts) -> Option<Profile> {
         else if has("expo") { "npx expo start" }
         else if has("react-native") { "npx react-native start" }
         else if facts.dev_script.is_some() { "npm run dev" }
-        else if m.scripts.contains(&"start") { "npm start" }
+        else if m.scripts.contains("start") { "npm start" }
         else if m.has("server.js") { "node server.js" }
         else if m.has("index.js") { "node index.js" }
         else { return None }

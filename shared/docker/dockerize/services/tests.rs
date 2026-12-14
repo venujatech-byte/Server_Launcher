@@ -93,3 +93,14 @@ fn python_manifest_selects_an_api_without_a_saved_command() {
     assert!(recipe.dockerfile.contains(r#"CMD ["uvicorn","main:app","--host","0.0.0.0","--port","8123"]"#));
     assert!(profile.generate(&facts, 8123, r#"["oops\nFROM bad"]"#, profile.base, false, None).is_err());
 }
+
+#[test]
+fn missing_npm_script_blocks_build_but_reviewed_alternatives_work() {
+    let facts = project(r#"{"scripts":{"storybook":" ","preview":"vite preview"}}"#);
+    let profile = resolve(&facts, Launch::new("npm run storybook", 6006)).unwrap();
+    let generate = |startup: &str| profile.generate(&facts, 6006, startup, "24", false, None);
+    assert!(generate(&profile.startup(6006)).unwrap_err().contains("storybook"));
+    assert!(generate(r#"["npm","run","preview"]"#).is_ok());
+    assert!(generate(r#"["npm","start"]"#).is_err());
+    assert!(generate(r#"["node","custom.js"]"#).is_ok());
+}

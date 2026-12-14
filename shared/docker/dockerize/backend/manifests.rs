@@ -18,7 +18,7 @@ pub(super) const MARKERS: &[&str] = &[
 pub(in crate::docker) struct Manifests {
     pub files: Vec<&'static str>,
     pub dependencies: Vec<&'static str>,
-    pub scripts: Vec<&'static str>,
+    pub scripts: std::collections::BTreeSet<String>,
     pub project: Option<String>,
     pub python: Option<String>,
     pub pep621: bool,
@@ -67,9 +67,11 @@ impl Manifests {
                 result.dependencies.push(name);
             }
         }
-        for script in ["dev", "start", "start:dev", "develop", "storybook"] {
-            if package["scripts"][script].as_str().is_some_and(|s| !s.trim().is_empty()) {
-                result.scripts.push(script);
+        if let Some(scripts) = package["scripts"].as_object() {
+            for (name, command) in scripts {
+                if command.as_str().is_some_and(|s| !s.trim().is_empty()) {
+                    result.scripts.insert(name.clone());
+                }
             }
         }
         for &file in TEXT {

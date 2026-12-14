@@ -94,12 +94,14 @@ impl Profile {
                 || (self.setup == Setup::Service && startup != self.startup(port)) {
                 return Err("Check the startup arguments before building.".into());
             }
-            if matches!(self.setup, Setup::Source("") | Setup::Npm) && args[0] == "node"
-                && !facts.manifests.install_needs_source {
+            if matches!(self.setup, Setup::Source("") | Setup::Npm) && args[0] == "node" {
                 if let Some(file @ ("server.js" | "index.js")) = args.get(1).map(String::as_str) {
-                    if !facts.manifests.has(file) {
+                    if !facts.manifests.has(file) && !facts.manifests.install_needs_source {
                         return Err(format!("Missing {file}. Review the project folder or startup command."));
                     }
+                    dockerfile.push_str(&format!(
+                        "RUN test -f {file} || {{ echo 'Missing {file} in /app. Check ignore rules and startup command.' >&2; exit 1; }}\n"
+                    ));
                 }
             }
             if self.setup == Setup::Npm && args[0] == "npm" {

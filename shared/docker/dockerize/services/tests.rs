@@ -133,5 +133,8 @@ fn node_checks_the_reviewed_entry_file() {
     let profile = resolve(&facts, Launch::new("node server.js", 3000)).unwrap();
     let generate = |cmd: &str| profile.generate(&facts, 3000, cmd, profile.base, false, None);
     assert!(generate(&profile.startup(3000)).is_err_and(|e| e.contains("Missing server.js")));
-    assert!(generate(r#"["node","index.js"]"#).is_ok());
+    let file = generate(r#"["node","index.js"]"#).unwrap().dockerfile;
+    let (before, after) = file.split_once("RUN test -f index.js").unwrap();
+    assert!(before.contains("COPY . ."));
+    assert!(after.contains(r#"CMD ["node","index.js"]"#));
 }

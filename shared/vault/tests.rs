@@ -117,6 +117,30 @@ fn restore_validates_before_mutating_and_only_replaces_the_encrypted_destination
 }
 
 #[test]
+fn a_rewrapped_destination_rejects_a_stale_restore_without_a_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("fixture.slvault");
+    let backup = dir.path().join("source.slbackup");
+    let mut stale = Vault::create(&target, "old phrase", b"original document").unwrap();
+    let mut current = Vault::open(&target).unwrap().unlock("old phrase").unwrap();
+    let source = Vault::create(&backup, "fixture backup", b"restored document").unwrap();
+    let original_source = fs::read(&backup).unwrap();
+
+    current.rewrap("next phrase").unwrap();
+    assert_eq!(current.vault.body, stale.vault.body);
+    let rewrapped_target = fs::read(&target).unwrap();
+    let error = stale.restore_with_rollback(&source, |data| {
+        assert_eq!(data, b"restored document");
+        Ok(())
+    }).err().expect("stale restore must not commit");
+    assert_eq!(error, "Vault changed. Reopen before saving.");
+    assert_eq!(fs::read(&target).unwrap(), rewrapped_target);
+    assert_eq!(fs::read(&backup).unwrap(), original_source);
+    assert!(!dir.path().join("backups").exists());
+    assert_eq!(&*current.read().unwrap(), b"original document");
+}
+
+#[test]
 fn managed_snapshots_are_throttled_and_do_not_remove_unmanaged_files() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.slvault");

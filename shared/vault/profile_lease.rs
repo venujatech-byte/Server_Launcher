@@ -17,6 +17,10 @@ use zeroize::Zeroizing;
 mod transition;
 pub use transition::{PinnedLegacySource, ProfileTransitionIntent, ProfileTransitionLease, StagedActivation};
 
+#[path = "profile_startup.rs"]
+mod startup;
+pub use startup::{ColdProfile, InactiveProfileLease, ProtectedProfileLease};
+
 /// Advisory Linux lease on an existing private profile directory object.
 ///
 /// Only coordinates cooperating holders of that directory inode. Use on a
@@ -184,14 +188,31 @@ fn open_at(directory: &File, name: &CStr, flags: libc::c_int) -> io::Result<File
     Ok(unsafe { File::from_raw_fd(descriptor) })
 }
 
-fn private_directory(file: &File) -> io::Result<Metadata> {
+fn vault_entry_absent(profile: &File) -> io::Result<bool> {
+    match open_at(profile, c".launcher-vault", libc::O_PATH) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
+        // A link, a partial directory or any other entry is not inactive.
+        Ok(_) => Ok(false),
+    }
+}
+
+fn owned_directory(file: &File) -> io::Result<Metadata> {
     let metadata = file.metadata()?;
     // SAFETY: geteuid has no arguments.
     if !metadata.is_dir()
         || metadata.nlink() == 0
         || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.mode() & 0o7777 != 0o700
+        || metadata.mode() & 0o022 != 0
     {
+        return Err(unsafe_layout());
+    }
+    Ok(metadata)
+}
+
+fn private_directory(file: &File) -> io::Result<Metadata> {
+    let metadata = owned_directory(file)?;
+    if metadata.mode() & 0o7777 != 0o700 {
         return Err(unsafe_layout());
     }
     Ok(metadata)

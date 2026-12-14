@@ -1,22 +1,31 @@
 //! End-to-end cold activation only within a test-owned TempDir. The backend
 //! publishes by descriptor; this fixture is not a production cutover entry.
 
-use super::{prepare_credential_free_settings, PortableBackup};
+use super::{
+    cold_startup::{ColdStartup, ColdStartupBlock},
+    prepare_credential_free_settings,
+};
+use crate::config::ConfigFile;
 use launcher_core::vault::{
     profile::{ProfileLease, ProfileTransitionIntent, ProfileTransitionLease},
-    read_legacy, Vault,
+    Vault,
 };
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{symlink, DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::PathBuf,
     time::{Duration, UNIX_EPOCH},
 };
 use zeroize::Zeroizing;
 
-const VALID: &[u8] =
-    br#"{ "servers": [], "ssh_hosts": [], "theme": "gtk4", "future": {"keep":[1,null]} }"#;
+const VALID: &[u8] = br#"{
+        "servers": [], "ssh_hosts": [{
+            "id":"synthetic-endpoint","name":"disposable","host":"offline-fixture.invalid",
+            "rdp":{"enabled":true},"vnc":{"enabled":false}
+        }],
+        "theme": "gtk4", "future": {"keep":[1,null]}
+    }"#;
 const INVALID: &[u8] = br#"{"servers":[],"ssh_hosts":[],"theme":"not-a-runtime-theme"}"#;
 const PHRASE: &str = "disposable cold activation fixture";
 const WRONG: &str = "intentionally incorrect fixture factor";
@@ -24,11 +33,6 @@ const WRONG: &str = "intentionally incorrect fixture factor";
 struct Fixture {
     root: tempfile::TempDir,
     trusted_root: File,
-}
-
-enum FixtureRead {
-    Legacy(Zeroizing<Vec<u8>>),
-    Active(Zeroizing<Vec<u8>>),
 }
 
 impl Fixture {
@@ -120,23 +124,32 @@ impl Fixture {
         Ok(())
     }
 
-    fn fixture_start(&self, password: &str) -> Result<FixtureRead, String> {
-        let root = self.open_root().map_err(|err| err.to_string())?;
-        root.try_lock_shared()
-            .map_err(|err| io::Error::from(err).to_string())?;
-        match ProfileTransitionLease::try_acquire(&root, ProfileTransitionIntent::SharedLegacy) {
-            Ok(_legacy) => read_legacy(&self.legacy()).map(FixtureRead::Legacy),
-            Err(err) if err.kind() == io::ErrorKind::InvalidData => {
-                // Existing, malformed or incomplete active layout is never a
-                // reason to try legacy. The strict active open may refuse it.
-                let profile = File::open(self.profile()).map_err(|err| err.to_string())?;
-                let lease = ProfileLease::try_acquire(&profile).map_err(|err| err.to_string())?;
-                let data = lease.read_with_password(&profile, password)?;
-                PortableBackup::from_bytes(&data)?;
-                Ok(FixtureRead::Active(data))
+    fn fixture_start(&self, password: Option<&str>) -> ColdStartup {
+        let Ok(current) = self.open_root() else {
+            return ColdStartup::Blocked(ColdStartupBlock::Storage);
+        };
+        ColdStartup::admit(&self.trusted_root, current, password)
+    }
+
+    fn ordinary_legacy_settings(&self) -> Result<ConfigFile, String> {
+        match self.fixture_start(None) {
+            ColdStartup::Inactive(_lease) => ConfigFile::try_load_from_file(&self.legacy()),
+            ColdStartup::Blocked(_) | ColdStartup::Active(_) => {
+                Err("Legacy settings admission was not granted.".into())
             }
-            Err(err) => Err(err.to_string()),
         }
+    }
+
+    fn assert_active_theme(&self, password: &str) {
+        let ColdStartup::Active(active) = self.fixture_start(Some(password)) else {
+            panic!("fixture should yield typed protected settings");
+        };
+        let (config, _storage) = active.into_parts();
+        assert_eq!(config.theme.as_deref(), Some("gtk4"));
+        assert_eq!(config.journal_refresh_interval, Some(0));
+        assert_eq!(config.ssh_hosts[0].id, "synthetic-endpoint");
+        assert!(config.ssh_hosts[0].password.is_empty());
+        assert!(config.ssh_hosts[0].credential_ref.is_none());
     }
 }
 
@@ -147,18 +160,23 @@ fn contention_retries_cleanly_then_authenticates_across_fresh_restart() {
     competitor.try_lock_shared().unwrap();
     assert!(matches!(fixture.reserve(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
     assert!(!fixture.stage().exists());
-    assert!(
-        matches!(fixture.fixture_start(WRONG), Ok(FixtureRead::Legacy(bytes)) if *bytes == VALID)
+    assert_eq!(
+        fixture.ordinary_legacy_settings().unwrap().theme.as_deref(),
+        Some("gtk4")
     );
     drop(competitor);
 
     fixture.promote_fixture(PHRASE, PHRASE).unwrap();
     assert_eq!(fs::metadata(fixture.marker()).unwrap().len(), 0);
-    assert!(fixture.fixture_start(WRONG).is_err());
-    let expected = prepare_credential_free_settings(VALID).unwrap();
-    assert!(
-        matches!(fixture.fixture_start(PHRASE), Ok(FixtureRead::Active(bytes)) if bytes == expected)
-    );
+    assert!(matches!(
+        fixture.fixture_start(Some(WRONG)),
+        ColdStartup::Blocked(ColdStartupBlock::Authentication)
+    ));
+    assert!(matches!(
+        fixture.fixture_start(None),
+        ColdStartup::Blocked(ColdStartupBlock::UnlockRequired)
+    ));
+    fixture.assert_active_theme(PHRASE);
     assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
 }
 
@@ -171,8 +189,9 @@ fn refused_real_admission_leaves_legacy_bytes_and_no_publication() {
     );
     assert!(!fixture.stage().exists());
     assert_eq!(fs::read(fixture.legacy()).unwrap(), INVALID);
-    assert!(
-        matches!(fixture.fixture_start(PHRASE), Ok(FixtureRead::Legacy(bytes)) if *bytes == INVALID)
+    assert_eq!(
+        fixture.ordinary_legacy_settings().unwrap().theme.as_deref(),
+        Some("not-a-runtime-theme"),
     );
 }
 
@@ -195,8 +214,14 @@ fn failed_fresh_unlock_keeps_orphan_blocked_and_never_reads_legacy() {
         .unwrap();
     assert_eq!(staged, prepare_credential_free_settings(VALID).unwrap());
     assert!(matches!(fixture.reserve(), Err(error) if error.kind() == io::ErrorKind::InvalidData));
-    assert!(fixture.fixture_start(WRONG).is_err());
-    assert!(fixture.fixture_start(PHRASE).is_err());
+    assert!(matches!(
+        fixture.fixture_start(Some(WRONG)),
+        ColdStartup::Blocked(ColdStartupBlock::Storage)
+    ));
+    assert!(matches!(
+        fixture.fixture_start(Some(PHRASE)),
+        ColdStartup::Blocked(ColdStartupBlock::Storage)
+    ));
     assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
 }
 
@@ -256,11 +281,15 @@ fn existing_marker_is_not_clobbered_or_accepted_from_the_same_reservation() {
     assert!(transition.promote(&root).is_err());
     drop(root);
 
-    assert!(fixture.fixture_start(WRONG).is_err());
-    let expected = prepare_credential_free_settings(VALID).unwrap();
-    assert!(
-        matches!(fixture.fixture_start(PHRASE), Ok(FixtureRead::Active(bytes)) if bytes == expected)
-    );
+    assert!(matches!(
+        fixture.fixture_start(Some(WRONG)),
+        ColdStartup::Blocked(ColdStartupBlock::Authentication)
+    ));
+    assert!(matches!(
+        fixture.fixture_start(None),
+        ColdStartup::Blocked(ColdStartupBlock::UnlockRequired)
+    ));
+    fixture.assert_active_theme(PHRASE);
     assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
 }
 
@@ -284,7 +313,10 @@ fn a_changed_staged_generation_is_not_published_or_replaced() {
     drop(source);
     assert!(transition.promote(&root).is_err());
     drop(root);
-    assert!(fixture.fixture_start(PHRASE).is_err());
+    assert!(matches!(
+        fixture.fixture_start(Some(PHRASE)),
+        ColdStartup::Blocked(ColdStartupBlock::Storage)
+    ));
     assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
 }
 
@@ -308,6 +340,122 @@ fn a_changed_source_after_staging_leaves_the_orphan_unpublished() {
     drop(source);
     assert!(transition.promote(&root).is_err());
     drop(root);
-    assert!(fixture.fixture_start(PHRASE).is_err());
+    assert!(matches!(
+        fixture.fixture_start(Some(PHRASE)),
+        ColdStartup::Blocked(ColdStartupBlock::Storage)
+    ));
     assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+}
+
+#[test]
+fn protected_dto_keeps_both_leases_and_refuses_a_genuine_previous_factor() {
+    const NEW: &str = "new disposable cold startup factor";
+    let fixture = Fixture::new(VALID);
+    fixture.promote_fixture(PHRASE, PHRASE).unwrap();
+    let mut synthetic = Vault::open(&fixture.active())
+        .unwrap()
+        .unlock(PHRASE)
+        .unwrap();
+    synthetic.rewrap(NEW).unwrap();
+    drop(synthetic);
+
+    assert!(matches!(
+        fixture.fixture_start(Some(PHRASE)),
+        ColdStartup::Blocked(ColdStartupBlock::Authentication)
+    ));
+    let ColdStartup::Active(active) = fixture.fixture_start(Some(NEW)) else {
+        panic!("new factor should unlock the rewrapped fixture");
+    };
+    let (config, storage) = active.into_parts();
+    assert_eq!(config.theme.as_deref(), Some("gtk4"));
+    assert!(matches!(fixture.reserve(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+    let profile = File::open(fixture.profile()).unwrap();
+    assert!(
+        matches!(ProfileLease::try_acquire(&profile), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+    );
+    drop(storage);
+    fixture.open_root().unwrap().try_lock().unwrap();
+    assert!(ProfileLease::try_acquire(&profile).is_ok());
+}
+
+#[test]
+fn authenticated_but_unsupported_runtime_payload_is_blocked_distinct_from_wrong_factor() {
+    let fixture = Fixture::new(VALID);
+    let (root, transition) = fixture.reserve().unwrap();
+    let source = transition.pin_legacy_source(&root).unwrap();
+    let candidate = prepare_credential_free_settings(source.bytes()).unwrap();
+    let mut foreign: serde_json::Value = serde_json::from_slice(&candidate).unwrap();
+    foreign["config"]["theme"] = "not-a-runtime-theme".into();
+    let foreign = Zeroizing::new(serde_json::to_vec(&foreign).unwrap());
+    source
+        .stage_activation(&root, PHRASE, |_| Ok(foreign))
+        .unwrap()
+        .publish(&root, PHRASE)
+        .unwrap();
+    drop(source);
+    drop(transition);
+    drop(root);
+
+    assert!(matches!(
+        fixture.fixture_start(Some(WRONG)),
+        ColdStartup::Blocked(ColdStartupBlock::Authentication)
+    ));
+    assert!(matches!(
+        fixture.fixture_start(Some(PHRASE)),
+        ColdStartup::Blocked(ColdStartupBlock::InvalidSettings)
+    ));
+    assert!(fixture.ordinary_legacy_settings().is_err());
+    assert_eq!(fs::read(fixture.legacy()).unwrap(), VALID);
+}
+
+#[test]
+fn mismatched_config_root_and_non_directory_protected_entries_block() {
+    let fixture = Fixture::new(VALID);
+    let other = Fixture::new(VALID);
+    assert!(matches!(
+        ColdStartup::admit(&fixture.trusted_root, other.open_root().unwrap(), None),
+        ColdStartup::Blocked(ColdStartupBlock::Storage),
+    ));
+
+    symlink("missing-vault", fixture.stage()).unwrap();
+    OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(other.stage())
+        .unwrap()
+        .write_all(b"not a vault directory")
+        .unwrap();
+    for candidate in [fixture, other] {
+        assert!(matches!(
+            candidate.fixture_start(None),
+            ColdStartup::Blocked(ColdStartupBlock::Storage)
+        ));
+        assert!(candidate.ordinary_legacy_settings().is_err());
+        assert_eq!(fs::read(candidate.legacy()).unwrap(), VALID);
+    }
+}
+
+#[test]
+fn inactive_ordinary_legacy_validation_and_first_creation_remain_eligible() {
+    let fixture = Fixture::new(b"not a legacy JSON document");
+    fs::set_permissions(fixture.profile(), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(
+        fixture.fixture_start(None),
+        ColdStartup::Inactive(_)
+    ));
+    assert!(fixture.ordinary_legacy_settings().is_err());
+    assert!(!fixture.stage().exists());
+
+    let empty = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let trusted = File::open(empty.path()).unwrap();
+    let current = File::open(empty.path()).unwrap();
+    assert!(matches!(
+        ColdStartup::admit(&trusted, current, None),
+        ColdStartup::Inactive(_)
+    ));
+    assert!(!empty.path().join("server-launcher").exists());
 }

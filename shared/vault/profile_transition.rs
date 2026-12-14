@@ -1,6 +1,9 @@
 //! Inactive-profile reservation on the same inode used by the active lease.
 
-use super::{open_at, private_directory, private_file, same_inode, unsafe_layout, ProfileLease};
+use super::{
+    open_at, private_directory, private_file, same_inode, unsafe_layout, vault_entry_absent,
+    ProfileLease,
+};
 use std::{
     fs::File,
     io,
@@ -75,10 +78,10 @@ impl ProfileTransitionLease {
     }
 
     fn require_inactive_layout(&self) -> io::Result<()> {
-        match open_at(&self.profile, c".launcher-vault", libc::O_PATH) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-            Ok(_) => Err(unsafe_layout()),
+        if vault_entry_absent(&self.profile)? {
+            Ok(())
+        } else {
+            Err(unsafe_layout())
         }
     }
 

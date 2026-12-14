@@ -248,3 +248,8 @@ mod package_admission_fixtures;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "cold_activation_fixtures.rs"]
 mod cold_activation_fixtures;
+
+#[cfg(target_os = "linux")]
+#[path = "cold_startup.rs"]
+#[allow(dead_code)] // Production main/helper startup is not routed here yet.
+pub(super) mod cold_startup;

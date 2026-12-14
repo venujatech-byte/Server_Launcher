@@ -39,3 +39,25 @@ the stage automatically. The tests verify ordinary sync operations, not
 crash or power-loss survival, and do not claim exclusion of noncooperating
 same-UID programs, production credential migration, native Windows support,
 or that app encryption/lock/rotation is enabled.
+
+## Cold startup block and typed ownership
+
+The fixture now calls the reusable Linux admission gate. It consumes a newly
+opened, trusted config-root capability and compares it with the intended root
+inode. It holds a shared root lease throughout classification and through
+the returned session. The only non-protected result is an explicitly inactive
+profile; that result holds its admission leases but does not parse, create or
+rewrite legacy files. The fixture calls the ordinary legacy loader only for
+that result, including an owner-controlled 0755 profile and first startup. A present protected entry, even a link, file or orphan, can
+never grant permission to read plaintext.
+
+The protected path retains its exclusive profile lease and validates the
+authenticated canonical, credential-free application DTO before exposing
+`ConfigFile`. Missing factor, failed authentication/storage and authenticated
+unsupported settings are distinct internal outcomes. No credential lookup,
+autostart, process launch or product UI begins at this boundary. The future
+main/helpers must resolve the trusted root, retain the returned leases for
+the lifetime of settings use, supply the right configuration/sidecar paths, and
+route saves to a proved encrypted writer before enabling active startup. These
+fixtures do not change default launch, prove crash durability, or cause
+noncooperating legacy executables to honor the protocol.

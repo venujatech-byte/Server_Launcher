@@ -201,6 +201,17 @@ pub(super) enum Progress {
     Output(String),
 }
 
+fn validate_password(privilege: Privilege, password: &str) -> Result<(), &'static str> {
+    if password.contains(['\0', '\r', '\n']) {
+        return Err("Enter a single-line sudo password.");
+    }
+    // sudo's SUDO_CONV_REPL_MAX excludes the newline added to the installer pipe.
+    if privilege == Privilege::Sudo && password.len() > 1023 {
+        return Err("The sudo password exceeds the 1023-byte reply limit.");
+    }
+    Ok(())
+}
+
 pub(super) fn install(
     target: &Target,
     reviewed: &Facts,
@@ -209,9 +220,7 @@ pub(super) fn install(
     cancel: &AtomicBool,
     mut emit: impl FnMut(Progress),
 ) -> Result<(), String> {
-    if password.contains(['\0', '\r', '\n']) {
-        return Err("Enter a single-line sudo password.".into());
-    }
+    validate_password(plan.privilege, &password)?;
     let remote = target.0.is_some();
     if plan.remote != remote
         || reviewed.ssh_binding != target.binding()
@@ -262,6 +271,19 @@ pub(super) fn install(
         }
     }
     Ok(())
+}
+
+#[test]
+fn installer_caps_only_sudo_replies_in_bytes() {
+    assert!(validate_password(Privilege::Sudo, &"x".repeat(1023)).is_ok());
+    let over = "é".repeat(512);
+    assert!(validate_password(Privilege::Sudo, &over).is_err());
+    for privilege in [Privilege::Direct, Privilege::Doas] {
+        assert!(validate_password(privilege, &over).is_ok());
+    }
+    for invalid in ["\r", "\n", "\0"] {
+        assert!(validate_password(Privilege::Sudo, invalid).is_err());
+    }
 }
 
 #[cfg(test)]

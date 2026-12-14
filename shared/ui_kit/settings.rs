@@ -4,6 +4,7 @@ use crate::remote_desktop::ui_kit as kit;
 include!("backup.rs");
 include!("settings/sudo_popup.rs");
 include!("settings/delete_logs_popup.rs");
+include!("settings/panel_layout.rs");
 include!("settings/appearance.rs");
 include!("settings/startup.rs");
 include!("settings/security.rs");

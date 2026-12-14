@@ -123,6 +123,10 @@ fn primary(key: &Key, password: &str) -> Result<(Mode, Slot)> {
     Ok((mode, slot))
 }
 
+fn parent(path: &Path) -> &Path {
+    path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
 fn input_file(path: &Path) -> Result<fs::File> {
     if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
         return Err("Select a regular backup file, not a link.".into());
@@ -258,11 +262,7 @@ impl Vault {
     }
 
     fn persist(&mut self, key: &Key, overwrite: bool) -> Result<()> {
-        let parent = self
-            .path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
+        let parent = parent(&self.path);
         let mut dir = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -315,7 +315,7 @@ impl UnlockedVault {
         self.vault
     }
 
-    fn commit(&mut self, mut header: Header, body: Vec<u8>) -> Result<()> {
+    fn commit(&mut self, mut header: Header, body: Vec<u8>, rollback: Option<&Path>) -> Result<()> {
         header.header_nonce = random()?;
         let mut next = Vault {
             path: self.vault.path.clone(),
@@ -343,10 +343,20 @@ impl UnlockedVault {
         guard
             .try_lock()
             .map_err(|_| "Vault is busy. Retry after the other writer finishes.")?;
-        let disk = Vault::open(&next.path)?;
+        let mut disk = Vault::open(&next.path)?;
         disk.verify(&self.key)?;
         if disk.tag != self.vault.tag || disk.body != self.vault.body {
             return Err("Vault changed. Reopen before saving.".into());
+        }
+        if let Some(path) = rollback {
+            disk.path = path.into();
+            disk.header.header_nonce = random()?;
+            disk.persist(&self.key, false)
+                .map_err(|_| "Could not secure the rollback copy. Original unchanged.")?;
+            // Make a newly created backups directory durable before replacement.
+            #[cfg(unix)]
+            fs::File::open(parent(&next.path)).and_then(|dir| dir.sync_all())
+                .map_err(|_| "Could not sync the rollback directory. Original unchanged.")?;
         }
         next.persist(&self.key, true)?;
         self.vault = next;
@@ -354,19 +364,35 @@ impl UnlockedVault {
     }
 
     pub fn save(&mut self, data: &[u8]) -> Result<()> {
+        self.save_inner(data, None)
+    }
+
+    /// Replace an already validated payload, returning the encrypted prior generation.
+    /// No automatic deletion: the owner must decide which snapshots to retain.
+    pub fn replace_with_rollback(&mut self, data: &[u8]) -> Result<PathBuf> {
+        let dir = self.vault.path.with_file_name("backups");
+        if fs::symlink_metadata(&dir).is_ok_and(|m| !m.is_dir()) {
+            return Err("Expected a private backup directory, not a file or link.".into());
+        }
+        let path = dir.join(format!("{}.slvault", URL_SAFE_NO_PAD.encode(random::<16>()?)));
+        self.save_inner(data, Some(&path))?;
+        Ok(path)
+    }
+
+    fn save_inner(&mut self, data: &[u8], rollback: Option<&Path>) -> Result<()> {
         if data.len() > LIMIT {
             return Err("Vault data exceeds 64 MiB.".into());
         }
         let mut header = self.vault.header.clone();
         header.body_nonce = random()?;
         let body = seal(&self.key, header.body_nonce, MAGIC, data)?;
-        self.commit(header, body)
+        self.commit(header, body, rollback)
     }
 
     pub fn rewrap(&mut self, password: &str) -> Result<()> {
         let mut header = self.vault.header.clone();
         (header.key_mode, header.primary) = primary(&self.key, password)?;
-        self.commit(header, self.vault.body.clone())
+        self.commit(header, self.vault.body.clone(), None)
     }
 
     /// Explicitly switch an unlocked vault to the current user's native store.
@@ -380,14 +406,14 @@ impl UnlockedVault {
         let slot = &header.primary;
         unseal(&os_key(&reference)?, slot.nonce, PRIMARY, &slot.wrapped)?;
         header.key_mode = Mode::Os { reference };
-        self.commit(header, self.vault.body.clone())
+        self.commit(header, self.vault.body.clone(), None)
     }
 
     pub fn issue_recovery_key(&mut self) -> Result<Zeroizing<String>> {
         let secret = Zeroizing::new(random()?);
         let mut header = self.vault.header.clone();
         header.recovery = Some(wrap(&self.key, &secret, b"SLV1:recovery")?);
-        self.commit(header, self.vault.body.clone())?;
+        self.commit(header, self.vault.body.clone(), None)?;
         Ok(Zeroizing::new(URL_SAFE_NO_PAD.encode(&secret[..])))
     }
 }
@@ -433,7 +459,7 @@ mod tests {
         let mut header = v.vault.header.clone();
         header.primary = wrap(&v.key, &key, PRIMARY).unwrap();
         header.key_mode = Mode::Os { reference: "synthetic".into() };
-        v.commit(header, v.vault.body.clone()).unwrap();
+        v.commit(header, v.vault.body.clone(), None).unwrap();
         assert!(Vault::open(&path).unwrap().unlock("sample phrase").is_err());
         assert!(Vault::open(&path).unwrap().open_slot(&key, false).is_ok());
         let mut tampered = Vault::open(&path).unwrap();
@@ -442,6 +468,26 @@ mod tests {
         let mut recovered = Vault::open(&path).unwrap().recover(&recovery).unwrap();
         recovered.rewrap("next phrase").unwrap();
         assert_eq!(&*recovered.lock().unlock("next phrase").unwrap().read().unwrap(), b"data");
+    }
+
+    #[test]
+    fn replacing_snapshots_only_a_verified_current_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture.slvault");
+        let mut v = Vault::create(&path, "fixture", b"old").unwrap();
+        let stale = Vault::open(&path).unwrap();
+        let before = fs::read(&path).unwrap();
+        let folder = dir.path().join("backups");
+        fs::write(&folder, b"occupied").unwrap();
+        assert!(v.replace_with_rollback(b"new").is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        fs::rename(&folder, dir.path().join("other")).unwrap();
+        let copy = v.replace_with_rollback(b"new").unwrap();
+        assert_eq!(copy.parent(), Some(folder.as_path()));
+        assert_eq!(&*Vault::open(&copy).unwrap().unlock("fixture").unwrap().read().unwrap(), b"old");
+        assert!(stale.unlock("fixture").unwrap().replace_with_rollback(b"stale").is_err());
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+        assert_eq!(&*Vault::open(&path).unwrap().unlock("fixture").unwrap().read().unwrap(), b"new");
     }
 
     #[test]

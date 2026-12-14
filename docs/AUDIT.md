@@ -357,6 +357,9 @@ For these three follow-ups alone, estimated non-test Rust outside `shared/docker
 ### Sensor page follow-up
 
 - **F-892 (low, refactored):** Both editions' `src/app/sensors/bluetooth.rs:7` share 5,435 normalized tokens after excluding the Windows-only local panel. Move the common dashboard to `shared/app/sensors/bluetooth.rs`. Keep the early return inside the Windows edition only, still guarded by `#[cfg(windows)]`. Its controls, the remote 5/15-second intervals and the common view remain unchanged. Source comparison is not a live device or pixel test.
+- **F-893 (low, refactored):** Both editions' `src/app/sensors/data_usage.rs:7` share 2,625 normalized tokens, except for the local interface caption. Keep the exact caption selection in each edition, including the Windows edition's non-Windows fallback. `shared/app/sensors/data_usage.rs` owns the unchanged charts, counters and remote caption. Native screens remain unverified.
+
+Continuing the same isolated estimate, Bluetooth changes 122,338 → 121,878 and Data Usage → 121,681. All five follow-ups together remove 1,125 non-test lines (1,113 physical Rust lines, net). Recount after integrating other branches.
 
 ## Consolidated `materaudit` checkpoint
 

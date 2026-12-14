@@ -135,3 +135,5 @@ The next series starts from the delivered checkpoint 1 tree. Keep UI code and fr
 | [Dockerize preset audit](docker/DOCKERIZE_AUDIT.md) | Base includes the custom npm-start and Caddy routing fixes. Retain the preset coverage and manual Dockerfile routes; builds and startup across the matrix are not verified here. |
 
 See [architecture](ARCHITECTURE.md), [security notes](SECURITY.md), the [Docker guide](DOCKER.md), and [open verification](TODO.md).
+
+- **F-414:** Share the equivalent remote desktop tunnel backend only if platform behavior and SSH options are identical. The viewer and preview controls are excluded.

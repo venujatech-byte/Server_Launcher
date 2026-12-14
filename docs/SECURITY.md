@@ -7,3 +7,9 @@
 - GitHub Actions are pinned to upstream commits. Only the publishing job requests a write token. Asset digests verify downloaded bytes; a separately trusted release signature remains an open improvement.
 
 The [audit](AUDIT.md) distinguishes source review, compilation, and live verification. Compile checks alone do not guarantee safe onboarding or runtime behavior.
+
+## Encrypted backup boundaries
+
+The new portable `.slbackup` format encrypts a copy, not the active JSON or older backups. Argon2id (64 MiB, three iterations, four lanes) derives a passphrase key; RustCrypto XChaCha20-Poly1305 wraps a random data key and authenticates the header and payload. Fresh nonces separate writes. Passphrase fields expose masks to egui's text history, and remembered sudo credentials now expire after five minutes. Do not reuse a real password in a diagnostic fixture or share raw settings, clipboard contents, or typed input.
+
+Windows now calls current-user DPAPI directly, with the same legacy host entropy and stored representation. Native conversion and compatibility still need confirmation. A live encrypted store needs an authenticated, non-plaintext handoff to the independent viewer and SSH credential helpers before migration can be enabled. Never restore authenticated credentials by writing them back to an ordinary JSON file. The [data format](DATA_FORMAT.md) documents what is actually implemented and what is not. This protects backups at rest; it does not protect an unlocked process from a privileged local attacker.

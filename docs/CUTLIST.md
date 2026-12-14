@@ -21,3 +21,7 @@ Decision: retain every user-visible feature, including advanced Docker workflows
 The README still documents the legacy Python desktop and terminal launchers. Replaced internal code may be deduplicated, but the user-facing entry points must not be removed.
 
 Any future proposal to remove Compose, Dockerize, archives, registry operations, charts, events, preview forwarding, install dialogs, or other visible features requires an explicit change of scope.
+
+## Non-Docker audit
+
+No feature cut is proposed. The Tauri entry point powers the Android-device cockpit and stays live. The new audit consolidates equivalent implementations rather than removing panels or operations. Native coverage and the remaining LOC gap are tracked in [AUDIT.md](AUDIT.md).

@@ -81,3 +81,27 @@ These are not test executions or a claim of clean Clippy. The initial Linux work
 
 ## F-209 | high | legacy merge can drop saved desktop credentials
 At 4f64267a, shared/app_storage.rs:240–256 preserved a missing profile but not a present profile whose credential reference was omitted. credentials.rs:138 accepts no reference, and app_storage.rs:79–80 retires unreferenced credentials after the save. Preserve an omitted reference only when the SSH identity and the existing canonical, nonempty protocol binding match. Keep explicit incoming references subject to existing validation; never substitute on a changed target. Only legacy merge uses this path, not profile editing. Synthetic fixtures cover matching and changed bindings without accessing a credential store. Native merge and restart still require testing on disposable profiles.
+
+## F-900 | medium | printable ASCII lost in committed IME text
+
+At `7c6739b3`, `shared/remote_desktop/input.rs:100–111` discarded ASCII from both
+ordinary text and IME commits. In an isolated reproduction, a four-character
+commit containing three ASCII characters and a CJK character produced just
+two RDP events / 16 RFB bytes instead of eight events / 64 bytes. The pinned
+egui-winit 0.29.1 adapter handles the commit separately from ordinary key/text
+pairs (`src/lib.rs:331–366,754–802`). Keep filtering mirrored ASCII in
+`Event::Text`, but accept printable ASCII in an explicit commit. No new
+capture, hook, logging, focus or IME enablement.
+
+| Stage | Evidence and remaining boundary |
+|---|---|
+| Ownership | F-105/106 are already present: `viewer_input.rs:182–210` transfers ownership only on readiness. Pending/failure fallback, modifier handoff, ordinary routing with system keys on/off and release mapping passed in isolation. A failed attempt waits for the existing focus/manual retry. |
+| Input and transport | The mixed-commit regression, physical ASCII plus ordinary text, focus/capture rejection, queue saturation, RDP UTF-16 press/release and VNC keysyms passed. The same four-character probe now produces all four balanced pairs on each protocol. |
+| Diagnostics | F-101's debug-only counters remain opt-in. A queued event is not evidence of remote delivery. The hook foreground guard, native layout conversion, elevated windows and actual hook lifetime were not exercised. |
+
+The disposable Linux harness selected the project's pure Windows branches
+without loading Win32 APIs (33 passes), then the non-Windows paths (21 passes,
+overlapping tests). It used the pinned encoder, not a server. This fixes
+handling **when a commit arrives**, not the general Windows no-input report.
+egui-winit 0.29.1 ignores Linux IME events. Native Windows delivery and the
+F-101 matrix remain **UNVERIFIED**.

@@ -97,19 +97,18 @@ impl Capture {
             {
                 continue;
             }
-            if self.active || self.keyboard_capture {
-                match event {
-                    Event::Text(text) | Event::Ime(egui::ImeEvent::Commit(text)) => {
-                        for ch in text.chars().filter(|ch| !ch.is_ascii()) {
+            match *event {
+                Event::Text(ref text) | Event::Ime(egui::ImeEvent::Commit(ref text))
+                    if self.active || self.keyboard_capture =>
+                {
+                    // Text can mirror a physical key. An IME commit is the composed result.
+                    let committed = matches!(event, Event::Ime(_));
+                    for ch in text.chars() {
+                        if !ch.is_ascii() || (committed && !ch.is_ascii_control()) {
                             send(Input::UnicodeText(ch));
                         }
-                        continue;
                     }
-                    Event::Ime(_) => continue,
-                    _ => {}
                 }
-            }
-            match *event {
                 Event::Copy | Event::Cut | Event::Paste(_)
                     if self.active || self.keyboard_capture =>
                 {
@@ -618,7 +617,7 @@ mod tests {
     }
 
     #[test]
-    fn forwards_committed_ime_text_but_not_preedit_candidates() {
+    fn forwards_mixed_ime_commits_without_preedit_or_duplicate_key_text() {
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(100.0, 50.0));
         let mut capture = Capture {
             active: true,
@@ -628,7 +627,8 @@ mod tests {
         capture.events(
             &[
                 Event::Ime(egui::ImeEvent::Preedit("に".into())),
-                Event::Ime(egui::ImeEvent::Commit("日本語".into())),
+                Event::Ime(egui::ImeEvent::Commit("A日本語 1!\n".into())),
+                Event::Text("A".into()), // Ordinary ASCII text is handled by the key path.
             ],
             Modifiers::NONE,
             true,
@@ -638,14 +638,8 @@ mod tests {
             None,
             |event| packets.push(event),
         );
-        assert_eq!(
-            packets,
-            [
-                Input::UnicodeText('日'),
-                Input::UnicodeText('本'),
-                Input::UnicodeText('語')
-            ]
-        );
+        let expected: Vec<_> = "A日本語 1!".chars().map(Input::UnicodeText).collect();
+        assert_eq!(packets, expected);
     }
 
     #[test]

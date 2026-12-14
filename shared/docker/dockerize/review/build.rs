@@ -1,6 +1,17 @@
 //! Prepare the build on its selected engine and hand off verified images.
 
 use super::*;
+use crate::docker::jobs::JobState;
+
+fn expand_log(state: JobState) -> bool {
+    matches!(state, JobState::Failed | JobState::Unknown)
+}
+
+#[test]
+fn build_errors_reveal_the_redacted_log() {
+    assert!(expand_log(JobState::Failed) && expand_log(JobState::Unknown));
+    assert!(!expand_log(JobState::Running) && !expand_log(JobState::Succeeded));
+}
 
 impl ProjectReview {
     pub(super) fn prepare_build(
@@ -75,6 +86,15 @@ impl ProjectReview {
             }
         } else if !snapshot.output.is_empty() {
             show_code(ui, &snapshot.output);
+        }
+        if let Some(log) = build.job.build_output().filter(|log| !log.trim().is_empty() && log.trim() != snapshot.output.trim()) {
+            egui::CollapsingHeader::new("Build log")
+                .id_salt(("dockerize-log", snapshot.id, expand_log(snapshot.state)))
+                .default_open(expand_log(snapshot.state))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().max_height(200.0).stick_to_bottom(true)
+                        .show(ui, |ui| page::code(ui, &log));
+                });
         }
         let Some(id) = build.job.built_image() else {
             return;

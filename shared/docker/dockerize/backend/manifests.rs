@@ -4,6 +4,7 @@ use super::CONFIG_LIMIT;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
+// Read pyproject.toml before classifying requirements.txt as an install source or an export.
 pub(super) const TEXT: &[&str] = &[
     "pyproject.toml", "requirements.txt", "Cargo.toml", "composer.json", "go.mod", "firebase.json",
 ];
@@ -40,6 +41,11 @@ impl Manifests {
 
     pub fn has(&self, file: &str) -> bool {
         self.files.contains(&file)
+    }
+
+    pub fn uses_requirements(&self) -> bool {
+        self.has("requirements.txt")
+            && !(self.has("poetry.lock") && (self.pep621 || self.poetry_dependencies))
     }
 
     pub(super) fn scan(
@@ -111,7 +117,7 @@ impl Manifests {
                         result.python_dependencies(deps.keys().map(String::as_str));
                     }
                 }
-                "requirements.txt" => result.python_dependencies(text.lines()),
+                "requirements.txt" if result.uses_requirements() => result.python_dependencies(text.lines()),
                 "Cargo.toml" => {
                     let doc = text.parse::<toml::Table>().map_err(|_| invalid())?;
                     if let Some(name) = doc.get("package").and_then(|p| p.get("name")?.as_str()) {

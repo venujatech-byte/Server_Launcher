@@ -72,13 +72,18 @@ fn standalone_scripts_do_not_require_a_package_manager() {
 fn poetry_lock_takes_priority_over_unlocked_project_install() {
     let facts = detect(|_| Ok(false), |name, _| Ok(match name {
         "pyproject.toml" => Some("[project]\ndependencies=['fastapi']".into()),
-        "poetry.lock" => Some("fixture".into()),
+        "poetry.lock" => Some("[[package]]\nname='fastapi'\nversion='0.115.0'".into()),
+        "requirements.txt" => Some("django\nuvicorn".into()),
         _ => None,
     })).unwrap();
+    assert!(facts.manifests.has("requirements.txt"));
+    assert_eq!(facts.manifests.dependencies, ["fastapi"]);
     let profile = resolve(&facts, Launch::default()).unwrap();
+    assert_eq!(profile.name, "FastAPI");
     let steps = applications::python_setup(&facts, profile).unwrap();
     let (guard, _) = steps.split_once("poetry install --no-root --only main").unwrap();
     assert!(guard.contains("test -s poetry.lock && test -s pyproject.toml"));
+    assert!(!steps.contains("-r requirements.txt"));
     assert!(steps.contains("PATH=/app/.venv/bin:$PATH"));
     assert!(steps.contains("RUN .venv/bin/python -m pip install --no-cache-dir uvicorn"));
     assert!(steps.contains("RUN test -x /app/.venv/bin/uvicorn"));
@@ -87,6 +92,21 @@ fn poetry_lock_takes_priority_over_unlocked_project_install() {
     let steps = applications::python_setup(&declared, profile).unwrap();
     assert!(!steps.contains("pip install --no-cache-dir uvicorn"));
     assert!(steps.contains("RUN test -x /app/.venv/bin/uvicorn"));
+}
+
+#[test]
+fn poetry_metadata_or_a_lock_alone_does_not_override_requirements() {
+    for (project, lock) in [("[tool.poetry.dependencies]\nrequests='*'", false), ("[tool.ruff]", true)] {
+        let facts = detect(|_| Ok(false), |file, _| Ok(match file {
+            "pyproject.toml" => Some(project.into()),
+            "poetry.lock" if lock => Some("fixture".into()),
+            "requirements.txt" => Some("flask".into()),
+            _ => None,
+        })).unwrap();
+        let profile = resolve(&facts, Launch::default()).unwrap();
+        assert_eq!(profile.name, "Flask");
+        assert!(applications::python_setup(&facts, profile).unwrap().contains("-r requirements.txt"));
+    }
 }
 
 #[test]

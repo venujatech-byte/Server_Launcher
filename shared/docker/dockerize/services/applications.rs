@@ -163,7 +163,7 @@ pub(super) fn python_setup(facts: &Facts, profile: Profile) -> Result<String, St
         }
         return Ok(steps);
     }
-    let install = if files.has("requirements.txt") {
+    let install = if files.uses_requirements() {
         "-r requirements.txt"
     } else if files.has("pyproject.toml") && (files.has("poetry.lock") || files.poetry_dependencies) {
         let mut steps = String::new();

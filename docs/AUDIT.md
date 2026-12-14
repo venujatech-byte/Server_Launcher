@@ -183,3 +183,5 @@ No UI changes, destructive installs, personal computer connections, live SSH, or
 
 - **F-563:** Reject duplicate or contradictory fields in the platform detection response before planning commands.
 - Installer coverage, upstream documentation, and intentionally unrun native cases: [Docker installer audit](docker/INSTALLATION_AUDIT.md).
+- **F-544:** On a fresh Linux Engine plan, leave retained daemon configuration untouched and require manual review.
+- **F-564:** Reject sudo input above the upstream response limit without changing passwordless, direct, or doas install routes.

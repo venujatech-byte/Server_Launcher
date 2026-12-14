@@ -44,3 +44,11 @@ Before calling any route production-verified, repeat it in a fresh disposable VM
 - [Microsoft's Docker CLI 29.10.2 package manifest](https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/d/Docker/DockerCLI/29.10.2/Docker.DockerCLI.installer.yaml)
 - [Arch Linux Docker packages](https://archlinux.org/packages/extra/x86_64/docker/) and [Alpine packages](https://pkgs.alpinelinux.org/packages?name=docker)
 - [Microsoft PowerShell parser reference](https://learn.microsoft.com/en-us/dotnet/api/System.Management.Automation.Language.Parser)
+
+### Observed installer evidence (2026-12-14)
+
+- Read signed Docker repository metadata for **Debian 13 amd64** and ran APT's `--simulate --no-remove` for CLI-only and for the full five-package Engine plan. Both resolved, including Engine/CLI 29.10.2, and neither proposed package removals. No package was installed.
+- Independently confirmed the two official 29.10.2 standalone CLI archive endpoints and SHA-256 values; both downloaded archives matched the pins and contained the intended `bin/docker` member. No downloaded Docker executable was run.
+- Simulated Linux scanner inputs cover native package managers, clean and existing services, masked, orphaned and per-user setups, and unsupported init. These are not live service tests.
+- The password-sudo route prevents an unused credential line reaching the package step and follows the [upstream sudo reply size](https://raw.githubusercontent.com/sudo-project/sudo/main/include/sudo_plugin.h). This does not promise immediate cancellation or removal of all remote descendants after a disconnect.
+- Verified the normal Arch conflict-removal default from the [pacman source](https://gitlab.archlinux.org/pacman/pacman/-/blob/54d9411/src/pacman/callback.c#L462-492); the reviewed recipe never requests a full upgrade or database-only refresh. This remains a source check, not a package transaction.

@@ -14,7 +14,7 @@ const LOSSY: &str = "Typed settings would drop or change an existing field.";
 
 // Unlike deserializing directly into Value, reject duplicates in every object
 // before a typed decoder or an opaque extension map can discard either value.
-struct StrictJson(Value);
+pub(super) struct StrictJson(pub(super) Value);
 
 impl<'de> Deserialize<'de> for StrictJson {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -63,7 +63,7 @@ impl<'de> Deserialize<'de> for StrictJson {
     }
 }
 
-fn preserves_source(source: &Value, round_trip: &Value) -> bool {
+pub(super) fn preserves_source(source: &Value, round_trip: &Value) -> bool {
     match (source, round_trip) {
         (Value::Object(original), Value::Object(decoded)) => original.iter().all(|(key, value)| {
             decoded
@@ -81,7 +81,7 @@ fn preserves_source(source: &Value, round_trip: &Value) -> bool {
     }
 }
 
-fn admit(source: &[u8]) -> Result<PortableBackup, String> {
+pub(super) fn admit(source: &[u8]) -> Result<PortableBackup, String> {
     let StrictJson(raw) = serde_json::from_slice(source).map_err(|_| INVALID)?;
     // This proof covers complete ConfigFile objects, not the legacy import
     // formats that fill in generated keys or flatten arbitrary dictionaries.

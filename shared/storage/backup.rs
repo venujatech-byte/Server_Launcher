@@ -214,3 +214,7 @@ mod backup_tests {
 #[cfg(test)]
 #[path = "migration_fixtures.rs"]
 mod migration_fixtures;
+
+#[cfg(test)]
+#[path = "restore_fixtures.rs"]
+mod restore_fixtures;

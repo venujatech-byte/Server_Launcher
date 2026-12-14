@@ -913,6 +913,8 @@ include!("app/sensors/charts/line.rs");
 include!("app/sensors/charts/memory.rs");
 include!("../../shared/app/sensors/charts/storage.rs");
 include!("../../shared/app/sensors/charts/axes.rs");
+include!("../../shared/app/sensors/charts/power.rs");
+
 include!("app/sensors/charts/power.rs");
 
 include!("app/sensors/battery_summary.rs");

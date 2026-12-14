@@ -334,6 +334,7 @@ Use the native acceptance checklist above for each shared screen.
 ### Follow-up source sharing (base `7c6739b3`)
 
 - **F-890 (low, refactored):** Both editions’ `src/apps/mod.rs:20` repeat the manager. Outside the update-result loop, 2,693 Rust tokens match after ignoring formatting and optional trailing commas in imports and calls. Share the manager in `shared/apps/manager.rs`. Keep each loop local: only the Windows edition on Windows excludes non-Winget update results. No changes to package actions, visuals or privileges.
+- **F-840 (low, refactored):** The first 137 lines of both `src/app/sensors/charts/power.rs:1` files are byte-identical. Share that renderer in `shared/app/sensors/charts/power.rs`. Keep the Windows-only estimation model, both call sites, color values and 100 ms animation timing unchanged. No native pixel or CPU claim.
 
 ## Consolidated `materaudit` checkpoint
 

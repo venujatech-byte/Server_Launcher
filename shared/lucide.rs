@@ -5,10 +5,10 @@
 //! system emoji fonts or encountering missing square tofu boxes.
 
 pub const FONT_NAME: &str = "lucide";
-pub const FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/lucide.ttf");
+pub const FONT_BYTES: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts/lucide.ttf"));
 
 pub const SANS_FONT_NAME: &str = "inter_sans";
-pub const SANS_FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/inter_sans.ttf");
+pub const SANS_FONT_BYTES: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts/inter_sans.ttf"));
 
 // Sidebar and Navigation Icons
 pub const SERVER: &str = "\u{e153}"; // server
@@ -77,7 +77,7 @@ pub const REFRESH_CW: &str = "\u{e145}"; // refresh-cw
 pub const PLAY: &str = "\u{e13c}"; // play
 pub const SQUARE: &str = "\u{e167}"; // square
 pub const STOP: &str = "\u{e167}"; // square
-                                   // Filled monochrome action symbols supplied by the bundled Inter font.
+// Filled monochrome action symbols supplied by the bundled Inter font.
 pub const PLAY_FILLED: &str = "\u{25b6}";
 pub const STOP_FILLED: &str = "\u{25a0}";
 pub const PAUSE: &str = "\u{e12e}"; // pause
@@ -175,8 +175,8 @@ pub fn setup_lucide_font(ctx: &eframe::egui::Context) {
         .push(FONT_NAME.to_owned());
 
     for (name, bytes, fallback) in [
-        ("Logs UI", include_bytes!("../../shared/log_fonts/Inter.ttf").as_slice(), eframe::egui::FontFamily::Proportional),
-        ("Logs Mono", include_bytes!("../../shared/log_fonts/JetBrainsMono.ttf").as_slice(), eframe::egui::FontFamily::Monospace),
+        ("Logs UI", include_bytes!("log_fonts/Inter.ttf").as_slice(), eframe::egui::FontFamily::Proportional),
+        ("Logs Mono", include_bytes!("log_fonts/JetBrainsMono.ttf").as_slice(), eframe::egui::FontFamily::Monospace),
     ] {
         let mut family = vec![name.to_owned()];
         family.extend(fonts.families.get(&fallback).into_iter().flatten().cloned());

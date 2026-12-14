@@ -16,6 +16,7 @@ pub mod bluetooth;
 pub mod commands;
 #[path = "../../shared/config.rs"]
 mod config;
+#[path = "../../shared/lucide.rs"]
 pub mod lucide;
 mod modals;
 #[path = "../../shared/power.rs"]

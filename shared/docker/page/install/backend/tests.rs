@@ -145,3 +145,13 @@ fn arch_and_alpine_preserve_cli_only_and_native_init_boundaries() {
     facts.version = "3.25.0_alpha".into();
     assert!(Plan::build(&facts, Mode::Engine, true).is_err());
 }
+
+#[test]
+fn standalone_uses_only_the_checked_cli_archive_member() {
+    let verify = STATIC_CLI.find("sha256sum -c -").unwrap();
+    let extract = STATIC_CLI.find("tar -xzf \"$archive\" bin/docker").unwrap();
+    let publish = STATIC_CLI.find("ln -T --").unwrap();
+    assert!(verify < extract && extract < publish);
+    assert_eq!(STATIC_CLI.matches(") expected=").count(), 2);
+    assert!(!STATIC_CLI.contains("find unpacked"));
+}

@@ -79,7 +79,13 @@ pub(super) fn check_alpine(version: &str) -> Result<(), &'static str> {
 }
 
 pub(super) const STATIC_CLI: &str = r#"
-case "$(uname -m)" in x86_64|aarch64) arch=$(uname -m) ;; *) exit 1 ;; esac
+arch=$(uname -m)
+case "$arch" in
+    x86_64) expected=dad5400a24569ff4c5e2c37365016d1e77923fbcd28889af17016c5789c529f4 ;;
+    aarch64) expected=c3d7cb4ea087a2259ff8f472a19d23ba09446a2f680ae0be8fa1ff6a5959e02b ;;
+    *) exit 1 ;;
+esac
+[ ! -e /usr/local/bin/docker ] && [ ! -L /usr/local/bin/docker ] || exit 1
 archive=docker-cli_29.10.2.tgz
 base="https://download.docker.com/linux/static/stable/$arch"
 tmp=$(mktemp -d)
@@ -89,18 +95,14 @@ cd "$tmp"
 printf '%s\n' 'Downloading the Docker CLI archive and checksum…'
 curl --proto '=https' --proto-redir '=https' -fsSL "$base/$archive" -o "$archive"
 curl --proto '=https' --proto-redir '=https' -fsSL "$base/$archive.sha256" -o checksum
-expected=$(awk 'NR == 1 {print $1}' checksum)
-[ "${#expected}" = 64 ]
-case "$expected" in *[!0-9a-fA-F]*) exit 1 ;; esac
+read -r published filename < checksum
+[ "$published" = "$expected" ]
 printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -
-mkdir unpacked
-tar -xzf "$archive" -C unpacked
-cli=$(find unpacked -type f -name docker -print -quit)
-[ -n "$cli" ]
-install -d -m 0755 /usr/local/bin
+tar -xzf "$archive" bin/docker
+[ -d /usr/local/bin ] || install -d -m 0755 /usr/local/bin
 dest=$(mktemp /usr/local/bin/docker.XXXXXX)
-install -m 0755 "$cli" "$dest"
-ln -- "$dest" /usr/local/bin/docker
+install -m 0755 bin/docker "$dest"
+ln -T -- "$dest" /usr/local/bin/docker
 "#;
 
 pub(super) const WINGET_INSTALL: &str = r#"

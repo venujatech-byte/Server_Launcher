@@ -48,11 +48,15 @@ if [ "$state" = unknown ] || { [ "$state" = absent ] && [ -S /var/run/docker.soc
     [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/docker.service" ]; then
     printf 'engine_conflict=yes\n'
 fi
-if command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1 &&
-    command -v sha256sum >/dev/null 2>&1 && command -v install >/dev/null 2>&1 &&
-    command -v awk >/dev/null 2>&1 && command -v find >/dev/null 2>&1; then
-    printf 'archive_tools=yes\n'
-fi
+case ":$PATH:" in
+    *:/usr/local/bin:*)
+        if command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1 &&
+            command -v sha256sum >/dev/null 2>&1 && command -v install >/dev/null 2>&1 &&
+            command -v mktemp >/dev/null 2>&1 && command -v ln >/dev/null 2>&1; then
+            printf 'archive_tools=yes\n'
+        fi
+        ;;
+esac
 "#;
 
 const WINDOWS_SCAN: &str = r#"

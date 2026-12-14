@@ -54,3 +54,14 @@ docker-cli-compose and docker-cli-buildx entries in the official
 x86_64, aarch64, x86, armv7, armhf, riscv64, ppc64le, s390x and loongarch64.
 APK resolves the package ABI. Only Engine mode requires OpenRC.
 Review the release gate when Alpine community support rolls forward.
+
+## F-543: standalone CLI
+
+For other Linux hosts, the CLI-only fallback requires /usr/local/bin in the
+user's PATH and the archive tools. Both Docker 29.10.2 CLI archives matched
+their published SHA-256 values and contained the bin/docker regular file:
+[x86_64](https://download.docker.com/linux/static/stable/x86_64/)
+and [aarch64](https://download.docker.com/linux/static/stable/aarch64/).
+Archive data was inspected, not executed. Extract only that member after
+matching the pinned digest. No plugin, daemon or PATH changes. A version bump
+must recheck both digests and member paths. Other Engine targets stay manual.
